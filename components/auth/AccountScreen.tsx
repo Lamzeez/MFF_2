@@ -1,11 +1,13 @@
 import React from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { AccountForm } from "./AccountForm";
 import { useSession } from "../../context/SessionContext";
 import { isExclusiveCustomerIdentity } from "../../services/auth";
+
+const mffLogo = require("../../assets/logo.jpg");
 
 export function AccountScreen({ initialMode }: { initialMode: "login" | "register" }) {
   const router = useRouter();
@@ -25,9 +27,19 @@ export function AccountScreen({ initialMode }: { initialMode: "login" | "registe
           >
             <Ionicons name="arrow-back" size={20} color="#1f2937" />
           </Pressable>
-          <View className="items-center">
-            <Text className="text-base font-black text-gray-900 tracking-tight">Mati FoodFinder</Text>
-            <Text className="text-[10px] font-black text-[#EA5410] uppercase tracking-wider">Mati City</Text>
+          <View className="flex-row items-center gap-2">
+            <View className="w-8 h-8 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
+              <Image
+                source={mffLogo}
+                style={{ width: 26, height: 26, borderRadius: 5 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
+            </View>
+            <View>
+              <Text className="text-sm font-black text-gray-900 tracking-tight">Mati FoodFinder</Text>
+              <Text className="text-[10px] font-black text-[#EA5410] uppercase tracking-wider">Mati City</Text>
+            </View>
           </View>
           <View className="w-10" />
         </View>

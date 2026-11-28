@@ -44,6 +44,8 @@ import { GuestGateModal } from "../../../components/auth/GuestGateModal";
 import { StoreQrScannerModal } from "../../../components/qr/StoreQrScannerModal";
 import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
 
+const mffLogo = require("../../../assets/logo.jpg");
+
 export default function MobileHomeScreen() {
   const { isLoggedIn, user } = useAuth();
   const router = useRouter();
@@ -434,20 +436,30 @@ export default function MobileHomeScreen() {
       {/* 1. TOP APP BAR: Brand, Delivery Location, Quick Auth / Profile */}
       <View className="px-3.5 pt-1.5 pb-2.5 bg-white border-b border-gray-100">
         <View className="w-full max-w-5xl self-center flex-row items-center justify-between">
-          <View className="flex-1 mr-2.5 min-w-0">
-            <Text className="text-[9px] font-bold text-gray-400 tracking-wider uppercase">
-              DELIVER TO
-            </Text>
-            <Pressable
-              onPress={() => router.push("/(mobile)/(tabs)/map")}
-              className="flex-row items-center gap-1 mt-0.5"
-            >
-              <Ionicons name="location-sharp" size={14} color="#EA5410" />
-              <Text className="text-xs font-black text-gray-900 tracking-tight flex-shrink" numberOfLines={1}>
-                Mati City, Davao Oriental
+          <View className="flex-row items-center gap-2.5 flex-1 mr-2.5 min-w-0">
+            <View className="w-8 h-8 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs shrink-0">
+              <Image
+                source={mffLogo}
+                style={{ width: 26, height: 26, borderRadius: 6 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
+            </View>
+            <View className="flex-1 min-w-0">
+              <Text className="text-[9px] font-bold text-gray-400 tracking-wider uppercase">
+                DELIVER TO
               </Text>
-              <Ionicons name="chevron-down" size={12} color="#6B7280" />
-            </Pressable>
+              <Pressable
+                onPress={() => router.push("/(mobile)/(tabs)/map")}
+                className="flex-row items-center gap-1 mt-0.5"
+              >
+                <Ionicons name="location-sharp" size={14} color="#EA5410" />
+                <Text className="text-xs font-black text-gray-900 tracking-tight flex-shrink" numberOfLines={1}>
+                  Mati City, Davao Oriental
+                </Text>
+                <Ionicons name="chevron-down" size={12} color="#6B7280" />
+              </Pressable>
+            </View>
           </View>
 
           {/* Right Action Icons */}

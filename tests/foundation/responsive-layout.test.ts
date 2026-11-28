@@ -1099,3 +1099,41 @@ test("Rider Navigation Tabs & Courier Registration Strict Validation", async () 
   assert.equal(riderSrc.includes("Bisaya Dispatch Audio Chimes"), true);
   assert.equal(riderSrc.includes("Mati Express Dispatch Hotline"), true);
 });
+
+test("Official Mati FoodFinder logo (assets/logo.jpg) is unified across website favicon, icons, portals, and pages", () => {
+  const logoDependentFiles = [
+    "components/portal/LandingPage.tsx",
+    "components/auth/AccountScreen.tsx",
+    "components/auth/GuestGateModal.tsx",
+    "components/admin/SystemAdminGate.tsx",
+    "app/(mobile)/(tabs)/discover.tsx",
+    "app/(mobile)/(tabs)/community.tsx",
+    "app/(mobile)/(tabs)/map.tsx",
+    "app/(mobile)/(tabs)/orders.tsx",
+    "app/(mobile)/(tabs)/profile.tsx",
+    "app/(mobile)/store/[id].tsx",
+    "app/(mobile)/rider/index.tsx",
+    "app/(mobile)/auth/customer-login.tsx",
+    "app/(mobile)/auth/rider-login.tsx",
+    "app/(mobile)/auth/rider-register.tsx",
+    "app/(web)/auth/store-login.tsx",
+    "app/(web)/auth/store-register.tsx",
+    "app/(web)/auth/verification.tsx",
+    "app/(web)/dashboard/_layout.tsx",
+    "app/(web)/system-admin/_layout.tsx",
+  ];
+
+  for (const file of logoDependentFiles) {
+    const src = readSource(file);
+    assert.equal(src.includes("assets/logo.jpg"), true, `${file} should render assets/logo.jpg`);
+  }
+
+  const appConfig = JSON.parse(readSource("app.json"));
+  assert.equal(appConfig.expo.web.favicon, "./assets/favicon.png");
+  assert.equal(appConfig.expo.icon, "./assets/icon.png");
+  assert.equal(appConfig.expo.android.adaptiveIcon.backgroundColor, "#FFFFFF");
+  assert.equal(fs.existsSync(path.join(ROOT, "assets/favicon.png")), true);
+  assert.equal(fs.existsSync(path.join(ROOT, "assets/icon.png")), true);
+  assert.equal(fs.existsSync(path.join(ROOT, "assets/splash-icon.png")), true);
+  assert.equal(fs.existsSync(path.join(ROOT, "assets/android-icon-foreground.png")), true);
+});

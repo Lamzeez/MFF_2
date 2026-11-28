@@ -17,6 +17,8 @@ import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useAuth } from "../../../context/AuthContext";
 import { useSession } from "../../../context/SessionContext";
+
+const mffLogo = require("../../../assets/logo.jpg");
 import { AccountForm } from "../../../components/auth/AccountForm";
 import { authMessage } from "../../../services/auth";
 import { fetchUserVisitSummary, UserVisitSummary } from "../../../services/visits";
@@ -491,7 +493,15 @@ export default function MobileCustomerProfileScreen() {
       {/* Top Header */}
       <View className="px-3.5 sm:px-4 pt-2.5 pb-2.5 bg-white border-b border-gray-100 shadow-2xs">
         <View className="w-full max-w-2xl self-center flex-row justify-between items-center">
-          <View className="flex-1 pr-2">
+          <View className="flex-row items-center gap-2.5 flex-1 pr-2 min-w-0">
+            <View className="w-8 h-8 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs shrink-0">
+              <Image
+                source={mffLogo}
+                style={{ width: 26, height: 26, borderRadius: 6 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
+            </View>
             <Text className="text-base font-extrabold text-gray-900 tracking-tight" numberOfLines={1}>
               Profile & Settings
             </Text>

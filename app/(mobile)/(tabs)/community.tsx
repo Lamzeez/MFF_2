@@ -19,6 +19,8 @@ import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { useAuth } from "../../../context/AuthContext";
 import { SocialPost } from "../../../types/post";
+
+const mffLogo = require("../../../assets/logo.jpg");
 import { SEED_SOCIAL_POSTS } from "../../../mock/posts";
 import { fetchLiveStores } from "../../../services/catalog";
 import {
@@ -630,13 +632,23 @@ export default function MobileCommunityScreen() {
       {/* 1. TOP APP BAR */}
       <View className="px-4 pt-1.5 pb-2.5 bg-white border-b border-gray-100 shadow-xs">
         <View className="w-full max-w-2xl self-center flex-row items-center justify-between gap-2">
-          <View className="flex-1 min-w-0">
-            <Text className="text-[9px] font-bold text-gray-400 tracking-wider uppercase">
-              MATI COMMUNITY
-            </Text>
-            <Text className="text-base font-black text-gray-900 tracking-tight" numberOfLines={1}>
-              Foodie Reviews & Feed
-            </Text>
+          <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+            <View className="w-8 h-8 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs shrink-0">
+              <Image
+                source={mffLogo}
+                style={{ width: 26, height: 26, borderRadius: 6 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
+            </View>
+            <View className="flex-1 min-w-0">
+              <Text className="text-[9px] font-bold text-gray-400 tracking-wider uppercase">
+                MATI COMMUNITY
+              </Text>
+              <Text className="text-base font-black text-gray-900 tracking-tight" numberOfLines={1}>
+                Foodie Reviews & Feed
+              </Text>
+            </View>
           </View>
 
           {isLoggedIn ? (

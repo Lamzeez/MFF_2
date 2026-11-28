@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, Redirect, usePathname, useRouter } from "expo-router";
-import { ActivityIndicator, Platform, View, Text, Pressable, ScrollView } from "react-native";
+import { ActivityIndicator, Image, Platform, View, Text, Pressable, ScrollView } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
@@ -12,6 +12,8 @@ import StoreProfile from "./profile";
 import BillingView from "./billing";
 import { LogoutConfirmModal } from "../../../components/ui/LogoutConfirmModal";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+
+const mffLogo = require("../../../assets/logo.jpg");
 
 const MERCHANT_NAV_ITEMS = [
   {
@@ -266,8 +268,13 @@ export default function StoreAdminLayout() {
         <View>
           {/* Logo & Store Branding */}
           <View className="p-4 border-b border-gray-100 flex-row items-center gap-2.5">
-            <View className="w-8 h-8 bg-[#EA5410]/10 rounded-xl items-center justify-center border border-[#EA5410]/20">
-              <Ionicons name="storefront" size={16} color="#EA5410" />
+            <View className="w-8 h-8 bg-white rounded-xl items-center justify-center border border-gray-200 p-0.5 overflow-hidden shadow-2xs">
+              <Image
+                source={mffLogo}
+                style={{ width: 26, height: 26, borderRadius: 6 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
             </View>
             <View className="flex-1 min-w-0">
               <Text className="text-gray-900 text-sm font-bold tracking-tight leading-tight">
@@ -359,8 +366,13 @@ export default function StoreAdminLayout() {
         <View className="md:hidden bg-white z-20 border-b border-gray-200 shadow-2xs">
           <View className="px-4 py-2.5 flex-row justify-between items-center">
             <View className="flex-row items-center gap-2">
-              <View className="w-7 h-7 rounded-lg bg-[#EA5410]/10 items-center justify-center">
-                <Ionicons name="storefront" size={14} color="#EA5410" />
+              <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
+                <Image
+                  source={mffLogo}
+                  style={{ width: 22, height: 22, borderRadius: 4 }}
+                  resizeMode="contain"
+                  accessibilityLabel="Mati FoodFinder logo"
+                />
               </View>
               <Text className="text-gray-900 font-bold text-sm">Mati FoodFinder</Text>
             </View>

@@ -17,6 +17,8 @@ import { useRouter, useLocalSearchParams } from "expo-router";
 import * as Location from "expo-location";
 import { useAuth } from "../../../context/AuthContext";
 import { RestaurantProfile, FoodItem } from "../../../types/restaurant";
+
+const mffLogo = require("../../../assets/logo.jpg");
 import { MATI_RESTAURANTS_DATA } from "../../../mock/restaurants";
 import { FOOD_ITEMS } from "../../../mock/dishes";
 import { MATI_BARANGAYS } from "../../../mock/barangays";
@@ -663,13 +665,23 @@ export default function MobileMapScreen() {
       <View className="px-4 pt-1.5 pb-2.5 bg-white border-b border-gray-100 shadow-xs">
         <View className="w-full max-w-6xl self-center">
         <View className="flex-row flex-wrap items-center justify-between gap-2 mb-1.5">
-          <View className="flex-1 min-w-[160px]">
-            <Text className="text-[9px] font-bold text-gray-400 tracking-wider uppercase">
-              MATI CITY EXPLORE
-            </Text>
-            <Text className="text-base font-black text-gray-900 tracking-tight" numberOfLines={1}>
-              Live Food Map & Nearby
-            </Text>
+          <View className="flex-row items-center gap-2.5 flex-1 min-w-[160px]">
+            <View className="w-8 h-8 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs shrink-0">
+              <Image
+                source={mffLogo}
+                style={{ width: 26, height: 26, borderRadius: 6 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
+            </View>
+            <View className="flex-1 min-w-0">
+              <Text className="text-[9px] font-bold text-gray-400 tracking-wider uppercase">
+                MATI CITY EXPLORE
+              </Text>
+              <Text className="text-base font-black text-gray-900 tracking-tight" numberOfLines={1}>
+                Live Food Map & Nearby
+              </Text>
+            </View>
           </View>
 
           <View className="flex-row items-center gap-1.5 shrink-0">

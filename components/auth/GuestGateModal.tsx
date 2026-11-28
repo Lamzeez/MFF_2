@@ -1,6 +1,7 @@
 import React from "react";
-import { View, Text, Pressable, Modal, StyleSheet } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { View, Text, Pressable, Modal, StyleSheet, Image } from "react-native";
+
+const mffLogo = require("../../assets/logo.jpg");
 
 interface GuestGateModalProps {
   visible: boolean;
@@ -29,8 +30,13 @@ export function GuestGateModal({
         />
 
         <View className="bg-white rounded-2xl p-4.5 w-full max-w-xs shadow-xl z-10">
-          <View className="w-11 h-11 bg-orange-50 border border-orange-100 rounded-xl items-center justify-center self-center mb-2.5">
-            <Ionicons name="sparkles" size={22} color="#EA5410" />
+          <View className="w-12 h-12 bg-white border border-orange-100 rounded-xl p-1 items-center justify-center self-center mb-2.5 overflow-hidden shadow-2xs">
+            <Image
+              source={mffLogo}
+              style={{ width: 40, height: 40, borderRadius: 8 }}
+              resizeMode="contain"
+              accessibilityLabel="Mati FoodFinder logo"
+            />
           </View>
           <Text className="text-base font-black text-gray-900 text-center mb-0.5 tracking-tight">
             Join Mati FoodFinder

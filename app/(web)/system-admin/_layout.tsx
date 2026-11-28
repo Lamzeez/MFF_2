@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Slot, Link, usePathname, useRouter } from "expo-router";
-import { ActivityIndicator, View, Text, Pressable, ScrollView, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Image, View, Text, Pressable, ScrollView, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import SystemAdminGate from "../../../components/admin/SystemAdminGate";
@@ -10,6 +10,8 @@ import { isAdminNavItemActive } from "../../../lib/admin-report";
 import { canAccessSystemAdmin } from "../../../lib/platform-policy";
 import { LogoutConfirmModal } from "../../../components/ui/LogoutConfirmModal";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+
+const mffLogo = require("../../../assets/logo.jpg");
 
 const ADMIN_NAV_ITEMS = [
   {
@@ -124,8 +126,13 @@ export default function SystemAdminLayout() {
         <View>
           {/* Header */}
           <View className="p-4 border-b border-gray-800/80 flex-row items-center gap-2.5">
-            <View className="w-8 h-8 bg-[#EA5410] rounded-xl items-center justify-center shadow-sm">
-              <Ionicons name="shield-checkmark" size={16} color="white" />
+            <View className="w-8 h-8 bg-white rounded-xl p-0.5 items-center justify-center overflow-hidden shadow-sm">
+              <Image
+                source={mffLogo}
+                style={{ width: 26, height: 26, borderRadius: 6 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
             </View>
             <View className="flex-1 min-w-0">
               <Text className="text-white text-sm font-bold tracking-tight leading-tight">
@@ -206,8 +213,13 @@ export default function SystemAdminLayout() {
         {/* Compact Header */}
         <View className="md:hidden bg-[#0B0F17] px-4 py-2.5 flex-row justify-between items-center z-20 shadow-md">
           <View className="flex-row items-center gap-2">
-            <View className="w-7 h-7 rounded-lg bg-[#EA5410] items-center justify-center">
-              <Ionicons name="shield-checkmark" size={14} color="white" />
+            <View className="w-7 h-7 rounded-lg bg-white p-0.5 items-center justify-center overflow-hidden">
+              <Image
+                source={mffLogo}
+                style={{ width: 22, height: 22, borderRadius: 4 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
             </View>
             <Text className="text-white font-bold text-sm">Admin</Text>
           </View>

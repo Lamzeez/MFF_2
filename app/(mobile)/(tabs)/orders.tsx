@@ -13,6 +13,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../../context/AuthContext";
 import { useRouter, useLocalSearchParams, Redirect } from "expo-router";
+
+const mffLogo = require("../../../assets/logo.jpg");
 import {
   createOrder,
   fetchCustomerOrders,
@@ -925,6 +927,14 @@ export default function MobileOrdersScreen() {
                 <Ionicons name="arrow-back" size={16} color="#1F2937" />
               </Pressable>
             )}
+            <View className="w-8 h-8 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs shrink-0">
+              <Image
+                source={mffLogo}
+                style={{ width: 26, height: 26, borderRadius: 6 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
+            </View>
             <View className="flex-1 min-w-0">
               <Text className="text-[10px] font-extrabold text-[#EA5410] uppercase tracking-wider">
                 MATI ORDERS & BOOKINGS

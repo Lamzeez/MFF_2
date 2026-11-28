@@ -23,6 +23,8 @@ import * as Location from "expo-location";
 import * as ImagePicker from "expo-image-picker";
 import { ENFORCE_STRICT_PLATFORM_GUARDS, isDesktopDevice } from "../../../lib/platform-policy";
 import { callPhoneNumber } from "../../../lib/phone";
+
+const mffLogo = require("../../../assets/logo.jpg");
 import MatiInteractiveMap, { MapMarker } from "../../../components/map/MatiInteractiveMap";
 import {
   fetchMatiRoadRoute,
@@ -688,6 +690,19 @@ export default function MobileRiderMode() {
       {/* Top Navigation & Status Bar */}
       <View className="px-4 sm:px-5 py-3 bg-white border-b border-gray-200 shadow-xs">
         <View className="w-full max-w-3xl self-center">
+          <View className="flex-row items-center gap-2 mb-2">
+            <View className="w-6 h-6 rounded-md bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
+              <Image
+                source={mffLogo}
+                style={{ width: 18, height: 18, borderRadius: 4 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
+            </View>
+            <Text className="text-[11px] font-extrabold text-gray-700 tracking-tight">
+              Mati FoodFinder <Text className="text-gray-400 font-semibold">• Courier Dispatch</Text>
+            </Text>
+          </View>
           <View className="flex-row items-center justify-between gap-2">
             {/* Courier Identity */}
             <Pressable

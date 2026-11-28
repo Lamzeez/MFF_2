@@ -16,6 +16,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useAuth } from "../../../context/AuthContext";
 import { useCart } from "../../../context/CartContext";
+
+const mffLogo = require("../../../assets/logo.jpg");
 import { RestaurantProfile, FoodItem } from "../../../types/restaurant";
 import { MATI_RESTAURANTS_DATA } from "../../../mock/restaurants";
 import { FOOD_ITEMS } from "../../../mock/dishes";
@@ -359,8 +361,13 @@ export default function StoreProfileScreen() {
   if (!store) {
     return (
       <SafeAreaView edges={["top"]} className="flex-1 bg-[#F8FAFC] items-center justify-center p-6">
-        <View className="w-16 h-16 rounded-full bg-orange-100 items-center justify-center mb-3">
-          <Ionicons name="storefront-outline" size={32} color="#EA5410" />
+        <View className="w-16 h-16 rounded-2xl bg-white border border-gray-200 p-1 items-center justify-center mb-3 shadow-xs overflow-hidden">
+          <Image
+            source={mffLogo}
+            style={{ width: 52, height: 52, borderRadius: 10 }}
+            resizeMode="contain"
+            accessibilityLabel="Mati FoodFinder logo"
+          />
         </View>
         <Text className="text-lg font-black text-gray-900 text-center mb-1">
           Store Not Found
@@ -408,14 +415,24 @@ export default function StoreProfileScreen() {
 
               {/* Floating Top Nav Bar Buttons on Cover */}
               <View className="absolute top-3.5 left-3.5 right-3.5 flex-row items-center justify-between z-10">
-                <Pressable
-                  onPress={handleGoBack}
-                  accessibilityRole="button"
-                  accessibilityLabel="Back to previous screen"
-                  className="w-9 h-9 rounded-full bg-white/95 backdrop-blur-md items-center justify-center shadow-md active:bg-white border border-white/60"
-                >
-                  <Ionicons name="arrow-back" size={18} color="#111827" />
-                </Pressable>
+                <View className="flex-row items-center gap-2">
+                  <Pressable
+                    onPress={handleGoBack}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back to previous screen"
+                    className="w-9 h-9 rounded-full bg-white/95 backdrop-blur-md items-center justify-center shadow-md active:bg-white border border-white/60"
+                  >
+                    <Ionicons name="arrow-back" size={18} color="#111827" />
+                  </Pressable>
+                  <View className="w-9 h-9 rounded-full bg-white/95 p-1 items-center justify-center shadow-md border border-white/60 overflow-hidden">
+                    <Image
+                      source={mffLogo}
+                      style={{ width: 26, height: 26, borderRadius: 13 }}
+                      resizeMode="contain"
+                      accessibilityLabel="Mati FoodFinder logo"
+                    />
+                  </View>
+                </View>
 
                 <View className="flex-row items-center gap-2">
                   {/* Status Pill on Cover */}
