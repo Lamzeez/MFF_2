@@ -171,8 +171,19 @@ test("Landing page stays strictly guest-only while authenticated users redirect 
     false,
   );
   assert.equal(landingSource.includes(">Get App<"), false);
-  assert.equal(landingSource.includes(">Log In<"), true);
-  assert.equal(landingSource.includes(">Sign Up<"), true);
+  assert.equal(landingSource.includes(">Log In<"), false);
+  assert.equal(landingSource.includes(">Sign Up<"), false);
+  assert.equal(landingSource.includes(">Explore Restaurants<"), true);
+  assert.equal(landingSource.includes(">Get Mobile App<"), true);
+  assert.equal(landingSource.includes("headerExploreBtn"), true);
+  assert.equal(landingSource.includes("heroActions"), false);
+  assert.equal(landingSource.includes(">Browse Now<"), false);
+  assert.equal(landingSource.includes(">Register Now<"), true);
+  const navActionsSlice = landingSource.slice(
+    landingSource.indexOf("s.navActions"),
+    landingSource.indexOf("s.heroSection"),
+  );
+  assert.equal(navActionsSlice.includes("restaurant-outline"), false);
 
   for (const authFile of [
     "app/(mobile)/auth/rider-login.tsx",

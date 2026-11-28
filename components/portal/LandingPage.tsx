@@ -349,22 +349,26 @@ export default function LandingPage() {
             <View style={[s.navActions, isCompactHeader && s.navActionsCompact]}>
               <TouchableOpacity
                 accessibilityRole="button"
-                accessibilityLabel="Log in to Mati FoodFinder"
-                onPress={() => openInNewTabOrPush("/auth/customer-login", "/(mobile)/auth/customer-login")}
-                style={[s.logInBtn, isTinyPhone && s.btnCompact]}
+                accessibilityLabel={
+                  ENFORCE_STRICT_PLATFORM_GUARDS && isDesktop
+                    ? "Get the Mati FoodFinder Mobile App"
+                    : "Explore Mati Restaurants"
+                }
+                onPress={() => explore()}
+                style={[s.headerExploreBtn, isTinyPhone && s.btnCompact]}
               >
-                <Ionicons name="log-in-outline" size={16} color={colors.ink} />
-                <Text style={s.logInBtnText}>Log In</Text>
+                <Text style={s.headerExploreBtnText}>Explore Restaurants</Text>
+                <Ionicons name="arrow-forward" size={15} color="white" />
               </TouchableOpacity>
 
               <TouchableOpacity
                 accessibilityRole="button"
-                accessibilityLabel="Sign up for Mati FoodFinder"
-                onPress={() => openInNewTabOrPush("/auth/customer-register", "/(mobile)/auth/customer-register")}
-                style={[s.signUpBtn, isTinyPhone && s.btnCompact]}
+                accessibilityLabel="Get the free mobile app"
+                onPress={() => openMobileAppModal("Get the Mati FoodFinder App")}
+                style={[s.headerAppBtn, isTinyPhone && s.btnCompact]}
               >
-                <Ionicons name="person-add-outline" size={15} color="white" />
-                <Text style={s.signUpBtnText}>Sign Up</Text>
+                <Ionicons name="download-outline" size={16} color={colors.ink} />
+                <Text style={s.headerAppBtnText}>Get Mobile App</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -392,33 +396,6 @@ export default function LandingPage() {
               <Text style={[s.subtitle, isDesktop && s.subtitleDesktop]}>
                 Browse neighborhood Karenderias, Pujada Bay seafood grills, and Dahican favorites. Order safely with Cash-on-Delivery PINs or reserve your dining table in seconds.
               </Text>
-
-              <View style={[s.heroActions, isDesktop && s.heroActionsDesktop]}>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    ENFORCE_STRICT_PLATFORM_GUARDS && isDesktop
-                      ? "Get the Mati FoodFinder Mobile App"
-                      : "Explore Mati Restaurants"
-                  }
-                  onPress={() => explore()}
-                  style={s.heroPrimaryBtn}
-                >
-                  <Ionicons name="restaurant-outline" size={18} color="white" />
-                  <Text style={s.heroPrimaryText}>Explore Restaurants</Text>
-                  <Ionicons name="arrow-forward" size={16} color="white" />
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel="Get the free mobile app"
-                  onPress={() => openMobileAppModal("Get the Mati FoodFinder App")}
-                  style={s.heroSecondaryBtn}
-                >
-                  <Ionicons name="download-outline" size={17} color={colors.ink} />
-                  <Text style={s.heroSecondaryText}>Get Mobile App</Text>
-                </TouchableOpacity>
-              </View>
 
               {/* Quick Food Category Links */}
               <View style={[s.categoryStrip, isDesktop && s.categoryStripDesktop]}>
@@ -461,11 +438,11 @@ export default function LandingPage() {
                 <View style={s.roleActions}>
                   <TouchableOpacity
                     accessibilityRole="button"
-                    accessibilityLabel="Browse restaurants as guest"
-                    onPress={() => explore()}
+                    accessibilityLabel="Register as a customer"
+                    onPress={() => openInNewTabOrPush("/auth/customer-register", "/(mobile)/auth/customer-register")}
                     style={s.rolePrimaryBtn}
                   >
-                    <Text style={s.rolePrimaryText}>Browse Now</Text>
+                    <Text style={s.rolePrimaryText}>Register Now</Text>
                     <Ionicons name="arrow-forward" size={14} color="white" />
                   </TouchableOpacity>
                   <TouchableOpacity
@@ -722,7 +699,24 @@ const s = StyleSheet.create({
   locationText: { fontSize: 11, color: colors.muted, fontWeight: "500" },
   navActions: { flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" },
   navActionsCompact: { width: "100%", justifyContent: "flex-start" },
-  logInBtn: {
+  headerExploreBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    minHeight: 42,
+    paddingHorizontal: 20,
+    paddingVertical: 9,
+    borderRadius: 22,
+    backgroundColor: colors.primary,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.26,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
+  },
+  headerExploreBtnText: { fontSize: 13, fontWeight: "900", color: "white" },
+  headerAppBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -740,24 +734,7 @@ const s = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     elevation: 2,
   },
-  logInBtnText: { fontSize: 13, fontWeight: "800", color: colors.ink },
-  signUpBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    minHeight: 42,
-    paddingHorizontal: 20,
-    paddingVertical: 9,
-    borderRadius: 22,
-    backgroundColor: colors.primary,
-    shadowColor: colors.primary,
-    shadowOpacity: 0.26,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 3,
-  },
-  signUpBtnText: { fontSize: 13, fontWeight: "900", color: "white" },
+  headerAppBtnText: { fontSize: 13, fontWeight: "800", color: colors.ink },
   btnCompact: { minHeight: 38, paddingHorizontal: 14 },
 
   // Hero
@@ -771,38 +748,6 @@ const s = StyleSheet.create({
   headlineDesktop: { textAlign: "center" },
   subtitle: { fontSize: 15, lineHeight: 23, color: colors.muted, marginTop: 12, maxWidth: 680 },
   subtitleDesktop: { textAlign: "center" },
-  heroActions: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 20 },
-  heroActionsDesktop: { justifyContent: "center" },
-  heroPrimaryBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: colors.primary,
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderRadius: 16,
-    minHeight: 48,
-    shadowColor: colors.primary,
-    shadowOpacity: 0.22,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-  },
-  heroPrimaryText: { fontSize: 14, fontWeight: "900", color: "white" },
-  heroSecondaryBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderRadius: 16,
-    minHeight: 48,
-  },
-  heroSecondaryText: { fontSize: 13, fontWeight: "800", color: colors.ink },
   categoryStrip: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 32 },
   categoryStripDesktop: { justifyContent: "center" },
   categoryChip: {

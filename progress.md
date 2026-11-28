@@ -4,6 +4,17 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-29.
 
+## Phase 75: Welcome Page Header & Customer Registration Card Restructuring (`LandingPage.tsx`) (2026-11-29)
+
+### Completed Work
+- **Top Header Actions (`components/portal/LandingPage.tsx`)**:
+  - Removed `"Log In"` and `"Sign Up"` from the upper-right header navigation (`navActions`) and replaced them with the `"Explore Restaurants"` (without the spoon-and-fork `restaurant-outline` icon) and `"Get Mobile App"` action buttons.
+  - Removed the duplicate `heroActions` button row below the hero subtitle so the hero flows directly into the 5 category filter chips.
+- **Customer Role Container (`components/portal/LandingPage.tsx`)**:
+  - Replaced `"Browse Now"` in the `Customers` card with `"Register Now"` (`openInNewTabOrPush("/auth/customer-register", "/(mobile)/auth/customer-register")`), matching the register + sign-in button structure of the `Store Owners` and `Delivery Riders` containers.
+- **Verification**:
+  - Updated `tests/foundation/responsive-layout.test.ts` to assert removal of `"Log In"`, `"Sign Up"`, `"Browse Now"`, and the header spoon-and-fork icon, and presence of `"Explore Restaurants"`, `"Get Mobile App"`, and `"Register Now"`.
+
 ## Phase 74: Registration Form & Legal Agreement Parity Across Store, Rider, and Customer Portals (2026-11-29)
 
 ### Completed Work
