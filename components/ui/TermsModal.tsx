@@ -31,6 +31,8 @@ export function TermsModal({
 }: TermsModalProps) {
   const { width, height } = useWindowDimensions();
   const terms = getTermsForRole(role);
+  const isStreamlinedModal =
+    role === "merchant" || (!showAcceptButton && closeButtonLabel === "I Understand");
 
   if (!visible) return null;
 
@@ -64,11 +66,11 @@ export function TermsModal({
           {/* Header */}
           <View
             className={`px-5 sm:px-6 pt-5 pb-4 border-b border-gray-100 flex-row items-center bg-white ${
-              role === "merchant" ? "justify-center relative" : "justify-between"
+              isStreamlinedModal ? "justify-center relative" : "justify-between"
             }`}
           >
-            <View className={role === "merchant" ? "items-center px-8" : "flex-1 pr-3"}>
-              {role !== "merchant" && (
+            <View className={isStreamlinedModal ? "items-center px-8" : "flex-1 pr-3"}>
+              {!isStreamlinedModal && (
                 <View className="flex-row items-center gap-2 mb-1">
                   <View className="w-6 h-6 rounded-md bg-[#EA5410]/10 items-center justify-center">
                     <Ionicons name="document-text" size={14} color="#EA5410" />
@@ -80,14 +82,14 @@ export function TermsModal({
               )}
               <Text
                 className={`text-base sm:text-lg font-black text-gray-900 tracking-tight leading-tight ${
-                  role === "merchant" ? "text-center" : ""
+                  isStreamlinedModal ? "text-center" : ""
                 }`}
               >
                 {terms.roleName.includes("Agreement") || terms.roleName.includes("Conditions")
                   ? terms.roleName
                   : `${terms.roleName} Agreement`}
               </Text>
-              {role !== "merchant" && (
+              {!isStreamlinedModal && (
                 <Text className="text-[11px] text-gray-400 font-medium mt-0.5">
                   Version {terms.version} • {terms.lastUpdated}
                 </Text>
@@ -99,7 +101,7 @@ export function TermsModal({
               accessibilityRole="button"
               accessibilityLabel="Close"
               className={`w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer transition-colors ${
-                role === "merchant" ? "absolute right-4 top-4" : ""
+                isStreamlinedModal ? "absolute right-4 top-4" : ""
               }`}
             >
               <Ionicons name="close" size={18} color="#4B5563" />
@@ -191,7 +193,7 @@ export function TermsModal({
             <Pressable
               onPress={onClose}
               className={`py-3 px-4 rounded-xl items-center justify-center cursor-pointer transition-colors ${
-                role === "merchant"
+                isStreamlinedModal
                   ? "w-full bg-[#EA5410] hover:bg-[#D04508] active:bg-[#B83C06] shadow-sm"
                   : showAcceptButton
                   ? "flex-1 border border-gray-200 hover:bg-gray-50 active:bg-gray-100"
@@ -200,7 +202,7 @@ export function TermsModal({
             >
               <Text
                 className={`text-xs font-bold ${
-                  role === "merchant" ? "text-white" : "text-gray-700"
+                  isStreamlinedModal ? "text-white" : "text-gray-700"
                 }`}
               >
                 {closeButtonLabel || (showAcceptButton ? "Decline" : "Close")}

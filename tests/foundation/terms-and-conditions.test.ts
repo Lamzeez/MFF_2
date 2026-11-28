@@ -169,3 +169,33 @@ test("Merchant Store Registration UI conforms to simplified labels, 1:1 map, and
   assert.equal(mapPickerSource.includes("matiBounds"), true);
   assert.equal(mapPickerSource.includes("maxBoundsViscosity"), true);
 });
+
+test("Rider & Customer registration align Terms checkbox/popup, and Customer enforces Confirm Password, live password checker, and required Mobile Number", () => {
+  const accountFormPath = path.resolve(process.cwd(), "components/auth/AccountForm.tsx");
+  const accountFormSource = fs.readFileSync(accountFormPath, "utf-8");
+  const riderRegPath = path.resolve(process.cwd(), "app/(mobile)/auth/rider-register.tsx");
+  const riderRegSource = fs.readFileSync(riderRegPath, "utf-8");
+  const termsModalPath = path.resolve(process.cwd(), "components/ui/TermsModal.tsx");
+  const termsModalSource = fs.readFileSync(termsModalPath, "utf-8");
+
+  // 1. Both rider and customer registration use exact store-register Terms checkbox & popup config
+  for (const src of [accountFormSource, riderRegSource]) {
+    assert.equal(src.includes("I have read and agree to the"), true);
+    assert.equal(src.includes("Privacy Policy"), true);
+    assert.equal(src.includes("Terms & Conditions"), true);
+    assert.equal(src.includes("text-blue-600"), true);
+    assert.equal(src.includes("showAcceptButton={false}"), true);
+    assert.equal(src.includes('closeButtonLabel="I Understand"'), true);
+  }
+  assert.equal(riderRegSource.includes("Cash-on-Delivery (COD) Remittance Protocol"), false);
+  assert.equal(termsModalSource.includes("isStreamlinedModal"), true);
+
+  // 2. Customer registration adds Confirm Password, live password checker, and required Mobile Number
+  assert.equal(accountFormSource.includes("Mobile Number *"), true);
+  assert.equal(accountFormSource.includes(">Optional<"), false);
+  assert.equal(accountFormSource.includes("Confirm Password *"), true);
+  assert.equal(accountFormSource.includes("Passwords match."), true);
+  assert.equal(accountFormSource.includes("Passwords do not match."), true);
+  assert.equal(accountFormSource.includes("LivePasswordSentence"), true);
+  assert.equal(accountFormSource.includes("evaluateMerchantPassword"), true);
+});

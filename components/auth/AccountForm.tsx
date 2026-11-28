@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { TermsModal } from "../ui/TermsModal";
 import { EmailAlreadyRegisteredModal } from "../ui/EmailAlreadyRegisteredModal";
+import { LivePasswordSentence } from "./LivePasswordSentence";
 import { useSession } from "../../context/SessionContext";
 import { AccountError, authMessage } from "../../services/auth";
+import { evaluateMerchantPassword } from "../../services/merchant-registration";
 import {
   PH_MOBILE_ERROR_MESSAGE,
   filterPhoneInput,
@@ -31,7 +33,10 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
   const [phoneDigits, setPhoneDigits] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [touchedPassword, setTouchedPassword] = useState(false);
   const [code, setCode] = useState("");
   const [countdown, setCountdown] = useState(60);
   const [busy, setBusy] = useState(false);
@@ -40,6 +45,7 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [customerTermsAgreed, setCustomerTermsAgreed] = useState(false);
   const [showExistingAccountModal, setShowExistingAccountModal] = useState(false);
+  const passwordEval = useMemo(() => evaluateMerchantPassword(password), [password]);
 
   const pending = useRef(false);
   const mounted = useRef(true);
@@ -87,6 +93,7 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
       if (mounted.current) {
         setBusy(false);
         setPassword("");
+        setConfirmPassword("");
       }
     }
   };
@@ -94,6 +101,8 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
   const changeMode = (next: Mode) => {
     setMode(next);
     setPassword("");
+    setConfirmPassword("");
+    setTouchedPassword(false);
     setCode("");
     setError(null);
     setNotice(null);
@@ -112,12 +121,28 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
           }
           break;
         case "register": {
-          if (!customerTermsAgreed) {
-            throw new AccountError("Please check the 'I agree' box to accept the Terms of Service.");
-          }
           const cleanPhone = sanitizePhoneNumber(phoneDigits);
-          if (cleanPhone && !isValidPhilippineMobile(cleanPhone)) {
+          if (!cleanPhone) {
+            throw new AccountError("Please enter your Philippine mobile number.");
+          }
+          if (!isValidPhilippineMobile(cleanPhone)) {
             throw new AccountError(PH_MOBILE_ERROR_MESSAGE);
+          }
+          if (!passwordEval.isValid) {
+            setTouchedPassword(true);
+            throw new AccountError(
+              "Password must be 12+ characters with uppercase, lowercase, and a number."
+            );
+          }
+          if (password !== confirmPassword) {
+            throw new AccountError(
+              "Passwords do not match. Please verify both password fields."
+            );
+          }
+          if (!customerTermsAgreed) {
+            throw new AccountError(
+              "Please read and agree to the Privacy Policy and Terms & Conditions."
+            );
           }
           const signUpResult = await auth.signUp(name, email, password, cleanPhone);
           if (signUpResult?.isExistingUser) {
@@ -164,8 +189,6 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
       setCountdown(60);
     });
 
-  const isPasswordValid = password.length >= 12;
-  const hasLettersAndNumbers = /[a-zA-Z]/.test(password) && /[0-9]/.test(password);
 
   return (
     <View className="w-full">
@@ -260,13 +283,10 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
         </View>
       )}
 
-      {/* PHILIPPINE CONTACT PHONE (Registration - Optional) */}
+      {/* PHILIPPINE CONTACT PHONE (Registration - Required) */}
       {mode === "register" && (
         <View className="mb-3.5">
-          <View className="flex-row items-center justify-between mb-1.5">
-            <Text className="text-xs font-bold text-gray-700">Mobile Number</Text>
-            <Text className="text-[11px] text-gray-400 font-medium">Optional</Text>
-          </View>
+          <Text className="text-xs font-bold text-gray-700 mb-1.5">Mobile Number *</Text>
           <View className="relative flex-row items-center">
             <View className="absolute left-3.5 z-10">
               <Ionicons name="call-outline" size={18} color="#9ca3af" />
@@ -333,11 +353,16 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
               placeholderTextColor="#9ca3af"
               value={password}
               onChangeText={setPassword}
+              onBlur={() => setTouchedPassword(true)}
               editable={!busy}
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry={!showPassword}
-              className="flex-1 bg-gray-50 border border-gray-200 rounded-xl pl-10 pr-11 py-3 text-sm text-gray-900 font-medium"
+              className={`flex-1 bg-gray-50 border rounded-xl pl-10 pr-11 py-3 text-sm text-gray-900 font-medium ${
+                (mode === "register" || mode === "password") && touchedPassword && !passwordEval.isValid
+                  ? "border-red-300"
+                  : "border-gray-200"
+              }`}
             />
             <Pressable
               accessibilityRole="button"
@@ -354,45 +379,69 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
             </Pressable>
           </View>
 
-          {/* PASSWORD REQUIREMENTS INDICATOR (For register & password change) */}
-          {(mode === "register" || mode === "password") && password.length > 0 && (
-            <View className="mt-2 flex-row flex-wrap gap-2">
-              <View
-                className={`flex-row items-center px-2.5 py-1 rounded-full ${
-                  isPasswordValid ? "bg-emerald-50 border border-emerald-200" : "bg-gray-100"
-                }`}
-              >
-                <Ionicons
-                  name={isPasswordValid ? "checkmark-circle" : "ellipse-outline"}
-                  size={13}
-                  color={isPasswordValid ? "#047857" : "#9ca3af"}
-                />
-                <Text
-                  className={`text-[11px] font-bold ml-1.5 ${
-                    isPasswordValid ? "text-emerald-800" : "text-gray-500"
-                  }`}
-                >
-                  12+ characters ({password.length}/12)
-                </Text>
-              </View>
-              <View
-                className={`flex-row items-center px-2.5 py-1 rounded-full ${
-                  hasLettersAndNumbers ? "bg-emerald-50 border border-emerald-200" : "bg-gray-100"
-                }`}
-              >
-                <Ionicons
-                  name={hasLettersAndNumbers ? "checkmark-circle" : "ellipse-outline"}
-                  size={13}
-                  color={hasLettersAndNumbers ? "#047857" : "#9ca3af"}
-                />
-                <Text
-                  className={`text-[11px] font-bold ml-1.5 ${
-                    hasLettersAndNumbers ? "text-emerald-800" : "text-gray-500"
-                  }`}
-                >
-                  Letters & numbers
-                </Text>
-              </View>
+          {/* LIVE PASSWORD CHECKER (For register & password change) */}
+          {(mode === "register" || mode === "password") && (
+            <LivePasswordSentence
+              password={password}
+              evaluation={passwordEval}
+              showErrorState={touchedPassword && !passwordEval.isValid}
+            />
+          )}
+        </View>
+      )}
+
+      {/* CONFIRM PASSWORD FIELD (Registration) */}
+      {mode === "register" && (
+        <View className="mb-3.5">
+          <Text className="text-xs font-bold text-gray-700 mb-1.5">Confirm Password *</Text>
+          <View className="relative flex-row items-center">
+            <View className="absolute left-3.5 z-10">
+              <Ionicons name="lock-closed-outline" size={18} color="#9ca3af" />
+            </View>
+            <TextInput
+              accessibilityLabel="Confirm Password"
+              placeholder="Re-enter your password"
+              placeholderTextColor="#9ca3af"
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              editable={!busy}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry={!showConfirmPassword}
+              className={`flex-1 bg-gray-50 border rounded-xl pl-10 pr-11 py-3 text-sm text-gray-900 font-medium ${
+                confirmPassword.length > 0 && confirmPassword !== password
+                  ? "border-red-300"
+                  : "border-gray-200"
+              }`}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+              onPress={() => setShowConfirmPassword(!showConfirmPassword)}
+              hitSlop={10}
+              className="absolute right-3.5 z-10"
+            >
+              <Ionicons
+                name={showConfirmPassword ? "eye-off-outline" : "eye-outline"}
+                size={20}
+                color="#6b7280"
+              />
+            </Pressable>
+          </View>
+          {confirmPassword.length > 0 && confirmPassword !== password && (
+            <View className="flex-row items-center gap-1 mt-1.5 ml-0.5">
+              <Ionicons name="alert-circle-outline" size={12} color="#DC2626" />
+              <Text className="text-[11px] font-medium text-red-600 flex-1">
+                Passwords do not match.
+              </Text>
+            </View>
+          )}
+          {confirmPassword.length > 0 && confirmPassword === password && passwordEval.isValid && (
+            <View className="flex-row items-center gap-1 mt-1.5 ml-0.5">
+              <Ionicons name="checkmark-circle" size={12} color="#059669" />
+              <Text className="text-[11px] font-medium text-emerald-700 flex-1">
+                Passwords match.
+              </Text>
             </View>
           )}
         </View>
@@ -459,40 +508,56 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
         </View>
       )}
 
-      {/* "I AGREE" CHECKBOX (Required for registration) */}
+      {/* Checkbox Agreement (Required for registration) */}
       {mode === "register" && (
-        <Pressable
-          onPress={() => setCustomerTermsAgreed(!customerTermsAgreed)}
-          className="flex-row items-center gap-2.5 px-1 mb-4 cursor-pointer"
-        >
-          <Ionicons
-            name={customerTermsAgreed ? "checkbox" : "square-outline"}
-            size={20}
-            color={customerTermsAgreed ? "#EA5410" : "#9CA3AF"}
-          />
-          <Text className="text-xs text-gray-700 flex-1 leading-snug">
-            I agree to the{" "}
-            <Text
-              onPress={(e) => {
-                e.stopPropagation();
-                setShowTermsModal(true);
-              }}
-              className="text-[#EA5410] font-bold underline cursor-pointer"
+        <View className="bg-white border border-gray-200/90 rounded-2xl p-4 sm:p-5 mb-4 shadow-2xs">
+          <View className="flex-row items-center justify-center gap-2.5">
+            <Pressable
+              onPress={() => setCustomerTermsAgreed(!customerTermsAgreed)}
+              className="cursor-pointer"
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: customerTermsAgreed }}
             >
-              Terms of Service
-            </Text>{" "}
-            and{" "}
-            <Text
-              onPress={(e) => {
-                e.stopPropagation();
-                setShowTermsModal(true);
-              }}
-              className="text-[#EA5410] font-bold underline cursor-pointer"
-            >
-              Privacy Policy
+              <Ionicons
+                name={customerTermsAgreed ? "checkbox" : "square-outline"}
+                size={20}
+                color={customerTermsAgreed ? "#EA5410" : "#6B7280"}
+              />
+            </Pressable>
+            <Text className="text-xs sm:text-[13px] text-gray-800 text-center">
+              <Text
+                onPress={() => setCustomerTermsAgreed(!customerTermsAgreed)}
+                className="cursor-pointer"
+              >
+                I have read and agree to the{" "}
+              </Text>
+              <Text
+                onPress={() => setShowTermsModal(true)}
+                className="font-bold text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+              >
+                Privacy Policy
+              </Text>
+              <Text
+                onPress={() => setCustomerTermsAgreed(!customerTermsAgreed)}
+                className="cursor-pointer"
+              >
+                {" "}and{" "}
+              </Text>
+              <Text
+                onPress={() => setShowTermsModal(true)}
+                className="font-bold text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+              >
+                Terms & Conditions
+              </Text>
+              <Text
+                onPress={() => setCustomerTermsAgreed(!customerTermsAgreed)}
+                className="cursor-pointer"
+              >
+                .
+              </Text>
             </Text>
-          </Text>
-        </Pressable>
+          </View>
+        </View>
       )}
 
       {/* PRIMARY SUBMIT ACTION BUTTON */}
@@ -647,8 +712,8 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
       <TermsModal
         visible={showTermsModal}
         role="customer"
-        showAcceptButton={true}
-        onAccept={() => setCustomerTermsAgreed(true)}
+        showAcceptButton={false}
+        closeButtonLabel="I Understand"
         onClose={() => setShowTermsModal(false)}
       />
 

@@ -721,39 +721,54 @@ export default function RiderRegisterScreen() {
               </View>
             </View>
 
-            {/* CARD 5: COD PROTOCOL AGREEMENT */}
+            {/* Checkbox Agreement */}
             <View className="bg-white border border-gray-200/90 rounded-2xl p-4 sm:p-5 mb-5 shadow-2xs">
-              <Pressable
-                onPress={() => setRiderCodAgreed(!riderCodAgreed)}
-                className="flex-row items-start gap-3 cursor-pointer"
-              >
-                <View className="mt-0.5">
+              <View className="flex-row items-center justify-center gap-2.5">
+                <Pressable
+                  onPress={() => setRiderCodAgreed(!riderCodAgreed)}
+                  className="cursor-pointer"
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: riderCodAgreed }}
+                >
                   <Ionicons
                     name={riderCodAgreed ? "checkbox" : "square-outline"}
                     size={20}
-                    color={riderCodAgreed ? "#EA5410" : "#9CA3AF"}
+                    color={riderCodAgreed ? "#EA5410" : "#6B7280"}
                   />
-                </View>
-                <View className="flex-1">
-                  <Text className="text-xs font-bold text-gray-900 mb-0.5">
-                    Cash-on-Delivery (COD) Remittance Protocol
-                  </Text>
-                  <Text className="text-[11px] text-gray-600 leading-relaxed">
-                    I agree to collect customer payments and remit food totals accurately to Mati FoodFinder partner restaurants upon delivery completion.
-                  </Text>
-                  <Pressable
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      setShowTermsModal(true);
-                    }}
-                    className="mt-1.5"
+                </Pressable>
+                <Text className="text-xs sm:text-[13px] text-gray-800 text-center">
+                  <Text
+                    onPress={() => setRiderCodAgreed(!riderCodAgreed)}
+                    className="cursor-pointer"
                   >
-                    <Text className="text-[11px] font-bold text-[#EA5410] underline cursor-pointer">
-                      Review Full Courier Partner Terms & Conditions →
-                    </Text>
-                  </Pressable>
-                </View>
-              </Pressable>
+                    I have read and agree to the{" "}
+                  </Text>
+                  <Text
+                    onPress={() => setShowTermsModal(true)}
+                    className="font-bold text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                  >
+                    Privacy Policy
+                  </Text>
+                  <Text
+                    onPress={() => setRiderCodAgreed(!riderCodAgreed)}
+                    className="cursor-pointer"
+                  >
+                    {" "}and{" "}
+                  </Text>
+                  <Text
+                    onPress={() => setShowTermsModal(true)}
+                    className="font-bold text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                  >
+                    Terms & Conditions
+                  </Text>
+                  <Text
+                    onPress={() => setRiderCodAgreed(!riderCodAgreed)}
+                    className="cursor-pointer"
+                  >
+                    .
+                  </Text>
+                </Text>
+              </View>
             </View>
 
             {/* SUBMIT BUTTON */}
@@ -794,8 +809,8 @@ export default function RiderRegisterScreen() {
       <TermsModal
         visible={showTermsModal}
         role="rider"
-        showAcceptButton={true}
-        onAccept={() => setRiderCodAgreed(true)}
+        showAcceptButton={false}
+        closeButtonLabel="I Understand"
         onClose={() => setShowTermsModal(false)}
       />
 

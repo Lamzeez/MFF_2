@@ -4,6 +4,19 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-29.
 
+## Phase 74: Registration Form & Legal Agreement Parity Across Store, Rider, and Customer Portals (2026-11-29)
+
+### Completed Work
+- **Unified Checkbox & Streamlined `TermsModal` Pop-up (`app/(mobile)/auth/rider-register.tsx`, `components/auth/AccountForm.tsx`, `components/ui/TermsModal.tsx`)**:
+  - Applied the exact `"I have read and agree to the Privacy Policy and Terms & Conditions."` checkbox card (with blue underlined `Privacy Policy` and `Terms & Conditions` links) from `/auth/store-register` to both `/auth/rider-register` and `/auth/customer-register`.
+  - Configured both portals to open `<TermsModal>` with `showAcceptButton={false}` and `closeButtonLabel="I Understand"`, and unified `TermsModal` (`isStreamlinedModal`) so all three registration portals display the centered header, top-right close button, and full-width primary `#EA5410` `"I Understand"` CTA while retaining role-specific customer and courier legal terms.
+- **Customer Registration Security & Field Parity (`components/auth/AccountForm.tsx`, `components/auth/LivePasswordSentence.tsx`)**:
+  - Extracted shared `LivePasswordSentence` (`components/auth/LivePasswordSentence.tsx`) matching `store-register` / `rider-register` (`evaluateMerchantPassword` rules: 12+ chars, uppercase, lowercase, number, no edge whitespace) and integrated it into `AccountForm`.
+  - Added `Confirm Password *` field with show/hide toggle and live `"Passwords match."` / `"Passwords do not match."` feedback to customer registration.
+  - Changed customer registration `Mobile Number *` from optional to required (`sanitizePhoneNumber` + `isValidPhilippineMobile` enforced on submit).
+- **Verification**:
+  - Added assertions in `tests/foundation/terms-and-conditions.test.ts` covering the unified Terms checkbox/popup across registration portals plus customer Confirm Password, live password checker, and required Mobile Number.
+
 ## Phase 73: Sitewide Brand Logo Unification (`assets/logo.jpg`) Across Web Favicon, Icons & All Pages (2026-11-29)
 
 ### Completed Work
