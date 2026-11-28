@@ -4,6 +4,16 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-29.
 
+## Phase 76: Welcome Page Carousel Swipe Restoration with Unified Slide Animation (`LandingPage.tsx`) (2026-11-29)
+
+### Completed Work
+- **Carousel Swipe & Animation Parity (`components/portal/LandingPage.tsx`)**:
+  - Updated `PanResponder` inside `HighlightCarousel` with `onMoveShouldSetPanResponderCapture`, `onPanResponderTerminationRequest: () => false`, `onPanResponderGrant` (`slideAnim.stopAnimation()`), and `lastSwipeAtRef` click suppression so horizontal touch swipes and mouse drags are captured ahead of nested `TouchableOpacity` cards and outer vertical `ScrollView` scrolling without triggering accidental card navigation.
+  - Set `pointerEvents="none"` on `s.heroPhoto` and web `touchAction: "pan-y"` + `userSelect: "none"` on `carouselViewport` to eliminate browser native image-drag interference and preserve vertical scrolling, plus horizontal trackpad `wheel` swipe support on web.
+  - Routed arrow clicks, dot taps, drag swipes, and wheel swipes through the same `goToSlide` `Animated.timing` (`380ms` cubic ease-out) transition.
+- **Verification**:
+  - Added assertions in `tests/foundation/responsive-layout.test.ts` verifying `onMoveShouldSetPanResponderCapture`, `onPanResponderTerminationRequest`, `lastSwipeAtRef`, `slideAnim.stopAnimation()`, and `pointerEvents="none"`.
+
 ## Phase 75: Welcome Page Header & Customer Registration Card Restructuring (`LandingPage.tsx`) (2026-11-29)
 
 ### Completed Work

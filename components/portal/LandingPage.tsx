@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Animated,
@@ -90,6 +90,9 @@ function HighlightCarousel({
   const [active, setActive] = useState(0);
   const activeRef = useRef(0);
   const slideWidthRef = useRef(0);
+  const viewportRef = useRef<View>(null);
+  const lastSwipeAtRef = useRef(0);
+  const lastWheelSwipeAtRef = useRef(0);
   const slideAnim = useRef(new Animated.Value(0)).current;
   const prevArrowScale = useRef(new Animated.Value(1)).current;
   const nextArrowScale = useRef(new Animated.Value(1)).current;
@@ -124,6 +127,7 @@ function HighlightCarousel({
       setActive(clamped);
       const width = slideWidthRef.current;
       if (width > 0) {
+        slideAnim.stopAnimation();
         Animated.timing(slideAnim, {
           toValue: -clamped * width,
           duration: 380,
@@ -135,14 +139,50 @@ function HighlightCarousel({
     [pulseArrow, slideAnim]
   );
 
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const node = viewportRef.current as unknown as HTMLElement | null;
+    if (!node || typeof node.addEventListener !== "function") return;
+
+    node.style.touchAction = "pan-y";
+    node.style.userSelect = "none";
+
+    const handleWheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaX) <= 28 || Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.4) {
+        return;
+      }
+      event.preventDefault();
+      const now = Date.now();
+      if (now - lastWheelSwipeAtRef.current < 420) return;
+      lastWheelSwipeAtRef.current = now;
+      goToSlide(activeRef.current + (event.deltaX > 0 ? 1 : -1));
+    };
+
+    node.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      node.removeEventListener("wheel", handleWheel);
+    };
+  }, [containerWidth, goToSlide]);
+
+  const isHorizontalSwipe = (_: unknown, gs: { dx: number; dy: number }) =>
+    Math.abs(gs.dx) > 6 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.1;
+
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, gs) =>
-        Math.abs(gs.dx) > 12 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.2,
+      onStartShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponder: isHorizontalSwipe,
+      onMoveShouldSetPanResponderCapture: isHorizontalSwipe,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        slideAnim.stopAnimation();
+      },
       onPanResponderMove: (_, gs) => {
         const width = slideWidthRef.current;
         if (width <= 0) return;
+        if (Math.abs(gs.dx) > 6) {
+          lastSwipeAtRef.current = Date.now();
+        }
         const current = activeRef.current;
         let delta = gs.dx;
         if ((current === 0 && delta > 0) || (current === highlights.length - 1 && delta < 0)) {
@@ -153,16 +193,20 @@ function HighlightCarousel({
       onPanResponderRelease: (_, gs) => {
         const width = slideWidthRef.current;
         const current = activeRef.current;
-        const threshold = Math.max(40, width * 0.16);
-        if (gs.dx < -threshold || gs.vx < -0.35) {
+        const threshold = Math.max(36, width * 0.14);
+        if (Math.abs(gs.dx) > 6) {
+          lastSwipeAtRef.current = Date.now();
+        }
+        if (gs.dx < -threshold || gs.vx < -0.3) {
           goToSlide(current + 1);
-        } else if (gs.dx > threshold || gs.vx > 0.35) {
+        } else if (gs.dx > threshold || gs.vx > 0.3) {
           goToSlide(current - 1);
         } else {
           goToSlide(current);
         }
       },
       onPanResponderTerminate: () => {
+        lastSwipeAtRef.current = Date.now();
         goToSlide(activeRef.current);
       },
     })
@@ -182,7 +226,7 @@ function HighlightCarousel({
     >
       {containerWidth > 0 && (
         <View style={s.carouselFrame}>
-          <View style={s.carouselViewport} {...panResponder.panHandlers}>
+          <View ref={viewportRef} style={s.carouselViewport} {...panResponder.panHandlers}>
             <Animated.View
               style={[
                 s.carouselTrack,
@@ -197,11 +241,14 @@ function HighlightCarousel({
                   key={highlight.title}
                   accessibilityRole="button"
                   accessibilityLabel={`${index + 1} of ${highlights.length}. ${highlight.title}`}
-                  onPress={() => onExplore(highlight.category)}
+                  onPress={() => {
+                    if (Date.now() - lastSwipeAtRef.current < 320) return;
+                    onExplore(highlight.category);
+                  }}
                   activeOpacity={0.9}
                   style={[s.heroCard, { width: slideWidth, backgroundColor: highlight.color }]}
                 >
-                  <View style={[s.heroPhoto, { height: photoHeight }]}>
+                  <View style={[s.heroPhoto, { height: photoHeight }]} pointerEvents="none">
                     <Image source={highlight.image} style={s.foodImage} resizeMode="cover" />
                     <View style={s.photoBadge}>
                       <Text style={s.photoBadgeText}>{highlight.badge}</Text>

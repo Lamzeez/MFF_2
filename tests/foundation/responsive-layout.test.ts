@@ -184,6 +184,11 @@ test("Landing page stays strictly guest-only while authenticated users redirect 
     landingSource.indexOf("s.heroSection"),
   );
   assert.equal(navActionsSlice.includes("restaurant-outline"), false);
+  assert.equal(landingSource.includes("onMoveShouldSetPanResponderCapture"), true);
+  assert.equal(landingSource.includes("onPanResponderTerminationRequest: () => false"), true);
+  assert.equal(landingSource.includes("lastSwipeAtRef"), true);
+  assert.equal(landingSource.includes("slideAnim.stopAnimation()"), true);
+  assert.equal(landingSource.includes('pointerEvents="none"'), true);
 
   for (const authFile of [
     "app/(mobile)/auth/rider-login.tsx",
