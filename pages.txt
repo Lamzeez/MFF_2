@@ -1,0 +1,43 @@
+MATI FOODFINDER (MFF) — LIST OF ALL PAGES
+Base URL: https://mati-foodfinder.onrender.com
+
+1. WELCOME & GATEWAY
+- Welcome / Landing Page: https://mati-foodfinder.onrender.com/ (app/index.tsx)
+- Portal Gateway (redirects to / on web): https://mati-foodfinder.onrender.com/portal (app/(mobile)/portal.tsx)
+- Mobile Group Index Redirect (redirects to /discover): app/(mobile)/index.tsx
+
+2. CUSTOMER PAGES
+- Food & Store Discovery (Home Tab): https://mati-foodfinder.onrender.com/discover (app/(mobile)/(tabs)/discover.tsx)
+- Community Food Feed (Feed Tab): https://mati-foodfinder.onrender.com/community (app/(mobile)/(tabs)/community.tsx)
+- Mati City Culinary Map (Explore Tab): https://mati-foodfinder.onrender.com/map (app/(mobile)/(tabs)/map.tsx)
+- Customer Orders & Live Tracking (Orders Tab): https://mati-foodfinder.onrender.com/orders (app/(mobile)/(tabs)/orders.tsx)
+- Customer Profile & Settings (Profile Tab): https://mati-foodfinder.onrender.com/profile (app/(mobile)/(tabs)/profile.tsx)
+- Store Details & Menu (Dynamic Route): https://mati-foodfinder.onrender.com/store/[id] (app/(mobile)/store/[id].tsx)
+
+3. AUTHENTICATION & ONBOARDING
+- Customer Sign In: https://mati-foodfinder.onrender.com/auth/customer-login (app/(mobile)/auth/customer-login.tsx)
+- Customer Sign Up: https://mati-foodfinder.onrender.com/auth/customer-register (app/(mobile)/auth/customer-register.tsx)
+- Merchant / Store Sign In: https://mati-foodfinder.onrender.com/auth/store-login (app/(web)/auth/store-login.tsx)
+- Merchant / Store Registration: https://mati-foodfinder.onrender.com/auth/store-register (app/(web)/auth/store-register.tsx)
+- Store Verification Status: https://mati-foodfinder.onrender.com/auth/verification (app/(web)/auth/verification.tsx)
+- Delivery Rider Sign In: https://mati-foodfinder.onrender.com/auth/rider-login (app/(mobile)/auth/rider-login.tsx)
+- Delivery Rider Sign Up: https://mati-foodfinder.onrender.com/auth/rider-register (app/(mobile)/auth/rider-register.tsx)
+- Legacy Merchant Sign In Redirect: https://mati-foodfinder.onrender.com/auth/merchant-login (app/(mobile)/auth/merchant-login.tsx)
+- Legacy Merchant Sign Up Redirect: https://mati-foodfinder.onrender.com/auth/merchant-register (app/(mobile)/auth/merchant-register.tsx)
+
+4. DELIVERY RIDER / COURIER PORTAL
+- Courier Delivery Dispatch Console: https://mati-foodfinder.onrender.com/rider (app/(mobile)/rider/index.tsx)
+
+5. STORE MERCHANT DASHBOARD (WEB)
+- Store Overview: https://mati-foodfinder.onrender.com/dashboard (app/(web)/dashboard/index.tsx)
+- Menu Manager: https://mati-foodfinder.onrender.com/dashboard/menu (app/(web)/dashboard/menu.tsx)
+- Store Profile: https://mati-foodfinder.onrender.com/dashboard/profile (app/(web)/dashboard/profile.tsx)
+- Billing & Plans: https://mati-foodfinder.onrender.com/dashboard/billing (app/(web)/dashboard/billing.tsx)
+- Legacy Merchant Entry Redirect: https://mati-foodfinder.onrender.com/merchant (app/(mobile)/merchant/index.tsx)
+
+6. SYSTEM ADMINISTRATION CONSOLE (DESKTOP WEB ONLY)
+- Admin Dashboard (& Sign-In Gate): https://mati-foodfinder.onrender.com/system-admin (app/(web)/system-admin/index.tsx)
+- Store & Rider Approvals: https://mati-foodfinder.onrender.com/system-admin/approvals (app/(web)/system-admin/approvals.tsx)
+- User Management: https://mati-foodfinder.onrender.com/system-admin/users (app/(web)/system-admin/users.tsx)
+- Community Moderation: https://mati-foodfinder.onrender.com/system-admin/moderation (app/(web)/system-admin/moderation.tsx)
+- Platform Analytics: https://mati-foodfinder.onrender.com/system-admin/metrics (app/(web)/system-admin/metrics.tsx)

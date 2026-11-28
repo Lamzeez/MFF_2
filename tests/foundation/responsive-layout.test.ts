@@ -160,8 +160,19 @@ test("Landing page stays strictly guest-only while authenticated users redirect 
   // Option B: Partner/Auth links open in new tab cleanly on web; active mobile auth Back buttons fallback to '/'
   assert.equal(landingSource.includes("openInNewTabOrPush"), true);
   assert.equal(landingSource.includes('"_blank", "noopener,noreferrer"'), true);
+  assert.equal(landingSource.includes('filter: "Meals"'), true);
   assert.equal(landingSource.includes('filter: "Seafood"'), true);
   assert.equal(landingSource.includes('filter: "BBQ & Grill"'), true);
+  assert.equal(landingSource.includes('filter: "Merienda"'), true);
+  assert.equal(landingSource.includes('filter: "Beverages"'), true);
+  assert.equal(landingSource.includes("Use arrows or dots to explore"), false);
+  assert.equal(
+    landingSource.includes("Pick where you want to start — browse freely, open your kitchen, or deliver locally."),
+    false,
+  );
+  assert.equal(landingSource.includes(">Get App<"), false);
+  assert.equal(landingSource.includes(">Log In<"), true);
+  assert.equal(landingSource.includes(">Sign Up<"), true);
 
   for (const authFile of [
     "app/(mobile)/auth/rider-login.tsx",

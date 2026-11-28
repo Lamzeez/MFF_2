@@ -1,8 +1,11 @@
-import React, { useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   Alert,
+  Animated,
+  Easing,
   Image,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -41,6 +44,8 @@ const quickCategories = [
   { name: "Meals", filter: "Meals", icon: "restaurant-outline" as const },
   { name: "Seafood & Grill", filter: "Seafood", icon: "fish-outline" as const },
   { name: "BBQ & Street Eats", filter: "BBQ & Grill", icon: "flame-outline" as const },
+  { name: "Merienda", filter: "Merienda", icon: "fast-food-outline" as const },
+  { name: "Beverages", filter: "Beverages", icon: "cafe-outline" as const },
 ] as const;
 
 const highlights = [
@@ -83,7 +88,11 @@ function HighlightCarousel({
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [containerWidth, setContainerWidth] = useState(0);
   const [active, setActive] = useState(0);
-  const scroll = useRef<ScrollView>(null);
+  const activeRef = useRef(0);
+  const slideWidthRef = useRef(0);
+  const slideAnim = useRef(new Animated.Value(0)).current;
+  const prevArrowScale = useRef(new Animated.Value(1)).current;
+  const nextArrowScale = useRef(new Animated.Value(1)).current;
 
   const slideWidth = containerWidth;
   const photoHeight =
@@ -94,13 +103,70 @@ function HighlightCarousel({
       : Math.max(300, Math.min(380, Math.round(windowHeight * 0.44)));
   const arrowTopOffset = Math.max(40, Math.round(photoHeight / 2) - 22);
 
-  const goToSlide = (targetIndex: number) => {
-    const clamped = Math.max(0, Math.min(highlights.length - 1, targetIndex));
-    setActive(clamped);
-    if (slideWidth > 0) {
-      scroll.current?.scrollTo({ x: slideWidth * clamped, animated: true });
-    }
-  };
+  const pulseArrow = useCallback((scaleValue: Animated.Value) => {
+    const useNativeDriver = Platform.OS !== "web";
+    scaleValue.setValue(0.88);
+    Animated.spring(scaleValue, {
+      toValue: 1,
+      friction: 5,
+      tension: 220,
+      useNativeDriver,
+    }).start();
+  }, []);
+
+  const goToSlide = useCallback(
+    (targetIndex: number, arrowScale?: Animated.Value) => {
+      if (arrowScale) {
+        pulseArrow(arrowScale);
+      }
+      const clamped = Math.max(0, Math.min(highlights.length - 1, targetIndex));
+      activeRef.current = clamped;
+      setActive(clamped);
+      const width = slideWidthRef.current;
+      if (width > 0) {
+        Animated.timing(slideAnim, {
+          toValue: -clamped * width,
+          duration: 380,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: Platform.OS !== "web",
+        }).start();
+      }
+    },
+    [pulseArrow, slideAnim]
+  );
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, gs) =>
+        Math.abs(gs.dx) > 12 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.2,
+      onPanResponderMove: (_, gs) => {
+        const width = slideWidthRef.current;
+        if (width <= 0) return;
+        const current = activeRef.current;
+        let delta = gs.dx;
+        if ((current === 0 && delta > 0) || (current === highlights.length - 1 && delta < 0)) {
+          delta *= 0.25;
+        }
+        slideAnim.setValue(-current * width + delta);
+      },
+      onPanResponderRelease: (_, gs) => {
+        const width = slideWidthRef.current;
+        const current = activeRef.current;
+        const threshold = Math.max(40, width * 0.16);
+        if (gs.dx < -threshold || gs.vx < -0.35) {
+          goToSlide(current + 1);
+        } else if (gs.dx > threshold || gs.vx > 0.35) {
+          goToSlide(current - 1);
+        } else {
+          goToSlide(current);
+        }
+      },
+      onPanResponderTerminate: () => {
+        goToSlide(activeRef.current);
+      },
+    })
+  ).current;
 
   return (
     <View
@@ -108,97 +174,94 @@ function HighlightCarousel({
       onLayout={({ nativeEvent }) => {
         const nextWidth = Math.round(nativeEvent.layout.width);
         if (nextWidth > 0 && nextWidth !== containerWidth) {
+          slideWidthRef.current = nextWidth;
           setContainerWidth(nextWidth);
-          scroll.current?.scrollTo({ x: active * nextWidth, animated: false });
+          slideAnim.setValue(-activeRef.current * nextWidth);
         }
       }}
     >
       {containerWidth > 0 && (
         <View style={s.carouselFrame}>
-          <ScrollView
-            ref={scroll}
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            scrollEventThrottle={16}
-            onScroll={({ nativeEvent }) => {
-              if (slideWidth <= 0) return;
-              const nextIdx = Math.max(
-                0,
-                Math.min(
-                  highlights.length - 1,
-                  Math.round(nativeEvent.contentOffset.x / slideWidth)
-                )
-              );
-              if (nextIdx !== active) {
-                setActive(nextIdx);
-              }
-            }}
-            onMomentumScrollEnd={({ nativeEvent }) => {
-              if (slideWidth <= 0) return;
-              setActive(
-                Math.max(
-                  0,
-                  Math.min(
-                    highlights.length - 1,
-                    Math.round(nativeEvent.contentOffset.x / slideWidth)
-                  )
-                )
-              );
-            }}
-          >
-            {highlights.map((highlight, index) => (
-              <TouchableOpacity
-                key={highlight.title}
-                accessibilityRole="button"
-                accessibilityLabel={`${index + 1} of ${highlights.length}. ${highlight.title}`}
-                onPress={() => onExplore(highlight.category)}
-                activeOpacity={0.9}
-                style={[s.heroCard, { width: slideWidth, backgroundColor: highlight.color }]}
-              >
-                <View style={[s.heroPhoto, { height: photoHeight }]}>
-                  <Image source={highlight.image} style={s.foodImage} resizeMode="cover" />
-                  <View style={s.photoBadge}>
-                    <Ionicons name="heart" size={13} color={colors.primary} />
-                    <Text style={s.photoBadgeText}>{highlight.badge}</Text>
+          <View style={s.carouselViewport} {...panResponder.panHandlers}>
+            <Animated.View
+              style={[
+                s.carouselTrack,
+                {
+                  width: slideWidth * highlights.length,
+                  transform: [{ translateX: slideAnim }],
+                },
+              ]}
+            >
+              {highlights.map((highlight, index) => (
+                <TouchableOpacity
+                  key={highlight.title}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${index + 1} of ${highlights.length}. ${highlight.title}`}
+                  onPress={() => onExplore(highlight.category)}
+                  activeOpacity={0.9}
+                  style={[s.heroCard, { width: slideWidth, backgroundColor: highlight.color }]}
+                >
+                  <View style={[s.heroPhoto, { height: photoHeight }]}>
+                    <Image source={highlight.image} style={s.foodImage} resizeMode="cover" />
+                    <View style={s.photoBadge}>
+                      <Text style={s.photoBadgeText}>{highlight.badge}</Text>
+                    </View>
                   </View>
-                </View>
-                <View style={[s.heroCopy, { backgroundColor: highlight.color }]}>
-                  <View style={s.heroText}>
-                    <Text style={s.heroEyebrow}>{highlight.eyebrow}</Text>
-                    <Text style={s.heroTitle}>{highlight.title}</Text>
-                    <Text style={s.heroDetail} numberOfLines={2}>
-                      {highlight.detail}
-                    </Text>
+                  <View style={[s.heroCopy, { backgroundColor: highlight.color }]}>
+                    <View style={s.heroText}>
+                      <Text style={s.heroEyebrow}>{highlight.eyebrow}</Text>
+                      <Text style={s.heroTitle}>{highlight.title}</Text>
+                      <Text style={s.heroDetail} numberOfLines={2}>
+                        {highlight.detail}
+                      </Text>
+                    </View>
+                    <View style={s.heroArrow}>
+                      <Ionicons name="arrow-forward" size={18} color={colors.primary} />
+                    </View>
                   </View>
-                  <View style={s.heroArrow}>
-                    <Ionicons name="arrow-forward" size={18} color={colors.primary} />
-                  </View>
-                </View>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+                </TouchableOpacity>
+              ))}
+            </Animated.View>
+          </View>
 
           {isDesktop && active > 0 && (
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="Previous featured dish"
-              onPress={() => goToSlide(active - 1)}
-              style={[s.carouselNavBtn, s.carouselNavPrev, { top: arrowTopOffset }]}
+            <Animated.View
+              style={[
+                s.carouselNavPos,
+                s.carouselNavPrev,
+                { top: arrowTopOffset, transform: [{ scale: prevArrowScale }] },
+              ]}
             >
-              <Ionicons name="chevron-back" size={22} color={colors.ink} />
-            </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Previous featured dish"
+                onPress={() => goToSlide(active - 1, prevArrowScale)}
+                activeOpacity={0.85}
+                style={s.carouselNavBtn}
+              >
+                <Ionicons name="chevron-back" size={22} color={colors.ink} />
+              </TouchableOpacity>
+            </Animated.View>
           )}
 
           {isDesktop && active < highlights.length - 1 && (
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="Next featured dish"
-              onPress={() => goToSlide(active + 1)}
-              style={[s.carouselNavBtn, s.carouselNavNext, { top: arrowTopOffset }]}
+            <Animated.View
+              style={[
+                s.carouselNavPos,
+                s.carouselNavNext,
+                { top: arrowTopOffset, transform: [{ scale: nextArrowScale }] },
+              ]}
             >
-              <Ionicons name="chevron-forward" size={22} color={colors.ink} />
-            </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Next featured dish"
+                onPress={() => goToSlide(active + 1, nextArrowScale)}
+                activeOpacity={0.85}
+                style={s.carouselNavBtn}
+              >
+                <Ionicons name="chevron-forward" size={22} color={colors.ink} />
+              </TouchableOpacity>
+            </Animated.View>
           )}
         </View>
       )}
@@ -214,9 +277,6 @@ function HighlightCarousel({
             <View style={[s.dot, active === index && s.activeDot]} />
           </TouchableOpacity>
         ))}
-        <Text style={s.swipeHint}>
-          {isDesktop ? "Use arrows or dots to explore" : "Swipe to explore"}
-        </Text>
       </View>
     </View>
   );
@@ -289,21 +349,12 @@ export default function LandingPage() {
             <View style={[s.navActions, isCompactHeader && s.navActionsCompact]}>
               <TouchableOpacity
                 accessibilityRole="button"
-                accessibilityLabel="Get the Mati FoodFinder mobile app"
-                onPress={() => openMobileAppModal("Mati FoodFinder Mobile App")}
-                style={[s.ghostBtn, isTinyPhone && s.btnCompact]}
-              >
-                <Ionicons name="phone-portrait-outline" size={14} color={colors.charcoal} />
-                <Text style={s.ghostBtnText}>Get App</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                accessibilityRole="button"
                 accessibilityLabel="Log in to Mati FoodFinder"
                 onPress={() => openInNewTabOrPush("/auth/customer-login", "/(mobile)/auth/customer-login")}
-                style={[s.ghostBtn, isTinyPhone && s.btnCompact]}
+                style={[s.logInBtn, isTinyPhone && s.btnCompact]}
               >
-                <Text style={s.ghostBtnText}>Log in</Text>
+                <Ionicons name="log-in-outline" size={16} color={colors.ink} />
+                <Text style={s.logInBtnText}>Log In</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -312,7 +363,8 @@ export default function LandingPage() {
                 onPress={() => openInNewTabOrPush("/auth/customer-register", "/(mobile)/auth/customer-register")}
                 style={[s.signUpBtn, isTinyPhone && s.btnCompact]}
               >
-                <Text style={s.signUpBtnText}>Sign up</Text>
+                <Ionicons name="person-add-outline" size={15} color="white" />
+                <Text style={s.signUpBtnText}>Sign Up</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -368,7 +420,7 @@ export default function LandingPage() {
                 </TouchableOpacity>
               </View>
 
-              {/* Compact Quick Craving Links */}
+              {/* Quick Food Category Links */}
               <View style={[s.categoryStrip, isDesktop && s.categoryStripDesktop]}>
                 {quickCategories.map((cat) => (
                   <TouchableOpacity
@@ -378,7 +430,9 @@ export default function LandingPage() {
                     onPress={() => explore(cat.filter)}
                     style={s.categoryChip}
                   >
-                    <Ionicons name={cat.icon} size={14} color={colors.primary} />
+                    <View style={s.categoryIconBadge}>
+                      <Ionicons name={cat.icon} size={15} color={colors.primary} />
+                    </View>
                     <Text style={s.categoryChipText}>{cat.name}</Text>
                   </TouchableOpacity>
                 ))}
@@ -393,9 +447,6 @@ export default function LandingPage() {
           {/* 3 Clear User Pathways — Customer, Store Owner, Rider */}
           <View style={[s.rolesSection, isMobile && s.rolesSectionMobile]}>
             <Text style={s.sectionTitle}>One platform for everyone in Mati</Text>
-            <Text style={s.sectionSubtitle}>
-              Pick where you want to start — browse freely, open your kitchen, or deliver locally.
-            </Text>
 
             <View style={[s.rolesGrid, isDesktop && s.rolesGridDesktop]}>
               {/* 1. Customers & Guest Users */}
@@ -496,7 +547,6 @@ export default function LandingPage() {
 
           {/* Minimal Footer */}
           <View style={s.footer}>
-            <Ionicons name="heart" size={14} color={colors.primary} />
             <Text style={s.footerText}>
               Made for Mati City • Local kitchens, coastal soul
             </Text>
@@ -670,32 +720,45 @@ const s = StyleSheet.create({
   brandName: { fontSize: 17, fontWeight: "900", color: colors.ink, letterSpacing: -0.5 },
   location: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 2 },
   locationText: { fontSize: 11, color: colors.muted, fontWeight: "500" },
-  navActions: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  navActions: { flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" },
   navActionsCompact: { width: "100%", justifyContent: "flex-start" },
-  ghostBtn: {
+  logInBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    minHeight: 36,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: "#F1F5F9",
-    borderWidth: 1,
-    borderColor: colors.border,
+    justifyContent: "center",
+    gap: 6,
+    minHeight: 42,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+    borderRadius: 22,
+    backgroundColor: colors.white,
+    borderWidth: 1.5,
+    borderColor: "#CBD5E1",
+    shadowColor: "#0F172A",
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
-  ghostBtnText: { fontSize: 12, fontWeight: "700", color: colors.charcoal },
+  logInBtnText: { fontSize: 13, fontWeight: "800", color: colors.ink },
   signUpBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    minHeight: 36,
-    paddingHorizontal: 16,
-    borderRadius: 20,
+    gap: 6,
+    minHeight: 42,
+    paddingHorizontal: 20,
+    paddingVertical: 9,
+    borderRadius: 22,
     backgroundColor: colors.primary,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.26,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
   },
-  signUpBtnText: { fontSize: 12, fontWeight: "800", color: "white" },
-  btnCompact: { paddingHorizontal: 11 },
+  signUpBtnText: { fontSize: 13, fontWeight: "900", color: "white" },
+  btnCompact: { minHeight: 38, paddingHorizontal: 14 },
 
   // Hero
   heroSection: { paddingHorizontal: 20, paddingTop: 22, gap: 22 },
@@ -740,20 +803,33 @@ const s = StyleSheet.create({
     minHeight: 48,
   },
   heroSecondaryText: { fontSize: 13, fontWeight: "800", color: colors.ink },
-  categoryStrip: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 16 },
+  categoryStrip: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 32 },
   categoryStripDesktop: { justifyContent: "center" },
   categoryChip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 8,
     backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: colors.primaryBorder,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 24,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
-  categoryChipText: { fontSize: 12, fontWeight: "700", color: colors.charcoal },
+  categoryIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: colors.primarySoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  categoryChipText: { fontSize: 13, fontWeight: "800", color: colors.ink },
 
   // Carousel
   carousel: { width: "100%" },
@@ -768,8 +844,10 @@ const s = StyleSheet.create({
     shadowOffset: { width: 0, height: 8 },
     elevation: 6,
   },
+  carouselViewport: { width: "100%", overflow: "hidden" },
+  carouselTrack: { flexDirection: "row" },
+  carouselNavPos: { position: "absolute", zIndex: 10 },
   carouselNavBtn: {
-    position: "absolute",
     width: 44,
     height: 44,
     borderRadius: 22,
@@ -777,6 +855,10 @@ const s = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     elevation: 5,
+    shadowColor: "#0F172A",
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
   },
   carouselNavPrev: { left: 14 },
   carouselNavNext: { right: 14 },
@@ -787,9 +869,6 @@ const s = StyleSheet.create({
     position: "absolute",
     top: 14,
     left: 14,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
     backgroundColor: colors.white,
     paddingHorizontal: 12,
     paddingVertical: 7,
@@ -809,17 +888,15 @@ const s = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  pagination: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, marginTop: 8 },
+  pagination: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, marginTop: 10 },
   dotButton: { minWidth: 32, minHeight: 36, justifyContent: "center", alignItems: "center" },
   dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#CBD5E1" },
   activeDot: { width: 22, backgroundColor: colors.primary },
-  swipeHint: { fontSize: 11, color: colors.muted, marginLeft: 8 },
 
   // Role Cards Section
   rolesSection: { paddingHorizontal: 20, marginTop: 34 },
   rolesSectionMobile: { paddingHorizontal: 16, marginTop: 24 },
-  sectionTitle: { fontSize: 22, fontWeight: "900", color: colors.ink, letterSpacing: -0.5 },
-  sectionSubtitle: { fontSize: 13, color: colors.muted, marginTop: 4, marginBottom: 18 },
+  sectionTitle: { fontSize: 22, fontWeight: "900", color: colors.ink, letterSpacing: -0.5, marginBottom: 18 },
   rolesGrid: { gap: 16 },
   rolesGridDesktop: { flexDirection: "row", alignItems: "stretch" },
   roleCard: {

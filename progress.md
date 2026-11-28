@@ -2,7 +2,24 @@
 
 > Living project memory for Codex/agents. Update after meaningful
 > development sessions. Last repository review used for this snapshot:
-> 2026-11-24.
+> 2026-11-29.
+
+## Phase 72: Welcome / Landing Page UI & Layout Refinements (`LandingPage.tsx`) (2026-11-29)
+
+### Completed Work
+- **Top Header Navigation Emphasis & Deduplication (`components/portal/LandingPage.tsx`)**:
+  - Removed the redundant `"Get App"` header button (since `"Get Mobile App"` is already prominently placed in the hero action bar).
+  - Upgraded the `"Log In"` and `"Sign Up"` header buttons with larger `42px` touch targets, icons (`log-in-outline`, `person-add-outline`), bolder `13px` typography, crisp border/elevation contrast on `"Log In"`, and warm primary shadow on `"Sign Up"`.
+- **Added Missing Food Categories (`components/portal/LandingPage.tsx`)**:
+  - Expanded `quickCategories` to include all 5 canonical platform food categories: `Meals`, `Seafood & Grill` (`Seafood`), `BBQ & Street Eats` (`BBQ & Grill`), `Merienda`, and `Beverages`.
+- **Category Spacing & Visual Emphasis (`components/portal/LandingPage.tsx`)**:
+  - Increased vertical spacing between the hero CTA buttons and `categoryStrip` (`marginTop: 32`) and upgraded category chips with warm `#FED7AA` borders, circular soft-orange icon badges (`categoryIconBadge`), subtle orange elevation, and `13px` bold labels.
+- **Animated Carousel Transitions (`components/portal/LandingPage.tsx`)**:
+  - Replaced `ScrollView` snapping inside `HighlightCarousel` with an `Animated.View` horizontal slide track (`380ms` cubic ease-out via `Animated.timing`), `Animated.spring` press scale micro-animations on the left/right arrow controls, and `PanResponder` horizontal swipe support for touch devices.
+- **Copy & Icon Cleanup (`components/portal/LandingPage.tsx`)**:
+  - Removed the heart icon from carousel photo badges (`photoBadge`), centered the 3 pagination dots while removing `"Use arrows or dots to explore"`, removed `"Pick where you want to start — browse freely, open your kitchen, or deliver locally."` above the role cards, and removed the heart icon from the `"Made for Mati City • Local kitchens, coastal soul"` footer.
+- **Route Inventory (`pages.txt`)**:
+  - Added `pages.txt` listing all application pages and live URLs.
 
 ## Phase 71: PayMongo Production / Live Readiness Assessment & Migration Checklist (2026-11-24)
 
