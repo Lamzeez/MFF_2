@@ -8,7 +8,7 @@
 
 ### Completed Work
 - **Browser Favicon & Native/Web Icon Assets (`assets/favicon.png`, `assets/icon.png`, `assets/splash-icon.png`, `assets/android-icon-foreground.png`, `app.json`)**:
-  - Replaced default Expo placeholder icon assets with crisp PNG conversions of `assets/logo.jpg` (`48x48` favicon, `1024x1024` app/notification icon, `1024x1024` splash icon, `512x512` Android adaptive foreground icon) and updated `app.json` Android adaptive icon background to `#FFFFFF`.
+  - Replaced default Expo placeholder icon assets with crisp PNG conversions of `assets/logo.jpg` (`128x128` anti-aliased transparent rounded-corner favicon badge, `1024x1024` app/notification icon, `1024x1024` splash icon, `512x512` Android adaptive foreground icon) and updated `app.json` Android adaptive icon background to `#FFFFFF`.
 - **Merchant & System Admin Portals (`app/(web)/dashboard/_layout.tsx`, `app/(web)/system-admin/_layout.tsx`)**:
   - Replaced placeholder storefront and shield icons in both desktop sidebars and mobile headers with `assets/logo.jpg`.
 - **Customer Portals, Store Details, Courier Console & Auth Modals**:
