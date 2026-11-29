@@ -1289,3 +1289,95 @@ test("Explore Map screen uses unified non-truncating topnav, 100% live data, sma
   assert.equal(reservationSrc.includes("Request Table Reservation"), true);
   assert.equal(reservationSrc.includes("Confirm Table Reservation"), false);
 });
+
+test("Explore Map Option B filters enforce real Near Me (<=3km), operating-hours Open Now, Deliverable, and Category dropdown", async () => {
+  const {
+    isStoreCurrentlyOpen,
+    filterAndSortMapSpots,
+    getMapFilterCounts,
+    NEAR_ME_MAX_ROAD_KM,
+  } = await import("../../lib/map-filters");
+
+  // Real operating hours check
+  const morning6am = new Date(2026, 10, 30, 6, 8, 0);
+  const noon12pm = new Date(2026, 10, 30, 12, 0, 0);
+  const late11pm = new Date(2026, 10, 30, 23, 30, 0);
+
+  assert.equal(isStoreCurrentlyOpen(true, "7:00 AM - 8:30 PM Daily", morning6am), false);
+  assert.equal(isStoreCurrentlyOpen(true, "7:00 AM - 8:30 PM Daily", noon12pm), true);
+  assert.equal(isStoreCurrentlyOpen(false, "7:00 AM - 8:30 PM Daily", noon12pm), false);
+  assert.equal(isStoreCurrentlyOpen(true, "4:00 PM - 2:00 AM Daily", late11pm), true);
+  assert.equal(isStoreCurrentlyOpen(true, "Open 24 Hours", morning6am), true);
+
+  const spots = [
+    {
+      id: "near-closed",
+      categories: ["Meals", "Seafood"],
+      isOpenNow: false,
+      evaluation: { isServiceable: true, straightLineKm: 0.3, roadDistanceKm: 0.4 },
+    },
+    {
+      id: "near-open-seafood",
+      categories: ["Seafood"],
+      isOpenNow: true,
+      evaluation: { isServiceable: true, straightLineKm: 1.5, roadDistanceKm: 1.9 },
+    },
+    {
+      id: "far-open-beverage",
+      categories: ["Beverages"],
+      isOpenNow: true,
+      evaluation: { isServiceable: false, straightLineKm: 5.5, roadDistanceKm: 6.9 },
+    },
+  ];
+
+  // Near Me strictly excludes stores > NEAR_ME_MAX_ROAD_KM (3.0 km)
+  const nearOnly = filterAndSortMapSpots(spots, {
+    activeFilter: "closest",
+    selectedCategory: "All",
+    nearMeMaxKm: NEAR_ME_MAX_ROAD_KM,
+  });
+  assert.deepEqual(
+    nearOnly.map((s) => s.id),
+    ["near-closed", "near-open-seafood"]
+  );
+
+  // Open Now strictly excludes closed stores
+  const openOnly = filterAndSortMapSpots(spots, {
+    activeFilter: "open",
+    selectedCategory: "All",
+  });
+  assert.deepEqual(
+    openOnly.map((s) => s.id),
+    ["near-open-seafood", "far-open-beverage"]
+  );
+
+  // Deliverable strictly excludes non-serviceable stores
+  const deliverableOnly = filterAndSortMapSpots(spots, {
+    activeFilter: "serviceable",
+    selectedCategory: "All",
+  });
+  assert.deepEqual(
+    deliverableOnly.map((s) => s.id),
+    ["near-closed", "near-open-seafood"]
+  );
+
+  // Category + Open Now combined
+  const openSeafood = filterAndSortMapSpots(spots, {
+    activeFilter: "open",
+    selectedCategory: "Seafood",
+  });
+  assert.deepEqual(
+    openSeafood.map((s) => s.id),
+    ["near-open-seafood"]
+  );
+
+  // Live filter counts reflect category scope
+  const counts = getMapFilterCounts(spots, "All", NEAR_ME_MAX_ROAD_KM);
+  assert.deepEqual(counts, { all: 3, closest: 2, open: 2, serviceable: 2 });
+
+  const mapSrc = readSource("app/(mobile)/(tabs)/map.tsx");
+  assert.equal(mapSrc.includes("filterAndSortMapSpots"), true);
+  assert.equal(mapSrc.includes("isStoreCurrentlyOpen"), true);
+  assert.equal(mapSrc.includes("Filter by Category"), true);
+  assert.equal(mapSrc.includes("Reset Filters"), true);
+});

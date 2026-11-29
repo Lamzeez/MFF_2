@@ -4,6 +4,18 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-30.
 
+## Phase 84: Explore Map Real Working Filters (Near Me ≤3km, Operating-Hours Open Now, Deliverable) & Category Dropdown (2026-11-30)
+
+### Completed Work
+- **Pure Explore Map Filter Engine (`lib/map-filters.ts`)**:
+  - Added `isStoreCurrentlyOpen(manualIsOpen, operatingHours, refDate)` reusing `parseOperatingWindow` to evaluate both `is_open` and actual current time against each store's operating hours (supporting daytime, overnight, and 24-hour windows).
+  - Added `NEAR_ME_MAX_ROAD_KM = 3.0`, strict `matchesMapStoreCategory`, `getMapFilterCounts`, and `filterAndSortMapSpots` so every filter chip genuinely narrows both map pins and list results.
+- **Explore Map Filter Bar & Category Dropdown (`app/(mobile)/(tabs)/map.tsx`)**:
+  - Added a **Category Dropdown** (`All Categories`, `Meals`, `Seafood`, `BBQ & Grill`, `Merienda`, `Beverages`) with live per-category counts alongside live-counted chips (`All (N)`, `Near Me ≤3km (N)`, `Open Now (N)`, `Deliverable (N)`) and one-tap `Reset` / `Reset Filters`.
+  - Synced the `Open` / `Closed` badge in List View to real-time `isOpenNow` (refreshed every 60 seconds) and automatically cleared `selectedSpotId`/`activeRoute` if a selected store is filtered out.
+- **Verification**:
+  - Added unit tests in `tests/foundation/responsive-layout.test.ts` covering daytime/overnight/24h operating-hours checks, `Near Me ≤3km`, `Open Now`, `Deliverable`, Category combinations, and live chip counts.
+
 ## Phase 83: Explore Map Revamp, Smaller User GPS Pin, Blue Route with Destination Arrow & Scalable Reservation Sheet (2026-11-30)
 
 ### Completed Work

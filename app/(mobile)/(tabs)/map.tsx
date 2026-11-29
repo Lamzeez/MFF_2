@@ -6,7 +6,9 @@ import {
   Pressable,
   ActivityIndicator,
   Image,
+  Modal,
   Platform,
+  StyleSheet,
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -19,6 +21,7 @@ import { useCart } from "../../../context/CartContext";
 import { RestaurantProfile, FoodItem } from "../../../types/restaurant";
 import { MATI_BARANGAYS } from "../../../mock/barangays";
 import {
+  CATEGORIES,
   fetchLiveStores,
   fetchLiveMenuItems,
   subscribeToCatalogLiveSignals,
@@ -34,12 +37,28 @@ import MatiInteractiveMap, { MapMarker } from "../../../components/map/MatiInter
 import { fetchMatiRoadRoute, MatiRouteResult } from "../../../lib/mati-routing";
 import { formatCompactStarRating } from "../../../lib/community-validation";
 import {
+  type MapQuickFilter,
+  NEAR_ME_MAX_ROAD_KM,
+  filterAndSortMapSpots,
+  getMapFilterCounts,
+  isStoreCurrentlyOpen,
+} from "../../../lib/map-filters";
+import {
   MATI_CITY_HALL_COORDS,
   evaluateStoreDeliveryServiceability,
   StoreDeliveryEvaluation,
 } from "../../../lib/geo-serviceability";
 
 const mffLogo = require("../../../assets/logo.jpg");
+
+const CATEGORY_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
+  All: "grid-outline",
+  Meals: "restaurant-outline",
+  Seafood: "fish-outline",
+  "BBQ & Grill": "flame-outline",
+  Merienda: "fast-food-outline",
+  Beverages: "cafe-outline",
+};
 
 const isUuid = (val?: string | null): val is string =>
   typeof val === "string" &&
@@ -50,6 +69,7 @@ interface ExploreSpotItem {
   storeId: string;
   name: string;
   category: string;
+  categories: string[];
   latitude: number;
   longitude: number;
   area: string;
@@ -89,9 +109,10 @@ export default function MobileMapScreen() {
     zoom?: number;
     key?: number | string;
   } | null>(null);
-  const [activeFilter, setActiveFilter] = useState<"closest" | "serviceable" | "open" | "all">(
-    "closest"
-  );
+  const [activeFilter, setActiveFilter] = useState<MapQuickFilter>("all");
+  const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [viewMode, setViewMode] = useState<"map" | "list">("map");
 
   // Live Road Navigation & Routing State
@@ -133,6 +154,7 @@ export default function MobileMapScreen() {
         storeId: s.id,
         name: s.name,
         category: s.category,
+        categories: Array.isArray(s.categories) ? s.categories : [],
         latitude: s.latitude,
         longitude: s.longitude,
         area: s.address || s.barangay || "Mati City",
@@ -310,51 +332,69 @@ export default function MobileMapScreen() {
     }
   };
 
-  // Compute live distance, road ETA, and delivery serviceability for each live store
-  const spotsWithEvaluation = useMemo(
-    () =>
-      rawSpots.map((spot) => {
-        const evaluation: StoreDeliveryEvaluation = evaluateStoreDeliveryServiceability(
-          userLocation,
-          {
-            latitude: spot.latitude,
-            longitude: spot.longitude,
-            deliveryEnabled: spot.deliveryEnabled,
-            deliveryRadiusKm: spot.deliveryRadiusKm,
-            barangay: spot.barangay,
-            name: spot.name,
-          }
-        );
+  // Keep real-time Open Now evaluation fresh every minute
+  useEffect(() => {
+    const interval = setInterval(() => setNowTick(Date.now()), 60000);
+    return () => clearInterval(interval);
+  }, []);
 
-        return {
-          ...spot,
-          evaluation,
-        };
-      }),
-    [rawSpots, userLocation]
+  // Compute live distance, road ETA, real-time open status, and delivery serviceability
+  const spotsWithEvaluation = useMemo(() => {
+    const nowDate = new Date(nowTick);
+    return rawSpots.map((spot) => {
+      const evaluation: StoreDeliveryEvaluation = evaluateStoreDeliveryServiceability(
+        userLocation,
+        {
+          latitude: spot.latitude,
+          longitude: spot.longitude,
+          deliveryEnabled: spot.deliveryEnabled,
+          deliveryRadiusKm: spot.deliveryRadiusKm,
+          barangay: spot.barangay,
+          name: spot.name,
+        }
+      );
+
+      const isOpenNow = isStoreCurrentlyOpen(spot.open, spot.hours, nowDate);
+
+      return {
+        ...spot,
+        isOpenNow,
+        evaluation,
+      };
+    });
+  }, [rawSpots, userLocation, nowTick]);
+
+  // Live per-chip counts within the active category
+  const filterCounts = useMemo(
+    () => getMapFilterCounts(spotsWithEvaluation, selectedCategory, NEAR_ME_MAX_ROAD_KM),
+    [spotsWithEvaluation, selectedCategory]
   );
 
-  // Filter & Sort live stores
-  const sortedSpots = useMemo(() => {
-    const filtered = spotsWithEvaluation.filter((s) => {
-      if (activeFilter === "serviceable") return s.evaluation.isServiceable;
-      if (activeFilter === "open") return s.open;
-      return true;
-    });
+  // Filter & Sort live stores (Category + Near Me <=3km / Open Now / Deliverable)
+  const sortedSpots = useMemo(
+    () =>
+      filterAndSortMapSpots(spotsWithEvaluation, {
+        activeFilter,
+        selectedCategory,
+        nearMeMaxKm: NEAR_ME_MAX_ROAD_KM,
+      }),
+    [spotsWithEvaluation, activeFilter, selectedCategory]
+  );
 
-    return [...filtered].sort((a, b) => {
-      if (activeFilter === "serviceable") {
-        return a.evaluation.roadDistanceKm - b.evaluation.roadDistanceKm;
-      }
-      if (activeFilter === "open") {
-        return (
-          (b.open ? 1 : 0) - (a.open ? 1 : 0) ||
-          a.evaluation.straightLineKm - b.evaluation.straightLineKm
-        );
-      }
-      return a.evaluation.straightLineKm - b.evaluation.straightLineKm;
-    });
-  }, [spotsWithEvaluation, activeFilter]);
+  const hasActiveFilter = selectedCategory !== "All" || activeFilter !== "all";
+
+  const handleResetFilters = () => {
+    setSelectedCategory("All");
+    setActiveFilter("all");
+  };
+
+  // Clear selected pin & route if it gets filtered out
+  useEffect(() => {
+    if (selectedSpotId && !sortedSpots.some((s) => s.id === selectedSpotId)) {
+      setSelectedSpotId(null);
+      setActiveRoute(null);
+    }
+  }, [sortedSpots, selectedSpotId]);
 
   const deliverableCount = useMemo(
     () => spotsWithEvaluation.filter((s) => s.evaluation.isServiceable).length,
@@ -362,13 +402,8 @@ export default function MobileMapScreen() {
   );
 
   const selectedSpot = useMemo(
-    () =>
-      selectedSpotId
-        ? sortedSpots.find((s) => s.id === selectedSpotId) ||
-          spotsWithEvaluation.find((s) => s.id === selectedSpotId) ||
-          null
-        : null,
-    [selectedSpotId, sortedSpots, spotsWithEvaluation]
+    () => (selectedSpotId ? sortedSpots.find((s) => s.id === selectedSpotId) || null : null),
+    [selectedSpotId, sortedSpots]
   );
 
   const mapMarkers: MapMarker[] = useMemo(() => {
@@ -650,15 +685,48 @@ export default function MobileMapScreen() {
             </View>
           </View>
 
-          {/* Simplified Filter Row */}
+          {/* Category Dropdown + Real Working Filter Row */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mt-2 flex-row">
-            <View className="flex-row gap-1.5 pr-4">
+            <View className="flex-row items-center gap-1.5 pr-4">
+              {/* Category Dropdown Trigger */}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Filter map by store category"
+                onPress={() => setShowCategoryDropdown(true)}
+                className={`flex-row items-center gap-1.5 px-3 py-1.5 rounded-xl border cursor-pointer ${
+                  selectedCategory !== "All"
+                    ? "bg-orange-50/70 border-[#EA5410]"
+                    : "bg-white border-gray-200"
+                }`}
+              >
+                <Ionicons
+                  name={CATEGORY_ICONS[selectedCategory] || "grid-outline"}
+                  size={13}
+                  color={selectedCategory !== "All" ? "#EA5410" : "#4B5563"}
+                />
+                <Text
+                  className={`text-xs font-semibold ${
+                    selectedCategory !== "All" ? "text-[#EA5410]" : "text-gray-700"
+                  }`}
+                >
+                  {selectedCategory === "All" ? "Category" : selectedCategory}
+                </Text>
+                <Ionicons
+                  name="chevron-down"
+                  size={13}
+                  color={selectedCategory !== "All" ? "#EA5410" : "#6B7280"}
+                />
+              </Pressable>
+
               {(
                 [
-                  { key: "all", label: `All (${spotsWithEvaluation.length})` },
-                  { key: "closest", label: "Near Me" },
-                  { key: "open", label: "Open Now" },
-                  { key: "serviceable", label: "Deliverable" },
+                  { key: "all", label: `All (${filterCounts.all})` },
+                  {
+                    key: "closest",
+                    label: `Near Me ≤${NEAR_ME_MAX_ROAD_KM}km (${filterCounts.closest})`,
+                  },
+                  { key: "open", label: `Open Now (${filterCounts.open})` },
+                  { key: "serviceable", label: `Deliverable (${filterCounts.serviceable})` },
                 ] as const
               ).map((tab) => {
                 const isActive = activeFilter === tab.key;
@@ -682,6 +750,17 @@ export default function MobileMapScreen() {
                   </Pressable>
                 );
               })}
+
+              {hasActiveFilter && (
+                <Pressable
+                  onPress={handleResetFilters}
+                  accessibilityRole="button"
+                  accessibilityLabel="Reset map filters"
+                  className="px-2.5 py-1.5 rounded-xl cursor-pointer"
+                >
+                  <Text className="text-xs font-bold text-[#EA5410]">Reset</Text>
+                </Pressable>
+              )}
             </View>
           </ScrollView>
         </View>
@@ -1042,9 +1121,21 @@ export default function MobileMapScreen() {
                   <Text className="text-xs font-bold text-gray-800 mt-2">
                     No matching restaurants
                   </Text>
-                  <Text className="text-[11px] text-gray-500 text-center mt-0.5">
-                    Try switching your filter to view all registered Mati restaurants.
+                  <Text className="text-[11px] text-gray-500 text-center mt-0.5 mb-3">
+                    {activeFilter === "open"
+                      ? "No restaurants in this view are currently within their operating hours."
+                      : activeFilter === "closest"
+                      ? `No restaurants found within ${NEAR_ME_MAX_ROAD_KM} km of your location.`
+                      : "Try resetting your filters to view all registered Mati restaurants."}
                   </Text>
+                  {hasActiveFilter && (
+                    <Pressable
+                      onPress={handleResetFilters}
+                      className="px-4 py-2 bg-[#EA5410] rounded-xl cursor-pointer active:opacity-90"
+                    >
+                      <Text className="text-xs font-bold text-white">Reset Filters</Text>
+                    </Pressable>
+                  )}
                 </View>
               ) : (
                 <View className="gap-2.5">
@@ -1175,9 +1266,21 @@ export default function MobileMapScreen() {
                 <Text className="text-sm font-bold text-gray-900 mt-2">
                   No Restaurants Found
                 </Text>
-                <Text className="text-xs text-gray-500 text-center mt-1">
-                  Try choosing All to see every registered restaurant in Mati City.
+                <Text className="text-xs text-gray-500 text-center mt-1 mb-3">
+                  {activeFilter === "open"
+                    ? "No matching restaurants are currently open based on their operating hours."
+                    : activeFilter === "closest"
+                    ? `No matching restaurants found within ${NEAR_ME_MAX_ROAD_KM} km of your location.`
+                    : "Try resetting your filters to view all registered restaurants."}
                 </Text>
+                {hasActiveFilter && (
+                  <Pressable
+                    onPress={handleResetFilters}
+                    className="px-4 py-2 bg-[#EA5410] rounded-xl cursor-pointer active:opacity-90"
+                  >
+                    <Text className="text-xs font-bold text-white">Reset Filters</Text>
+                  </Pressable>
+                )}
               </View>
             ) : (
               <View className="flex-row flex-wrap gap-2.5">
@@ -1214,17 +1317,17 @@ export default function MobileMapScreen() {
                           </Text>
                           <View
                             className={`px-2 py-0.5 rounded-full border shrink-0 ${
-                              spot.open
+                              spot.isOpenNow
                                 ? "bg-emerald-50 border-emerald-200"
                                 : "bg-gray-100 border-gray-200"
                             }`}
                           >
                             <Text
                               className={`text-[10px] font-bold ${
-                                spot.open ? "text-emerald-700" : "text-gray-500"
+                                spot.isOpenNow ? "text-emerald-700" : "text-gray-500"
                               }`}
                             >
-                              {spot.open ? "Open" : "Closed"}
+                              {spot.isOpenNow ? "Open" : "Closed"}
                             </Text>
                           </View>
                         </View>
@@ -1362,8 +1465,104 @@ export default function MobileMapScreen() {
         }}
       />
 
+      {/* Category Dropdown Modal */}
+      <Modal
+        visible={showCategoryDropdown}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowCategoryDropdown(false)}
+        statusBarTranslucent
+      >
+        <View style={styles.dropdownBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setShowCategoryDropdown(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close category selector"
+          />
+          <View style={styles.dropdownCard} className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
+            <View className="px-4 py-3 border-b border-gray-100 flex-row items-center justify-between">
+              <Text className="text-sm font-bold text-gray-900">Filter by Category</Text>
+              <Pressable
+                onPress={() => setShowCategoryDropdown(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Close category filter"
+                className="w-7 h-7 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
+              >
+                <Ionicons name="close" size={16} color="#4B5563" />
+              </Pressable>
+            </View>
+            <View className="p-2">
+              {CATEGORIES.map((cat) => {
+                const isSelected = selectedCategory === cat;
+                const label = cat === "All" ? "All Categories" : cat;
+                const catCount =
+                  cat === "All"
+                    ? spotsWithEvaluation.length
+                    : spotsWithEvaluation.filter((s) =>
+                        s.categories.some((c) => c.trim().toLowerCase() === cat.toLowerCase())
+                      ).length;
+
+                return (
+                  <Pressable
+                    key={cat}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setSelectedCategory(cat);
+                      setShowCategoryDropdown(false);
+                    }}
+                    className={`flex-row items-center justify-between px-3 py-2.5 rounded-xl cursor-pointer ${
+                      isSelected ? "bg-orange-50/70" : "active:bg-gray-50"
+                    }`}
+                  >
+                    <View className="flex-row items-center gap-2.5">
+                      <Ionicons
+                        name={CATEGORY_ICONS[cat] || "grid-outline"}
+                        size={16}
+                        color={isSelected ? "#EA5410" : "#6B7280"}
+                      />
+                      <Text
+                        className={`text-xs ${
+                          isSelected ? "font-bold text-[#EA5410]" : "font-medium text-gray-700"
+                        }`}
+                      >
+                        {label}
+                      </Text>
+                    </View>
+                    <View className="flex-row items-center gap-2">
+                      <Text className="text-[11px] font-semibold text-gray-400">{catCount}</Text>
+                      {isSelected && <Ionicons name="checkmark" size={16} color="#EA5410" />}
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* Floating Bottom Basket Pill */}
       <FloatingCartBar onPress={() => setShowCheckoutModal(true)} />
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  dropdownBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.55)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20,
+    zIndex: 9999,
+  },
+  dropdownCard: {
+    width: "100%",
+    maxWidth: 340,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.25,
+    shadowRadius: 24,
+    elevation: 16,
+  },
+});
