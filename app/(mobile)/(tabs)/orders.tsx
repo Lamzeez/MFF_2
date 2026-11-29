@@ -42,6 +42,7 @@ import { fetchOrderReview, OrderReview } from "../../../services/reviews";
 import { getOrderStatusTheme, getReservationStatusTheme } from "../../../lib/status-tokens";
 import {
   evaluateReservationLifecycle,
+  getCustomerCancelPolicy,
   getLiveOrderEtaLabel,
   isOrderActiveStatus,
   isOrderStaleUnaccepted,
@@ -279,6 +280,11 @@ export default function MobileOrdersScreen() {
             deliveryAddress: order.deliveryAddress,
             barangay: order.barangay,
             notes: order.notes,
+            customerCoordinates:
+              typeof order.customerLatitude === "number" &&
+              typeof order.customerLongitude === "number"
+                ? { latitude: order.customerLatitude, longitude: order.customerLongitude }
+                : undefined,
           });
           await loadLiveOrders();
           showSuccess(
@@ -296,11 +302,14 @@ export default function MobileOrdersScreen() {
     });
   };
 
-  // Customer cancels a placed order (explicitly using "customer" auth scope)
+  // Customer cancels a pre-prep order (placed or accepted; explicitly using "customer" auth scope)
   const handleCancelOrder = (order: LiveOrder) => {
+    const isPrePrepAccepted = order.status === "accepted";
     showPrompt({
       title: `Cancel Order #${order.orderNumber}?`,
-      message: `Your pending order at ${order.storeName} will be cancelled immediately.`,
+      message: isPrePrepAccepted
+        ? `This order was accepted by ${order.storeName} but has not started cooking yet. Cancel now?`
+        : `Your pending order at ${order.storeName} will be cancelled immediately.`,
       tone: "error",
       actionLabel: "Cancel Order",
       onAction: async () => {
@@ -312,7 +321,17 @@ export default function MobileOrdersScreen() {
         } catch (err: unknown) {
           const message =
             err instanceof Error ? err.message : "Failed to cancel order. Please try again.";
-          showError("Cancellation Failed", message);
+          if (isPrePrepAccepted && order.storePhone) {
+            showPrompt({
+              title: "Call Store to Cancel",
+              message: `This order has already been accepted by ${order.storeName}. Please call the store directly to cancel it.`,
+              tone: "error",
+              actionLabel: "Call Store",
+              onAction: () => callPhoneNumber(order.storePhone, order.storeName),
+            });
+          } else {
+            showError("Cancellation Failed", message);
+          }
         } finally {
           setCancellingOrderId(null);
         }
@@ -357,6 +376,7 @@ export default function MobileOrdersScreen() {
   // Render Order Card
   const renderOrderItem = ({ item: order }: { item: LiveOrder }) => {
     const restaurantTitle = order.storeName || "Restaurant";
+    const isPickup = order.fulfillmentType === "pickup";
     const isStep1 = [
       "placed",
       "accepted",
@@ -377,18 +397,25 @@ export default function MobileOrdersScreen() {
       "on_the_way",
       "delivered",
     ].includes(order.status);
-    const isStep3 = ["out_for_delivery", "on_the_way", "delivered"].includes(order.status);
+    const isStep3 = isPickup
+      ? ["ready_for_pickup", "delivered"].includes(order.status)
+      : ["out_for_delivery", "on_the_way", "delivered"].includes(order.status);
     const isStep4 = order.status === "delivered";
 
     const orderTheme = getOrderStatusTheme(order.status);
     const isStalePlaced = isOrderStaleUnaccepted(order.status, order.createdAt, nowTick);
+    const cancelPolicy = getCustomerCancelPolicy(order.status);
 
-    // Real PostGIS store coordinates when available, with barangay fallback for drop-off
+    // Real PostGIS store coordinates & exact customer checkout drop-off GPS coordinates when available
     const storeCoords =
       typeof order.storeLatitude === "number" && typeof order.storeLongitude === "number"
         ? { latitude: order.storeLatitude, longitude: order.storeLongitude }
         : resolveMatiCoordinates(order.storeAddress || order.storeName);
-    const custCoords = resolveMatiCoordinates(order.barangay || order.deliveryAddress);
+    const hasExactDropoffPin =
+      typeof order.customerLatitude === "number" && typeof order.customerLongitude === "number";
+    const custCoords = hasExactDropoffPin
+      ? { latitude: order.customerLatitude!, longitude: order.customerLongitude! }
+      : resolveMatiCoordinates(order.barangay || order.deliveryAddress);
 
     const courierCoords =
       typeof order.courierLatitude === "number" && typeof order.courierLongitude === "number"
@@ -409,7 +436,11 @@ export default function MobileOrdersScreen() {
       : null;
 
     const isCourierNearby = distToCustomer !== null && distToCustomer < 0.5;
-    const liveEtaLabel = getLiveOrderEtaLabel(order.status, distToCustomer);
+    const liveEtaLabel = getLiveOrderEtaLabel(
+      order.status,
+      distToCustomer,
+      order.fulfillmentType || "delivery"
+    );
     const isCancelling = cancellingOrderId === order.id;
     const isReordering = reorderingOrderId === order.id;
 
@@ -637,21 +668,25 @@ export default function MobileOrdersScreen() {
                   <View className="items-center">
                     <View
                       className={`w-6 h-6 rounded-full items-center justify-center ${
-                        isStep3 ? "bg-[#2563EB]" : "bg-gray-200"
+                        isStep3 ? (isPickup ? "bg-[#EA5410]" : "bg-[#2563EB]") : "bg-gray-200"
                       }`}
                     >
                       <Ionicons
-                        name="bicycle-outline"
+                        name={isPickup ? "bag-handle-outline" : "bicycle-outline"}
                         size={12}
                         color={isStep3 ? "white" : "#6B7280"}
                       />
                     </View>
                     <Text
                       className={`text-[9px] mt-1 font-bold ${
-                        isStep3 ? "text-[#2563EB]" : "text-gray-400"
+                        isStep3
+                          ? isPickup
+                            ? "text-[#EA5410]"
+                            : "text-[#2563EB]"
+                          : "text-gray-400"
                       }`}
                     >
-                      On The Way
+                      {isPickup ? "Ready" : "On The Way"}
                     </Text>
                   </View>
 
@@ -666,7 +701,7 @@ export default function MobileOrdersScreen() {
                       }`}
                     >
                       <Ionicons
-                        name="home-outline"
+                        name={isPickup ? "checkmark-done-outline" : "home-outline"}
                         size={12}
                         color={isStep4 ? "white" : "#6B7280"}
                       />
@@ -676,14 +711,15 @@ export default function MobileOrdersScreen() {
                         isStep4 ? "text-emerald-700" : "text-gray-400"
                       }`}
                     >
-                      Delivered
+                      {isPickup ? "Picked Up" : "Delivered"}
                     </Text>
                   </View>
                 </View>
               </View>
 
-              {/* Live Courier Tracking Map during Out for Delivery */}
-              {(order.status === "out_for_delivery" || (order.status as string) === "on_the_way") && (
+              {/* Live Courier Tracking Map during Out for Delivery (Delivery orders only) */}
+              {!isPickup &&
+                (order.status === "out_for_delivery" || (order.status as string) === "on_the_way") && (
                 <View className="mb-3 rounded-2xl overflow-hidden border border-gray-200 bg-white">
                   <View className="bg-gray-900 px-3.5 py-2 flex-row items-center justify-between">
                     <View className="flex-row items-center gap-1.5">
@@ -862,13 +898,19 @@ export default function MobileOrdersScreen() {
                 <View className="bg-orange-50/50 p-3 rounded-xl border border-orange-200/80 mb-3 flex-row items-center justify-between gap-2.5">
                   <View className="flex-1 min-w-0">
                     <View className="flex-row items-center gap-1.5 mb-0.5">
-                      <Ionicons name="shield-checkmark-outline" size={13} color="#EA5410" />
+                      <Ionicons
+                        name={isPickup ? "bag-handle-outline" : "shield-checkmark-outline"}
+                        size={13}
+                        color="#EA5410"
+                      />
                       <Text className="text-[11px] font-bold text-[#EA5410]">
-                        Delivery Handshake PIN
+                        {isPickup ? "Counter Pickup Code" : "Delivery Handshake PIN"}
                       </Text>
                     </View>
                     <Text className="text-[11px] text-gray-600 leading-4">
-                      Share this 4-digit code with your courier upon arrival for COD handoff.
+                      {isPickup
+                        ? "Show this 4-digit code at the store counter when collecting your order."
+                        : "Share this 4-digit code with your courier upon arrival for COD handoff."}
                     </Text>
                   </View>
                   <View className="bg-gray-900 px-3 py-1.5 rounded-lg shrink-0">
@@ -882,7 +924,7 @@ export default function MobileOrdersScreen() {
           )}
 
           {/* Latest Quick Dispatch Message Banner (Live Rider <-> Customer Sync) */}
-          {latestMessages[order.id] && (
+          {!isPickup && latestMessages[order.id] && (
             <View className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl mb-3 flex-row items-start gap-2.5">
               <View className="w-7 h-7 rounded-full bg-emerald-100 items-center justify-center shrink-0">
                 <Ionicons
@@ -913,8 +955,8 @@ export default function MobileOrdersScreen() {
             </View>
           )}
 
-          {/* Courier Re-broadcast / Re-assignment Notice */}
-          {order.isRebroadcast && order.status === "ready_for_pickup" && (
+          {/* Courier Re-broadcast / Re-assignment Notice (Delivery orders only) */}
+          {!isPickup && order.isRebroadcast && order.status === "ready_for_pickup" && (
             <View className="bg-amber-50 border border-amber-200 p-3 rounded-xl mb-3 flex-row items-center gap-2.5">
               <Ionicons name="megaphone-outline" size={16} color="#B45309" />
               <View className="flex-1">
@@ -928,85 +970,136 @@ export default function MobileOrdersScreen() {
             </View>
           )}
 
-          {/* Courier Status & Contact Card */}
-          <View className="flex-row items-center justify-between bg-gray-50 p-3 rounded-xl border border-gray-100 gap-2">
-            <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
-              <View
-                className={`w-8 h-8 rounded-full items-center justify-center shrink-0 ${
-                  order.riderName ? "bg-gray-900" : "bg-gray-200"
-                }`}
-              >
-                <Ionicons
-                  name={order.riderName ? "bicycle" : "time-outline"}
-                  size={15}
-                  color={order.riderName ? "white" : "#4B5563"}
-                />
+          {/* Self-Pickup Store Card OR Delivery Courier Status Card */}
+          {isPickup ? (
+            <View className="flex-row items-center justify-between bg-gray-50 p-3 rounded-xl border border-gray-100 gap-2">
+              <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+                <View className="w-8 h-8 rounded-full bg-orange-50 border border-orange-200 items-center justify-center shrink-0">
+                  <Ionicons name="storefront-outline" size={15} color="#EA5410" />
+                </View>
+                <View className="flex-1 min-w-0">
+                  <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                    {order.status === "ready_for_pickup"
+                      ? "Ready for Counter Pickup"
+                      : order.status === "delivered"
+                      ? "Self-Pickup Completed"
+                      : order.status === "cancelled"
+                      ? "Pickup Order Cancelled"
+                      : "Self-Pickup at Store"}
+                  </Text>
+                  <Text className="text-[11px] text-gray-500" numberOfLines={1}>
+                    {order.storeAddress || restaurantTitle}
+                  </Text>
+                </View>
               </View>
-              <View className="flex-1 min-w-0">
-                <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
-                  {order.riderName
-                    ? `${order.riderName} (Courier)`
-                    : order.status === "cancelled"
-                    ? "Order Cancelled"
-                    : order.isRebroadcast
-                    ? "Re-broadcasting to Couriers"
-                    : order.status === "ready_for_pickup"
-                    ? "Waiting for Nearby Courier"
-                    : "Awaiting Courier Dispatch"}
-                </Text>
-                <Text className="text-[11px] text-gray-500" numberOfLines={1}>
-                  {order.riderName
-                    ? order.riderPhone || "Assigned Delivery Courier"
-                    : order.status === "cancelled"
-                    ? "No courier assigned"
-                    : order.status === "ready_for_pickup"
-                    ? "Order is ready for pickup"
-                    : "Assigned once kitchen prepares your order"}
-                </Text>
-              </View>
-            </View>
 
-            {order.riderName && order.status !== "cancelled" ? (
-              <View className="flex-row items-center gap-1.5 shrink-0">
+              {order.status !== "cancelled" && (
                 <Pressable
-                  onPress={() => {
-                    setActiveMessageOrder(order);
-                    setShowQuickMessageModal(true);
-                  }}
-                  className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-xl flex-row items-center gap-1 active:bg-gray-100 cursor-pointer"
+                  onPress={() =>
+                    router.push({
+                      pathname: "/(mobile)/(tabs)/map",
+                      params: { storeName: restaurantTitle, storeId: order.storeId },
+                    })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`Directions to ${restaurantTitle}`}
+                  className="px-2.5 py-1.5 bg-blue-50 border border-blue-200 rounded-xl flex-row items-center gap-1 active:bg-blue-100 cursor-pointer shrink-0"
                 >
-                  <Ionicons name="chatbubble-ellipses-outline" size={12} color="#374151" />
-                  <Text className="text-[11px] font-bold text-gray-700">Message</Text>
+                  <Ionicons name="navigate-outline" size={12} color="#2563EB" />
+                  <Text className="text-[11px] font-bold text-[#2563EB]">Directions</Text>
                 </Pressable>
-                {order.riderPhone ? (
-                  <Pressable
-                    onPress={() => callPhoneNumber(order.riderPhone, order.riderName)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Call ${order.riderName}`}
-                    className="w-8 h-8 bg-white border border-gray-200 rounded-full items-center justify-center active:bg-gray-100 cursor-pointer"
-                  >
-                    <Ionicons name="call-outline" size={14} color="#EA5410" />
-                  </Pressable>
-                ) : null}
+              )}
+            </View>
+          ) : (
+            <View className="flex-row items-center justify-between bg-gray-50 p-3 rounded-xl border border-gray-100 gap-2">
+              <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+                <View
+                  className={`w-8 h-8 rounded-full items-center justify-center shrink-0 ${
+                    order.riderName ? "bg-gray-900" : "bg-gray-200"
+                  }`}
+                >
+                  <Ionicons
+                    name={order.riderName ? "bicycle" : "time-outline"}
+                    size={15}
+                    color={order.riderName ? "white" : "#4B5563"}
+                  />
+                </View>
+                <View className="flex-1 min-w-0">
+                  <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                    {order.riderName
+                      ? `${order.riderName} (Courier)`
+                      : order.status === "cancelled"
+                      ? "Order Cancelled"
+                      : order.isRebroadcast
+                      ? "Re-broadcasting to Couriers"
+                      : order.status === "ready_for_pickup"
+                      ? "Waiting for Nearby Courier"
+                      : "Awaiting Courier Dispatch"}
+                  </Text>
+                  <Text className="text-[11px] text-gray-500" numberOfLines={1}>
+                    {order.riderName
+                      ? order.riderPhone || "Assigned Delivery Courier"
+                      : order.status === "cancelled"
+                      ? "No courier assigned"
+                      : order.status === "ready_for_pickup"
+                      ? "Order is ready for pickup"
+                      : "Assigned once kitchen prepares your order"}
+                  </Text>
+                </View>
               </View>
-            ) : null}
-          </View>
 
-          {/* Customer Cancel Action while order is still awaiting store acceptance */}
-          {order.status === "placed" && (
+              {order.riderName && order.status !== "cancelled" ? (
+                <View className="flex-row items-center gap-1.5 shrink-0">
+                  <Pressable
+                    onPress={() => {
+                      setActiveMessageOrder(order);
+                      setShowQuickMessageModal(true);
+                    }}
+                    className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-xl flex-row items-center gap-1 active:bg-gray-100 cursor-pointer"
+                  >
+                    <Ionicons name="chatbubble-ellipses-outline" size={12} color="#374151" />
+                    <Text className="text-[11px] font-bold text-gray-700">Message</Text>
+                  </Pressable>
+                  {order.riderPhone ? (
+                    <Pressable
+                      onPress={() => callPhoneNumber(order.riderPhone, order.riderName)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Call ${order.riderName}`}
+                      className="w-8 h-8 bg-white border border-gray-200 rounded-full items-center justify-center active:bg-gray-100 cursor-pointer"
+                    >
+                      <Ionicons name="call-outline" size={14} color="#EA5410" />
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+          )}
+
+          {/* Customer Cancellation Policy Footer (placed & pre-prep accepted -> Cancel Order; preparing -> Call Store) */}
+          {cancelPolicy.mode !== "none" && (
             <View className="mt-2.5 pt-2.5 border-t border-gray-100 flex-row items-center justify-between gap-2">
               <Text className="text-[11px] text-gray-500 font-medium flex-1">
-                Awaiting store kitchen acceptance
+                {cancelPolicy.hint}
               </Text>
-              <Pressable
-                onPress={() => handleCancelOrder(order)}
-                disabled={isCancelling}
-                className="px-3 py-1.5 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl cursor-pointer"
-              >
-                <Text className="text-xs font-bold text-gray-700">
-                  {isCancelling ? "Cancelling..." : "Cancel Order"}
-                </Text>
-              </Pressable>
+              {cancelPolicy.canDirectCancel ? (
+                <Pressable
+                  onPress={() => handleCancelOrder(order)}
+                  disabled={isCancelling}
+                  className="px-3 py-1.5 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl cursor-pointer shrink-0"
+                >
+                  <Text className="text-xs font-bold text-gray-700">
+                    {isCancelling ? "Cancelling..." : "Cancel Order"}
+                  </Text>
+                </Pressable>
+              ) : cancelPolicy.mode === "call_store" && order.storePhone ? (
+                <Pressable
+                  onPress={() => callPhoneNumber(order.storePhone, restaurantTitle)}
+                  className="px-3 py-1.5 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl flex-row items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Ionicons name="call-outline" size={12} color="#EA5410" />
+                  <Text className="text-xs font-bold text-[#EA5410]">Call Store</Text>
+                </Pressable>
+              ) : null}
             </View>
           )}
         </View>

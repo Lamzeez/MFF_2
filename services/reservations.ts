@@ -174,7 +174,9 @@ export async function reconcileExpiredCustomerReservations(
 }
 
 /**
- * Fetches all reservations for a specific store (for merchants).
+ * Fetches all reservations for a specific store (for merchants) and automatically
+ * expires any past-due pending reservations so merchant queues stay clean even
+ * when customers have not reopened the Orders tab.
  */
 export async function fetchStoreReservations(storeId: string): Promise<ReservationRow[]> {
   const supabase = getSupabaseClient("merchant");
@@ -189,7 +191,52 @@ export async function fetchStoreReservations(storeId: string): Promise<Reservati
     throw new Error(error.message);
   }
 
-  return data || [];
+  return reconcileExpiredStoreReservations(data || []);
+}
+
+/**
+ * Merchant-side automatic expiration of pending reservations whose scheduled
+ * Mati City date/time has already passed without confirmation.
+ */
+export async function reconcileExpiredStoreReservations(
+  reservations: ReservationRow[]
+): Promise<ReservationRow[]> {
+  const expiredPending = reservations.filter(
+    (res) => evaluateReservationLifecycle(res).isExpiredPending
+  );
+  if (expiredPending.length === 0) return reservations;
+
+  const supabase = getSupabaseClient("merchant");
+  const reconciledMap = new Map<string, Partial<ReservationRow>>();
+
+  await Promise.all(
+    expiredPending.map(async (res) => {
+      try {
+        const { error } = await supabase
+          .from("table_reservations")
+          .update({
+            status: "cancelled",
+            store_notes: EXPIRED_PENDING_RESERVATION_NOTE,
+          })
+          .eq("id", res.id)
+          .eq("status", "pending");
+
+        if (!error) {
+          reconciledMap.set(res.id, {
+            status: "cancelled",
+            store_notes: EXPIRED_PENDING_RESERVATION_NOTE,
+          });
+        }
+      } catch {
+        // Non-fatal: merchant UI still sees expired state gracefully
+      }
+    })
+  );
+
+  if (reconciledMap.size === 0) return reservations;
+  return reservations.map((res) =>
+    reconciledMap.has(res.id) ? { ...res, ...reconciledMap.get(res.id)! } : res
+  );
 }
 
 /**

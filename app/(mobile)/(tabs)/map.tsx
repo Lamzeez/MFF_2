@@ -545,6 +545,7 @@ export default function MobileMapScreen() {
         voucherCode: orderPayload.voucherCode,
         voucherId: orderPayload.voucherId,
         discount: orderPayload.discount,
+        customerCoordinates: orderPayload.customerCoordinates,
         bypassHoursCheck: true,
       });
 

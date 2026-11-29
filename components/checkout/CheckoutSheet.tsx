@@ -12,11 +12,13 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import * as Location from "expo-location";
 import { FoodItem } from "../../types/restaurant";
 import { BottomSheetModal } from "../ui/BottomSheetModal";
 import { BarangayAutofillInput } from "../ui/BarangayAutofillInput";
 import { MATI_BARANGAYS } from "../../mock/barangays";
 import { useSession } from "../../context/SessionContext";
+import { usePrompt } from "../../context/PromptContext";
 import { useCart, CartItem } from "../../context/CartContext";
 import {
   validateVoucherCode,
@@ -45,6 +47,7 @@ export interface CheckoutConfirmedPayload {
   discount?: number;
   storeName?: string;
   storeId?: string;
+  customerCoordinates?: { latitude: number; longitude: number };
 }
 
 interface CheckoutSheetProps {
@@ -63,6 +66,7 @@ export function CheckoutSheet({
   onConfirmOrder,
 }: CheckoutSheetProps) {
   const { identity } = useSession();
+  const { showError } = usePrompt();
   const {
     items: cartItems,
     storeName: cartStoreName,
@@ -80,6 +84,72 @@ export function CheckoutSheet({
   const [selectedBarangay, setSelectedBarangay] = useState("Central (City Proper/Poblacion)");
   const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
+  const [dropoffCoords, setDropoffCoords] = useState<{ latitude: number; longitude: number } | null>(
+    null
+  );
+  const [isLocatingDropoff, setIsLocatingDropoff] = useState(false);
+
+  const captureDropoffGps = async (notifyOnDenied: boolean = true) => {
+    setIsLocatingDropoff(true);
+    try {
+      if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.geolocation) {
+        await new Promise<void>((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              setDropoffCoords({
+                latitude: Number(pos.coords.latitude.toFixed(6)),
+                longitude: Number(pos.coords.longitude.toFixed(6)),
+              });
+              resolve();
+            },
+            () => {
+              if (notifyOnDenied) {
+                showError(
+                  "GPS Unavailable",
+                  "Allow location access in your browser to pin your exact drop-off doorstep."
+                );
+              }
+              resolve();
+            },
+            { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
+          );
+        });
+        return;
+      }
+
+      const perm = notifyOnDenied
+        ? await Location.requestForegroundPermissionsAsync()
+        : await Location.getForegroundPermissionsAsync();
+      if (perm.status !== "granted") {
+        if (notifyOnDenied) {
+          showError(
+            "Location Access Needed",
+            "Enable location permissions to pin your exact delivery doorstep."
+          );
+        }
+        return;
+      }
+      const pos = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      setDropoffCoords({
+        latitude: Number(pos.coords.latitude.toFixed(6)),
+        longitude: Number(pos.coords.longitude.toFixed(6)),
+      });
+    } catch {
+      if (notifyOnDenied) {
+        showError("GPS Error", "Could not read your current GPS location right now.");
+      }
+    } finally {
+      setIsLocatingDropoff(false);
+    }
+  };
+
+  useEffect(() => {
+    if (visible && step === 2 && fulfillment === "delivery" && !dropoffCoords) {
+      void captureDropoffGps(false);
+    }
+  }, [visible, step, fulfillment]);
 
   // Pillar 2: 1-Tap Saved Addresses
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
@@ -274,6 +344,7 @@ export function CheckoutSheet({
       discount,
       storeName: effectiveStoreName,
       storeId: cartStoreId || dish?.storeId,
+      customerCoordinates: fulfillment === "delivery" && dropoffCoords ? dropoffCoords : undefined,
     };
 
     onConfirmOrder(payload);
@@ -762,6 +833,44 @@ export function CheckoutSheet({
                   className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-900 mb-2.5 font-medium"
                   placeholderTextColor="#9CA3AF"
                 />
+
+                {/* Doorstep GPS Pin for Exact Rider Navigation & <500m Proximity Alerts */}
+                {fulfillment === "delivery" && (
+                  <View className="flex-row items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 mb-2.5">
+                    <View className="flex-row items-center gap-2 flex-1 min-w-0">
+                      <Ionicons
+                        name={dropoffCoords ? "locate" : "location-outline"}
+                        size={15}
+                        color={dropoffCoords ? "#2563EB" : "#6B7280"}
+                      />
+                      <View className="flex-1 min-w-0">
+                        <Text className="text-[11px] font-bold text-gray-800" numberOfLines={1}>
+                          {dropoffCoords ? "Exact Doorstep GPS Pin Attached" : "Pin Exact Doorstep GPS"}
+                        </Text>
+                        <Text className="text-[10px] text-gray-500" numberOfLines={1}>
+                          {dropoffCoords
+                            ? `${dropoffCoords.latitude.toFixed(5)}, ${dropoffCoords.longitude.toFixed(5)}`
+                            : "Improves courier ETA & nearby arrival alerts"}
+                        </Text>
+                      </View>
+                    </View>
+                    <Pressable
+                      onPress={() => void captureDropoffGps(true)}
+                      disabled={isLocatingDropoff}
+                      accessibilityRole="button"
+                      accessibilityLabel="Capture doorstep GPS pin"
+                      className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg active:bg-gray-100 cursor-pointer shrink-0"
+                    >
+                      {isLocatingDropoff ? (
+                        <ActivityIndicator size="small" color="#2563EB" />
+                      ) : (
+                        <Text className="text-[11px] font-bold text-[#2563EB]">
+                          {dropoffCoords ? "Refresh" : "Use GPS"}
+                        </Text>
+                      )}
+                    </Pressable>
+                  </View>
+                )}
 
                 {/* Special Instructions */}
                 <Text className="text-xs font-bold text-gray-700 mb-1">

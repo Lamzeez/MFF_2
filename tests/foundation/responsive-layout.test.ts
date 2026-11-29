@@ -1509,3 +1509,88 @@ test("Orders & Bookings screen removes mock/hardcoded data, fixes customer cance
   assert.equal(ordersSrc.includes("Past & Expired Bookings ("), true);
   assert.equal(reservationsSvcSrc.includes("reconcileExpiredCustomerReservations"), true);
 });
+
+test("Phase 86: merchant auto-expiration, customer drop-off GPS pin, pickup UI, and pre-prep order cancellation", async () => {
+  const {
+    ABANDONED_PLACED_ORDER_HOURS,
+    appendCustomerDropoffCoordsTag,
+    getCustomerCancelPolicy,
+    getLiveOrderEtaLabel,
+    isOrderAbandonedPlaced,
+    parseCustomerDropoffCoords,
+    stripCustomerDropoffCoordsTag,
+  } = await import("../../lib/orders-lifecycle");
+
+  const nowMs = new Date("2026-11-30T14:00:00+08:00").getTime();
+
+  // 1. Abandoned placed order detection (>= 12 hours old)
+  assert.equal(ABANDONED_PLACED_ORDER_HOURS, 12);
+  assert.equal(
+    isOrderAbandonedPlaced("placed", "2026-11-30T01:00:00+08:00", nowMs),
+    true
+  );
+  assert.equal(
+    isOrderAbandonedPlaced("placed", "2026-11-30T10:00:00+08:00", nowMs),
+    false
+  );
+  assert.equal(
+    isOrderAbandonedPlaced("preparing", "2026-11-29T01:00:00+08:00", nowMs),
+    false
+  );
+
+  // 2. Customer drop-off GPS coordinates parsing & zero-downtime note tag round-trip
+  const taggedNotes = appendCustomerDropoffCoordsTag("Near blue gate", {
+    latitude: 6.9551234,
+    longitude: 126.2165432,
+  });
+  assert.match(taggedNotes, /\[GPS:6\.955123,126\.216543\]/);
+  assert.equal(stripCustomerDropoffCoordsTag(taggedNotes), "Near blue gate");
+
+  const parsedFromTag = parseCustomerDropoffCoords(null, null, taggedNotes);
+  assert.deepEqual(parsedFromTag, { latitude: 6.955123, longitude: 126.216543 });
+
+  // Native DB columns take precedence over fallback tag
+  const parsedFromColumns = parseCustomerDropoffCoords(6.961, 126.221, taggedNotes);
+  assert.deepEqual(parsedFromColumns, { latitude: 6.961, longitude: 126.221 });
+
+  // 3. Customer cancellation policy across order statuses
+  assert.equal(getCustomerCancelPolicy("placed").mode, "direct");
+  assert.equal(getCustomerCancelPolicy("placed").canDirectCancel, true);
+  assert.equal(getCustomerCancelPolicy("accepted").mode, "pre_prep");
+  assert.equal(getCustomerCancelPolicy("accepted").canDirectCancel, true);
+  assert.equal(getCustomerCancelPolicy("preparing").mode, "call_store");
+  assert.equal(getCustomerCancelPolicy("preparing").canDirectCancel, false);
+  assert.equal(getCustomerCancelPolicy("ready_for_pickup").mode, "none");
+  assert.equal(getCustomerCancelPolicy("out_for_delivery").mode, "none");
+  assert.equal(getCustomerCancelPolicy("delivered").mode, "none");
+
+  // 4. Self-pickup ETA labels
+  assert.equal(getLiveOrderEtaLabel("placed", null, "pickup"), "Awaiting store confirmation");
+  assert.equal(getLiveOrderEtaLabel("preparing", null, "pickup"), "Preparing for pickup");
+  assert.equal(getLiveOrderEtaLabel("ready_for_pickup", null, "pickup"), "Ready at counter");
+  assert.equal(getLiveOrderEtaLabel("delivered", null, "pickup"), "Picked up");
+
+  // 5. Source verification across services, checkout, orders, rider, and SQL migration
+  const reservationsSvcSrc = readSource("services/reservations.ts");
+  const ordersSvcSrc = readSource("services/orders.ts");
+  const checkoutSrc = readSource("components/checkout/CheckoutSheet.tsx");
+  const ordersSrc = readSource("app/(mobile)/(tabs)/orders.tsx");
+  const riderSrc = readSource("app/(mobile)/rider/index.tsx");
+  const migrationSrc = readSource(
+    "supabase/migrations/20261130000100_orders_dropoff_coords_and_cancel_rls.sql"
+  );
+
+  assert.equal(reservationsSvcSrc.includes("reconcileExpiredStoreReservations"), true);
+  assert.equal(ordersSvcSrc.includes("reconcileAbandonedPlacedOrders"), true);
+  assert.equal(ordersSvcSrc.includes("customer_latitude"), true);
+  assert.equal(checkoutSrc.includes("captureDropoffGps"), true);
+  assert.equal(checkoutSrc.includes("customerCoordinates"), true);
+  assert.equal(ordersSrc.includes("Counter Pickup Code"), true);
+  assert.equal(ordersSrc.includes("Self-Pickup at Store"), true);
+  assert.equal(ordersSrc.includes("Picked Up"), true);
+  assert.equal(ordersSrc.includes("getCustomerCancelPolicy"), true);
+  assert.equal(riderSrc.includes("customerLatitude"), true);
+  assert.equal(migrationSrc.includes("customer_latitude"), true);
+  assert.equal(migrationSrc.includes("status in ('placed', 'accepted')"), true);
+  assert.equal(migrationSrc.includes("expire_stale_orders_and_reservations"), true);
+});

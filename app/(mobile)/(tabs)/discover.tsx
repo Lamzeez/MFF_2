@@ -374,6 +374,7 @@ export default function MobileHomeScreen() {
         voucherCode: orderPayload.voucherCode,
         voucherId: orderPayload.voucherId,
         discount: orderPayload.discount,
+        customerCoordinates: orderPayload.customerCoordinates,
         bypassHoursCheck: true,
       });
 

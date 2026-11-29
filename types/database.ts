@@ -161,6 +161,8 @@ isOneToOne: false
                     "courier_longitude"?: number | null,
                     "courier_heading"?: number | null,
                     "courier_updated_at"?: string | null,
+                    "customer_latitude"?: number | null,
+                    "customer_longitude"?: number | null,
                     "cod_remitted"?: boolean,
                     "cod_remitted_at"?: string | null,
                     "cod_remitted_by"?: string | null
@@ -193,6 +195,8 @@ isOneToOne: false
                     "courier_longitude"?: number | null,
                     "courier_heading"?: number | null,
                     "courier_updated_at"?: string | null,
+                    "customer_latitude"?: number | null,
+                    "customer_longitude"?: number | null,
                     "cod_remitted"?: boolean,
                     "cod_remitted_at"?: string | null,
                     "cod_remitted_by"?: string | null
@@ -225,6 +229,8 @@ isOneToOne: false
                     "courier_longitude"?: number | null,
                     "courier_heading"?: number | null,
                     "courier_updated_at"?: string | null,
+                    "customer_latitude"?: number | null,
+                    "customer_longitude"?: number | null,
                     "cod_remitted"?: boolean,
                     "cod_remitted_at"?: string | null,
                     "cod_remitted_by"?: string | null

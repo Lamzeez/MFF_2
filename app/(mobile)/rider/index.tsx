@@ -241,8 +241,14 @@ export default function MobileRiderMode() {
       ]);
 
       const mappedJobs: RiderJob[] = jobs.map((o) => {
-        const sCoords = resolveMatiCoordinates(o.storeAddress || o.storeName);
-        const cCoords = resolveMatiCoordinates(o.barangay || o.deliveryAddress);
+        const sCoords =
+          typeof o.storeLatitude === "number" && typeof o.storeLongitude === "number"
+            ? { latitude: o.storeLatitude, longitude: o.storeLongitude }
+            : resolveMatiCoordinates(o.storeAddress || o.storeName);
+        const cCoords =
+          typeof o.customerLatitude === "number" && typeof o.customerLongitude === "number"
+            ? { latitude: o.customerLatitude, longitude: o.customerLongitude }
+            : resolveMatiCoordinates(o.barangay || o.deliveryAddress);
         return {
           id: o.orderNumber.replace("MFF-", "") || o.id.slice(0, 5),
           rawOrderId: o.id,
@@ -280,8 +286,14 @@ export default function MobileRiderMode() {
 
       if (myDeliveries.active.length > 0) {
         const activeO = myDeliveries.active[0];
-        const sCoords = resolveMatiCoordinates(activeO.storeAddress || activeO.storeName);
-        const cCoords = resolveMatiCoordinates(activeO.barangay || activeO.deliveryAddress);
+        const sCoords =
+          typeof activeO.storeLatitude === "number" && typeof activeO.storeLongitude === "number"
+            ? { latitude: activeO.storeLatitude, longitude: activeO.storeLongitude }
+            : resolveMatiCoordinates(activeO.storeAddress || activeO.storeName);
+        const cCoords =
+          typeof activeO.customerLatitude === "number" && typeof activeO.customerLongitude === "number"
+            ? { latitude: activeO.customerLatitude, longitude: activeO.customerLongitude }
+            : resolveMatiCoordinates(activeO.barangay || activeO.deliveryAddress);
         const activeMapped: RiderJob = {
           id: activeO.orderNumber.replace("MFF-", "") || activeO.id.slice(0, 5),
           rawOrderId: activeO.id,

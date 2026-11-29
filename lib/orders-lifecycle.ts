@@ -9,8 +9,14 @@ import {
 export const EXPIRED_PENDING_RESERVATION_NOTE =
   "Expired: Scheduled reservation time elapsed without store confirmation.";
 
+export const EXPIRED_ABANDONED_ORDER_NOTE =
+  "Expired: Order was not accepted by the restaurant within 12 hours.";
+
 export const RESERVATION_HOLD_GRACE_MINUTES = 15;
 export const STALE_UNACCEPTED_ORDER_MINUTES = 30;
+export const ABANDONED_PLACED_ORDER_HOURS = 12;
+
+const DROPOFF_GPS_TAG_REGEX = /\[GPS:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)\]/i;
 
 export interface ReservationLifecycleInput {
   status: string;
@@ -186,12 +192,142 @@ export function isOrderStaleUnaccepted(
 }
 
 /**
- * Produces truthful, status-accurate ETA/progress text (no hardcoded "~10-15 mins away").
+ * Detects a placed order abandoned for >= 12 hours so both Customer and Merchant views
+ * can automatically close stale unaccepted orders.
+ */
+export function isOrderAbandonedPlaced(
+  status: OrderStatus | string,
+  createdAt?: string | null,
+  nowMs: number = Date.now(),
+  thresholdHours: number = ABANDONED_PLACED_ORDER_HOURS
+): boolean {
+  if (status !== "placed" || !createdAt) return false;
+  const createdMs = new Date(createdAt).getTime();
+  if (Number.isNaN(createdMs)) return false;
+  return nowMs - createdMs >= thresholdHours * 60 * 60 * 1000;
+}
+
+/**
+ * Resolves customer drop-off GPS coordinates from dedicated DB columns first,
+ * falling back to an encoded `[GPS:lat,lng]` tag in order notes for zero-downtime compatibility.
+ */
+export function parseCustomerDropoffCoords(
+  customerLatitude?: number | null,
+  customerLongitude?: number | null,
+  notes?: string | null
+): { latitude: number; longitude: number } | null {
+  if (
+    typeof customerLatitude === "number" &&
+    typeof customerLongitude === "number" &&
+    Number.isFinite(customerLatitude) &&
+    Number.isFinite(customerLongitude)
+  ) {
+    return { latitude: customerLatitude, longitude: customerLongitude };
+  }
+  if (typeof notes === "string") {
+    const match = notes.match(DROPOFF_GPS_TAG_REGEX);
+    if (match) {
+      const lat = Number(match[1]);
+      const lng = Number(match[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        return { latitude: lat, longitude: lng };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Strips the internal `[GPS:lat,lng]` metadata tag from customer-visible order notes.
+ */
+export function stripCustomerDropoffCoordsTag(notes?: string | null): string {
+  if (!notes) return "";
+  return notes.replace(DROPOFF_GPS_TAG_REGEX, "").replace(/\s{2,}/g, " ").trim();
+}
+
+/**
+ * Encodes drop-off GPS coordinates into notes as a compact fallback tag when needed.
+ */
+export function appendCustomerDropoffCoordsTag(
+  notes: string,
+  coords?: { latitude: number; longitude: number } | null
+): string {
+  const clean = stripCustomerDropoffCoordsTag(notes);
+  if (!coords || !Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) {
+    return clean;
+  }
+  const tag = `[GPS:${coords.latitude.toFixed(6)},${coords.longitude.toFixed(6)}]`;
+  return clean ? `${clean} ${tag}` : tag;
+}
+
+export interface CustomerCancelPolicy {
+  mode: "direct" | "pre_prep" | "call_store" | "none";
+  canDirectCancel: boolean;
+  hint: string;
+}
+
+/**
+ * Determines customer cancellation capability by order lifecycle stage:
+ * - placed: direct cancellation while awaiting kitchen acceptance
+ * - accepted: pre-prep cancellation before kitchen moves to preparing
+ * - preparing: kitchen is already cooking; direct customer to call the store
+ */
+export function getCustomerCancelPolicy(status: OrderStatus | string): CustomerCancelPolicy {
+  if (status === "placed") {
+    return {
+      mode: "direct",
+      canDirectCancel: true,
+      hint: "Awaiting store kitchen acceptance",
+    };
+  }
+  if (status === "accepted") {
+    return {
+      mode: "pre_prep",
+      canDirectCancel: true,
+      hint: "Accepted · You can still cancel before kitchen starts preparing",
+    };
+  }
+  if (status === "preparing") {
+    return {
+      mode: "call_store",
+      canDirectCancel: false,
+      hint: "Kitchen is already preparing · Call store to request changes",
+    };
+  }
+  return {
+    mode: "none",
+    canDirectCancel: false,
+    hint: "",
+  };
+}
+
+/**
+ * Produces truthful, status-accurate ETA/progress text for both Delivery and Self-Pickup orders.
  */
 export function getLiveOrderEtaLabel(
   status: OrderStatus | string,
-  distToCustomerKm: number | null
+  distToCustomerKm: number | null,
+  fulfillmentType: "delivery" | "pickup" = "delivery"
 ): string {
+  if (fulfillmentType === "pickup") {
+    switch (status) {
+      case "placed":
+        return "Awaiting store confirmation";
+      case "accepted":
+        return "Accepted by store";
+      case "preparing":
+        return "Preparing for pickup";
+      case "ready_for_pickup":
+        return "Ready at counter";
+      case "delivered":
+        return "Picked up";
+      case "cancelled":
+        return "Cancelled";
+      default:
+        return "Updating status";
+    }
+  }
+
   switch (status) {
     case "placed":
       return "Awaiting store confirmation";

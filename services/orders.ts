@@ -11,6 +11,13 @@ import {
   parsePostGisPoint,
   GeoCoordinates,
 } from "../lib/geo-serviceability";
+import {
+  EXPIRED_ABANDONED_ORDER_NOTE,
+  appendCustomerDropoffCoordsTag,
+  isOrderAbandonedPlaced,
+  parseCustomerDropoffCoords,
+  stripCustomerDropoffCoordsTag,
+} from "../lib/orders-lifecycle";
 
 export interface CreateOrderPayload {
   storeId: string;
@@ -55,6 +62,8 @@ export interface LiveOrder {
   storeLongitude?: number | null;
   customerName?: string;
   customerPhone?: string;
+  customerLatitude?: number | null;
+  customerLongitude?: number | null;
   riderId?: string | null;
   riderName?: string;
   riderPhone?: string;
@@ -128,6 +137,12 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
   }
 
   const parsedStoreCoords = parsePostGisPoint(row.stores?.location);
+  const parsedCustomerCoords = parseCustomerDropoffCoords(
+    row.customer_latitude,
+    row.customer_longitude,
+    notesText
+  );
+  const visibleNotes = stripCustomerDropoffCoordsTag(notesText);
 
   return {
     id: row.id,
@@ -141,6 +156,8 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     storeLongitude: parsedStoreCoords?.longitude ?? null,
     customerName: row.customer?.display_name || row.profiles?.display_name || "Mati Foodie",
     customerPhone: row.customer_phone || row.customer?.contact_phone || row.profiles?.contact_phone || "",
+    customerLatitude: parsedCustomerCoords?.latitude ?? null,
+    customerLongitude: parsedCustomerCoords?.longitude ?? null,
     riderId: row.rider_id,
     riderName: row.rider?.display_name || row.rider_profiles?.display_name,
     riderPhone: row.rider?.contact_phone || row.rider_profiles?.contact_phone,
@@ -155,7 +172,7 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     total: Math.round((row.total_centavos ?? row.total_amount_centavos ?? 0) / 100),
     deliveryAddress: row.delivery_address,
     barangay: row.barangay,
-    notes: notesText,
+    notes: visibleNotes,
     handshakePin: row.handshake_pin,
     items,
     isRebroadcast,
@@ -245,7 +262,12 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
     }
   }
 
-  // 1. Insert Order
+  const dropoffCoords =
+    payload.fulfillmentType === "delivery" && payload.customerCoordinates
+      ? payload.customerCoordinates
+      : null;
+
+  // 1. Insert Order (persists exact customer_latitude / customer_longitude when available)
   const orderInsertPayload: any = {
     customer_id: user.id,
     store_id: payload.storeId,
@@ -263,24 +285,41 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
     handshake_pin: handshakePin,
     voucher_code: payload.voucherCode || null,
     voucher_id: payload.voucherId || null,
+    ...(dropoffCoords
+      ? {
+          customer_latitude: dropoffCoords.latitude,
+          customer_longitude: dropoffCoords.longitude,
+        }
+      : {}),
   };
 
   let { data: orderData, error: orderError } = await client
     .from("orders")
     .insert(orderInsertPayload)
-    .select("*, stores(name, address_text, public_phone), profiles:customer_id(display_name, contact_phone)")
+    .select("*, stores(name, address_text, public_phone, location), profiles:customer_id(display_name, contact_phone)")
     .single();
 
   if (orderError) {
-    // If remote schema has not yet applied migration columns, retry inserting without them
+    // If remote schema has not yet applied newer columns, retry cleanly with compact note fallbacks
     if (
       orderError.message?.includes("discount_centavos") ||
       orderError.message?.includes("voucher_code") ||
-      orderError.message?.includes("voucher_id")
+      orderError.message?.includes("voucher_id") ||
+      orderError.message?.includes("customer_latitude") ||
+      orderError.message?.includes("customer_longitude")
     ) {
-      const fallbackNotes = payload.voucherCode
-        ? `${payload.notes || ""}${payload.notes ? " " : ""}[Promo: ${payload.voucherCode} -₱${discountPesos}]`
-        : payload.notes || "";
+      const missingVoucherCols =
+        orderError.message?.includes("discount_centavos") ||
+        orderError.message?.includes("voucher_code") ||
+        orderError.message?.includes("voucher_id");
+
+      let fallbackNotes = initialNotes;
+      if (missingVoucherCols && payload.voucherCode) {
+        fallbackNotes = `${fallbackNotes}${fallbackNotes ? " " : ""}[Promo: ${payload.voucherCode} -₱${discountPesos}]`;
+      }
+      if (dropoffCoords) {
+        fallbackNotes = appendCustomerDropoffCoordsTag(fallbackNotes, dropoffCoords);
+      }
 
       const fallbackPayload: any = {
         customer_id: user.id,
@@ -296,12 +335,19 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
         customer_phone: payload.customerPhone || null,
         notes: fallbackNotes,
         handshake_pin: handshakePin,
+        ...(!missingVoucherCols
+          ? {
+              discount_centavos: discountCentavos,
+              voucher_code: payload.voucherCode || null,
+              voucher_id: payload.voucherId || null,
+            }
+          : {}),
       };
 
       const retryRes = await client
         .from("orders")
         .insert(fallbackPayload)
-        .select("*, stores(name, address_text, public_phone), profiles:customer_id(display_name, contact_phone)")
+        .select("*, stores(name, address_text, public_phone, location), profiles:customer_id(display_name, contact_phone)")
         .single();
 
       orderData = retryRes.data;
@@ -362,7 +408,55 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
 }
 
 /**
- * Fetches all orders placed by the current authenticated customer.
+ * Automatically closes abandoned `placed` orders that remained unaccepted for >= 12 hours.
+ * Works cleanly on both Customer and Merchant dashboards using the caller's own RLS scope.
+ */
+export async function reconcileAbandonedPlacedOrders(
+  orders: LiveOrder[],
+  scope: AuthPortalScope
+): Promise<LiveOrder[]> {
+  const abandoned = orders.filter((o) => isOrderAbandonedPlaced(o.status, o.createdAt));
+  if (abandoned.length === 0) return orders;
+
+  const client = getSupabaseClient(scope);
+  const reconciled = new Map<string, Partial<LiveOrder>>();
+
+  await Promise.all(
+    abandoned.map(async (order) => {
+      try {
+        const nextNotes = order.notes
+          ? `${order.notes} ${EXPIRED_ABANDONED_ORDER_NOTE}`
+          : EXPIRED_ABANDONED_ORDER_NOTE;
+        const { error } = await client
+          .from("orders")
+          .update({
+            status: "cancelled",
+            notes: nextNotes,
+          })
+          .eq("id", order.id)
+          .eq("status", "placed");
+
+        if (!error) {
+          reconciled.set(order.id, {
+            status: "cancelled",
+            notes: nextNotes,
+          });
+        }
+      } catch {
+        // Non-fatal: continue gracefully if offline
+      }
+    })
+  );
+
+  if (reconciled.size === 0) return orders;
+  return orders.map((order) =>
+    reconciled.has(order.id) ? { ...order, ...reconciled.get(order.id)! } : order
+  );
+}
+
+/**
+ * Fetches all orders placed by the current authenticated customer and reconciles
+ * any abandoned unaccepted orders (>12h).
  */
 export async function fetchCustomerOrders(): Promise<LiveOrder[]> {
   try {
@@ -377,7 +471,8 @@ export async function fetchCustomerOrders(): Promise<LiveOrder[]> {
       .order("created_at", { ascending: false });
 
     if (error || !data) return [];
-    return data.map(mapDatabaseOrderToLiveOrder);
+    const mapped = data.map(mapDatabaseOrderToLiveOrder);
+    return reconcileAbandonedPlacedOrders(mapped, "customer");
   } catch (err) {
     console.error("fetchCustomerOrders error:", err);
     return [];
@@ -385,19 +480,21 @@ export async function fetchCustomerOrders(): Promise<LiveOrder[]> {
 }
 
 /**
- * Fetches orders for a specific store (for merchant kitchen KDS display).
+ * Fetches orders for a specific store (for merchant kitchen KDS display) and
+ * automatically closes any abandoned unaccepted orders (>12h).
  */
 export async function fetchStoreOrders(storeId: string): Promise<LiveOrder[]> {
   try {
     const client = getSupabaseClient("merchant");
     const { data, error } = await client
       .from("orders")
-      .select("*, order_items(*), stores(name, address_text, public_phone), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+      .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
       .eq("store_id", storeId)
       .order("created_at", { ascending: false });
 
     if (error || !data) return [];
-    return data.map(mapDatabaseOrderToLiveOrder);
+    const mapped = data.map(mapDatabaseOrderToLiveOrder);
+    return reconcileAbandonedPlacedOrders(mapped, "merchant");
   } catch (err) {
     console.error("fetchStoreOrders error:", err);
     return [];
@@ -469,7 +566,7 @@ export async function fetchAvailableRiderJobs(): Promise<LiveOrder[]> {
 
     const { data, error } = await client
       .from("orders")
-      .select("*, order_items(*), stores(name, address_text, public_phone, barangay), customer:customer_id(display_name, contact_phone)")
+      .select("*, order_items(*), stores(name, address_text, public_phone, barangay, location), customer:customer_id(display_name, contact_phone)")
       .eq("status", "ready_for_pickup")
       .is("rider_id", null)
       .eq("fulfillment_type", "delivery")
@@ -497,7 +594,7 @@ export async function fetchRiderDeliveries(): Promise<{
 
     const { data, error } = await client
       .from("orders")
-      .select("*, order_items(*), stores(name, address_text, public_phone, barangay), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+      .select("*, order_items(*), stores(name, address_text, public_phone, barangay, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
       .eq("rider_id", user.id)
       .order("updated_at", { ascending: false });
 

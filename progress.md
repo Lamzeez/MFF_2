@@ -4,6 +4,25 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-30.
 
+## Phase 86: Orders Follow-Up — Merchant Auto-Expiration, Customer Drop-Off GPS Pin, Self-Pickup UI & Pre-Prep Cancellation (2026-11-30)
+
+### Completed Work
+- **Merchant-Side Auto-Expiration & Cleanup (`services/reservations.ts`, `services/orders.ts`, `lib/orders-lifecycle.ts`, `supabase/migrations/20261130000100_orders_dropoff_coords_and_cancel_rls.sql`)**:
+  - Added `reconcileExpiredStoreReservations` wired into `fetchStoreReservations(storeId)` so past-due `pending` bookings automatically expire on the Merchant Dashboard even before the customer opens `/orders`.
+  - Added `isOrderAbandonedPlaced` (`≥12h` unaccepted `placed` orders) and `reconcileAbandonedPlacedOrders` wired into both `fetchCustomerOrders()` and `fetchStoreOrders(storeId)` so abandoned orders automatically cancel cleanly.
+  - Added `public.expire_stale_orders_and_reservations()` security-definer SQL function for optional scheduled (`pg_cron`/Edge Function) cleanup on hosted Supabase.
+- **Exact Customer Drop-Off GPS Pin (`components/checkout/CheckoutSheet.tsx`, `services/orders.ts`, `types/database.ts`, `app/(mobile)/(tabs)/discover.tsx`, `app/(mobile)/(tabs)/map.tsx`, `app/(mobile)/store/[id].tsx`, `app/(mobile)/(tabs)/orders.tsx`, `app/(mobile)/rider/index.tsx`)**:
+  - Added doorstep GPS capture (`captureDropoffGps`) in Checkout Step 2 for delivery orders (auto-capturing quietly when permission is already granted, plus a 1-tap `Use GPS` / `Refresh` control).
+  - Persisted `customer_latitude` and `customer_longitude` on `public.orders` (via new migration) with a zero-downtime `[GPS:lat,lng]` note fallback (`parseCustomerDropoffCoords` / `appendCustomerDropoffCoordsTag` / `stripCustomerDropoffCoordsTag`) if the remote DB hasn't applied the migration yet.
+  - Wired exact `storeLatitude`/`storeLongitude` and `customerLatitude`/`customerLongitude` into Customer live tracking (`orders.tsx`) and Rider job/active delivery maps (`app/(mobile)/rider/index.tsx`) before falling back to barangay center heuristics.
+- **Tailored Self-Pickup Order UI (`app/(mobile)/(tabs)/orders.tsx`, `lib/orders-lifecycle.ts`)**:
+  - For `fulfillment_type === "pickup"` orders, tailored the 4-step tracker (Step 3 `Ready` with `bag-handle-outline`, Step 4 `Picked Up` with `checkmark-done-outline`), added pickup-specific ETA copy (`"Preparing for pickup"`, `"Ready at counter"`, `"Picked up"`), hid the courier map and `"Awaiting Courier Dispatch"` box, displayed `"Counter Pickup Code"`, and added a `"Self-Pickup at Store"` card with a 1-tap `"Directions"` button to `/map`.
+- **Pre-Prep Customer Order Cancellation (`lib/orders-lifecycle.ts`, `app/(mobile)/(tabs)/orders.tsx`, `supabase/migrations/20261130000100_orders_dropoff_coords_and_cancel_rls.sql`)**:
+  - Added `getCustomerCancelPolicy(status)` (`placed` -> `direct`, `accepted` -> `pre_prep`, `preparing` -> `call_store`, later statuses -> `none`) and updated `orders_update` RLS in the new migration to permit customer cancellation on both `placed` and `accepted` orders.
+  - Added graceful fallback to a 1-tap `"Call Store"` floating prompt if `accepted` cancellation is rejected before the migration is applied, and a direct `"Call Store"` footer button once the kitchen starts `preparing`.
+- **Verification**:
+  - Added Phase 86 unit tests in `tests/foundation/responsive-layout.test.ts` covering abandoned order expiration, GPS tag round-trip & column precedence, cancel policy matrix, pickup ETA labels, and source contracts.
+
 ## Phase 85: Orders & Bookings Revamp — Zero Mock Data, Stale/Expired Reservation Auto-Reconciliation, Customer Cancel Scope Fix & Live Tracking (2026-11-30)
 
 ### Completed Work
