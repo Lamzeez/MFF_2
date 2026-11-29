@@ -148,18 +148,21 @@ export function parseOperatingWindow(hoursString?: string | null): StoreOperatin
     };
   }
 
-  const parts = raw.split(/[-–—]/);
   let openMinutes = 7 * 60; // 7:00 AM default
   let closeMinutes = 21 * 60; // 9:00 PM default
 
-  if (parts.length >= 2) {
-    const startStr = parts[0].trim();
-    const endStr = parts[1].replace(/(Daily|Mon|Tue|Wed|Thu|Fri|Sat|Sun|[.,()])/gi, "").trim();
+  const rangeMatch = raw.match(
+    /(\d{1,2}(?::\d{2})?\s*(?:AM|PM)?)\s*(?:[-–—]|\bto\b)\s*(\d{1,2}(?::\d{2})?\s*(?:AM|PM)?)/i
+  );
 
-    const endPeriod = /PM/i.test(endStr) ? "PM" : /AM/i.test(endStr) ? "AM" : "PM";
+  if (rangeMatch) {
+    const startStr = rangeMatch[1].trim();
+    const endStr = rangeMatch[2].trim();
+
+    const endPeriod = /PM/i.test(endStr) ? "PM" : /AM/i.test(endStr) ? "AM" : undefined;
     const startPeriod = /PM/i.test(startStr) ? "PM" : /AM/i.test(startStr) ? "AM" : undefined;
 
-    const parsedStart = parseTimeToMinutes(startStr, startPeriod || "AM");
+    const parsedStart = parseTimeToMinutes(startStr, startPeriod || (endPeriod ? "AM" : undefined));
     const parsedEnd = parseTimeToMinutes(endStr, endPeriod);
 
     if (parsedStart !== null && parsedEnd !== null) {

@@ -327,7 +327,7 @@ export default function StoreProfileScreen() {
 
   const isCurrentlyOpen = useMemo(() => {
     if (!store) return true;
-    if (typeof (store as any).isOpen === "boolean") return (store as any).isOpen;
+    if ((store as any).isOpen === false) return false;
     return isStoreCurrentlyOpen(store.hours).isOpen;
   }, [store]);
 

@@ -34,6 +34,7 @@ import {
   MATI_CITY_HALL_COORDS,
   estimateDeliveryTimeFromDistance,
 } from "../../../lib/geo-serviceability";
+import { isStoreCurrentlyOpen } from "../../../lib/map-filters";
 import {
   createOrder,
   fetchCustomerOrders,
@@ -816,7 +817,7 @@ export default function MobileHomeScreen() {
 
                         {/* Subtle Status / Table Availability Badges */}
                         <View className="absolute top-2.5 left-2.5 right-2.5 flex-row items-center justify-between gap-2">
-                          {resto.isOpen === false ? (
+                          {!isStoreCurrentlyOpen(resto.isOpen !== false, resto.hours) ? (
                             <View className="bg-gray-900/85 px-2.5 py-1 rounded-full">
                               <Text className="text-[10px] font-bold text-white">Closed</Text>
                             </View>

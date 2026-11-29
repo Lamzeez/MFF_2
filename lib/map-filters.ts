@@ -1,3 +1,4 @@
+import { getMatiLocalMinutesOfDay } from "./geo-serviceability";
 import { parseOperatingWindow } from "./reservation-dates";
 
 export type MapQuickFilter = "all" | "closest" | "open" | "serviceable";
@@ -18,12 +19,12 @@ export interface MapFilterableSpot {
 /**
  * Evaluates whether a store is genuinely open right now based on both
  * its manual `is_open` status (and subscription active state) AND its
- * configured `operating_hours` window against the current local time.
+ * configured `operating_hours` window against Mati City local time (Asia/Manila, UTC+8).
  */
 export function isStoreCurrentlyOpen(
   manualIsOpen: boolean,
   operatingHours?: string | null,
-  refDate: Date = new Date()
+  refDate?: Date
 ): boolean {
   if (!manualIsOpen) return false;
 
@@ -32,7 +33,9 @@ export function isStoreCurrentlyOpen(
     return true;
   }
 
-  const currentMinutes = refDate.getHours() * 60 + refDate.getMinutes();
+  const currentMinutes = refDate
+    ? refDate.getHours() * 60 + refDate.getMinutes()
+    : getMatiLocalMinutesOfDay();
 
   if (closeMinutes > openMinutes) {
     return currentMinutes >= openMinutes && currentMinutes < closeMinutes;

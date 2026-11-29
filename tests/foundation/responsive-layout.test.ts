@@ -1298,16 +1298,35 @@ test("Explore Map Option B filters enforce real Near Me (<=3km), operating-hours
     NEAR_ME_MAX_ROAD_KM,
   } = await import("../../lib/map-filters");
 
-  // Real operating hours check
+  // Real operating hours check (including shorthand 7AM-8PM, day-prefixed, "to" separator, overnight, 24h)
   const morning6am = new Date(2026, 10, 30, 6, 8, 0);
   const noon12pm = new Date(2026, 10, 30, 12, 0, 0);
+  const evening9pm = new Date(2026, 10, 30, 21, 0, 0);
   const late11pm = new Date(2026, 10, 30, 23, 30, 0);
 
   assert.equal(isStoreCurrentlyOpen(true, "7:00 AM - 8:30 PM Daily", morning6am), false);
+  assert.equal(isStoreCurrentlyOpen(true, "7AM-8PM", morning6am), false);
+  assert.equal(isStoreCurrentlyOpen(true, "7AM-8PM", noon12pm), true);
+  assert.equal(isStoreCurrentlyOpen(true, "7AM-8PM", evening9pm), false);
+  assert.equal(isStoreCurrentlyOpen(true, "Mon-Sun 7:00 AM - 8:00 PM", morning6am), false);
+  assert.equal(isStoreCurrentlyOpen(true, "Mon-Sun 7:00 AM - 8:00 PM", noon12pm), true);
+  assert.equal(isStoreCurrentlyOpen(true, "7:00 AM to 8:00 PM", morning6am), false);
   assert.equal(isStoreCurrentlyOpen(true, "7:00 AM - 8:30 PM Daily", noon12pm), true);
   assert.equal(isStoreCurrentlyOpen(false, "7:00 AM - 8:30 PM Daily", noon12pm), false);
   assert.equal(isStoreCurrentlyOpen(true, "4:00 PM - 2:00 AM Daily", late11pm), true);
   assert.equal(isStoreCurrentlyOpen(true, "Open 24 Hours", morning6am), true);
+
+  // Also verify geo-serviceability's isStoreCurrentlyOpen parses shorthand & day-prefixed schedules
+  const geo = await import("../../lib/geo-serviceability");
+  assert.equal(geo.isStoreCurrentlyOpen("7AM-8PM", morning6am).isOpen, false);
+  assert.equal(geo.isStoreCurrentlyOpen("7AM-8PM", noon12pm).isOpen, true);
+  assert.equal(geo.isStoreCurrentlyOpen("Mon-Sun 7:00 AM - 8:00 PM", morning6am).isOpen, false);
+
+  // Verify Home and Store Profile evaluate operating hours too (not just manual is_open)
+  const discoverSrc = readSource("app/(mobile)/(tabs)/discover.tsx");
+  const storePageSrc = readSource("app/(mobile)/store/[id].tsx");
+  assert.equal(discoverSrc.includes("isStoreCurrentlyOpen(resto.isOpen !== false, resto.hours)"), true);
+  assert.equal(storePageSrc.includes("if ((store as any).isOpen === false) return false;"), true);
 
   const spots = [
     {

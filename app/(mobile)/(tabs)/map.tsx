@@ -338,9 +338,9 @@ export default function MobileMapScreen() {
     return () => clearInterval(interval);
   }, []);
 
-  // Compute live distance, road ETA, real-time open status, and delivery serviceability
+  // Compute live distance, road ETA, real-time Mati City (UTC+8) open status, and delivery serviceability
   const spotsWithEvaluation = useMemo(() => {
-    const nowDate = new Date(nowTick);
+    void nowTick;
     return rawSpots.map((spot) => {
       const evaluation: StoreDeliveryEvaluation = evaluateStoreDeliveryServiceability(
         userLocation,
@@ -354,7 +354,7 @@ export default function MobileMapScreen() {
         }
       );
 
-      const isOpenNow = isStoreCurrentlyOpen(spot.open, spot.hours, nowDate);
+      const isOpenNow = isStoreCurrentlyOpen(spot.open, spot.hours);
 
       return {
         ...spot,
@@ -941,8 +941,24 @@ export default function MobileMapScreen() {
                         {selectedSpot.category} · {selectedSpot.area}
                       </Text>
 
-                      {/* Clean metadata row: Single Star Live Rating, Distance/ETA, Available Tables */}
+                      {/* Clean metadata row: Open/Closed Status, Single Star Live Rating, Distance/ETA, Available Tables */}
                       <View className="flex-row items-center gap-1.5 flex-wrap">
+                        <View
+                          className={`px-2 py-0.5 rounded-lg border ${
+                            selectedSpot.isOpenNow
+                              ? "bg-emerald-50 border-emerald-200"
+                              : "bg-gray-100 border-gray-200"
+                          }`}
+                        >
+                          <Text
+                            className={`text-[11px] font-bold ${
+                              selectedSpot.isOpenNow ? "text-emerald-700" : "text-gray-500"
+                            }`}
+                          >
+                            {selectedSpot.isOpenNow ? "Open" : "Closed"}
+                          </Text>
+                        </View>
+
                         <View className="flex-row items-center gap-1 bg-gray-50 border border-gray-200 px-2 py-0.5 rounded-lg">
                           <Ionicons
                             name={ratingLabel ? "star" : "star-outline"}

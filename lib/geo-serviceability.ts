@@ -329,16 +329,16 @@ export interface StoreHoursEvaluation {
 }
 
 /**
- * Parses time string like "7:30 AM" or "07:30" or "9:00 PM" into minutes from midnight (0..1439).
+ * Parses time string like "7:30 AM", "7AM", "07:30", or "9:00 PM" into minutes from midnight (0..1439).
  */
-function parseTimeToMinutes(timeStr: string): number | null {
+function parseTimeToMinutes(timeStr: string, fallbackPeriod?: string): number | null {
   const clean = timeStr.trim().toUpperCase();
-  const match12 = clean.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+  const match12 = clean.match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/i);
   if (!match12) return null;
 
   let hours = parseInt(match12[1], 10);
-  const minutes = parseInt(match12[2], 10);
-  const period = match12[3];
+  const minutes = match12[2] ? parseInt(match12[2], 10) : 0;
+  const period = match12[3] || fallbackPeriod;
 
   if (period) {
     if (period === "PM" && hours < 12) hours += 12;
@@ -349,13 +349,40 @@ function parseTimeToMinutes(timeStr: string): number | null {
 }
 
 /**
+ * Resolves the current minute-of-day (0..1439) in Mati City local time (Asia/Manila, UTC+8).
+ */
+export function getMatiLocalMinutesOfDay(date: Date = new Date()): number {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Manila",
+      hour: "numeric",
+      minute: "numeric",
+      hourCycle: "h23",
+    }).formatToParts(date);
+    const hourPart = parts.find((p) => p.type === "hour")?.value;
+    const minPart = parts.find((p) => p.type === "minute")?.value;
+    if (hourPart !== undefined && minPart !== undefined) {
+      const h = parseInt(hourPart, 10) % 24;
+      const m = parseInt(minPart, 10);
+      if (!Number.isNaN(h) && !Number.isNaN(m)) {
+        return h * 60 + m;
+      }
+    }
+  } catch {
+    // Fallback to device local time if Intl timezone data is unavailable
+  }
+  return date.getHours() * 60 + date.getMinutes();
+}
+
+/**
  * Evaluates whether a restaurant is currently open based on operating hours string.
- * Example strings: "7:30 AM - 9:00 PM Daily", "07:00 - 21:00", "7:00 AM - 8:30 PM".
- * Default Mati City restaurant window: 7:00 AM to 9:00 PM Daily.
+ * Supports formats like "7:30 AM - 9:00 PM Daily", "7AM-8PM", "07:00 - 20:00",
+ * "Mon-Sun 7:00 AM - 8:00 PM", and "Open 24 Hours".
+ * Uses Mati City time (Asia/Manila, UTC+8) when refDate is omitted.
  */
 export function isStoreCurrentlyOpen(
   hoursString?: string | null,
-  refDate: Date = new Date()
+  refDate?: Date
 ): StoreHoursEvaluation {
   const fallbackHours = "7:00 AM - 9:00 PM Daily";
   const raw = hoursString?.trim() || fallbackHours;
@@ -370,20 +397,23 @@ export function isStoreCurrentlyOpen(
     };
   }
 
-  // Split on hyphen or en-dash
-  const parts = raw.split(/[-–—]/);
   let openMin = 7 * 60; // 7:00 AM default
   let closeMin = 21 * 60; // 9:00 PM default
   let opensAt = "7:00 AM";
   let closesAt = "9:00 PM";
 
-  if (parts.length >= 2) {
-    const startStr = parts[0].trim();
-    // Strip trailing days like "Daily", "Mon-Sun"
-    const endStr = parts[1].replace(/(Daily|Mon|Tue|Wed|Thu|Fri|Sat|Sun|[.,()])/gi, "").trim();
+  const rangeMatch = raw.match(
+    /(\d{1,2}(?::\d{2})?\s*(?:AM|PM)?)\s*(?:[-–—]|\bto\b)\s*(\d{1,2}(?::\d{2})?\s*(?:AM|PM)?)/i
+  );
 
-    const parsedStart = parseTimeToMinutes(startStr);
-    const parsedEnd = parseTimeToMinutes(endStr);
+  if (rangeMatch) {
+    const startStr = rangeMatch[1].trim();
+    const endStr = rangeMatch[2].trim();
+    const endPeriod = /PM/i.test(endStr) ? "PM" : /AM/i.test(endStr) ? "AM" : undefined;
+    const startPeriod = /PM/i.test(startStr) ? "PM" : /AM/i.test(startStr) ? "AM" : undefined;
+
+    const parsedStart = parseTimeToMinutes(startStr, startPeriod || (endPeriod ? "AM" : undefined));
+    const parsedEnd = parseTimeToMinutes(endStr, endPeriod);
 
     if (parsedStart !== null && parsedEnd !== null) {
       openMin = parsedStart;
@@ -393,7 +423,9 @@ export function isStoreCurrentlyOpen(
     }
   }
 
-  const currentMin = refDate.getHours() * 60 + refDate.getMinutes();
+  const currentMin = refDate
+    ? refDate.getHours() * 60 + refDate.getMinutes()
+    : getMatiLocalMinutesOfDay();
   const isOpen =
     closeMin >= openMin
       ? currentMin >= openMin && currentMin < closeMin

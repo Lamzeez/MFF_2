@@ -4,17 +4,18 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-30.
 
-## Phase 84: Explore Map Real Working Filters (Near Me ≤3km, Operating-Hours Open Now, Deliverable) & Category Dropdown (2026-11-30)
+## Phase 84: Explore Map Real Working Filters (Near Me ≤3km, Operating-Hours Open Now, Deliverable), Category Dropdown & Asia/Manila Schedule Enforcement (2026-11-30)
 
 ### Completed Work
-- **Pure Explore Map Filter Engine (`lib/map-filters.ts`)**:
-  - Added `isStoreCurrentlyOpen(manualIsOpen, operatingHours, refDate)` reusing `parseOperatingWindow` to evaluate both `is_open` and actual current time against each store's operating hours (supporting daytime, overnight, and 24-hour windows).
+- **Pure Explore Map Filter Engine & Mati Local Schedule Evaluation (`lib/map-filters.ts`, `lib/geo-serviceability.ts`, `lib/reservation-dates.ts`)**:
+  - Hardened `parseOperatingWindow` and `isStoreCurrentlyOpen` with a time-range regex supporting `"7AM-8PM"`, `"7:00 AM - 8:00 PM Daily"`, `"Mon-Sun 7:00 AM - 8:00 PM"`, `"7:00 AM to 8:00 PM"`, `"07:00 - 20:00"`, overnight windows, and `"Open 24 Hours"`.
+  - Pinned real-time open/closed evaluation to Mati City local time (`Asia/Manila`, UTC+8 via `getMatiLocalMinutesOfDay`) when no explicit test date is passed.
   - Added `NEAR_ME_MAX_ROAD_KM = 3.0`, strict `matchesMapStoreCategory`, `getMapFilterCounts`, and `filterAndSortMapSpots` so every filter chip genuinely narrows both map pins and list results.
-- **Explore Map Filter Bar & Category Dropdown (`app/(mobile)/(tabs)/map.tsx`)**:
+- **Real-Time Open/Closed Badges Across Explore, Home & Store Profile (`app/(mobile)/(tabs)/map.tsx`, `app/(mobile)/(tabs)/discover.tsx`, `app/(mobile)/store/[id].tsx`)**:
   - Added a **Category Dropdown** (`All Categories`, `Meals`, `Seafood`, `BBQ & Grill`, `Merienda`, `Beverages`) with live per-category counts alongside live-counted chips (`All (N)`, `Near Me ≤3km (N)`, `Open Now (N)`, `Deliverable (N)`) and one-tap `Reset` / `Reset Filters`.
-  - Synced the `Open` / `Closed` badge in List View to real-time `isOpenNow` (refreshed every 60 seconds) and automatically cleared `selectedSpotId`/`activeRoute` if a selected store is filtered out.
+  - Synced the `Open` / `Closed` badge in Explore Map preview, Explore List View, Home cards (`discover.tsx`), and Store Profile (`store/[id].tsx`, removing the `typeof store.isOpen === "boolean"` short-circuit) to real-time Mati City operating hours + manual `is_open` status.
 - **Verification**:
-  - Added unit tests in `tests/foundation/responsive-layout.test.ts` covering daytime/overnight/24h operating-hours checks, `Near Me ≤3km`, `Open Now`, `Deliverable`, Category combinations, and live chip counts.
+  - Added unit tests in `tests/foundation/responsive-layout.test.ts` covering `"7AM-8PM"`, day-prefixed, `"to"`, daytime/overnight/24h operating-hours checks, `Near Me ≤3km`, `Open Now`, `Deliverable`, Category combinations, live chip counts, and Home/Store Profile hours enforcement.
 
 ## Phase 83: Explore Map Revamp, Smaller User GPS Pin, Blue Route with Destination Arrow & Scalable Reservation Sheet (2026-11-30)
 
