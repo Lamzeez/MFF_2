@@ -73,25 +73,34 @@ function buildUnifiedLeafletHtml(
     /* MFF Pin Styles */
     .mff-pin-badge {
       display: flex; align-items: center; justify-content: center;
-      width: 32px; height: 32px; border-radius: 50%;
-      border: 2px solid #FFFFFF; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
-      font-size: 16px; cursor: pointer; transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+      width: 30px; height: 30px; border-radius: 50%;
+      border: 2px solid #FFFFFF; box-shadow: 0 3px 8px rgba(15,23,42,0.28);
+      cursor: pointer; transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
     }
-    .mff-pin-badge:hover { transform: scale(1.18); }
+    .mff-pin-badge:hover { transform: scale(1.14); }
     .mff-pin-store { background: #EA5410; color: #FFFFFF; }
     .mff-pin-customer { background: #059669; color: #FFFFFF; }
+    /* Compact pulsing GPS dot for user's own location so it never obscures nearby stores */
     .mff-pin-user {
-      background: #2563EB; color: #FFFFFF;
-      box-shadow: 0 0 0 4px rgba(37,99,235,0.35), 0 4px 12px rgba(0,0,0,0.35);
-      border: 2.5px solid #FFFFFF;
+      width: 16px; height: 16px; border-radius: 50%;
+      background: #2563EB;
+      border: 3px solid #FFFFFF;
+      box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.24), 0 2px 6px rgba(15, 23, 42, 0.28);
+      cursor: pointer;
     }
     .mff-pin-rider {
-      background: #2563EB; color: #FFFFFF;
-      width: 36px; height: 36px; font-size: 18px;
-      box-shadow: 0 4px 14px rgba(37,99,235,0.45);
+      background: #1D4ED8; color: #FFFFFF;
+      width: 32px; height: 32px;
+      box-shadow: 0 4px 12px rgba(29,78,216,0.4);
       border: 2.5px solid #FFFFFF;
     }
-    .mff-pin-default { background: #F59E0B; color: #FFFFFF; }
+    .mff-pin-default { background: #475569; color: #FFFFFF; }
+    .mff-route-arrow {
+      display: flex; align-items: center; justify-content: center;
+      width: 18px; height: 18px;
+      pointer-events: none;
+      filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.35));
+    }
 
     /* Interactive Pin Pulse & Highlight Animation */
     @keyframes mff-pin-pulse {
@@ -165,8 +174,16 @@ function buildUnifiedLeafletHtml(
 
       function createIcon(type, isSelected, markerId) {
         var isUser = markerId === "user-current-location" || type === "user";
+        if (isUser) {
+          return L.divIcon({
+            className: "",
+            html: '<div class="mff-pin-user" title="Your Location"></div>',
+            iconSize: [16, 16],
+            iconAnchor: [8, 8]
+          });
+        }
+
         var cls = "mff-pin-badge " + (
-          isUser ? "mff-pin-user" :
           type === "store" ? "mff-pin-store" :
           type === "customer" ? "mff-pin-customer" :
           type === "rider" ? "mff-pin-rider" : "mff-pin-default"
@@ -174,12 +191,19 @@ function buildUnifiedLeafletHtml(
         if (isSelected) {
           cls += " mff-pin-selected";
         }
-        var emoji = isUser ? "📍" : type === "store" ? "🍽️" : type === "customer" ? "🏡" : type === "rider" ? "🛵" : "📍";
+
+        var svgIcon =
+          type === "store"
+            ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>'
+            : type === "customer"
+            ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>'
+            : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="3"/><path d="M12 2a8 8 0 0 0-8 8c0 5.4 7 11.5 7.3 11.8a1 1 0 0 0 1.4 0C13 21.5 20 15.4 20 10a8 8 0 0 0-8-8z"/></svg>';
+
         return L.divIcon({
           className: "",
-          html: '<div class="' + cls + '">' + emoji + '</div>',
-          iconSize: isSelected ? [38, 38] : isUser ? [34, 34] : [32, 32],
-          iconAnchor: isSelected ? [19, 19] : isUser ? [17, 17] : [16, 16]
+          html: '<div class="' + cls + '">' + svgIcon + '</div>',
+          iconSize: isSelected ? [36, 36] : [30, 30],
+          iconAnchor: isSelected ? [18, 18] : [15, 15]
         });
       }
 
@@ -188,9 +212,13 @@ function buildUnifiedLeafletHtml(
         markerInstances = {};
         var bounds = [];
         items.forEach(function(m) {
+          var isUser = m.id === "user-current-location" || m.type === "user";
           var isSelected = String(m.id) === String(selectedId);
           var icon = createIcon(m.type, isSelected, m.id);
-          var marker = L.marker([m.latitude, m.longitude], { icon: icon });
+          var marker = L.marker([m.latitude, m.longitude], {
+            icon: icon,
+            zIndexOffset: isSelected ? 900 : isUser ? 600 : 100
+          });
           if (m.title) {
             marker.bindPopup(
               '<div class="mff-popup-title">' + m.title + '</div>' +
@@ -207,27 +235,75 @@ function buildUnifiedLeafletHtml(
         return bounds;
       }
 
+      function computeBearingDeg(fromLatLng, toLatLng) {
+        var dLat = toLatLng[0] - fromLatLng[0];
+        var dLng = (toLatLng[1] - fromLatLng[1]) * Math.cos((toLatLng[0] * Math.PI) / 180);
+        return (Math.atan2(dLng, dLat) * 180) / Math.PI;
+      }
+
       function renderPolyline(points) {
         polylineLayer.clearLayers();
         if (!points || points.length < 2) return [];
         var latLngs = points.map(function(p) { return [p.latitude, p.longitude]; });
 
-        // Outer glow
+        // High-contrast Royal Blue route line (clearly distinct from orange store pins)
         L.polyline(latLngs, {
-          color: "#EA5410",
+          color: "#1D4ED8",
           weight: 7,
-          opacity: 0.35,
+          opacity: 0.22,
           lineCap: "round",
           lineJoin: "round"
         }).addTo(polylineLayer);
 
-        // Solid inner path
         L.polyline(latLngs, {
-          color: "#EA5410",
+          color: "#2563EB",
           weight: 4,
           opacity: 0.95,
           lineCap: "round",
           lineJoin: "round"
+        }).addTo(polylineLayer);
+
+        // Origin start marker dot so the starting point is immediately clear
+        var startPt = latLngs[0];
+        L.circleMarker(startPt, {
+          radius: 4.5,
+          color: "#2563EB",
+          weight: 2.5,
+          fillColor: "#FFFFFF",
+          fillOpacity: 1,
+          interactive: false
+        }).addTo(polylineLayer);
+
+        // Small directional arrowhead at the destination end indicating travel direction
+        var endPt = latLngs[latLngs.length - 1];
+        var prevPt = latLngs[0];
+        for (var i = latLngs.length - 2; i >= 0; i--) {
+          if (
+            Math.abs(endPt[0] - latLngs[i][0]) + Math.abs(endPt[1] - latLngs[i][1]) > 1e-7
+          ) {
+            prevPt = latLngs[i];
+            break;
+          }
+        }
+        var arrowAngle = computeBearingDeg(prevPt, endPt);
+        // Place the compact arrow slightly before the destination pin center (85% along final visible leg)
+        var arrowLat = prevPt[0] + (endPt[0] - prevPt[0]) * 0.88;
+        var arrowLng = prevPt[1] + (endPt[1] - prevPt[1]) * 0.88;
+        var arrowIcon = L.divIcon({
+          className: "",
+          html:
+            '<div class="mff-route-arrow" style="transform: rotate(' + arrowAngle.toFixed(1) + 'deg);">' +
+            '<svg width="16" height="16" viewBox="0 0 16 16" fill="none">' +
+            '<path d="M8 1.5L13.5 13.5L8 10.6L2.5 13.5L8 1.5Z" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>' +
+            '</svg>' +
+            '</div>',
+          iconSize: [18, 18],
+          iconAnchor: [9, 9]
+        });
+        L.marker([arrowLat, arrowLng], {
+          icon: arrowIcon,
+          interactive: false,
+          zIndexOffset: 950
         }).addTo(polylineLayer);
 
         // Auto-fit bounds between user and destination to maximize view space
@@ -265,9 +341,9 @@ function buildUnifiedLeafletHtml(
       ${showLandmarks ? `
       // Landmark Badges for Mati Landmarks
       var landmarks = [
-        { name: "🏛️ Mati City Hall", lat: 6.9550, lng: 126.2165 },
-        { name: "🌊 Pujada Bay", lat: 6.9450, lng: 126.2300 },
-        { name: "🏖️ Dahican Beach", lat: 6.9180, lng: 126.2750 }
+        { name: "Mati City Hall", lat: 6.9550, lng: 126.2165 },
+        { name: "Pujada Bay", lat: 6.9450, lng: 126.2300 },
+        { name: "Dahican Beach", lat: 6.9180, lng: 126.2750 }
       ];
       landmarks.forEach(function(lm) {
         var pillIcon = L.divIcon({

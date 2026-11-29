@@ -4,6 +4,23 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-30.
 
+## Phase 83: Explore Map Revamp, Smaller User GPS Pin, Blue Route with Destination Arrow & Scalable Reservation Sheet (2026-11-30)
+
+### Completed Work
+- **Smaller User Location Pin & High-Contrast Blue Route with Destination Arrow (`components/map/MatiInteractiveMap.web.tsx`, `components/map/MatiInteractiveMap.tsx`)**:
+  - Reduced the user's current location pin from a `34×34` emoji pin to a compact `16×16` blue GPS dot (`#2563EB`) with a crisp white border and subtle halo so it stays unmistakably distinct from `30×30` orange store pins even when overlapping.
+  - Switched the Directions route polyline from orange (`#EA5410`) to Royal Blue (`#2563EB`) with a soft halo, added a white-filled origin circle marker at the starting point, and added a bearing-rotated SVG destination arrowhead (`computeBearingDeg`) right before the destination pin so start and destination are immediately clear.
+  - Replaced emoji pins and landmark emojis with clean SVG/Ionicons icons and text pills.
+- **Explore Map & List Revamp for Guest & Registered Users (`app/(mobile)/(tabs)/map.tsx`)**:
+  - Replaced the truncated `"MATI CITY EXPLORE / Live Food Map & Nearby"` header with the unified non-truncating **`Mati FoodFinder` / `Explore`** topnav (moving the `Map | List` segmented switcher cleanly beside the compact GPS status bar so Guest `"Sign In"` never clips the header).
+  - Removed all mock/hardcoded data (`MATI_RESTAURANTS_DATA`, `FOOD_ITEMS`, `EXPLORE_FALLBACK_SPOTS`, fake `"4.8"` ratings, hardcoded store UUID fallback) and wired 100% live Supabase data via `fetchLiveStores`, `fetchLiveMenuItems`, and `subscribeToCatalogLiveSignals`.
+  - Displayed live store ratings with 1 single star icon (`formatCompactStarRating`, showing `"No ratings"` when unrated), real `isOpen` status, `"available tables"` instead of `"Tables Open"`, and removed delivery fees from browse cards, emojis, and duplicate GPS cards.
+  - Replaced all `Alert.alert` calls with `usePrompt()` floating centered prompts, gated the menu preview `+ Add` button for Guests, simplified the Guest List View card to match Home/Feed, and routed Guest `"Create Account"` to `/(mobile)/auth/customer-register`.
+- **Table Reservation Modal Upgrade (`components/reservation/ReservationSheet.tsx`)**:
+  - Replaced the overflowing horizontal restaurant chip selector with a scalable autofill restaurant searchbar (`searchCommunityStores`), added live inline validation (`FieldValidationRow` + `usePrompt` error prompts), simplified the color palette, and updated submit copy to `"Request Table Reservation"` to accurately reflect pending store confirmation.
+- **Verification**:
+  - Extended `tests/foundation/responsive-layout.test.ts` covering the unified `/map` screen, compact user GPS pin, blue route polyline with destination arrow, and upgraded `ReservationSheet`.
+
 ## Phase 82: Community Feed Polish — In-Place Close, Auto Live Store Star Rating, Own-Post Controls, Inline See More, Topnav & Bottom Nav Fix (2026-11-30)
 
 ### Completed Work

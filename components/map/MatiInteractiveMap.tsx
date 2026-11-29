@@ -59,17 +59,14 @@ export default function MatiInteractiveMap({
       {/* Mati Landmarks */}
       {showLandmarks && (
         <>
-          <View className="absolute bottom-2 left-2 bg-white/95 px-2 py-0.5 rounded-lg border border-gray-200 flex-row items-center gap-1 z-10">
-            <Text className="text-[10px]">🌊</Text>
-            <Text className="text-[9px] font-black text-gray-800">Pujada Bay</Text>
+          <View className="absolute bottom-2 left-2 bg-white/95 px-2 py-0.5 rounded-lg border border-gray-200 z-10">
+            <Text className="text-[9px] font-bold text-gray-800">Pujada Bay</Text>
           </View>
-          <View className="absolute bottom-2 right-2 bg-white/95 px-2 py-0.5 rounded-lg border border-gray-200 flex-row items-center gap-1 z-10">
-            <Text className="text-[10px]">🏖️</Text>
-            <Text className="text-[9px] font-black text-gray-800">Dahican Beach</Text>
+          <View className="absolute bottom-2 right-2 bg-white/95 px-2 py-0.5 rounded-lg border border-gray-200 z-10">
+            <Text className="text-[9px] font-bold text-gray-800">Dahican Beach</Text>
           </View>
-          <View className="absolute top-2 left-2 bg-white/95 px-2 py-0.5 rounded-lg border border-gray-200 flex-row items-center gap-1 z-10">
-            <Text className="text-[10px]">🏛️</Text>
-            <Text className="text-[9px] font-black text-gray-800">Mati City Hall</Text>
+          <View className="absolute top-2 left-2 bg-white/95 px-2 py-0.5 rounded-lg border border-gray-200 z-10">
+            <Text className="text-[9px] font-bold text-gray-800">Mati City Hall</Text>
           </View>
         </>
       )}
@@ -81,6 +78,25 @@ export default function MatiInteractiveMap({
         const isStore = m.type === "store";
         const isCustomer = m.type === "customer" && !isUser;
 
+        if (isUser) {
+          return (
+            <Pressable
+              key={m.id}
+              onPress={() => onMarkerPress?.(m.id)}
+              style={{
+                position: "absolute",
+                left: `${xPercent}%`,
+                top: `${yPercent}%`,
+                transform: [{ translateX: -8 }, { translateY: -8 }],
+              }}
+              className="items-center z-30"
+              accessibilityLabel="Your Location"
+            >
+              <View className="w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-sm" />
+            </Pressable>
+          );
+        }
+
         return (
           <Pressable
             key={m.id}
@@ -89,26 +105,28 @@ export default function MatiInteractiveMap({
               position: "absolute",
               left: `${xPercent}%`,
               top: `${yPercent}%`,
-              transform: [{ translateX: -16 }, { translateY: -16 }],
+              transform: [{ translateX: -15 }, { translateY: -15 }],
             }}
             className="items-center z-20"
           >
             <View
-              className={`w-8 h-8 rounded-full items-center justify-center border-2 border-white shadow-md ${
-                isUser
-                  ? "bg-blue-600 shadow-blue-500/50"
-                  : isStore
+              className={`w-[30px] h-[30px] rounded-full items-center justify-center border-2 border-white shadow-md ${
+                isStore
                   ? "bg-[#EA5410]"
                   : isCustomer
                   ? "bg-emerald-600"
-                  : "bg-amber-500"
+                  : "bg-slate-600"
               }`}
             >
-              <Text className="text-xs">{isUser ? "📍" : isStore ? "🍽️" : isCustomer ? "🏡" : "📍"}</Text>
+              <Ionicons
+                name={isStore ? "restaurant" : isCustomer ? "home" : "location"}
+                size={13}
+                color="white"
+              />
             </View>
             {m.title && (
               <View className="bg-white/95 px-1.5 py-0.5 rounded shadow-xs border border-gray-200 mt-0.5">
-                <Text className="text-[9px] font-black text-gray-800 truncate" numberOfLines={1}>
+                <Text className="text-[9px] font-bold text-gray-800" numberOfLines={1}>
                   {m.title}
                 </Text>
               </View>

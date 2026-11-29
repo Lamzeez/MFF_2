@@ -1247,3 +1247,45 @@ test("Adding a dish auto-syncs missing store categories with merchant prompt and
     true,
   );
 });
+
+test("Explore Map screen uses unified non-truncating topnav, 100% live data, smaller user pin, blue route with arrow, and scalable ReservationSheet", () => {
+  const mapSrc = readSource("app/(mobile)/(tabs)/map.tsx");
+  const webMapSrc = readSource("components/map/MatiInteractiveMap.web.tsx");
+  const nativeMapSrc = readSource("components/map/MatiInteractiveMap.tsx");
+  const reservationSrc = readSource("components/reservation/ReservationSheet.tsx");
+
+  // 1. Unified non-truncating header & clean Guest/Customer layout (no "Live Food Map" cutoff or mock data)
+  assert.equal(mapSrc.includes("MATI CITY EXPLORE"), false);
+  assert.equal(mapSrc.includes("Live Food Map & Nearby"), false);
+  assert.equal(mapSrc.includes(">Explore<"), true);
+  assert.equal(mapSrc.includes("MATI_RESTAURANTS_DATA"), false);
+  assert.equal(mapSrc.includes("FOOD_ITEMS"), false);
+  assert.equal(mapSrc.includes("EXPLORE_FALLBACK_SPOTS"), false);
+  assert.equal(mapSrc.includes("11111111-1111-1111-1111-111111111111"), false);
+  assert.equal(mapSrc.includes("Alert.alert"), false);
+  assert.equal(mapSrc.includes("usePrompt"), true);
+  assert.equal(mapSrc.includes("subscribeToCatalogLiveSignals"), true);
+  assert.equal(mapSrc.includes("formatCompactStarRating"), true);
+  assert.equal(mapSrc.includes("Tables Open"), false);
+  assert.equal(mapSrc.includes("available tables"), true);
+  assert.equal(mapSrc.includes("deliveryFee} delivery"), false);
+  assert.equal(mapSrc.includes("GUEST MODE"), false);
+  assert.equal(mapSrc.includes("Sign In or Register"), true);
+  assert.equal(mapSrc.includes("/(mobile)/auth/customer-register"), true);
+
+  // 2. Smaller user GPS pin & high-contrast blue route polyline with destination arrowhead
+  assert.equal(webMapSrc.includes("width: 16px; height: 16px;"), true);
+  assert.equal(webMapSrc.includes("iconSize: [16, 16]"), true);
+  assert.equal(nativeMapSrc.includes("w-4 h-4 rounded-full bg-blue-600"), true);
+  assert.equal(webMapSrc.includes('color: "#2563EB"'), true);
+  assert.equal(webMapSrc.includes("mff-route-arrow"), true);
+  assert.equal(webMapSrc.includes("computeBearingDeg"), true);
+  assert.equal(webMapSrc.includes("L.circleMarker(startPt"), true);
+
+  // 3. Scalable autofill ReservationSheet with live validation and pending-request semantics
+  assert.equal(reservationSrc.includes("searchCommunityStores"), true);
+  assert.equal(reservationSrc.includes("FieldValidationRow"), true);
+  assert.equal(reservationSrc.includes("usePrompt"), true);
+  assert.equal(reservationSrc.includes("Request Table Reservation"), true);
+  assert.equal(reservationSrc.includes("Confirm Table Reservation"), false);
+});

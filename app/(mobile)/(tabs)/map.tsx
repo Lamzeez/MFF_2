@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -6,8 +6,6 @@ import {
   Pressable,
   ActivityIndicator,
   Image,
-  Alert,
-  Linking,
   Platform,
   useWindowDimensions,
 } from "react-native";
@@ -16,18 +14,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import * as Location from "expo-location";
 import { useAuth } from "../../../context/AuthContext";
+import { usePrompt } from "../../../context/PromptContext";
+import { useCart } from "../../../context/CartContext";
 import { RestaurantProfile, FoodItem } from "../../../types/restaurant";
-
-const mffLogo = require("../../../assets/logo.jpg");
-import { MATI_RESTAURANTS_DATA } from "../../../mock/restaurants";
-import { FOOD_ITEMS } from "../../../mock/dishes";
 import { MATI_BARANGAYS } from "../../../mock/barangays";
 import {
   fetchLiveStores,
   fetchLiveMenuItems,
-  subscribeToStores,
-  subscribeToAllMenuItems,
-  LiveStoreProfile,
+  subscribeToCatalogLiveSignals,
 } from "../../../services/catalog";
 import { createOrder } from "../../../services/orders";
 import { createReservation } from "../../../services/reservations";
@@ -36,19 +30,24 @@ import { CheckoutSheet, CheckoutConfirmedPayload } from "../../../components/che
 import { ReservationSheet } from "../../../components/reservation/ReservationSheet";
 import { GuestGateModal } from "../../../components/auth/GuestGateModal";
 import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
-import { useCart } from "../../../context/CartContext";
 import MatiInteractiveMap, { MapMarker } from "../../../components/map/MatiInteractiveMap";
 import { fetchMatiRoadRoute, MatiRouteResult } from "../../../lib/mati-routing";
+import { formatCompactStarRating } from "../../../lib/community-validation";
 import {
   MATI_CITY_HALL_COORDS,
-  projectGeoToMapPercent,
   evaluateStoreDeliveryServiceability,
   StoreDeliveryEvaluation,
 } from "../../../lib/geo-serviceability";
 
+const mffLogo = require("../../../assets/logo.jpg");
+
+const isUuid = (val?: string | null): val is string =>
+  typeof val === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+
 interface ExploreSpotItem {
-  id: string | number;
-  storeId?: string;
+  id: string;
+  storeId: string;
   name: string;
   category: string;
   latitude: number;
@@ -59,134 +58,31 @@ interface ExploreSpotItem {
   reviews: number;
   open: boolean;
   hours: string;
+  availableTables: number;
   specialty: string;
   deliveryFee: number;
   deliveryEnabled: boolean;
   deliveryRadiusKm: number;
-  imageUrl: string;
+  imageUrl?: string;
 }
-
-// Canonical PostGIS Seed Coordinates & Metadata for Mati City Food Spots
-const EXPLORE_FALLBACK_SPOTS: ExploreSpotItem[] = [
-  {
-    id: "11111111-1111-1111-1111-111111111111",
-    storeId: "11111111-1111-1111-1111-111111111111",
-    name: "Mama Letty's Karenderia",
-    category: "Meals",
-    latitude: 6.955,
-    longitude: 126.2165,
-    area: "Magsaysay St, Brgy. Central",
-    barangay: "Central",
-    rating: "4.8",
-    reviews: 142,
-    open: true,
-    hours: "7:00 AM - 8:30 PM",
-    specialty: "Classic Pork Humba, Native Tinola & Unlimited Sabaw",
-    deliveryFee: 35,
-    deliveryEnabled: true,
-    deliveryRadiusKm: 6.0,
-    imageUrl:
-      "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=800&auto=format&fit=crop&q=80",
-  },
-  {
-    id: "22222222-2222-2222-2222-222222222222",
-    storeId: "22222222-2222-2222-2222-222222222222",
-    name: "Mati Baywalk Seafood Grill",
-    category: "Seafood",
-    latitude: 6.949,
-    longitude: 126.225,
-    area: "Baywalk Boulevard, Pujada Bay",
-    barangay: "Central",
-    rating: "4.9",
-    reviews: 218,
-    open: true,
-    hours: "10:30 AM - 10:00 PM",
-    specialty: "Grilled Tuna Panga, Blue Marlin & Fresh Kinilaw",
-    deliveryFee: 45,
-    deliveryEnabled: true,
-    deliveryRadiusKm: 6.0,
-    imageUrl:
-      "https://images.unsplash.com/photo-1534422298391-e4f8c172dddb?w=800&auto=format&fit=crop&q=80",
-  },
-  {
-    id: "33333333-3333-3333-3333-333333333333",
-    storeId: "33333333-3333-3333-3333-333333333333",
-    name: "Subangan Street Grills",
-    category: "BBQ & Grill",
-    latitude: 6.96,
-    longitude: 126.22,
-    area: "Near Subangan Museum, Brgy. Sainz",
-    barangay: "Sainz",
-    rating: "4.9",
-    reviews: 96,
-    open: true,
-    hours: "4:00 PM - 11:00 PM",
-    specialty: "Pork BBQ Skewers, Isaw & Chicken Inasal",
-    deliveryFee: 30,
-    deliveryEnabled: true,
-    deliveryRadiusKm: 6.0,
-    imageUrl:
-      "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=800&auto=format&fit=crop&q=80",
-  },
-  {
-    id: "44444444-4444-4444-4444-444444444444",
-    storeId: "44444444-4444-4444-4444-444444444444",
-    name: "Dahican Beach Bites",
-    category: "Merienda",
-    latitude: 6.918,
-    longitude: 126.275,
-    area: "Dahican Coastline, Brgy. Dahican",
-    barangay: "Dahican",
-    rating: "4.7",
-    reviews: 110,
-    open: true,
-    hours: "8:00 AM - 9:00 PM",
-    specialty: "Fresh Kinilaw, Mango Shakes & Beach Snacks",
-    deliveryFee: 40,
-    deliveryEnabled: true,
-    deliveryRadiusKm: 12.0,
-    imageUrl:
-      "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800&auto=format&fit=crop&q=80",
-  },
-  {
-    id: "55555555-5555-5555-5555-555555555555",
-    storeId: "55555555-5555-5555-5555-555555555555",
-    name: "Aling Nena's Kitchen",
-    category: "Meals",
-    latitude: 6.958,
-    longitude: 126.219,
-    area: "Rizal Extension, Brgy. Sainz",
-    barangay: "Sainz",
-    rating: "4.8",
-    reviews: 95,
-    open: true,
-    hours: "7:30 AM - 9:00 PM",
-    specialty: "Native Chicken Tinola & Beef Bulalo",
-    deliveryFee: 35,
-    deliveryEnabled: true,
-    deliveryRadiusKm: 6.0,
-    imageUrl:
-      "https://images.unsplash.com/photo-1547592180-85f173990554?w=800&auto=format&fit=crop&q=80",
-  },
-];
 
 export default function MobileMapScreen() {
   const { isLoggedIn } = useAuth();
+  const { showError, showSuccess } = usePrompt();
+  const { addItem, totalCount: cartCount } = useCart();
   const router = useRouter();
   const params = useLocalSearchParams<{ storeId?: string; storeName?: string }>();
   const { width: windowWidth } = useWindowDimensions();
   const isWideMap = windowWidth >= 900;
   const isTwoColList = windowWidth >= 768;
 
-  // Mati City Center default coordinates
+  // Device GPS state (defaults cleanly to Mati City Center until GPS resolves)
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number }>(
     MATI_CITY_HALL_COORDS
   );
-  const [locationName, setLocationName] = useState("Mati City Center (GPS loading...)");
+  const [locationName, setLocationName] = useState("Locating your GPS position...");
   const [isLocating, setIsLocating] = useState(false);
-  const [selectedSpotId, setSelectedSpotId] = useState<string | number | null>(
-    EXPLORE_FALLBACK_SPOTS[0].id
-  );
+  const [selectedSpotId, setSelectedSpotId] = useState<string | null>(null);
   const [cameraFocus, setCameraFocus] = useState<{
     latitude: number;
     longitude: number;
@@ -202,12 +98,11 @@ export default function MobileMapScreen() {
   const [activeRoute, setActiveRoute] = useState<MatiRouteResult | null>(null);
   const [isRouting, setIsRouting] = useState(false);
 
-  // Live Catalog State
-  const [rawSpots, setRawSpots] = useState<ExploreSpotItem[]>(EXPLORE_FALLBACK_SPOTS);
-  const [restaurants, setRestaurants] = useState<Record<string, RestaurantProfile>>(
-    MATI_RESTAURANTS_DATA
-  );
-  const [foodItems, setFoodItems] = useState<FoodItem[]>(FOOD_ITEMS);
+  // 100% Live Supabase Catalog State (zero mock/hardcoded data)
+  const [rawSpots, setRawSpots] = useState<ExploreSpotItem[]>([]);
+  const [restaurants, setRestaurants] = useState<Record<string, RestaurantProfile>>({});
+  const [foodItems, setFoodItems] = useState<FoodItem[]>([]);
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState(true);
 
   // Modals Visibility
   const [showRestaurantModal, setShowRestaurantModal] = useState(false);
@@ -215,25 +110,66 @@ export default function MobileMapScreen() {
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
   const [checkoutDish, setCheckoutDish] = useState<FoodItem | null>(null);
   const [showReservationModal, setShowReservationModal] = useState(false);
-  const [reservationResto, setReservationResto] = useState("Mama Letty's Karenderia");
-  const { addItem } = useCart();
+  const [reservationResto, setReservationResto] = useState("");
   const [showGuestGateModal, setShowGuestGateModal] = useState(false);
   const [guestGateAction, setGuestGateAction] = useState<string>("order food or reserve tables");
   const [fitRouteKey, setFitRouteKey] = useState(0);
 
-  // Fetch real device location on mount
-  useEffect(() => {
-    requestUserLocation();
-    loadLiveCatalog();
-    const unsubStores = subscribeToStores(loadLiveCatalog);
-    const unsubMenu = subscribeToAllMenuItems(loadLiveCatalog);
-    return () => {
-      unsubStores();
-      unsubMenu();
-    };
+  const loadLiveCatalog = useCallback(async () => {
+    try {
+      const [liveStores, liveMenu] = await Promise.all([
+        fetchLiveStores(),
+        fetchLiveMenuItems(),
+      ]);
+
+      const storeMap: Record<string, RestaurantProfile> = {};
+      for (const s of liveStores) {
+        storeMap[s.name] = s;
+      }
+      setRestaurants(storeMap);
+
+      const mappedSpots: ExploreSpotItem[] = liveStores.map((s) => ({
+        id: s.id,
+        storeId: s.id,
+        name: s.name,
+        category: s.category,
+        latitude: s.latitude,
+        longitude: s.longitude,
+        area: s.address || s.barangay || "Mati City",
+        barangay: s.barangay,
+        rating: s.rating || "",
+        reviews: s.reviews || 0,
+        open: s.isOpen,
+        hours: s.hours || "7:30 AM - 9:00 PM Daily",
+        availableTables: typeof s.availableTables === "number" ? s.availableTables : 0,
+        specialty: s.description || "",
+        deliveryFee: s.deliveryFee || 0,
+        deliveryEnabled: s.deliveryEnabled,
+        deliveryRadiusKm: s.deliveryRadiusKm || 6.0,
+        imageUrl: s.imageUrl,
+      }));
+      setRawSpots(mappedSpots);
+      setFoodItems(liveMenu);
+    } catch {
+      // Preserve current live state on transient network failure
+    } finally {
+      setIsLoadingCatalog(false);
+    }
   }, []);
 
-  // Live GPS tracking when an active route is open: keeps userLocation updated as device moves
+  // Fetch live location and live Supabase catalog + real-time updates on mount
+  useEffect(() => {
+    void requestUserLocation(false);
+    void loadLiveCatalog();
+    const unsubCatalog = subscribeToCatalogLiveSignals(() => {
+      void loadLiveCatalog();
+    });
+    return () => {
+      unsubCatalog();
+    };
+  }, [loadLiveCatalog]);
+
+  // Live GPS tracking while an active route is open
   useEffect(() => {
     if (!activeRoute || !selectedSpotId) return;
     let locationSubscription: Location.LocationSubscription | null = null;
@@ -258,12 +194,12 @@ export default function MobileMapScreen() {
             }
           );
         }
-      } catch (e) {
-        console.warn("Live GPS tracking watch error:", e);
+      } catch {
+        // Non-fatal on browsers without continuous watch permission
       }
     };
 
-    startLiveTracking();
+    void startLiveTracking();
 
     return () => {
       isMounted = false;
@@ -273,14 +209,15 @@ export default function MobileMapScreen() {
     };
   }, [Boolean(activeRoute), selectedSpotId]);
 
-  // Handle incoming deep link navigation (e.g. from table reservation "Directions")
+  // Handle incoming deep link navigation (e.g. from reservation "Directions")
   useEffect(() => {
     if ((params.storeId || params.storeName) && rawSpots.length > 0) {
       const target = rawSpots.find(
         (s) =>
           (params.storeId && String(s.storeId) === String(params.storeId)) ||
           (params.storeId && String(s.id) === String(params.storeId)) ||
-          (params.storeName && s.name.toLowerCase().trim() === params.storeName.toLowerCase().trim())
+          (params.storeName &&
+            s.name.toLowerCase().trim() === params.storeName.toLowerCase().trim())
       );
       if (target) {
         setSelectedSpotId(target.id);
@@ -290,63 +227,16 @@ export default function MobileMapScreen() {
     }
   }, [params.storeId, params.storeName, rawSpots]);
 
-  const loadLiveCatalog = async () => {
-    try {
-      const [liveStores, liveMenu] = await Promise.all([
-        fetchLiveStores(),
-        fetchLiveMenuItems(),
-      ]);
-
-      if (liveStores.length > 0) {
-        const storeMap: Record<string, RestaurantProfile> = {};
-        for (const s of liveStores) {
-          storeMap[s.name] = s;
-        }
-        setRestaurants(storeMap);
-
-        const mappedSpots: ExploreSpotItem[] = liveStores.map((s) => ({
-          id: s.id,
-          storeId: s.id,
-          name: s.name,
-          category: s.category,
-          latitude: s.latitude,
-          longitude: s.longitude,
-          area: s.address || `${s.barangay}, Mati City`,
-          barangay: s.barangay,
-          rating: s.rating || "4.8",
-          reviews: s.reviews || 120,
-          open: true,
-          hours: s.hours || "7:30 AM - 9:00 PM Daily",
-          specialty: s.description || "Local Mati Specialties & Fresh Seafood",
-          deliveryFee: s.deliveryFee || (s.deliveryEnabled ? 35 : 0),
-          deliveryEnabled: s.deliveryEnabled,
-          deliveryRadiusKm: s.deliveryRadiusKm || 6.0,
-          imageUrl:
-            s.imageUrl ||
-            "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=800&auto=format&fit=crop&q=80",
-        }));
-        setRawSpots(mappedSpots);
-      }
-
-      if (liveMenu.length > 0) {
-        setFoodItems(liveMenu);
-      }
-    } catch {
-      // Fallback to initial seed spots
-    }
-  };
-
   const applyUserLocation = (lat: number, lng: number, accuracy?: number) => {
     setUserLocation({ latitude: lat, longitude: lng });
     const isMatiRegion = lat >= 6.88 && lat <= 7.02 && lng >= 126.15 && lng <= 126.32;
     const accuracyNote = accuracy ? ` (±${Math.round(accuracy)}m)` : "";
     if (isMatiRegion) {
-      setLocationName(`Your Location · Live GPS${accuracyNote}`);
+      setLocationName(`Live GPS${accuracyNote}`);
     } else {
-      setLocationName(`Your Location · ${lat.toFixed(4)}, ${lng.toFixed(4)}${accuracyNote}`);
+      setLocationName(`${lat.toFixed(4)}, ${lng.toFixed(4)}${accuracyNote}`);
     }
 
-    // Immediately fly map camera right to the user's real coordinates
     setCameraFocus({
       latitude: lat,
       longitude: lng,
@@ -358,16 +248,18 @@ export default function MobileMapScreen() {
     setIsLocating(false);
   };
 
-  const fallbackExpoLocation = async () => {
+  const fallbackExpoLocation = async (notifyOnDenied: boolean) => {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
-        setLocationName("Mati City Hall, Poblacion (Default GPS)");
+        setLocationName("Mati City Hall (Default GPS)");
         setIsLocating(false);
-        Alert.alert(
-          "Location Access Needed",
-          "Please enable location services in your browser or device settings to view restaurants near your exact position."
-        );
+        if (notifyOnDenied) {
+          showError(
+            "Location Access Needed",
+            "Enable location permissions in your browser or device settings to view restaurants near your exact position."
+          );
+        }
         return;
       }
 
@@ -380,18 +272,16 @@ export default function MobileMapScreen() {
         position.coords.longitude,
         position.coords.accuracy ?? undefined
       );
-    } catch (err) {
-      console.warn("Expo location fallback error:", err);
-      setLocationName("Mati City Hall, Poblacion (Default GPS)");
+    } catch {
+      setLocationName("Mati City Hall (Default GPS)");
       setIsLocating(false);
     }
   };
 
-  const requestUserLocation = async () => {
+  const requestUserLocation = async (notifyOnDenied: boolean = true) => {
     try {
       setIsLocating(true);
 
-      // Web: Direct HTML5 Geolocation API with high accuracy
       if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
           (pos) => {
@@ -401,9 +291,8 @@ export default function MobileMapScreen() {
               pos.coords.accuracy
             );
           },
-          async (err) => {
-            console.warn("Web navigator.geolocation returned error, trying expo fallback:", err.message);
-            await fallbackExpoLocation();
+          async () => {
+            await fallbackExpoLocation(notifyOnDenied);
           },
           {
             enableHighAccuracy: true,
@@ -414,62 +303,73 @@ export default function MobileMapScreen() {
         return;
       }
 
-      await fallbackExpoLocation();
-    } catch (e) {
-      console.warn("Location request failed:", e);
-      setLocationName("Mati City Hall, Poblacion (Default GPS)");
+      await fallbackExpoLocation(notifyOnDenied);
+    } catch {
+      setLocationName("Mati City Hall (Default GPS)");
       setIsLocating(false);
     }
   };
 
-  // Compute live PostGIS distance, road ETA, and delivery serviceability for each store
-  const spotsWithEvaluation = rawSpots.map((spot) => {
-    const { xPercent, yPercent } = projectGeoToMapPercent(spot.latitude, spot.longitude);
-    const evaluation: StoreDeliveryEvaluation = evaluateStoreDeliveryServiceability(
-      userLocation,
-      {
-        latitude: spot.latitude,
-        longitude: spot.longitude,
-        deliveryEnabled: spot.deliveryEnabled,
-        deliveryRadiusKm: spot.deliveryRadiusKm,
-        barangay: spot.barangay,
-        name: spot.name,
+  // Compute live distance, road ETA, and delivery serviceability for each live store
+  const spotsWithEvaluation = useMemo(
+    () =>
+      rawSpots.map((spot) => {
+        const evaluation: StoreDeliveryEvaluation = evaluateStoreDeliveryServiceability(
+          userLocation,
+          {
+            latitude: spot.latitude,
+            longitude: spot.longitude,
+            deliveryEnabled: spot.deliveryEnabled,
+            deliveryRadiusKm: spot.deliveryRadiusKm,
+            barangay: spot.barangay,
+            name: spot.name,
+          }
+        );
+
+        return {
+          ...spot,
+          evaluation,
+        };
+      }),
+    [rawSpots, userLocation]
+  );
+
+  // Filter & Sort live stores
+  const sortedSpots = useMemo(() => {
+    const filtered = spotsWithEvaluation.filter((s) => {
+      if (activeFilter === "serviceable") return s.evaluation.isServiceable;
+      if (activeFilter === "open") return s.open;
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (activeFilter === "serviceable") {
+        return a.evaluation.roadDistanceKm - b.evaluation.roadDistanceKm;
       }
-    );
-
-    return {
-      ...spot,
-      xPercent,
-      yPercent,
-      evaluation,
-    };
-  });
-
-  // Filter & Sort spots
-  const filteredSpots = spotsWithEvaluation.filter((s) => {
-    if (activeFilter === "serviceable") return s.evaluation.isServiceable;
-    if (activeFilter === "open") return s.open;
-    return true;
-  });
-
-  const sortedSpots = [...filteredSpots].sort((a, b) => {
-    if (activeFilter === "closest") {
+      if (activeFilter === "open") {
+        return (
+          (b.open ? 1 : 0) - (a.open ? 1 : 0) ||
+          a.evaluation.straightLineKm - b.evaluation.straightLineKm
+        );
+      }
       return a.evaluation.straightLineKm - b.evaluation.straightLineKm;
-    }
-    if (activeFilter === "serviceable") {
-      return a.evaluation.roadDistanceKm - b.evaluation.roadDistanceKm;
-    }
-    if (activeFilter === "open") {
-      return (b.open ? 1 : 0) - (a.open ? 1 : 0);
-    }
-    return a.evaluation.straightLineKm - b.evaluation.straightLineKm;
-  });
+    });
+  }, [spotsWithEvaluation, activeFilter]);
 
-  const selectedSpot = selectedSpotId
-    ? sortedSpots.find((s) => s.id === selectedSpotId) ||
-      spotsWithEvaluation.find((s) => s.id === selectedSpotId) ||
-      null
-    : null;
+  const deliverableCount = useMemo(
+    () => spotsWithEvaluation.filter((s) => s.evaluation.isServiceable).length,
+    [spotsWithEvaluation]
+  );
+
+  const selectedSpot = useMemo(
+    () =>
+      selectedSpotId
+        ? sortedSpots.find((s) => s.id === selectedSpotId) ||
+          spotsWithEvaluation.find((s) => s.id === selectedSpotId) ||
+          null
+        : null,
+    [selectedSpotId, sortedSpots, spotsWithEvaluation]
+  );
 
   const mapMarkers: MapMarker[] = useMemo(() => {
     const list: MapMarker[] = sortedSpots.map((spot) => ({
@@ -508,10 +408,9 @@ export default function MobileMapScreen() {
         longitude: spot.longitude,
       });
       setActiveRoute(route);
-      // Auto-fit bounds so map zooms in or out to fit user and destination
       setFitRouteKey((k) => k + 1);
-    } catch (err) {
-      console.warn("Mati road route calculation failed:", err);
+    } catch {
+      showError("Directions Unavailable", "Could not compute road directions right now. Please try again.");
     } finally {
       setIsRouting(false);
     }
@@ -537,36 +436,6 @@ export default function MobileMapScreen() {
         void handleComputeRouteToSpot(match);
       }
     }
-  };
-
-  const userPositionMap = projectGeoToMapPercent(
-    userLocation.latitude,
-    userLocation.longitude
-  );
-
-  // Open Full Restaurant Profile Sheet
-  const handleOpenRestaurant = (spotName: string) => {
-    const match = Object.values(restaurants).find(
-      (r) => r.name.toLowerCase() === spotName.toLowerCase()
-    );
-    const resto = match || {
-      name: spotName,
-      category: selectedSpot?.category || "Local Mati Restaurant",
-      rating: selectedSpot?.rating || "4.8",
-      address: selectedSpot?.area || "Mati City, Davao Oriental",
-      phone: "+63 900 000 0000",
-      hours: selectedSpot?.hours || "7:30 AM - 9:00 PM Daily",
-      availableTables: 4,
-      emoji: "🏪",
-      description: selectedSpot?.specialty || "Authentic food establishment in Mati City.",
-      deliveryFee: selectedSpot?.deliveryFee ?? 35,
-      deliveryTime: selectedSpot?.evaluation?.roadRouteFormatted || "20-30 min",
-      reviews: selectedSpot?.reviews || 95,
-      bgColor: "#FED7AA",
-      imageUrl: selectedSpot?.imageUrl,
-    };
-    setActiveRestaurant(resto);
-    setShowRestaurantModal(true);
   };
 
   // Guest Gate Check
@@ -598,23 +467,23 @@ export default function MobileMapScreen() {
 
   // Handle Order Placement
   const handlePlaceOrderFromSheet = async (orderPayload: CheckoutConfirmedPayload) => {
-    const isUuid = (val?: string | null) =>
-      typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-
     let targetStoreId =
       (orderPayload.storeId && isUuid(orderPayload.storeId) ? orderPayload.storeId : null) ||
-      (orderPayload.dish?.storeId && isUuid(orderPayload.dish.storeId) ? orderPayload.dish.storeId : null);
+      (orderPayload.dish?.storeId && isUuid(orderPayload.dish.storeId)
+        ? orderPayload.dish.storeId
+        : null);
     const targetStoreName = orderPayload.storeName || orderPayload.dish?.store || "";
     if (!targetStoreId && targetStoreName) {
       const match = Object.values(restaurants).find(
-        (r: any) =>
+        (r) =>
           (r.name && r.name.toLowerCase().trim() === targetStoreName.toLowerCase().trim()) ||
           (r.id && r.name && r.name.toLowerCase().includes(targetStoreName.toLowerCase().trim()))
-      ) as any;
+      );
       targetStoreId = match?.id && isUuid(match.id) ? match.id : null;
     }
     if (!targetStoreId) {
-      targetStoreId = "11111111-1111-1111-1111-111111111111";
+      showError("Order Error", "Could not identify the restaurant for this order.");
+      return;
     }
 
     const itemsToOrder =
@@ -623,7 +492,7 @@ export default function MobileMapScreen() {
         : [
             {
               menuItemId: orderPayload.dish?.menuItemId,
-              name: orderPayload.dish?.name || "Mati Special",
+              name: orderPayload.dish?.name || "Menu Item",
               price: orderPayload.dish?.price || orderPayload.total,
               quantity: orderPayload.qty || 1,
             },
@@ -631,7 +500,7 @@ export default function MobileMapScreen() {
 
     try {
       const createdOrder = await createOrder({
-        storeId: targetStoreId || "11111111-1111-1111-1111-111111111111",
+        storeId: targetStoreId,
         items: itemsToOrder,
         fulfillmentType: orderPayload.fulfillment,
         paymentMethod: "cod",
@@ -646,64 +515,110 @@ export default function MobileMapScreen() {
 
       setShowCheckoutModal(false);
 
-      Alert.alert(
-        "Order Placed Successfully! 🛵",
-        `Order #${createdOrder.orderNumber} has been received! Handshake PIN: ${createdOrder.handshakePin}. The kitchen is preparing your meal. Track live updates in the Orders tab.`,
-        [
-          { text: "View Orders", onPress: () => router.push("/(mobile)/(tabs)/orders") },
-          { text: "Continue Browsing" },
-        ]
+      showSuccess(
+        "Order Placed",
+        `Order #${createdOrder.orderNumber} has been received. Handshake PIN: ${createdOrder.handshakePin}.`,
+        "View Orders",
+        () => router.push("/(mobile)/(tabs)/orders")
       );
-    } catch (err: any) {
-      Alert.alert("Order Failed", err?.message || "Could not place order. Please try again.");
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Could not place order. Please try again.";
+      showError("Order Failed", message);
     }
   };
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-[#F8FAFC]">
-      {/* 1. TOP APP BAR */}
-      <View className="px-4 pt-1.5 pb-2.5 bg-white border-b border-gray-100 shadow-xs">
+      {/* 1. CLEAN TOP APP BAR matching Home & Feed Headers (never truncates for Guests) */}
+      <View className="px-4 py-2.5 bg-white border-b border-gray-100">
         <View className="w-full max-w-6xl self-center">
-        <View className="flex-row flex-wrap items-center justify-between gap-2 mb-1.5">
-          <View className="flex-row items-center gap-2.5 flex-1 min-w-[160px]">
-            <View className="w-8 h-8 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs shrink-0">
-              <Image
-                source={mffLogo}
-                style={{ width: 26, height: 26, borderRadius: 6 }}
-                resizeMode="contain"
-                accessibilityLabel="Mati FoodFinder logo"
-              />
+          {/* Primary Header Row */}
+          <View className="flex-row items-center justify-between gap-3">
+            <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+              <View className="w-9 h-9 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shrink-0">
+                <Image
+                  source={mffLogo}
+                  style={{ width: 28, height: 28, borderRadius: 6 }}
+                  resizeMode="contain"
+                  accessibilityLabel="Mati FoodFinder logo"
+                />
+              </View>
+              <View className="flex-1 min-w-0">
+                <Text
+                  className="text-sm font-black text-gray-900 tracking-tight"
+                  numberOfLines={1}
+                >
+                  Mati FoodFinder
+                </Text>
+                <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">Explore</Text>
+              </View>
             </View>
-            <View className="flex-1 min-w-0">
-              <Text className="text-[9px] font-bold text-gray-400 tracking-wider uppercase">
-                MATI CITY EXPLORE
-              </Text>
-              <Text className="text-base font-black text-gray-900 tracking-tight" numberOfLines={1}>
-                Live Food Map & Nearby
-              </Text>
+
+            <View className="flex-row items-center gap-2 shrink-0">
+              {/* GPS Recenter Button */}
+              <Pressable
+                onPress={() => void requestUserLocation(true)}
+                disabled={isLocating}
+                accessibilityRole="button"
+                accessibilityLabel="Refresh GPS location"
+                className="w-9 h-9 rounded-full bg-gray-50 border border-gray-200 items-center justify-center active:bg-gray-100 cursor-pointer"
+              >
+                {isLocating ? (
+                  <ActivityIndicator size="small" color="#2563EB" />
+                ) : (
+                  <Ionicons name="locate" size={16} color="#2563EB" />
+                )}
+              </Pressable>
+
+              {/* Guest 1-Tap Sign In Pill */}
+              {!isLoggedIn && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.push("/(mobile)/auth/customer-login")}
+                  className="bg-[#EA5410] px-3.5 py-2 rounded-full flex-row items-center gap-1.5 active:opacity-90 cursor-pointer"
+                >
+                  <Ionicons name="log-in-outline" size={14} color="white" />
+                  <Text className="text-white text-xs font-bold">Sign In</Text>
+                </Pressable>
+              )}
             </View>
           </View>
 
-          <View className="flex-row items-center gap-1.5 shrink-0">
-            {/* View Mode Dual-Segmented Switcher (Map vs List) */}
-            <View className="flex-row items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200">
+          {/* Compact Location Status & Map/List Toggle Row */}
+          <View className="flex-row items-center justify-between gap-2 mt-2.5">
+            <Pressable
+              onPress={() => void requestUserLocation(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Recenter map to your GPS position"
+              className="flex-1 min-w-0 flex-row items-center gap-2 bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-xl cursor-pointer active:bg-gray-100"
+            >
+              <View className="w-2.5 h-2.5 rounded-full bg-[#2563EB] shrink-0" />
+              <Text className="text-xs font-semibold text-gray-800 flex-1" numberOfLines={1}>
+                {locationName}
+              </Text>
+              <Text className="text-[11px] font-semibold text-gray-500 shrink-0">
+                {deliverableCount} nearby
+              </Text>
+            </Pressable>
+
+            {/* View Mode Segmented Switcher (Map vs List) */}
+            <View className="flex-row items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200 shrink-0">
               <Pressable
                 onPress={() => setViewMode("map")}
-                className={`flex-row items-center gap-1 px-2.5 py-1 rounded-lg ${
-                  viewMode === "map"
-                    ? "bg-white shadow-2xs border border-gray-200/80"
-                    : "opacity-60"
+                className={`flex-row items-center gap-1 px-2.5 py-1.5 rounded-lg cursor-pointer ${
+                  viewMode === "map" ? "bg-white border border-gray-200/80" : "opacity-65"
                 }`}
                 accessibilityRole="button"
                 accessibilityLabel="Switch to Map View"
               >
                 <Ionicons
-                  name="map"
-                  size={12}
+                  name="map-outline"
+                  size={13}
                   color={viewMode === "map" ? "#EA5410" : "#4B5563"}
                 />
                 <Text
-                  className={`text-[11px] font-black ${
+                  className={`text-[11px] font-bold ${
                     viewMode === "map" ? "text-gray-900" : "text-gray-600"
                   }`}
                 >
@@ -713,21 +628,19 @@ export default function MobileMapScreen() {
 
               <Pressable
                 onPress={() => setViewMode("list")}
-                className={`flex-row items-center gap-1 px-2.5 py-1 rounded-lg ${
-                  viewMode === "list"
-                    ? "bg-white shadow-2xs border border-gray-200/80"
-                    : "opacity-60"
+                className={`flex-row items-center gap-1 px-2.5 py-1.5 rounded-lg cursor-pointer ${
+                  viewMode === "list" ? "bg-white border border-gray-200/80" : "opacity-65"
                 }`}
                 accessibilityRole="button"
                 accessibilityLabel="Switch to List View"
               >
                 <Ionicons
-                  name="list"
-                  size={12}
+                  name="list-outline"
+                  size={13}
                   color={viewMode === "list" ? "#EA5410" : "#4B5563"}
                 />
                 <Text
-                  className={`text-[11px] font-black ${
+                  className={`text-[11px] font-bold ${
                     viewMode === "list" ? "text-gray-900" : "text-gray-600"
                   }`}
                 >
@@ -735,124 +648,42 @@ export default function MobileMapScreen() {
                 </Text>
               </Pressable>
             </View>
-
-            {/* GPS Refresh */}
-            <Pressable
-              onPress={requestUserLocation}
-              disabled={isLocating}
-              accessibilityLabel="Refresh GPS location"
-              className="w-7.5 h-7.5 rounded-full bg-orange-50 items-center justify-center border border-orange-200 active:bg-orange-100"
-            >
-              {isLocating ? (
-                <ActivityIndicator size="small" color="#EA5410" />
-              ) : (
-                <Ionicons name="locate" size={15} color="#EA5410" />
-              )}
-            </Pressable>
-
-            {/* If Guest: 1-Tap Sign In Pill */}
-            {!isLoggedIn && (
-              <Pressable
-                onPress={() => router.push("/(mobile)/auth/customer-login")}
-                className="bg-[#EA5410] px-3 py-1 rounded-xl flex-row items-center gap-1 shadow-xs active:opacity-90"
-              >
-                <Ionicons name="log-in-outline" size={13} color="white" />
-                <Text className="text-white text-[11px] font-black">Sign In</Text>
-              </Pressable>
-            )}
           </View>
-        </View>
 
-        {/* Current Location Strip */}
-        <View className="flex-row items-center gap-1.5 bg-orange-50 px-2.5 py-1.5 rounded-xl border border-orange-200">
-          <View className="w-2 h-2 rounded-full bg-blue-600 shrink-0" />
-          <Text className="text-[11px] font-bold text-gray-900 flex-1" numberOfLines={1}>
-            {locationName}
-          </Text>
-          <View className="bg-orange-100 px-1.5 py-0.2 rounded-full shrink-0">
-            <Text className="text-[9px] font-black text-[#EA5410] uppercase">
-              {spotsWithEvaluation.filter((s) => s.evaluation.isServiceable).length} deliverable
-            </Text>
-          </View>
-        </View>
-
-        {/* Proximity & Status Filter Chips */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mt-2 flex-row">
-          <View className="flex-row gap-1.5 pr-4">
-            <Pressable
-              onPress={() => setActiveFilter("all")}
-              className={`px-2.5 py-1 rounded-full border ${
-                activeFilter === "all"
-                  ? "bg-[#EA5410] border-[#EA5410] shadow-xs"
-                  : "bg-white border-gray-200"
-              }`}
-            >
-              <Text
-                className={`text-[11px] font-bold ${
-                  activeFilter === "all" ? "text-white" : "text-gray-700"
-                }`}
-              >
-                All ({spotsWithEvaluation.length})
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setActiveFilter("closest")}
-              className={`px-2.5 py-1 rounded-full border ${
-                activeFilter === "closest"
-                  ? "bg-[#EA5410] border-[#EA5410] shadow-xs"
-                  : "bg-white border-gray-200"
-              }`}
-            >
-              <Text
-                className={`text-[11px] font-bold ${
-                  activeFilter === "closest" ? "text-white" : "text-gray-700"
-                }`}
-              >
-                Near Me
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setActiveFilter("open")}
-              className={`px-2.5 py-1 rounded-full border ${
-                activeFilter === "open"
-                  ? "bg-[#EA5410] border-[#EA5410] shadow-xs"
-                  : "bg-white border-gray-200"
-              }`}
-            >
-              <Text
-                className={`text-[11px] font-bold ${
-                  activeFilter === "open" ? "text-white" : "text-gray-700"
-                }`}
-              >
-                Open Now
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setActiveFilter("serviceable")}
-              className={`px-2.5 py-1 rounded-full border flex-row items-center gap-1 ${
-                activeFilter === "serviceable"
-                  ? "bg-[#EA5410] border-[#EA5410] shadow-xs"
-                  : "bg-white border-gray-200"
-              }`}
-            >
-              <Ionicons
-                name="bicycle"
-                size={11}
-                color={activeFilter === "serviceable" ? "white" : "#EA5410"}
-              />
-              <Text
-                className={`text-[11px] font-bold ${
-                  activeFilter === "serviceable" ? "text-white" : "text-gray-700"
-                }`}
-              >
-                Deliverable
-              </Text>
-            </Pressable>
-          </View>
-        </ScrollView>
+          {/* Simplified Filter Row */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mt-2 flex-row">
+            <View className="flex-row gap-1.5 pr-4">
+              {(
+                [
+                  { key: "all", label: `All (${spotsWithEvaluation.length})` },
+                  { key: "closest", label: "Near Me" },
+                  { key: "open", label: "Open Now" },
+                  { key: "serviceable", label: "Deliverable" },
+                ] as const
+              ).map((tab) => {
+                const isActive = activeFilter === tab.key;
+                return (
+                  <Pressable
+                    key={tab.key}
+                    onPress={() => setActiveFilter(tab.key)}
+                    className={`px-3 py-1.5 rounded-xl border cursor-pointer ${
+                      isActive
+                        ? "bg-white border-[#EA5410]"
+                        : "bg-white border-gray-200"
+                    }`}
+                  >
+                    <Text
+                      className={`text-xs font-semibold ${
+                        isActive ? "text-[#EA5410]" : "text-gray-600"
+                      }`}
+                    >
+                      {tab.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </ScrollView>
         </View>
       </View>
 
@@ -867,10 +698,10 @@ export default function MobileMapScreen() {
           <View
             className={`relative overflow-hidden ${
               isWideMap
-                ? "flex-1 rounded-3xl border border-gray-200 shadow-sm min-h-[440px]"
+                ? "flex-1 rounded-2xl border border-gray-200 min-h-[440px]"
                 : selectedSpot
                 ? "flex-1 rounded-b-2xl"
-                : "h-[280px] rounded-b-2xl"
+                : "h-[300px] rounded-b-2xl"
             }`}
           >
             <MatiInteractiveMap
@@ -913,86 +744,103 @@ export default function MobileMapScreen() {
               onMarkerPress={handleMarkerPress}
             />
 
-            {/* Active Live Route Summary Pill Overlay (In-App GPS Navigation Only) */}
+            {/* Active Live Route Summary Overlay (Blue theme matching the route line & arrow) */}
             {activeRoute && selectedSpot && (
-              <View className="absolute top-3 left-3 right-3 bg-white/95 rounded-2xl p-3 border border-orange-200 shadow-md flex-row items-center justify-between z-20">
-                <View className="flex-row items-center gap-2.5 flex-1 mr-2">
-                  <View className="w-8 h-8 rounded-full bg-[#EA5410] items-center justify-center">
-                    <Ionicons name="navigate" size={16} color="white" />
+              <View className="absolute top-3 left-3 right-3 bg-white/95 rounded-2xl p-3 border border-blue-200 shadow-md flex-row items-center justify-between z-20">
+                <View className="flex-row items-center gap-2.5 flex-1 mr-2 min-w-0">
+                  <View className="w-8 h-8 rounded-full bg-[#2563EB] items-center justify-center shrink-0">
+                    <Ionicons name="navigate" size={15} color="white" />
                   </View>
-                  <View className="flex-1">
+                  <View className="flex-1 min-w-0">
                     <View className="flex-row items-center gap-1.5">
-                      <Text className="text-[11px] font-black text-gray-900" numberOfLines={1}>
-                        In-App Directions to {selectedSpot.name}
+                      <Text className="text-xs font-bold text-gray-900 flex-1" numberOfLines={1}>
+                        Route to {selectedSpot.name}
                       </Text>
-                      <View className="bg-orange-100 px-1.5 py-0.2 rounded">
-                        <Text className="text-[9px] font-black text-[#EA5410]">
-                          ~{activeRoute.estMinutes} mins
+                      <View className="bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">
+                        <Text className="text-[10px] font-bold text-[#2563EB]">
+                          ~{activeRoute.estMinutes} min
                         </Text>
                       </View>
                     </View>
-                    <Text className="text-[10px] text-gray-500 font-semibold" numberOfLines={1}>
-                      {activeRoute.roadDistanceKm.toFixed(1)} km · Live Device GPS Navigation
+                    <Text className="text-[11px] text-gray-500 font-medium" numberOfLines={1}>
+                      {activeRoute.roadDistanceKm.toFixed(1)} km · Blue route with destination arrow
                     </Text>
                   </View>
                 </View>
-                <View className="flex-row items-center gap-1.5">
+                <View className="flex-row items-center gap-1.5 shrink-0">
                   <Pressable
                     onPress={() => setFitRouteKey((k) => k + 1)}
+                    accessibilityRole="button"
                     accessibilityLabel="Fit Route View"
-                    className="px-2.5 py-1.5 bg-orange-50 border border-orange-200 rounded-xl flex-row items-center gap-1 active:bg-orange-100"
+                    className="px-2.5 py-1.5 bg-blue-50 border border-blue-200 rounded-xl flex-row items-center gap-1 active:bg-blue-100 cursor-pointer"
                   >
-                    <Ionicons name="scan-outline" size={13} color="#EA5410" />
-                    <Text className="text-[11px] font-bold text-[#EA5410]">Fit View</Text>
+                    <Ionicons name="scan-outline" size={13} color="#2563EB" />
+                    <Text className="text-[11px] font-bold text-[#2563EB]">Fit</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => setActiveRoute(null)}
+                    accessibilityRole="button"
                     accessibilityLabel="Close Directions"
-                    className="w-7 h-7 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200"
+                    className="w-7 h-7 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200 cursor-pointer"
                   >
-                    <Ionicons name="close" size={16} color="#6B7280" />
+                    <Ionicons name="close" size={15} color="#4B5563" />
                   </Pressable>
                 </View>
               </View>
             )}
           </View>
 
-          {/* Bottom / Side Panel: Selected Spot Card OR Live Location + Nearest Recommendations Feed */}
+          {/* Bottom / Side Panel: Selected Store Preview OR Nearest Live Restaurants */}
           {selectedSpot ? (() => {
             const restoProfile =
               restaurants[selectedSpot.name] ||
               Object.values(restaurants).find(
                 (r) => r.name.toLowerCase() === selectedSpot.name.toLowerCase()
               );
+            const liveTables =
+              typeof restoProfile?.availableTables === "number"
+                ? restoProfile.availableTables
+                : selectedSpot.availableTables;
+            const ratingLabel = formatCompactStarRating(
+              selectedSpot.rating,
+              selectedSpot.reviews
+            );
             const spotDishes = foodItems
               .filter(
                 (d) =>
                   d.store?.toLowerCase() === selectedSpot.name.toLowerCase() ||
                   d.storeId === selectedSpot.id ||
-                  d.storeId === (selectedSpot as any).storeId
+                  d.storeId === selectedSpot.storeId
               )
               .slice(0, 2);
 
             return (
               <View
-                className={`bg-white rounded-2xl border border-gray-200 shadow-xl ${
+                className={`bg-white rounded-2xl border border-gray-200 ${
                   isWideMap
                     ? "w-[360px] p-4 self-stretch justify-between"
                     : "mx-3 mb-2.5 mt-2 p-3.5"
                 }`}
               >
                 <View>
-                  {/* Header: Photo, Name, Rating & Close */}
+                  {/* Header: Photo, Name, Single Star Rating & Close */}
                   <View className="flex-row items-center gap-3 mb-2.5">
-                    <Image
-                      source={{ uri: selectedSpot.imageUrl }}
-                      className="w-14 h-14 rounded-xl bg-gray-100"
-                      resizeMode="cover"
-                    />
-                    <View className="flex-1 min-w-0 pr-1">
-                      <View className="flex-row items-center justify-between gap-1 mb-0.5">
+                    {selectedSpot.imageUrl ? (
+                      <Image
+                        source={{ uri: selectedSpot.imageUrl }}
+                        className="w-14 h-14 rounded-xl bg-gray-100 shrink-0"
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View className="w-14 h-14 rounded-xl bg-gray-100 border border-gray-200 items-center justify-center shrink-0">
+                        <Ionicons name="storefront-outline" size={20} color="#9CA3AF" />
+                      </View>
+                    )}
+
+                    <View className="flex-1 min-w-0">
+                      <View className="flex-row items-center justify-between gap-2 mb-0.5">
                         <Text
-                          className="text-sm font-black text-gray-900 flex-1 leading-tight"
+                          className="text-sm font-black text-gray-900 flex-1"
                           numberOfLines={1}
                         >
                           {selectedSpot.name}
@@ -1004,85 +852,100 @@ export default function MobileMapScreen() {
                           }}
                           accessibilityRole="button"
                           accessibilityLabel="Close preview"
-                          className="w-6 h-6 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200"
+                          className="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer"
                         >
-                          <Ionicons name="close" size={13} color="#6B7280" />
+                          <Ionicons name="close" size={14} color="#4B5563" />
                         </Pressable>
                       </View>
 
-                      <Text className="text-[11px] text-gray-500 font-medium mb-1.5" numberOfLines={1}>
+                      <Text className="text-xs text-gray-500 font-medium mb-1.5" numberOfLines={1}>
                         {selectedSpot.category} · {selectedSpot.area}
                       </Text>
 
-                      {/* Clean info chips: Rating, Est. Travel Time, Open Tables */}
+                      {/* Clean metadata row: Single Star Live Rating, Distance/ETA, Available Tables */}
                       <View className="flex-row items-center gap-1.5 flex-wrap">
-                        <View className="flex-row items-center gap-0.5 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md">
-                          <Ionicons name="star" size={10} color="#D97706" />
-                          <Text className="text-[10px] font-black text-amber-900">{selectedSpot.rating}</Text>
-                        </View>
-                        <View className="bg-orange-50 border border-orange-200 px-1.5 py-0.5 rounded-md flex-row items-center gap-1">
-                          <Ionicons name="navigate-outline" size={10} color="#EA5410" />
-                          <Text className="text-[10px] font-bold text-[#EA5410]">
-                            {selectedSpot.evaluation.roadDistanceKm.toFixed(1)} km · {selectedSpot.evaluation.roadRouteFormatted.replace(" road trip", "")}
+                        <View className="flex-row items-center gap-1 bg-gray-50 border border-gray-200 px-2 py-0.5 rounded-lg">
+                          <Ionicons
+                            name={ratingLabel ? "star" : "star-outline"}
+                            size={11}
+                            color={ratingLabel ? "#EA5410" : "#9CA3AF"}
+                          />
+                          <Text
+                            className={`text-[11px] font-bold ${
+                              ratingLabel ? "text-gray-800" : "text-gray-500"
+                            }`}
+                          >
+                            {ratingLabel || "No ratings"}
                           </Text>
                         </View>
-                        <View className="bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md flex-row items-center gap-1">
-                          <Ionicons name="restaurant-outline" size={10} color="#047857" />
-                          <Text className="text-[10px] font-bold text-emerald-800">
-                            {restoProfile?.availableTables ?? 8} Tables Open
+
+                        <View className="bg-gray-50 border border-gray-200 px-2 py-0.5 rounded-lg flex-row items-center gap-1">
+                          <Ionicons name="navigate-outline" size={11} color="#2563EB" />
+                          <Text className="text-[11px] font-semibold text-gray-700">
+                            {selectedSpot.evaluation.roadDistanceKm.toFixed(1)} km ·{" "}
+                            {selectedSpot.evaluation.roadRouteFormatted.replace(" road trip", "")}
+                          </Text>
+                        </View>
+
+                        <View className="bg-gray-50 border border-gray-200 px-2 py-0.5 rounded-lg flex-row items-center gap-1">
+                          <Ionicons name="restaurant-outline" size={11} color="#4B5563" />
+                          <Text className="text-[11px] font-semibold text-gray-700">
+                            {liveTables} {liveTables === 1 ? "available table" : "available tables"}
                           </Text>
                         </View>
                       </View>
                     </View>
                   </View>
 
-                  {/* Signature Dishes Preview with 1-Tap Add */}
+                  {/* Menu Preview with Gated 1-Tap Add */}
                   {spotDishes.length > 0 && (
-                    <View className="my-2 pt-2 border-t border-gray-100">
-                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">
-                        Signature Dishes Preview
+                    <View className="my-2 pt-2.5 border-t border-gray-100">
+                      <Text className="text-[11px] font-bold text-gray-500 mb-1.5">
+                        Menu Preview
                       </Text>
                       <View className="gap-1.5">
                         {spotDishes.map((dish) => (
                           <View
                             key={dish.id}
-                            className="flex-row items-center justify-between p-1.5 bg-gray-50/80 rounded-xl border border-gray-200/80"
+                            className="flex-row items-center justify-between p-2 bg-gray-50 rounded-xl border border-gray-200/80"
                           >
                             <View className="flex-row items-center gap-2 flex-1 min-w-0 mr-2">
-                              <Image
-                                source={{
-                                  uri:
-                                    dish.imageUrl ||
-                                    "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500",
-                                }}
-                                className="w-8 h-8 rounded-lg bg-gray-200 shrink-0"
-                                resizeMode="cover"
-                              />
+                              {dish.imageUrl ? (
+                                <Image
+                                  source={{ uri: dish.imageUrl }}
+                                  className="w-8 h-8 rounded-lg bg-gray-200 shrink-0"
+                                  resizeMode="cover"
+                                />
+                              ) : (
+                                <View className="w-8 h-8 rounded-lg bg-gray-200 items-center justify-center shrink-0">
+                                  <Ionicons name="fast-food-outline" size={14} color="#6B7280" />
+                                </View>
+                              )}
                               <View className="flex-1 min-w-0">
                                 <Text
-                                  className="text-xs font-bold text-gray-900 leading-tight"
+                                  className="text-xs font-bold text-gray-900"
                                   numberOfLines={1}
                                 >
                                   {dish.name}
                                 </Text>
-                                <Text className="text-[10px] text-[#EA5410] font-black">
+                                <Text className="text-[11px] text-[#EA5410] font-bold">
                                   ₱{dish.price.toFixed(2)}
                                 </Text>
                               </View>
                             </View>
                             <Pressable
                               onPress={() => {
+                                if (!verifyRegisteredUser("add dishes to your basket")) return;
                                 addItem(dish, 1);
-                                Alert.alert(
-                                  "Added to Basket! 🛍️",
-                                  `1x ${dish.name} added to your basket from ${selectedSpot.name}. Tap Store Profile or Cart to checkout.`,
-                                  [{ text: "OK" }]
+                                showSuccess(
+                                  "Added to Basket",
+                                  `1x ${dish.name} from ${selectedSpot.name} has been added to your basket.`
                                 );
                               }}
-                              className="px-2.5 py-1 bg-[#EA5410] rounded-lg flex-row items-center gap-1 active:opacity-90 shrink-0 shadow-xs"
+                              className="px-2.5 py-1.5 bg-[#EA5410] rounded-lg flex-row items-center gap-1 active:opacity-90 shrink-0 cursor-pointer"
                             >
                               <Ionicons name="add" size={12} color="white" />
-                              <Text className="text-[10px] font-black text-white">Add</Text>
+                              <Text className="text-[11px] font-bold text-white">Add</Text>
                             </Pressable>
                           </View>
                         ))}
@@ -1091,7 +954,7 @@ export default function MobileMapScreen() {
                   )}
                 </View>
 
-                {/* 3 Main Store Actions: Directions, Make Reservation & View Menu */}
+                {/* 3 Store Actions: Directions, Reserve Table & Store Profile */}
                 <View className="flex-row gap-1.5 pt-2.5 border-t border-gray-100">
                   <Pressable
                     onPress={() => {
@@ -1101,20 +964,25 @@ export default function MobileMapScreen() {
                         void handleComputeRouteToSpot(selectedSpot);
                       }
                     }}
-                    className={`flex-1 py-2 px-1 rounded-xl border flex-row items-center justify-center gap-1 active:opacity-90 ${
+                    disabled={isRouting}
+                    className={`flex-1 py-2.5 px-1.5 rounded-xl border flex-row items-center justify-center gap-1 active:opacity-90 cursor-pointer ${
                       activeRoute
-                        ? "bg-orange-50 border-[#EA5410]"
-                        : "bg-gray-100 border-gray-200"
+                        ? "bg-blue-50 border-[#2563EB]"
+                        : "bg-gray-50 border-gray-200"
                     }`}
                   >
-                    <Ionicons
-                      name={activeRoute ? "close-circle-outline" : "navigate-outline"}
-                      size={13}
-                      color={activeRoute ? "#EA5410" : "#374151"}
-                    />
+                    {isRouting ? (
+                      <ActivityIndicator size="small" color="#2563EB" />
+                    ) : (
+                      <Ionicons
+                        name={activeRoute ? "close-circle-outline" : "navigate-outline"}
+                        size={13}
+                        color={activeRoute ? "#2563EB" : "#374151"}
+                      />
+                    )}
                     <Text
-                      className={`font-black text-[11px] ${
-                        activeRoute ? "text-[#EA5410]" : "text-gray-800"
+                      className={`font-bold text-[11px] ${
+                        activeRoute ? "text-[#2563EB]" : "text-gray-800"
                       }`}
                       numberOfLines={1}
                     >
@@ -1124,26 +992,25 @@ export default function MobileMapScreen() {
 
                   <Pressable
                     onPress={() => handleOpenReservation(selectedSpot.name)}
-                    className="flex-1 py-2 px-1 bg-white border border-gray-200 rounded-xl flex-row items-center justify-center gap-1 active:bg-gray-50"
+                    className="flex-1 py-2.5 px-1.5 bg-white border border-gray-200 rounded-xl flex-row items-center justify-center gap-1 active:bg-gray-50 cursor-pointer"
                   >
                     <Ionicons name="calendar-outline" size={13} color="#374151" />
                     <Text className="text-gray-800 font-bold text-[11px]" numberOfLines={1}>
-                      Make Reservation
+                      Reserve Table
                     </Text>
                   </Pressable>
 
                   <Pressable
                     onPress={() => {
-                      const targetId = selectedSpot.storeId || String(selectedSpot.id);
                       router.push({
                         pathname: "/(mobile)/store/[id]",
-                        params: { id: targetId, name: selectedSpot.name },
+                        params: { id: selectedSpot.storeId, name: selectedSpot.name },
                       });
                     }}
-                    className="flex-1 py-2 px-1 bg-[#EA5410] rounded-xl flex-row items-center justify-center gap-1 shadow-xs active:opacity-95"
+                    className="flex-1 py-2.5 px-1.5 bg-[#EA5410] rounded-xl flex-row items-center justify-center gap-1 active:opacity-95 cursor-pointer"
                   >
                     <Ionicons name="storefront-outline" size={13} color="white" />
-                    <Text className="text-white font-black text-[11px]" numberOfLines={1}>
+                    <Text className="text-white font-bold text-[11px]" numberOfLines={1}>
                       Store Profile
                     </Text>
                   </Pressable>
@@ -1151,212 +1018,258 @@ export default function MobileMapScreen() {
               </View>
             );
           })() : (
-            /* Welcoming Live Location Hub & Nearest Spots Recommendations when no store is selected */
+            /* Clean Nearest Restaurants List when no map pin is selected */
             <ScrollView
               className={`flex-1 ${isWideMap ? "w-[360px]" : "w-full"}`}
-              contentContainerStyle={{ padding: 12, paddingBottom: 20 }}
+              contentContainerStyle={{ padding: 14, paddingBottom: cartCount > 0 ? 76 : 20 }}
               showsVerticalScrollIndicator={false}
             >
-              {/* 1. Live Location & Service Area Status Card */}
-              <View className="bg-white rounded-2xl border border-blue-200/80 p-3 shadow-xs mb-3">
-                <View className="flex-row items-center justify-between mb-1.5">
-                  <View className="flex-row items-center gap-2 flex-1 mr-2">
-                    <View className="w-7 h-7 rounded-lg bg-blue-500/10 items-center justify-center shrink-0">
-                      <Ionicons name="navigate" size={14} color="#2563EB" />
-                    </View>
-                    <View className="flex-1 min-w-0">
-                      <Text className="text-[9px] font-extrabold text-blue-600 uppercase tracking-wider">
-                        YOUR CURRENT POSITION
-                      </Text>
-                      <Text className="text-xs font-black text-gray-900" numberOfLines={1}>
-                        {locationName}
-                      </Text>
-                    </View>
-                  </View>
-                  <Pressable
-                    onPress={requestUserLocation}
-                    className="px-2 py-1 bg-blue-50 border border-blue-200 rounded-lg flex-row items-center gap-1 active:bg-blue-100 shrink-0"
-                  >
-                    <Ionicons name="locate" size={12} color="#2563EB" />
-                    <Text className="text-[10px] font-bold text-blue-700">Recenter</Text>
-                  </Pressable>
-                </View>
-
-                <View className="flex-row items-center justify-between pt-2 border-t border-gray-100 flex-wrap gap-1">
-                  <View className="flex-row items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                    <Ionicons name="checkmark-circle" size={11} color="#059669" />
-                    <Text className="text-[10px] font-bold text-emerald-800">
-                      {spotsWithEvaluation.filter((s) => s.evaluation.isServiceable).length} Delivery Spots Available
-                    </Text>
-                  </View>
-                  <Text className="text-[10px] text-gray-500 font-medium">
-                    Mati City Service Area
-                  </Text>
-                </View>
+              <View className="flex-row items-center justify-between mb-2.5">
+                <Text className="text-xs font-black text-gray-900">
+                  Nearest Restaurants
+                </Text>
+                <Text className="text-[11px] text-gray-500">Tap a pin or store to preview</Text>
               </View>
 
-              {/* 2. Nearest Recommendations Header */}
-              <View className="flex-row items-center justify-between mb-2">
-                <View className="flex-row items-center gap-1.5">
-                  <Text className="text-xs font-black text-gray-900">
-                    Nearest Dining Spots
-                  </Text>
-                  <View className="bg-orange-100 px-1.5 py-0.2 rounded-full">
-                    <Text className="text-[9px] font-black text-[#EA5410]">TOP PICKS</Text>
-                  </View>
+              {isLoadingCatalog ? (
+                <View className="py-8 items-center">
+                  <ActivityIndicator size="small" color="#EA5410" />
+                  <Text className="text-xs text-gray-500 mt-2">Loading live restaurants...</Text>
                 </View>
-                <Text className="text-[10px] text-gray-400">Tap pin or card to preview</Text>
-              </View>
-
-              {/* 3. Top Nearest Spots Cards */}
-              <View className="gap-2">
-                {sortedSpots.slice(0, 3).map((spot) => (
-                  <Pressable
-                    key={String(spot.id)}
-                    onPress={() => {
-                      setSelectedSpotId(spot.id);
-                      setCameraFocus({
-                        latitude: spot.latitude,
-                        longitude: spot.longitude,
-                        zoom: 16,
-                        key: Date.now(),
-                      });
-                    }}
-                    className="bg-white rounded-2xl border border-gray-200/90 p-2.5 shadow-xs flex-row items-center gap-2.5 active:bg-orange-50/50"
-                  >
-                    <Image
-                      source={{ uri: spot.imageUrl }}
-                      style={{ width: 48, height: 48, borderRadius: 12 }}
-                      className="bg-gray-100 shrink-0"
-                      resizeMode="cover"
-                    />
-                    <View className="flex-1 min-w-0 pr-1">
-                      <View className="flex-row items-center justify-between mb-0.5">
-                        <Text className="text-xs font-black text-gray-900 flex-1 mr-1" numberOfLines={1}>
-                          {spot.name}
-                        </Text>
-                        <View className="bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded flex-row items-center gap-0.5">
-                          <Ionicons name="star" size={9} color="#D97706" />
-                          <Text className="text-[10px] font-black text-amber-900">{spot.rating}</Text>
-                        </View>
-                      </View>
-                      <Text className="text-[10px] text-gray-500 font-medium mb-1" numberOfLines={1}>
-                        {spot.category} · {spot.area}
-                      </Text>
-                      <View className="flex-row items-center gap-1.5">
-                        <View className="bg-orange-50 border border-orange-200 px-1.5 py-0.2 rounded">
-                          <Text className="text-[9px] font-bold text-[#EA5410]">
-                            {spot.evaluation.roadDistanceKm.toFixed(1)} km · {spot.evaluation.roadRouteFormatted.replace(" road trip", "")}
+              ) : sortedSpots.length === 0 ? (
+                <View className="bg-white rounded-2xl border border-gray-200 p-6 items-center">
+                  <Ionicons name="map-outline" size={24} color="#9CA3AF" />
+                  <Text className="text-xs font-bold text-gray-800 mt-2">
+                    No matching restaurants
+                  </Text>
+                  <Text className="text-[11px] text-gray-500 text-center mt-0.5">
+                    Try switching your filter to view all registered Mati restaurants.
+                  </Text>
+                </View>
+              ) : (
+                <View className="gap-2.5">
+                  {sortedSpots.slice(0, 4).map((spot) => {
+                    const ratingLabel = formatCompactStarRating(spot.rating, spot.reviews);
+                    return (
+                      <Pressable
+                        key={spot.id}
+                        onPress={() => {
+                          setSelectedSpotId(spot.id);
+                          setCameraFocus({
+                            latitude: spot.latitude,
+                            longitude: spot.longitude,
+                            zoom: 16,
+                            key: Date.now(),
+                          });
+                        }}
+                        className="bg-white rounded-2xl border border-gray-200 p-3 flex-row items-center gap-3 active:bg-gray-50 cursor-pointer"
+                      >
+                        {spot.imageUrl ? (
+                          <Image
+                            source={{ uri: spot.imageUrl }}
+                            style={{ width: 48, height: 48, borderRadius: 12 }}
+                            className="bg-gray-100 shrink-0"
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <View
+                            style={{ width: 48, height: 48, borderRadius: 12 }}
+                            className="bg-gray-100 border border-gray-200 items-center justify-center shrink-0"
+                          >
+                            <Ionicons name="storefront-outline" size={18} color="#9CA3AF" />
+                          </View>
+                        )}
+                        <View className="flex-1 min-w-0">
+                          <View className="flex-row items-center justify-between gap-2 mb-0.5">
+                            <Text className="text-xs font-bold text-gray-900 flex-1" numberOfLines={1}>
+                              {spot.name}
+                            </Text>
+                            <View className="flex-row items-center gap-1 shrink-0">
+                              <Ionicons
+                                name={ratingLabel ? "star" : "star-outline"}
+                                size={11}
+                                color={ratingLabel ? "#EA5410" : "#9CA3AF"}
+                              />
+                              <Text
+                                className={`text-[11px] font-bold ${
+                                  ratingLabel ? "text-gray-800" : "text-gray-500"
+                                }`}
+                              >
+                                {ratingLabel || "No ratings"}
+                              </Text>
+                            </View>
+                          </View>
+                          <Text className="text-[11px] text-gray-500 font-medium mb-1" numberOfLines={1}>
+                            {spot.category} · {spot.area}
                           </Text>
+                          <View className="flex-row items-center gap-2">
+                            <Text className="text-[11px] font-semibold text-gray-700">
+                              {spot.evaluation.roadDistanceKm.toFixed(1)} km ·{" "}
+                              {spot.evaluation.roadRouteFormatted.replace(" road trip", "")}
+                            </Text>
+                            <Text className="text-gray-300">·</Text>
+                            <Text className="text-[11px] text-gray-500 font-medium">
+                              {spot.availableTables}{" "}
+                              {spot.availableTables === 1 ? "available table" : "available tables"}
+                            </Text>
+                          </View>
                         </View>
-                        <Text className="text-[10px] text-gray-500 font-medium">
-                          {spot.deliveryEnabled ? `₱${spot.deliveryFee} delivery` : "Dine-in"}
-                        </Text>
-                      </View>
-                    </View>
-                    <Ionicons name="chevron-forward" size={14} color="#9CA3AF" />
-                  </Pressable>
-                ))}
-              </View>
+                        <Ionicons name="chevron-forward" size={14} color="#9CA3AF" />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
             </ScrollView>
           )}
         </View>
       ) : (
-        /* LIST VIEW: SORTED BY PROXIMITY & SERVICEABILITY */
+        /* LIST VIEW: LIVE RESTAURANTS SORTED BY DISTANCE */
         <ScrollView
-          className="flex-1 px-4 pt-3"
-          contentContainerStyle={{ paddingBottom: 20 }}
+          className="flex-1 px-4 pt-3.5"
+          contentContainerStyle={{ paddingBottom: cartCount > 0 ? 76 : 20 }}
           showsVerticalScrollIndicator={false}
         >
           <View className="w-full max-w-5xl self-center">
-          {/* Guest Mode Discovery Banner */}
-          {!isLoggedIn && (
-            <View className="p-4 mb-4 bg-orange-50 border border-orange-200 rounded-2xl">
-              <View className="flex-row items-center justify-between mb-1">
-                <Text className="text-sm font-black text-gray-900">
-                  Explore Mati Food Spots 🗺️
-                </Text>
-                <View className="bg-orange-100 px-2 py-0.5 rounded-full">
-                  <Text className="text-[10px] font-black text-[#EA5410]">GUEST MODE</Text>
-                </View>
-              </View>
-              <Text className="text-xs text-gray-600 leading-relaxed mb-3">
-                Discover nearby karenderias, seaside grills, and beach cafes across Mati City. Sign in to place orders and book tables!
-              </Text>
-              <Pressable
-                onPress={() => router.push("/(mobile)/auth/customer-login")}
-                className="py-2.5 bg-[#EA5410] rounded-xl items-center shadow-sm active:opacity-90"
-              >
-                <Text className="text-white font-extrabold text-xs">Sign In / Create Account</Text>
-              </Pressable>
-            </View>
-          )}
-
-          <Text className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-3">
-            Restaurants Sorted by Distance from You
-          </Text>
-
-          <View className="flex-row flex-wrap gap-2.5">
-            {sortedSpots.map((spot) => {
-              const targetId = spot.storeId || String(spot.id);
-              return (
-                <Pressable
-                  key={String(spot.id)}
-                  onPress={() => {
-                    router.push({
-                      pathname: "/(mobile)/store/[id]",
-                      params: { id: targetId, name: spot.name },
-                    });
-                  }}
-                  style={isTwoColList ? { width: "48.8%" } : { width: "100%" }}
-                  className="bg-white rounded-2xl border border-gray-200 p-3 shadow-xs flex-row items-center gap-2.5 active:bg-orange-50/40"
-                >
-                  <Image
-                    source={{ uri: spot.imageUrl }}
-                    className="w-16 h-16 rounded-xl bg-gray-100"
-                    resizeMode="cover"
-                  />
-
-                  <View className="flex-1 pr-1">
-                    <View className="flex-row items-center justify-between mb-0.5">
-                      <Text className="font-black text-gray-900 text-xs flex-1 mr-1" numberOfLines={1}>
-                        {spot.name}
-                      </Text>
-                      <View className="bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full">
-                        <Text className="text-[8px] font-bold text-emerald-800">
-                          {spot.open ? "Open" : "Closed"}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <Text className="text-[11px] text-gray-500 font-medium mb-1.5" numberOfLines={1}>
-                      {spot.area} · {spot.category}
-                    </Text>
-
-                    <View className="flex-row items-center gap-1.5">
-                      <View className="flex-row items-center gap-0.5 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                        <Ionicons name="star" size={9} color="#D97706" />
-                        <Text className="text-[10px] font-black text-amber-900">{spot.rating}</Text>
-                      </View>
-                      <View className="bg-orange-50 border border-orange-200 px-1.5 py-0.5 rounded">
-                        <Text className="text-[9px] font-bold text-[#EA5410]">
-                          {spot.evaluation.roadDistanceKm.toFixed(1)} km · {spot.evaluation.roadRouteFormatted.replace(" road trip", "")}
-                        </Text>
-                      </View>
-                      <Text className="text-[10px] text-gray-500 font-medium">
-                        {spot.deliveryEnabled ? `₱${spot.deliveryFee} delivery` : "Dine-in"}
-                      </Text>
-                    </View>
+            {/* Clean Guest Card matching Home & Community */}
+            {!isLoggedIn && (
+              <View className="p-4 mb-3.5 bg-white border border-gray-200 rounded-2xl">
+                <View className="flex-row items-center justify-between gap-2 mb-1">
+                  <Text className="text-sm font-black text-gray-900 tracking-tight flex-1">
+                    Explore Mati Restaurants
+                  </Text>
+                  <View className="bg-gray-100 px-2 py-0.5 rounded-full">
+                    <Text className="text-[10px] font-bold text-gray-600">Guest</Text>
                   </View>
+                </View>
+                <Text className="text-xs text-gray-500 leading-5 mb-3">
+                  Browse live restaurants and road directions near you. Sign in to place orders or reserve dining tables.
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.push("/(mobile)/auth/customer-login")}
+                  className="py-2.5 bg-[#EA5410] rounded-xl items-center active:opacity-90 cursor-pointer"
+                >
+                  <Text className="text-white font-bold text-xs">Sign In or Register</Text>
                 </Pressable>
-              );
-            })}
-          </View>
+              </View>
+            )}
+
+            <View className="flex-row items-center justify-between mb-2.5">
+              <Text className="text-xs font-black text-gray-900">
+                Restaurants Near You
+              </Text>
+              <Text className="text-xs font-medium text-gray-500">
+                {sortedSpots.length} {sortedSpots.length === 1 ? "store" : "stores"}
+              </Text>
+            </View>
+
+            {isLoadingCatalog ? (
+              <View className="py-10 items-center">
+                <ActivityIndicator size="small" color="#EA5410" />
+                <Text className="text-xs text-gray-500 mt-2">Loading live restaurants...</Text>
+              </View>
+            ) : sortedSpots.length === 0 ? (
+              <View className="bg-white rounded-2xl border border-gray-200 p-7 items-center">
+                <Ionicons name="storefront-outline" size={28} color="#9CA3AF" />
+                <Text className="text-sm font-bold text-gray-900 mt-2">
+                  No Restaurants Found
+                </Text>
+                <Text className="text-xs text-gray-500 text-center mt-1">
+                  Try choosing All to see every registered restaurant in Mati City.
+                </Text>
+              </View>
+            ) : (
+              <View className="flex-row flex-wrap gap-2.5">
+                {sortedSpots.map((spot) => {
+                  const ratingLabel = formatCompactStarRating(spot.rating, spot.reviews);
+                  return (
+                    <Pressable
+                      key={spot.id}
+                      onPress={() => {
+                        router.push({
+                          pathname: "/(mobile)/store/[id]",
+                          params: { id: spot.storeId, name: spot.name },
+                        });
+                      }}
+                      style={isTwoColList ? { width: "48.8%" } : { width: "100%" }}
+                      className="bg-white rounded-2xl border border-gray-200 p-3 flex-row items-center gap-3 active:bg-gray-50 cursor-pointer"
+                    >
+                      {spot.imageUrl ? (
+                        <Image
+                          source={{ uri: spot.imageUrl }}
+                          className="w-16 h-16 rounded-xl bg-gray-100 shrink-0"
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <View className="w-16 h-16 rounded-xl bg-gray-100 border border-gray-200 items-center justify-center shrink-0">
+                          <Ionicons name="storefront-outline" size={20} color="#9CA3AF" />
+                        </View>
+                      )}
+
+                      <View className="flex-1 min-w-0">
+                        <View className="flex-row items-center justify-between gap-2 mb-0.5">
+                          <Text className="font-bold text-gray-900 text-xs flex-1" numberOfLines={1}>
+                            {spot.name}
+                          </Text>
+                          <View
+                            className={`px-2 py-0.5 rounded-full border shrink-0 ${
+                              spot.open
+                                ? "bg-emerald-50 border-emerald-200"
+                                : "bg-gray-100 border-gray-200"
+                            }`}
+                          >
+                            <Text
+                              className={`text-[10px] font-bold ${
+                                spot.open ? "text-emerald-700" : "text-gray-500"
+                              }`}
+                            >
+                              {spot.open ? "Open" : "Closed"}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <Text className="text-[11px] text-gray-500 font-medium mb-1.5" numberOfLines={1}>
+                          {spot.area} · {spot.category}
+                        </Text>
+
+                        <View className="flex-row items-center flex-wrap gap-2">
+                          <View className="flex-row items-center gap-1 bg-gray-50 border border-gray-200 px-2 py-0.5 rounded-lg">
+                            <Ionicons
+                              name={ratingLabel ? "star" : "star-outline"}
+                              size={10}
+                              color={ratingLabel ? "#EA5410" : "#9CA3AF"}
+                            />
+                            <Text
+                              className={`text-[11px] font-bold ${
+                                ratingLabel ? "text-gray-800" : "text-gray-500"
+                              }`}
+                            >
+                              {ratingLabel || "No ratings"}
+                            </Text>
+                          </View>
+
+                          <Text className="text-[11px] font-semibold text-gray-700">
+                            {spot.evaluation.roadDistanceKm.toFixed(1)} km ·{" "}
+                            {spot.evaluation.roadRouteFormatted.replace(" road trip", "")}
+                          </Text>
+
+                          <Text className="text-[11px] text-gray-500 font-medium">
+                            {spot.availableTables}{" "}
+                            {spot.availableTables === 1 ? "available table" : "available tables"}
+                          </Text>
+                        </View>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
           </View>
         </ScrollView>
       )}
 
-      {/* 3. 5-STAR BottomSheetModal POPOVERS */}
+      {/* 3. SHEETS & MODALS */}
       <RestaurantProfileSheet
         visible={showRestaurantModal}
         onClose={() => setShowRestaurantModal(false)}
@@ -1404,12 +1317,14 @@ export default function MobileMapScreen() {
         initialRestaurant={reservationResto}
         restaurants={restaurants}
         onConfirmReservation={async (data) => {
-          const isUuid = (val?: string | null) =>
-            typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
           const storeEntry = Object.values(restaurants).find(
-            (s) => s.name.toLowerCase() === data.restaurantName.toLowerCase()
+            (s) => s.name.toLowerCase().trim() === data.restaurantName.toLowerCase().trim()
           );
-          const storeId = (storeEntry?.id && isUuid(storeEntry.id) ? storeEntry.id : null) || "11111111-1111-1111-1111-111111111111";
+          const storeId = storeEntry?.id && isUuid(storeEntry.id) ? storeEntry.id : null;
+          if (!storeId) {
+            showError("Reservation Error", "Selected restaurant is currently unavailable.");
+            return;
+          }
           try {
             await createReservation({
               storeId,
@@ -1420,12 +1335,15 @@ export default function MobileMapScreen() {
               specialNotes: data.specialNotes,
             });
             setShowReservationModal(false);
-            Alert.alert(
-              "Table Reservation Submitted! 📅",
-              `Your reservation for ${data.partySize} guests at ${data.restaurantName} on ${data.date} (${data.time}) is waiting for store confirmation.`
+            await loadLiveCatalog();
+            showSuccess(
+              "Reservation Request Sent",
+              `Your reservation for ${data.partySize} at ${data.restaurantName} on ${data.date} (${data.time}) is pending store confirmation.`
             );
-          } catch (err: any) {
-            Alert.alert("Reservation Error", err.message || "Failed to submit reservation");
+          } catch (err: unknown) {
+            const message =
+              err instanceof Error ? err.message : "Failed to submit reservation.";
+            showError("Reservation Error", message);
           }
         }}
       />
@@ -1440,7 +1358,7 @@ export default function MobileMapScreen() {
         }}
         onNavigateToAuth={() => {
           setShowGuestGateModal(false);
-          router.push("/(mobile)/auth/customer-login");
+          router.push("/(mobile)/auth/customer-register");
         }}
       />
 

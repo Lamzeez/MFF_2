@@ -11,6 +11,12 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { RestaurantProfile } from "../../types/restaurant";
 import { BottomSheetModal } from "../ui/BottomSheetModal";
+import { FieldValidationRow } from "../auth/FieldValidationRow";
+import { usePrompt } from "../../context/PromptContext";
+import {
+  type CommunityStoreSearchOption,
+  searchCommunityStores,
+} from "../../lib/community-validation";
 import {
   generateUpcomingReservationDates,
   generateAvailableTimeSlots,
@@ -39,7 +45,10 @@ export function ReservationSheet({
   restaurants,
   onConfirmReservation,
 }: ReservationSheetProps) {
+  const { showError } = usePrompt();
   const [selectedResto, setSelectedResto] = useState(initialRestaurant);
+  const [storeQuery, setStoreQuery] = useState(initialRestaurant);
+  const [showStoreDropdown, setShowStoreDropdown] = useState(false);
   const [partySize, setPartySize] = useState(2);
   // 14-day (2 weeks) advance reservation horizon
   const dateOptions = useMemo(() => generateUpcomingReservationDates(14), []);
@@ -47,17 +56,42 @@ export function ReservationSheet({
   const [time, setTime] = useState("");
   const [notes, setNotes] = useState("");
 
-  // Dropdown expansion states for scrollable date and time lists
+  // Dropdown expansion states
   const [showDateDropdown, setShowDateDropdown] = useState(false);
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
 
   useEffect(() => {
-    if (initialRestaurant) {
-      setSelectedResto(initialRestaurant);
+    if (visible) {
+      const resolved = initialRestaurant || Object.keys(restaurants)[0] || "";
+      setSelectedResto(resolved);
+      setStoreQuery(resolved);
+      setShowStoreDropdown(false);
+      setShowDateDropdown(false);
+      setShowTimeDropdown(false);
     }
-  }, [initialRestaurant]);
+  }, [visible, initialRestaurant, restaurants]);
 
-  const activeResto = restaurants[selectedResto] || Object.values(restaurants)[0];
+  const storeSearchOptions = useMemo<CommunityStoreSearchOption[]>(
+    () =>
+      Object.values(restaurants).map((r) => ({
+        id: r.id || r.name,
+        name: r.name,
+        category: r.category,
+        barangay: r.address,
+      })),
+    [restaurants]
+  );
+
+  const { results: filteredStores, totalMatches } = useMemo(
+    () => searchCommunityStores(storeSearchOptions, storeQuery, 20),
+    [storeSearchOptions, storeQuery]
+  );
+
+  const activeResto =
+    restaurants[selectedResto] ||
+    Object.values(restaurants).find(
+      (r) => r.name.toLowerCase().trim() === selectedResto.toLowerCase().trim()
+    );
   const selectedDateOption = dateOptions.find((d) => d.iso === selectedDateIso) || dateOptions[0];
   const multipleRestos = Object.keys(restaurants).length > 1;
 
@@ -100,11 +134,23 @@ export function ReservationSheet({
     return selectedDateOption.label;
   }, [selectedDateOption]);
 
+  const hasAvailableTimes = availableTimeSlots.length > 0;
+  const storeError = !activeResto ? "Please select a registered restaurant." : undefined;
+  const timeError = !hasAvailableTimes || !time ? "Please pick an available dining time." : undefined;
+  const isFormValid = Boolean(activeResto && partySize >= 1 && partySize <= 25 && selectedDateOption && hasAvailableTimes && time);
+
   const handleSubmit = (handleDismiss: () => void) => {
-    if (!time) return;
+    if (!activeResto) {
+      showError("Restaurant Required", "Please select a registered restaurant to reserve a table.");
+      return;
+    }
+    if (!hasAvailableTimes || !time) {
+      showError("Time Slot Required", "Please select an available date and dining time.");
+      return;
+    }
 
     onConfirmReservation({
-      restaurantName: selectedResto,
+      restaurantName: activeResto.name,
       partySize,
       date: selectedDateOption.iso,
       time,
@@ -114,29 +160,32 @@ export function ReservationSheet({
     handleDismiss();
   };
 
-  const hasAvailableTimes = availableTimeSlots.length > 0;
-
   return (
-    <BottomSheetModal visible={visible} onClose={onClose} heightPercent={0.84}>
+    <BottomSheetModal visible={visible} onClose={onClose} heightPercent={0.86}>
       {({ handleDismiss }) => (
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : undefined}
           className="flex-1 bg-white p-4 flex-col"
         >
           {/* Visual Drag Handle */}
-          <View className="w-10 h-1 rounded-full bg-gray-300 self-center mb-2" />
+          <View className="w-10 h-1 rounded-full bg-gray-200 self-center mb-2.5" />
 
           {/* Header */}
-          <View className="flex-row justify-between items-center pb-2.5 border-b border-gray-100">
-            <View className="flex-1 mr-2">
-              <Text className="text-[10px] font-bold text-[#EA5410] uppercase tracking-wider">
+          <View className="flex-row justify-between items-center pb-3 border-b border-gray-100">
+            <View className="flex-1 mr-2 min-w-0">
+              <Text className="text-[11px] font-bold text-[#EA5410]">
                 Table Reservation
               </Text>
-              <Text className="text-base font-black text-gray-900" numberOfLines={1}>
-                {selectedResto}
+              <Text className="text-base font-black text-gray-900 mt-0.5" numberOfLines={1}>
+                {activeResto?.name || "Select a Restaurant"}
               </Text>
-              <Text className="text-[10px] text-gray-500 font-medium">
-                Operating Hours: {operatingWindow.formattedHours}
+              <Text className="text-[11px] text-gray-500 font-medium mt-0.5">
+                Hours: {operatingWindow.formattedHours}
+                {typeof activeResto?.availableTables === "number"
+                  ? ` · ${activeResto.availableTables} ${
+                      activeResto.availableTables === 1 ? "available table" : "available tables"
+                    }`
+                  : ""}
               </Text>
             </View>
 
@@ -144,56 +193,160 @@ export function ReservationSheet({
               onPress={handleDismiss}
               accessibilityRole="button"
               accessibilityLabel="Close reservation sheet"
-              className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200"
+              className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer"
             >
-              <Ionicons name="close" size={18} color="#374151" />
+              <Ionicons name="close" size={17} color="#374151" />
             </Pressable>
           </View>
 
           <ScrollView
-            className="flex-1 mt-2.5"
+            className="flex-1 mt-3"
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingBottom: 16 }}
           >
-            {/* Optional Restaurant Selector (Only when browsing multiple) */}
+            {/* 1. Scalable Restaurant Autofill Selector (when browsing multiple stores) */}
             {multipleRestos && (
-              <View className="mb-3">
-                <Text className="text-xs font-bold text-gray-700 mb-1">Select Restaurant</Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 6 }}
+              <View className="mb-3.5" style={{ zIndex: showStoreDropdown ? 40 : 1 }}>
+                <Text className="text-xs font-bold text-gray-700 mb-1.5">
+                  Restaurant *
+                </Text>
+                <View
+                  className={`flex-row items-center bg-gray-50 border rounded-xl px-3 py-2.5 ${
+                    showStoreDropdown
+                      ? "border-[#EA5410] bg-white"
+                      : storeError
+                      ? "border-red-300"
+                      : "border-gray-200"
+                  }`}
                 >
-                  {Object.keys(restaurants).map((resto) => {
-                    const isSelected = selectedResto === resto;
-                    return (
-                      <Pressable
-                        key={resto}
-                        onPress={() => setSelectedResto(resto)}
-                        className={`px-3 py-1.5 rounded-xl border ${
-                          isSelected
-                            ? "bg-[#EA5410] border-[#EA5410]"
-                            : "bg-gray-50 border-gray-200"
-                        }`}
-                      >
-                        <Text
-                          className={`text-xs font-bold ${
-                            isSelected ? "text-white" : "text-gray-700"
-                          }`}
-                        >
-                          {resto}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
+                  <Ionicons
+                    name="storefront-outline"
+                    size={15}
+                    color={showStoreDropdown ? "#EA5410" : "#6B7280"}
+                  />
+                  <TextInput
+                    accessibilityLabel="Search restaurant for reservation"
+                    value={storeQuery}
+                    onChangeText={(text) => {
+                      setStoreQuery(text);
+                      setShowStoreDropdown(true);
+                      const exact = Object.values(restaurants).find(
+                        (r) => r.name.toLowerCase().trim() === text.trim().toLowerCase()
+                      );
+                      setSelectedResto(exact ? exact.name : "");
+                    }}
+                    onFocus={() => {
+                      setShowStoreDropdown(true);
+                      setShowDateDropdown(false);
+                      setShowTimeDropdown(false);
+                    }}
+                    placeholder="Search Mati restaurant..."
+                    placeholderTextColor="#9CA3AF"
+                    className="flex-1 ml-2 text-xs font-medium text-gray-900"
+                  />
+                  {storeQuery.length > 0 && (
+                    <Pressable
+                      onPress={() => {
+                        setStoreQuery("");
+                        setSelectedResto("");
+                        setShowStoreDropdown(true);
+                      }}
+                      hitSlop={8}
+                      className="p-0.5 cursor-pointer"
+                    >
+                      <Ionicons name="close-circle" size={15} color="#9CA3AF" />
+                    </Pressable>
+                  )}
+                  <Pressable
+                    onPress={() => setShowStoreDropdown((prev) => !prev)}
+                    hitSlop={8}
+                    className="p-0.5 ml-0.5 cursor-pointer"
+                  >
+                    <Ionicons
+                      name={showStoreDropdown ? "chevron-up" : "chevron-down"}
+                      size={15}
+                      color="#6B7280"
+                    />
+                  </Pressable>
+                </View>
+
+                {showStoreDropdown && (
+                  <View className="mt-1.5 bg-white border border-gray-200 rounded-xl overflow-hidden">
+                    <View className="px-3 py-1.5 bg-gray-50 border-b border-gray-100 flex-row items-center justify-between">
+                      <Text className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+                        {totalMatches > filteredStores.length
+                          ? `Showing ${filteredStores.length} of ${totalMatches} stores`
+                          : `Restaurants (${totalMatches})`}
+                      </Text>
+                      <Text className="text-[10px] font-semibold text-[#EA5410]">
+                        Select store
+                      </Text>
+                    </View>
+                    <ScrollView
+                      nestedScrollEnabled
+                      keyboardShouldPersistTaps="always"
+                      style={{ maxHeight: 160 }}
+                    >
+                      {filteredStores.length > 0 ? (
+                        filteredStores.map((store) => {
+                          const isSelected = activeResto?.name === store.name;
+                          return (
+                            <Pressable
+                              key={store.id}
+                              onPress={() => {
+                                setSelectedResto(store.name);
+                                setStoreQuery(store.name);
+                                setShowStoreDropdown(false);
+                              }}
+                              className={`flex-row items-center justify-between px-3 py-2.5 border-b border-gray-50 cursor-pointer ${
+                                isSelected ? "bg-orange-50/70" : "hover:bg-gray-50"
+                              }`}
+                            >
+                              <View className="flex-1 min-w-0 pr-2">
+                                <Text
+                                  className={`text-xs ${
+                                    isSelected
+                                      ? "font-bold text-[#EA5410]"
+                                      : "font-semibold text-gray-900"
+                                  }`}
+                                  numberOfLines={1}
+                                >
+                                  {store.name}
+                                </Text>
+                                {store.category ? (
+                                  <Text className="text-[10px] text-gray-500" numberOfLines={1}>
+                                    {store.category}
+                                  </Text>
+                                ) : null}
+                              </View>
+                              {isSelected && (
+                                <Ionicons name="checkmark" size={15} color="#EA5410" />
+                              )}
+                            </Pressable>
+                          );
+                        })
+                      ) : (
+                        <View className="p-3.5 items-center">
+                          <Text className="text-xs text-gray-500">No matching restaurant found</Text>
+                        </View>
+                      )}
+                    </ScrollView>
+                  </View>
+                )}
+
+                <FieldValidationRow
+                  error={storeError}
+                  showError={Boolean(storeError)}
+                  showValid={false}
+                />
               </View>
             )}
 
-            {/* 1. Party Size (Guests) - Simple & Clean Stepper */}
-            <View className="flex-row items-center justify-between p-3 bg-gray-50 border border-gray-200 rounded-xl mb-3">
+            {/* 2. Party Size (Guests) Stepper */}
+            <View className="flex-row items-center justify-between p-3 bg-gray-50 border border-gray-200 rounded-xl mb-3.5">
               <View>
-                <Text className="text-xs font-bold text-gray-800">Party Size (Guests)</Text>
+                <Text className="text-xs font-bold text-gray-800">Party Size (Guests) *</Text>
                 <Text className="text-[11px] text-gray-500">
                   {partySize} {partySize === 1 ? "person" : "people"}
                 </Text>
@@ -203,8 +356,9 @@ export function ReservationSheet({
                 <Pressable
                   onPress={() => setPartySize(Math.max(1, partySize - 1))}
                   disabled={partySize <= 1}
+                  accessibilityRole="button"
                   accessibilityLabel="Decrease guest count"
-                  className={`w-7 h-7 rounded items-center justify-center ${
+                  className={`w-7 h-7 rounded items-center justify-center cursor-pointer ${
                     partySize <= 1 ? "opacity-30" : "active:bg-gray-100"
                   }`}
                 >
@@ -226,8 +380,9 @@ export function ReservationSheet({
                 <Pressable
                   onPress={() => setPartySize(Math.min(25, partySize + 1))}
                   disabled={partySize >= 25}
+                  accessibilityRole="button"
                   accessibilityLabel="Increase guest count"
-                  className={`w-7 h-7 rounded items-center justify-center bg-[#EA5410] ${
+                  className={`w-7 h-7 rounded items-center justify-center bg-[#EA5410] cursor-pointer ${
                     partySize >= 25 ? "opacity-30" : "active:opacity-90"
                   }`}
                 >
@@ -236,34 +391,34 @@ export function ReservationSheet({
               </View>
             </View>
 
-            {/* 2. Date Input Field with Scrollable Dropdown List (2-week advance horizon) */}
-            <View className="mb-3">
-              <Text className="text-xs font-bold text-gray-700 mb-1">Reservation Date</Text>
+            {/* 3. Reservation Date Dropdown (14-day horizon) */}
+            <View className="mb-3.5">
+              <Text className="text-xs font-bold text-gray-700 mb-1.5">Reservation Date *</Text>
               <Pressable
                 onPress={() => {
                   setShowDateDropdown(!showDateDropdown);
+                  setShowStoreDropdown(false);
                   if (showTimeDropdown) setShowTimeDropdown(false);
                 }}
                 accessibilityRole="button"
                 accessibilityLabel="Select reservation date"
-                className={`flex-row items-center justify-between p-3 bg-gray-50 border rounded-xl ${
-                  showDateDropdown ? "border-[#EA5410] bg-orange-50/20" : "border-gray-200"
+                className={`flex-row items-center justify-between p-3 bg-gray-50 border rounded-xl cursor-pointer ${
+                  showDateDropdown ? "border-[#EA5410] bg-white" : "border-gray-200"
                 }`}
               >
                 <View className="flex-row items-center gap-2">
-                  <Ionicons name="calendar-outline" size={16} color="#EA5410" />
+                  <Ionicons name="calendar-outline" size={15} color="#EA5410" />
                   <Text className="text-xs font-bold text-gray-900">{displayDate}</Text>
                 </View>
                 <Ionicons
                   name={showDateDropdown ? "chevron-up" : "chevron-down"}
-                  size={16}
+                  size={15}
                   color="#6B7280"
                 />
               </Pressable>
 
-              {/* Scrollable Date Selection List */}
               {showDateDropdown && (
-                <View className="mt-1 border border-gray-200 rounded-xl bg-white shadow-sm overflow-hidden">
+                <View className="mt-1.5 border border-gray-200 rounded-xl bg-white overflow-hidden">
                   <ScrollView
                     nestedScrollEnabled
                     style={{ maxHeight: 180 }}
@@ -283,20 +438,18 @@ export function ReservationSheet({
                             setSelectedDateIso(opt.iso);
                             setShowDateDropdown(false);
                           }}
-                          className={`flex-row items-center justify-between px-3 py-2.5 border-b border-gray-100 ${
-                            isSelected ? "bg-orange-50" : "active:bg-gray-50"
+                          className={`flex-row items-center justify-between px-3 py-2.5 border-b border-gray-50 cursor-pointer ${
+                            isSelected ? "bg-orange-50/70" : "hover:bg-gray-50"
                           }`}
                         >
                           <Text
                             className={`text-xs ${
-                              isSelected ? "font-bold text-[#EA5410]" : "text-gray-800"
+                              isSelected ? "font-bold text-[#EA5410]" : "text-gray-800 font-medium"
                             }`}
                           >
                             {optLabel}
                           </Text>
-                          {isSelected && (
-                            <Ionicons name="checkmark-circle" size={16} color="#EA5410" />
-                          )}
+                          {isSelected && <Ionicons name="checkmark" size={15} color="#EA5410" />}
                         </Pressable>
                       );
                     })}
@@ -305,15 +458,16 @@ export function ReservationSheet({
               )}
             </View>
 
-            {/* 3. Time Input Field with Dynamic Operating Hours & Relationship to Date */}
-            <View className="mb-3">
-              <Text className="text-xs font-bold text-gray-700 mb-1">
-                Dining Time {isToday ? "(Remaining Slots Today)" : "(Between Store Hours)"}
+            {/* 4. Dining Time Dropdown */}
+            <View className="mb-3.5">
+              <Text className="text-xs font-bold text-gray-700 mb-1.5">
+                Dining Time * {isToday ? "(Remaining Today)" : "(Store Hours)"}
               </Text>
               <Pressable
                 onPress={() => {
                   if (!hasAvailableTimes) return;
                   setShowTimeDropdown(!showTimeDropdown);
+                  setShowStoreDropdown(false);
                   if (showDateDropdown) setShowDateDropdown(false);
                 }}
                 disabled={!hasAvailableTimes}
@@ -323,14 +477,14 @@ export function ReservationSheet({
                   !hasAvailableTimes
                     ? "bg-gray-100 border-gray-200 opacity-70"
                     : showTimeDropdown
-                    ? "border-[#EA5410] bg-orange-50/20"
-                    : "bg-gray-50 border-gray-200"
+                    ? "border-[#EA5410] bg-white cursor-pointer"
+                    : "bg-gray-50 border-gray-200 cursor-pointer"
                 }`}
               >
                 <View className="flex-row items-center gap-2">
                   <Ionicons
                     name="time-outline"
-                    size={16}
+                    size={15}
                     color={hasAvailableTimes ? "#EA5410" : "#9CA3AF"}
                   />
                   <Text
@@ -344,24 +498,22 @@ export function ReservationSheet({
                 {hasAvailableTimes && (
                   <Ionicons
                     name={showTimeDropdown ? "chevron-up" : "chevron-down"}
-                    size={16}
+                    size={15}
                     color="#6B7280"
                   />
                 )}
               </Pressable>
 
-              {/* Notice if same-day bookings are closed */}
               {!hasAvailableTimes && isToday && (
-                <View className="mt-1.5 p-2 bg-amber-50 rounded-lg border border-amber-200">
-                  <Text className="text-[11px] text-amber-800">
-                    Same-day reservations for today are closed (store closing soon or closed). Please select tomorrow or an upcoming date.
-                  </Text>
-                </View>
+                <FieldValidationRow
+                  error="Same-day slots are closed for today. Select tomorrow or another date."
+                  showError={true}
+                  showValid={false}
+                />
               )}
 
-              {/* Scrollable Time Selection List */}
               {showTimeDropdown && hasAvailableTimes && (
-                <View className="mt-1 border border-gray-200 rounded-xl bg-white shadow-sm overflow-hidden">
+                <View className="mt-1.5 border border-gray-200 rounded-xl bg-white overflow-hidden">
                   <ScrollView
                     nestedScrollEnabled
                     style={{ maxHeight: 180 }}
@@ -376,20 +528,18 @@ export function ReservationSheet({
                             setTime(t);
                             setShowTimeDropdown(false);
                           }}
-                          className={`flex-row items-center justify-between px-3 py-2.5 border-b border-gray-100 ${
-                            isSelected ? "bg-orange-50" : "active:bg-gray-50"
+                          className={`flex-row items-center justify-between px-3 py-2.5 border-b border-gray-50 cursor-pointer ${
+                            isSelected ? "bg-orange-50/70" : "hover:bg-gray-50"
                           }`}
                         >
                           <Text
                             className={`text-xs ${
-                              isSelected ? "font-bold text-[#EA5410]" : "text-gray-800"
+                              isSelected ? "font-bold text-[#EA5410]" : "text-gray-800 font-medium"
                             }`}
                           >
                             {t}
                           </Text>
-                          {isSelected && (
-                            <Ionicons name="checkmark-circle" size={16} color="#EA5410" />
-                          )}
+                          {isSelected && <Ionicons name="checkmark" size={15} color="#EA5410" />}
                         </Pressable>
                       );
                     })}
@@ -398,51 +548,61 @@ export function ReservationSheet({
               )}
             </View>
 
-            {/* 4. Special Requests (Optional) */}
-            <View className="mb-3">
-              <Text className="text-xs font-bold text-gray-700 mb-1">
-                Special Requests (Optional)
-              </Text>
+            {/* 5. Special Requests (Optional) */}
+            <View className="mb-3.5">
+              <View className="flex-row items-center justify-between mb-1.5">
+                <Text className="text-xs font-bold text-gray-700">
+                  Special Requests (Optional)
+                </Text>
+                <Text className="text-[11px] text-gray-400">{notes.trim().length}/120</Text>
+              </View>
               <TextInput
                 placeholder="e.g. High chair needed, celebrating birthday..."
                 value={notes}
                 onChangeText={setNotes}
                 maxLength={120}
-                className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs text-gray-900"
+                className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs text-gray-900 font-medium"
                 placeholderTextColor="#9CA3AF"
               />
             </View>
 
-            {/* 5. MFF Table Holding & No-Show Countermeasure Policy */}
-            <View className="bg-amber-50/80 border border-amber-200/90 rounded-xl p-3 mb-4 flex-row items-start gap-2.5">
-              <Ionicons name="shield-checkmark" size={16} color="#D97706" style={{ marginTop: 1 }} />
+            {/* 6. Clean Table Holding & No-Show Policy Notice */}
+            <View className="bg-gray-50 border border-gray-200 rounded-xl p-3 mb-4 flex-row items-start gap-2.5">
+              <Ionicons
+                name="shield-checkmark-outline"
+                size={16}
+                color="#4B5563"
+                style={{ marginTop: 1 }}
+              />
               <View className="flex-1">
-                <Text className="text-xs font-bold text-amber-950">
-                  MFF Table Holding & No-Show Policy
+                <Text className="text-xs font-bold text-gray-900">
+                  Table Holding & No-Show Policy
                 </Text>
-                <Text className="text-[10px] text-amber-900 leading-tight mt-0.5">
-                  Reserved tables are held for 15 minutes past your booking time. Unattended reservations are marked as No-Show by the store. Accumulating 2 strikes will automatically restrict COD and table booking privileges.
+                <Text className="text-[11px] text-gray-600 leading-4 mt-0.5">
+                  Requests are pending until confirmed by the restaurant. Confirmed tables are held for 15 minutes past your booking time; 2 no-shows restrict booking privileges.
                 </Text>
               </View>
             </View>
 
-            {/* 6. Confirm Booking CTA */}
+            {/* 7. Submit Reservation Request CTA (grayed out unless valid) */}
             <Pressable
               onPress={() => handleSubmit(handleDismiss)}
-              disabled={!hasAvailableTimes}
-              className={`py-3 rounded-xl flex-row items-center justify-center gap-2 shadow-sm mb-4 ${
-                hasAvailableTimes
-                  ? "bg-[#EA5410] active:opacity-95"
-                  : "bg-gray-300 opacity-60"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !isFormValid }}
+              className={`py-3 rounded-xl flex-row items-center justify-center gap-2 mb-2 ${
+                isFormValid
+                  ? "bg-[#EA5410] hover:bg-[#D04508] active:opacity-95 cursor-pointer"
+                  : "bg-gray-300 cursor-pointer"
               }`}
+              style={{ opacity: isFormValid ? 1 : 0.7 }}
             >
-              <Ionicons name="calendar" size={16} color="white" />
+              <Ionicons name="calendar-outline" size={16} color="white" />
               <View className="items-center">
-                <Text className="text-white font-black text-xs">
-                  {hasAvailableTimes ? "Confirm Table Reservation" : "Select Another Date"}
+                <Text className="text-white font-bold text-xs">
+                  {isFormValid ? "Request Table Reservation" : timeError ? "Select Another Date" : "Complete Required Details"}
                 </Text>
-                {hasAvailableTimes && (
-                  <Text className="text-white/80 text-[10px] font-semibold">
+                {isFormValid && (
+                  <Text className="text-white/85 text-[10px] font-medium">
                     {partySize} {partySize === 1 ? "Guest" : "Guests"} · {displayDate} at {time}
                   </Text>
                 )}
