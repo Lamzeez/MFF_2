@@ -69,19 +69,20 @@ test("mapStoreToProfile integrates live store RatingSummary accurately", () => {
   assert.equal(activeProfile.rating, "4.9", "Rating should be rounded to 1 decimal place");
   assert.equal(activeProfile.reviews, 42, "Review count should reflect live orders");
 
-  // Case 2: New store with 0 reviews
+  // Case 2: New store with 0 reviews has no mock rating
   const newSummary: RatingSummary = {
-    averageRating: 5.0,
+    averageRating: 0,
     totalReviews: 0,
   };
   const newProfile = mapStoreToProfile(dummyStore, newSummary);
-  assert.equal(newProfile.rating, "5.0", "New store rating defaults to 5.0");
+  assert.equal(newProfile.rating, "", "New store with 0 reviews should not have a mock rating");
   assert.equal(newProfile.reviews, 0, "New store has 0 reviews");
 
-  // Case 3: Omitted summary defaults to Mati benchmark
-  const defaultProfile = mapStoreToProfile(dummyStore);
-  assert.equal(defaultProfile.rating, "4.8", "Default rating benchmark is 4.8");
-  assert.equal(defaultProfile.reviews, 120, "Default benchmark reviews is 120");
+  // Case 3: Omitted summary also has no mock rating and reflects booked tables accurately
+  const defaultProfile = mapStoreToProfile({ ...dummyStore, table_capacity: 10 }, undefined, 3);
+  assert.equal(defaultProfile.rating, "", "Omitted summary should not fabricate a default rating");
+  assert.equal(defaultProfile.reviews, 0, "Omitted summary should report 0 reviews");
+  assert.equal(defaultProfile.availableTables, 7, "Available tables should subtract confirmed bookings");
 });
 
 test("COURIER_COMPLIMENT_OPTIONS maintains canonical compliments list", () => {

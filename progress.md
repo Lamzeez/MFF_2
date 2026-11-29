@@ -4,6 +4,25 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-29.
 
+## Phase 79: Customer/Guest Home Page Simplification, 100% Live Supabase Data, Category Dropdown, QR Modals & Bottom Gap Fix (2026-11-29)
+
+### Completed Work
+- **Home Page UI, Palette & Copy Cleanup (`app/(mobile)/(tabs)/discover.tsx`)**:
+  - Replaced `"DELIVER TO / Mati City, Davao Oriental"` in the top header with **`Mati FoodFinder` / `Home · Mati City`** to clearly anchor the Guest/Customer Home Page.
+  - Simplified the color palette (clean white cards, neutral borders, `#EA5410` primary brand accent) and removed emojis, `"Fast Mati delivery"`, `"Verified"` card clutter, delivery fees on Home cards (fees remain in checkout/order placement only), and the redundant quick-filter strip (`All Spots`, `Open Now`, `Fastest Delivery`, `Top Rated (4.8+)`, `₱ Budget Friendly`).
+  - Replaced the black horizontal category chips with a clean **Category Dropdown** filter (`All Categories`, `Meals`, `Seafood`, `BBQ & Grill`, `Merienda`, `Beverages`) paired with live store counts and one-tap reset.
+- **100% Live Supabase Data (`app/(mobile)/(tabs)/discover.tsx`, `services/catalog.ts`, `lib/geo-serviceability.ts`)**:
+  - Removed all mock data seeds and fallback merges (`MATI_RESTAURANTS_DATA`, `FOOD_ITEMS`) from `discover.tsx`.
+  - Fixed `mapStoreToProfile` and `fetchLiveStores` so stores with 0 reviews show `"No ratings yet"` (zero fabricated `4.8 (120)` / `5.0` ratings), live `availableTables` subtract today's confirmed `table_reservations` from `stores.table_capacity` (displayed as `"available tables"` instead of `"tables open"`), and real-time subscriptions listen to `stores`, `menu_items`, `order_reviews`, and `table_reservations` (`subscribeToCatalogLiveSignals`).
+  - Added `estimateDeliveryTimeFromDistance` (`lib/geo-serviceability.ts`) using device GPS (with Mati City Hall fallback) + each store's PostGIS coordinates to compute live distance-based delivery time estimates.
+- **Clean Floating QR Modals for Guest & Logged-In Users (`components/auth/GuestGateModal.tsx`, `components/qr/StoreQrScannerModal.tsx`)**:
+  - Fixed `GuestGateModal`'s invalid `p-4.5` padding class to `p-6`, added a subtle top-right close button and clean Ionicons checklist, and routed `"Create Account"` directly to `/(mobile)/auth/customer-register`.
+  - Simplified `StoreQrScannerModal` into a matching centered floating card backed by live Supabase stores (removing hardcoded mock check-in stores).
+- **Removed Blank Bottom Gap Across Customer Tabs (`discover.tsx`, `community.tsx`, `map.tsx`, `orders.tsx`, `profile.tsx`)**:
+  - Reduced excessive `paddingBottom: 100`/`110` scroll offsets down to `20` (and dynamic `76` on `discover.tsx` only when the floating cart bar is visible).
+- **Verification**:
+  - Updated `tests/foundation/phaseB-reviews-moderation.test.ts` and `tests/foundation/responsive-layout.test.ts` covering real unrated stores, live table math, distance-based delivery ETA, Home UI cleanup, QR modal polish, and tab bottom spacing.
+
 ## Phase 78: Rider Registration Live Validation, Floating Error Prompt Modal, Document Enforcement & Copy Cleanup (`rider-register.tsx`) (2026-11-29)
 
 ### Completed Work

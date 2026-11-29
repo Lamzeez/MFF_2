@@ -74,7 +74,8 @@ function getDishImage(name: string, category: string): string {
 /** Map database Store row into consumer presentation model */
 export function mapStoreToProfile(
   store: Store,
-  ratingSummary?: RatingSummary
+  ratingSummary?: RatingSummary,
+  bookedTablesCount: number = 0
 ): LiveStoreProfile {
   const explicitCategories = Array.isArray(store.categories)
     ? store.categories
@@ -123,16 +124,11 @@ export function mapStoreToProfile(
     (store.name || "").toLowerCase().includes("dahican");
   const deliveryRadiusKm = isCoastal ? 12.0 : 6.0;
 
-  let ratingStr = "4.8";
-  let reviewsCount = 120;
-  if (ratingSummary) {
-    if (ratingSummary.totalReviews > 0) {
-      ratingStr = ratingSummary.averageRating.toFixed(1);
-      reviewsCount = ratingSummary.totalReviews;
-    } else {
-      ratingStr = "5.0";
-      reviewsCount = 0;
-    }
+  let ratingStr = "";
+  let reviewsCount = 0;
+  if (ratingSummary && ratingSummary.totalReviews > 0) {
+    ratingStr = ratingSummary.averageRating.toFixed(1);
+    reviewsCount = ratingSummary.totalReviews;
   }
 
   const subSummary = resolveStoreSubscriptionSummary({
@@ -146,14 +142,13 @@ export function mapStoreToProfile(
   const isTemporarilyOffline = subSummary.isTemporarilyOffline;
   const isGracePeriod = subSummary.isGracePeriod;
   const effectiveIsOpen = isTemporarilyOffline ? false : (store.is_open ?? true);
-  const effectivePromo = isTemporarilyOffline
-    ? "Temporarily Offline"
-    : store.delivery_enabled
-      ? "Fast Mati delivery"
-      : undefined;
+  const effectivePromo = isTemporarilyOffline ? "Temporarily Offline" : undefined;
 
   const rawCapacity = typeof (store as any).table_capacity === "number" ? (store as any).table_capacity : 8;
   const rawReservationsEnabled = typeof (store as any).reservations_enabled === "boolean" ? (store as any).reservations_enabled : true;
+  const availableTables = rawReservationsEnabled
+    ? Math.max(0, rawCapacity - Math.max(0, bookedTablesCount))
+    : 0;
 
   return {
     id: store.id,
@@ -165,7 +160,7 @@ export function mapStoreToProfile(
     address: store.address_text,
     phone: store.public_phone || "Mati City",
     hours: store.operating_hours || "7:30 AM - 9:00 PM Daily",
-    availableTables: rawCapacity,
+    availableTables,
     tableCapacity: rawCapacity,
     reservationsEnabled: rawReservationsEnabled,
     table_capacity: rawCapacity,
@@ -174,7 +169,7 @@ export function mapStoreToProfile(
     description: store.description,
     reviews: reviewsCount,
     deliveryFee: store.delivery_enabled && !isTemporarilyOffline ? 35 : 0,
-    deliveryTime: "20-30 min",
+    deliveryTime: "",
     promo: effectivePromo,
     bgColor,
     imageUrl,
@@ -248,8 +243,8 @@ export function mapMenuItemToFoodItem(
     price: Math.round(item.price_centavos / 100),
     available: item.is_available,
     category,
-    rating: "4.8",
-    deliveryTime: "20-30 min",
+    rating: "",
+    deliveryTime: "",
     emoji,
     description: item.description,
     imageUrl,
@@ -269,7 +264,7 @@ export async function fetchLiveStores(): Promise<LiveStoreProfile[]> {
 
     if (error || !stores) return [];
 
-    // Query aggregate ratings from order_reviews
+    // Query live aggregate ratings from order_reviews
     const ratingMap = new Map<string, { count: number; sum: number }>();
     try {
       const { data: reviewsData } = await client
@@ -290,12 +285,35 @@ export async function fetchLiveStores(): Promise<LiveStoreProfile[]> {
       console.warn("[services/catalog] order_reviews lookup notice:", revErr);
     }
 
+    // Query today's confirmed table reservations to compute live available tables
+    const bookedTablesMap = new Map<string, number>();
+    try {
+      const now = new Date();
+      const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const { data: resData } = await client
+        .from("table_reservations")
+        .select("store_id, status, reservation_date")
+        .eq("status", "confirmed")
+        .eq("reservation_date", todayIso);
+
+      if (resData && Array.isArray(resData)) {
+        for (const row of resData) {
+          if (row.store_id) {
+            bookedTablesMap.set(row.store_id, (bookedTablesMap.get(row.store_id) || 0) + 1);
+          }
+        }
+      }
+    } catch (resErr) {
+      console.warn("[services/catalog] table_reservations lookup notice:", resErr);
+    }
+
     return stores.map((store) => {
       const stats = ratingMap.get(store.id);
-      const summary: RatingSummary | undefined = stats && stats.count > 0
+      const summary: RatingSummary = stats && stats.count > 0
         ? { averageRating: Number((stats.sum / stats.count).toFixed(1)), totalReviews: stats.count }
-        : undefined;
-      return mapStoreToProfile(store, summary);
+        : { averageRating: 0, totalReviews: 0 };
+      const bookedCount = bookedTablesMap.get(store.id) || 0;
+      return mapStoreToProfile(store, summary, bookedCount);
     });
   } catch {
     return [];
@@ -666,6 +684,43 @@ export function subscribeToAllMenuItems(onChange: () => void): () => void {
         event: "*",
         schema: "public",
         table: "menu_items",
+      },
+      () => {
+        onChange();
+      }
+    )
+    .subscribe();
+
+  return () => {
+    client.removeChannel(channel);
+  };
+}
+
+/**
+ * Subscribes to live Supabase changes on order_reviews and table_reservations
+ * so store ratings and available tables update in real time.
+ */
+export function subscribeToCatalogLiveSignals(onChange: () => void): () => void {
+  const client = getSupabaseClient("customer");
+  const channel = client
+    .channel(`public_catalog_signals_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "order_reviews",
+      },
+      () => {
+        onChange();
+      }
+    )
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "table_reservations",
       },
       () => {
         onChange();

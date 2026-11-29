@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -7,25 +7,39 @@ import {
   Pressable,
   Image,
   Alert,
+  Modal,
+  StyleSheet,
   RefreshControl,
-  Platform,
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import * as Location from "expo-location";
 import { useAuth } from "../../../context/AuthContext";
+import { useCart } from "../../../context/CartContext";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { RestaurantProfile, FoodItem } from "../../../types/restaurant";
-import { CATEGORIES, MATI_RESTAURANTS_DATA } from "../../../mock/restaurants";
+import { FoodItem } from "../../../types/restaurant";
 import { MATI_BARANGAYS } from "../../../mock/barangays";
-import { FOOD_ITEMS } from "../../../mock/dishes";
 import {
+  CATEGORIES,
+  LiveStoreProfile,
   fetchLiveStores,
   fetchLiveMenuItems,
   subscribeToStores,
   subscribeToAllMenuItems,
+  subscribeToCatalogLiveSignals,
 } from "../../../services/catalog";
-import { createOrder, fetchCustomerOrders, subscribeToOrders, LiveOrder } from "../../../services/orders";
+import {
+  GeoCoordinates,
+  MATI_CITY_HALL_COORDS,
+  estimateDeliveryTimeFromDistance,
+} from "../../../lib/geo-serviceability";
+import {
+  createOrder,
+  fetchCustomerOrders,
+  subscribeToOrders,
+  LiveOrder,
+} from "../../../services/orders";
 import { createReservation as createBackendReservation } from "../../../services/reservations";
 import {
   fetchNotifications,
@@ -46,8 +60,22 @@ import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
 
 const mffLogo = require("../../../assets/logo.jpg");
 
+const CATEGORY_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
+  All: "grid-outline",
+  Meals: "restaurant-outline",
+  Seafood: "fish-outline",
+  "BBQ & Grill": "flame-outline",
+  Merienda: "fast-food-outline",
+  Beverages: "cafe-outline",
+};
+
+const isUuid = (val?: string | null): val is string =>
+  typeof val === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+
 export default function MobileHomeScreen() {
   const { isLoggedIn, user } = useAuth();
+  const { totalCount: cartCount } = useCart();
   const router = useRouter();
   const { category } = useLocalSearchParams<{ category?: string }>();
   const { width: windowWidth } = useWindowDimensions();
@@ -55,53 +83,85 @@ export default function MobileHomeScreen() {
 
   // Filter & Search
   const [selectedCategory, setSelectedCategory] = useState("All");
+  const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  type QuickFilterOption = "all" | "open_now" | "fastest" | "top_rated" | "budget";
-  const [quickFilter, setQuickFilter] = useState<QuickFilterOption>("all");
 
   useEffect(() => {
     setSelectedCategory(CATEGORIES.find((item) => item === category) ?? "All");
   }, [category]);
 
+  // Customer GPS coordinates for real distance-based delivery ETA
+  const [userCoords, setUserCoords] = useState<GeoCoordinates>(MATI_CITY_HALL_COORDS);
+
+  useEffect(() => {
+    let active = true;
+    const resolveCoords = async () => {
+      try {
+        const perm = await Location.getForegroundPermissionsAsync();
+        let granted = perm.status === "granted";
+        if (!granted && perm.canAskAgain) {
+          const req = await Location.requestForegroundPermissionsAsync();
+          granted = req.status === "granted";
+        }
+        if (!granted) return;
+        const pos = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+        if (active && pos?.coords) {
+          setUserCoords({
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+          });
+        }
+      } catch {
+        // Fallback to Mati City Hall centroid silently when GPS is unavailable
+      }
+    };
+    void resolveCoords();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Modals visibility
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
-  const [checkoutDish, setCheckoutDish] = useState<any>(null);
+  const [checkoutDish, setCheckoutDish] = useState<FoodItem | null>(null);
   const [showReservationModal, setShowReservationModal] = useState(false);
-  const [reservationResto, setReservationResto] = useState("Mama Letty's Karenderia");
+  const [reservationResto, setReservationResto] = useState("");
   const [showRestaurantModal, setShowRestaurantModal] = useState(false);
-  const [activeRestaurant, setActiveRestaurant] = useState<RestaurantProfile | null>(null);
+  const [activeRestaurant, setActiveRestaurant] = useState<LiveStoreProfile | null>(null);
   const [showScanQrModal, setShowScanQrModal] = useState(false);
   const [showGuestGateModal, setShowGuestGateModal] = useState(false);
   const [guestGateAction, setGuestGateAction] = useState<string>("order food or reserve tables");
 
   const categories = CATEGORIES;
   const matiBarangays = MATI_BARANGAYS;
-  const [restaurants, setRestaurants] = useState<Record<string, RestaurantProfile>>(MATI_RESTAURANTS_DATA);
-  const [foodItems, setFoodItems] = useState<FoodItem[]>(FOOD_ITEMS);
+
+  // 100% live Supabase catalog state (no mock fallback records)
+  const [restaurants, setRestaurants] = useState<Record<string, LiveStoreProfile>>({});
+  const [foodItems, setFoodItems] = useState<FoodItem[]>([]);
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const loadLiveCatalog = async () => {
+  const loadLiveCatalog = useCallback(async () => {
     try {
       const [liveStores, liveMenu] = await Promise.all([
         fetchLiveStores(),
         fetchLiveMenuItems(),
       ]);
-      if (liveStores.length > 0) {
-        const storeMap: Record<string, RestaurantProfile> = {};
-        Object.assign(storeMap, MATI_RESTAURANTS_DATA);
-        for (const s of liveStores) {
-          storeMap[s.name] = s;
-        }
-        setRestaurants(storeMap);
+      const storeMap: Record<string, LiveStoreProfile> = {};
+      for (const s of liveStores) {
+        storeMap[s.name] = s;
       }
-      if (liveMenu.length > 0) {
-        setFoodItems(liveMenu);
-      }
+      setRestaurants(storeMap);
+      setFoodItems(liveMenu);
     } catch (err) {
       console.warn("Live catalog fetch error:", err);
+    } finally {
+      setCatalogLoaded(true);
     }
-  };
+  }, []);
 
   const [liveNotifications, setLiveNotifications] = useState<NotificationRow[]>([]);
   const [liveOrders, setLiveOrders] = useState<LiveOrder[]>([]);
@@ -111,51 +171,53 @@ export default function MobileHomeScreen() {
     (o) => !["delivered", "cancelled"].includes(o.status)
   );
 
-  const loadNotificationsData = async () => {
+  const loadNotificationsData = useCallback(async () => {
     try {
       const data = await fetchNotifications();
       setLiveNotifications(data);
     } catch (err) {
       console.warn("Could not load notifications:", err);
     }
-  };
+  }, []);
 
-  const loadOrdersData = async () => {
+  const loadOrdersData = useCallback(async () => {
     try {
       const data = await fetchCustomerOrders();
       setLiveOrders(data);
     } catch (err) {
       console.warn("Could not load customer orders:", err);
     }
-  };
-
-  useEffect(() => {
-    loadLiveCatalog();
-    const unsubStores = subscribeToStores(loadLiveCatalog);
-    const unsubMenu = subscribeToAllMenuItems(loadLiveCatalog);
-    return () => {
-      unsubStores();
-      unsubMenu();
-    };
   }, []);
 
   useEffect(() => {
+    void loadLiveCatalog();
+    const unsubStores = subscribeToStores(loadLiveCatalog);
+    const unsubMenu = subscribeToAllMenuItems(loadLiveCatalog);
+    const unsubSignals = subscribeToCatalogLiveSignals(loadLiveCatalog);
+    return () => {
+      unsubStores();
+      unsubMenu();
+      unsubSignals();
+    };
+  }, [loadLiveCatalog]);
+
+  useEffect(() => {
     if (isLoggedIn && user?.id) {
-      loadNotificationsData();
+      void loadNotificationsData();
       const unsub = subscribeToNotifications(user.id, loadNotificationsData);
       return () => unsub();
     }
-  }, [isLoggedIn, user?.id]);
+  }, [isLoggedIn, user?.id, loadNotificationsData]);
 
   useEffect(() => {
     if (isLoggedIn) {
-      loadOrdersData();
+      void loadOrdersData();
       const unsub = subscribeToOrders(null, loadOrdersData);
       return () => unsub();
     } else {
       setLiveOrders([]);
     }
-  }, [isLoggedIn]);
+  }, [isLoggedIn, loadOrdersData]);
 
   const displayNotifications: AppNotification[] = liveNotifications.map((n) => ({
     id: n.id,
@@ -163,27 +225,20 @@ export default function MobileHomeScreen() {
     message: n.message,
     timestamp: formatNotificationTimestamp(n.created_at),
     isRead: n.is_read,
-    type: (n.type as any) || "system",
+    type: (n.type as AppNotification["type"]) || "system",
   }));
 
   const displayUnreadCount = liveNotifications.filter((n) => !n.is_read).length;
 
-  const handleMarkAllNotificationsRead = async () => {
-    try {
-      await markAllBackendNotificationsRead();
-      setLiveNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
-    } catch (err) {
-      console.warn("Failed to mark all notifications read:", err);
-    }
-  };
-
   const handleRefresh = async () => {
     setIsRefreshing(true);
-    await Promise.all([loadLiveCatalog(), loadNotificationsData(), loadOrdersData()]);
+    await Promise.all([
+      loadLiveCatalog(),
+      isLoggedIn ? loadNotificationsData() : Promise.resolve(),
+      isLoggedIn ? loadOrdersData() : Promise.resolve(),
+    ]);
     setIsRefreshing(false);
   };
-
-  const matiRestaurantsData = restaurants;
 
   // Handle Guest Gate Check
   const verifyRegisteredUser = (actionDescription: string): boolean => {
@@ -197,8 +252,8 @@ export default function MobileHomeScreen() {
 
   // Open Dedicated Store Profile Page
   const handleOpenRestaurant = (restaurantName: string) => {
-    const resto = matiRestaurantsData[restaurantName];
-    const targetId = resto?.id || (resto as any)?.slug || encodeURIComponent(restaurantName);
+    const resto = restaurants[restaurantName];
+    const targetId = resto?.id || resto?.slug || encodeURIComponent(restaurantName);
     router.push({
       pathname: "/(mobile)/store/[id]",
       params: { id: targetId, name: restaurantName },
@@ -210,6 +265,9 @@ export default function MobileHomeScreen() {
     if (!verifyRegisteredUser("book dining tables")) return;
     if (restaurantName) {
       setReservationResto(restaurantName);
+    } else if (!reservationResto) {
+      const firstStore = Object.keys(restaurants)[0];
+      if (firstStore) setReservationResto(firstStore);
     }
     setShowRestaurantModal(false);
     setShowReservationModal(true);
@@ -224,16 +282,20 @@ export default function MobileHomeScreen() {
     seatingPreference: string;
     specialNotes?: string;
   }) => {
-    const isUuid = (val?: string | null) =>
-      typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-
-    // Resolve store ID from restaurants
     const match = Object.values(restaurants).find(
-      (r: any) =>
-        (r.name && data.restaurantName && r.name.toLowerCase().trim() === data.restaurantName.toLowerCase().trim()) ||
-        (r.id && r.name && r.name.toLowerCase().includes((data.restaurantName || "").toLowerCase().trim()))
-    ) as any;
-    const storeId = (match?.id && isUuid(match.id) ? match.id : null) || "11111111-1111-1111-1111-111111111111";
+      (r) =>
+        (r.name &&
+          data.restaurantName &&
+          r.name.toLowerCase().trim() === data.restaurantName.toLowerCase().trim()) ||
+        (r.id &&
+          r.name &&
+          r.name.toLowerCase().includes((data.restaurantName || "").toLowerCase().trim()))
+    );
+    const storeId = match?.id && isUuid(match.id) ? match.id : null;
+    if (!storeId) {
+      Alert.alert("Reservation Error", "Selected restaurant is currently unavailable.");
+      return;
+    }
 
     try {
       await createBackendReservation({
@@ -246,14 +308,16 @@ export default function MobileHomeScreen() {
       });
 
       setShowReservationModal(false);
+      await loadLiveCatalog();
 
       Alert.alert(
-        "Table Reservation Submitted! 📅",
-        `Your reservation for ${data.partySize} at ${data.restaurantName} on ${data.date} (${data.time}) is waiting for store confirmation. You will be notified in the Orders tab.`,
-        [{ text: "Great!" }]
+        "Reservation Request Sent",
+        `Your reservation for ${data.partySize} at ${data.restaurantName} on ${data.date} (${data.time}) is pending store confirmation.`,
+        [{ text: "OK" }]
       );
-    } catch (err: any) {
-      Alert.alert("Reservation Error", err.message || "Failed to submit reservation");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to submit reservation";
+      Alert.alert("Reservation Error", message);
     }
   };
 
@@ -266,24 +330,23 @@ export default function MobileHomeScreen() {
 
   // Submit Order from Checkout Sheet
   const handlePlaceOrderFromSheet = async (orderPayload: CheckoutConfirmedPayload) => {
-    const isUuid = (val?: string | null) =>
-      typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-
-    // Resolve store ID from storeId, dish, or storeName
     let targetStoreId =
       (orderPayload.storeId && isUuid(orderPayload.storeId) ? orderPayload.storeId : null) ||
-      (orderPayload.dish?.storeId && isUuid(orderPayload.dish.storeId) ? orderPayload.dish.storeId : null);
+      (orderPayload.dish?.storeId && isUuid(orderPayload.dish.storeId)
+        ? orderPayload.dish.storeId
+        : null);
     const targetStoreName = orderPayload.storeName || orderPayload.dish?.store || "";
     if (!targetStoreId && targetStoreName) {
       const match = Object.values(restaurants).find(
-        (r: any) =>
+        (r) =>
           (r.name && r.name.toLowerCase().trim() === targetStoreName.toLowerCase().trim()) ||
           (r.id && r.name && r.name.toLowerCase().includes(targetStoreName.toLowerCase().trim()))
-      ) as any;
+      );
       targetStoreId = match?.id && isUuid(match.id) ? match.id : null;
     }
     if (!targetStoreId) {
-      targetStoreId = "11111111-1111-1111-1111-111111111111"; // Fallback to Mama Letty's Karenderia
+      Alert.alert("Order Error", "Could not identify the store for this order.");
+      return;
     }
 
     const itemsToOrder =
@@ -292,7 +355,7 @@ export default function MobileHomeScreen() {
         : [
             {
               menuItemId: orderPayload.dish?.menuItemId,
-              name: orderPayload.dish?.name || "Mati Special",
+              name: orderPayload.dish?.name || "Menu Item",
               price: orderPayload.dish?.price || orderPayload.total,
               quantity: orderPayload.qty || 1,
             },
@@ -300,7 +363,7 @@ export default function MobileHomeScreen() {
 
     try {
       const createdOrder = await createOrder({
-        storeId: targetStoreId || "11111111-1111-1111-1111-111111111111",
+        storeId: targetStoreId,
         items: itemsToOrder,
         fulfillmentType: orderPayload.fulfillment,
         paymentMethod: "cod",
@@ -316,15 +379,17 @@ export default function MobileHomeScreen() {
       setShowCheckoutModal(false);
 
       Alert.alert(
-        "Order Placed Successfully! 🛵",
-        `Order #${createdOrder.orderNumber} has been received! The kitchen is preparing your meal. Handshake PIN: ${createdOrder.handshakePin}.`,
+        "Order Placed",
+        `Order #${createdOrder.orderNumber} has been received. Handshake PIN: ${createdOrder.handshakePin}.`,
         [
           { text: "View Orders", onPress: () => router.push("/(mobile)/(tabs)/orders") },
           { text: "Continue Browsing" },
         ]
       );
-    } catch (err: any) {
-      Alert.alert("Order Failed", err?.message || "Could not place order. Please try again.");
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Could not place order. Please try again.";
+      Alert.alert("Order Failed", message);
     }
   };
 
@@ -335,166 +400,198 @@ export default function MobileHomeScreen() {
   };
 
   // QR Check-in completed
-  const handlePerformCheckIn = async (storeName: string) => {
+  const handlePerformCheckIn = async (storeName: string, explicitStoreId?: string) => {
     const match = Object.values(restaurants).find(
-      (r: any) =>
+      (r) =>
+        (explicitStoreId && r.id === explicitStoreId) ||
         r.name === storeName ||
-        (r.id && r.name.toLowerCase().includes((storeName || "").toLowerCase()))
-    ) as any;
-    const storeId = match?.id || "11111111-1111-1111-1111-111111111111";
+        r.name.toLowerCase().includes((storeName || "").toLowerCase())
+    );
+    const storeId =
+      (explicitStoreId && isUuid(explicitStoreId) ? explicitStoreId : null) ||
+      (match?.id && isUuid(match.id) ? match.id : null);
+
+    if (!storeId) {
+      Alert.alert("Check-in Error", "Could not locate that store for check-in.");
+      return;
+    }
 
     try {
       await recordStoreVisit(storeId, "qr_scan");
-      loadNotificationsData();
+      void loadNotificationsData();
       setShowScanQrModal(false);
 
       Alert.alert(
-        "In-Store Check-in Confirmed! 📍",
-        `You checked in at ${storeName}! In-store visit recorded to your profile. Ranked in your Most Visited Places!`,
-        [{ text: "Awesome!" }]
+        "Check-in Confirmed",
+        `You checked in at ${storeName}. Your visit has been recorded.`,
+        [{ text: "OK" }]
       );
-    } catch (err: any) {
-      Alert.alert("Check-in Error", err?.message || "Could not record check-in.");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Could not record check-in.";
+      Alert.alert("Check-in Error", message);
     }
   };
 
-  // Filtered restaurants for display
-  const restaurantList = Object.values(matiRestaurantsData).filter((r) => {
+  const allLiveStores = useMemo(() => Object.values(restaurants), [restaurants]);
+
+  // Filtered live restaurants with real distance-based delivery ETA
+  const restaurantList = useMemo(() => {
     const targetCat = selectedCategory.toLowerCase().trim().replace(/s$/, "");
-    const storeHasMenuInCat = foodItems.some(
-      (dish) =>
-        (dish.store?.toLowerCase() === r.name.toLowerCase() ||
-          (dish.storeId &&
-            (dish.storeId === (r as any).id || dish.storeId === (r as any).storeId))) &&
-        (dish.category?.toLowerCase().trim().replace(/s$/, "") === targetCat ||
-          dish.category?.toLowerCase().includes(targetCat) ||
-          targetCat.includes(dish.category?.toLowerCase() || ""))
-    );
+    const cleanQuery = searchQuery.trim().toLowerCase();
 
-    const matchesCat =
-      selectedCategory === "All" ||
-      storeHasMenuInCat ||
-      Boolean(
-        r.categories?.some((cat) => {
-          const clean = cat.toLowerCase().trim().replace(/s$/, "");
-          return clean === targetCat || clean.includes(targetCat) || targetCat.includes(clean);
-        })
-      ) ||
-      r.category.toLowerCase().replace(/s$/, "").includes(targetCat) ||
-      targetCat.includes(r.category.toLowerCase().replace(/s$/, "")) ||
-      r.name.toLowerCase().includes(targetCat);
+    return allLiveStores
+      .filter((r) => {
+        const storeHasMenuInCat = foodItems.some(
+          (dish) =>
+            (dish.store?.toLowerCase() === r.name.toLowerCase() ||
+              (dish.storeId && dish.storeId === r.id)) &&
+            (dish.category?.toLowerCase().trim().replace(/s$/, "") === targetCat ||
+              dish.category?.toLowerCase().includes(targetCat) ||
+              targetCat.includes(dish.category?.toLowerCase() || ""))
+        );
 
-    const matchesQuery =
-      searchQuery === "" ||
-      r.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      r.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      Boolean(
-        r.categories?.some((cat) =>
-          cat.toLowerCase().includes(searchQuery.toLowerCase())
-        )
-      );
+        const matchesCat =
+          selectedCategory === "All" ||
+          storeHasMenuInCat ||
+          Boolean(
+            r.categories?.some((cat) => {
+              const clean = cat.toLowerCase().trim().replace(/s$/, "");
+              return clean === targetCat || clean.includes(targetCat) || targetCat.includes(clean);
+            })
+          ) ||
+          r.category.toLowerCase().replace(/s$/, "").includes(targetCat) ||
+          targetCat.includes(r.category.toLowerCase().replace(/s$/, "")) ||
+          r.name.toLowerCase().includes(targetCat);
 
-    let matchesQuick = true;
-    if (quickFilter === "open_now") {
-      matchesQuick = r.isOpen !== false;
-    } else if (quickFilter === "fastest") {
-      const minutes = parseInt(r.deliveryTime || "30", 10);
-      matchesQuick = !isNaN(minutes) && minutes <= 25;
-    } else if (quickFilter === "top_rated") {
-      matchesQuick = parseFloat(r.rating || "0") >= 4.8;
-    } else if (quickFilter === "budget") {
-      matchesQuick = (r.deliveryFee || 35) <= 35;
-    }
+        const matchesQuery =
+          cleanQuery === "" ||
+          r.name.toLowerCase().includes(cleanQuery) ||
+          r.category.toLowerCase().includes(cleanQuery) ||
+          (r.barangay || "").toLowerCase().includes(cleanQuery) ||
+          Boolean(r.categories?.some((cat) => cat.toLowerCase().includes(cleanQuery)));
 
-    return matchesCat && matchesQuery && matchesQuick;
-  });
+        return matchesCat && matchesQuery;
+      })
+      .map((store) => ({
+        store,
+        eta: estimateDeliveryTimeFromDistance(userCoords, {
+          latitude: store.latitude,
+          longitude: store.longitude,
+        }),
+      }))
+      .sort((a, b) => a.eta.roadDistanceKm - b.eta.roadDistanceKm);
+  }, [allLiveStores, foodItems, searchQuery, selectedCategory, userCoords]);
 
-  // Trending dishes list
-  const trendingDishes = foodItems
-    .filter((d) => d.available)
-    .filter((d) => {
-      if (selectedCategory !== "All") {
-        const target = selectedCategory.toLowerCase().trim().replace(/s$/, "");
-        const dCat = (d.category || "").toLowerCase().trim().replace(/s$/, "");
-        const dName = (d.name || "").toLowerCase().trim();
-        const dStore = (d.store || "").toLowerCase().trim();
-        const matches =
-          dCat === target ||
-          dCat.includes(target) ||
-          target.includes(dCat) ||
-          dName.includes(target) ||
-          dStore.includes(target);
-        if (!matches) return false;
-      }
-      if (quickFilter === "budget") return d.price <= 100;
-      if (quickFilter === "top_rated") return parseFloat(String(d.rating || "0")) >= 4.8;
-      return true;
-    });
+  // Filtered live dishes
+  const trendingDishes = useMemo(() => {
+    const cleanQuery = searchQuery.trim().toLowerCase();
+    return foodItems
+      .filter((d) => d.available)
+      .filter((d) => {
+        if (selectedCategory !== "All") {
+          const target = selectedCategory.toLowerCase().trim().replace(/s$/, "");
+          const dCat = (d.category || "").toLowerCase().trim().replace(/s$/, "");
+          const dName = (d.name || "").toLowerCase().trim();
+          const dStore = (d.store || "").toLowerCase().trim();
+          const matches =
+            dCat === target ||
+            dCat.includes(target) ||
+            target.includes(dCat) ||
+            dName.includes(target) ||
+            dStore.includes(target);
+          if (!matches) return false;
+        }
+        if (cleanQuery) {
+          return (
+            d.name.toLowerCase().includes(cleanQuery) ||
+            d.store.toLowerCase().includes(cleanQuery) ||
+            (d.category || "").toLowerCase().includes(cleanQuery)
+          );
+        }
+        return true;
+      });
+  }, [foodItems, searchQuery, selectedCategory]);
+
+  const qrStoreOptions = useMemo(
+    () =>
+      allLiveStores.map((s) => ({
+        id: s.id,
+        name: s.name,
+        barangay: s.barangay,
+        category: s.category,
+      })),
+    [allLiveStores]
+  );
+
+  const selectedCategoryLabel =
+    selectedCategory === "All" ? "All Categories" : selectedCategory;
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-[#F8FAFC]">
-      {/* 1. TOP APP BAR: Brand, Delivery Location, Quick Auth / Profile */}
-      <View className="px-3.5 pt-1.5 pb-2.5 bg-white border-b border-gray-100">
-        <View className="w-full max-w-5xl self-center flex-row items-center justify-between">
-          <View className="flex-row items-center gap-2.5 flex-1 mr-2.5 min-w-0">
-            <View className="w-8 h-8 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs shrink-0">
+      {/* 1. TOP APP BAR: Mati FoodFinder Home Header */}
+      <View className="px-4 py-2.5 bg-white border-b border-gray-100">
+        <View className="w-full max-w-5xl self-center flex-row items-center justify-between gap-3">
+          <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+            <View className="w-9 h-9 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shrink-0">
               <Image
                 source={mffLogo}
-                style={{ width: 26, height: 26, borderRadius: 6 }}
+                style={{ width: 28, height: 28, borderRadius: 6 }}
                 resizeMode="contain"
                 accessibilityLabel="Mati FoodFinder logo"
               />
             </View>
             <View className="flex-1 min-w-0">
-              <Text className="text-[9px] font-bold text-gray-400 tracking-wider uppercase">
-                DELIVER TO
-              </Text>
-              <Pressable
-                onPress={() => router.push("/(mobile)/(tabs)/map")}
-                className="flex-row items-center gap-1 mt-0.5"
+              <Text
+                className="text-sm font-black text-gray-900 tracking-tight"
+                numberOfLines={1}
               >
-                <Ionicons name="location-sharp" size={14} color="#EA5410" />
-                <Text className="text-xs font-black text-gray-900 tracking-tight flex-shrink" numberOfLines={1}>
-                  Mati City, Davao Oriental
+                Mati FoodFinder
+              </Text>
+              <View className="flex-row items-center gap-1 mt-0.5">
+                <Text className="text-[11px] font-semibold text-[#EA5410]">Home</Text>
+                <Text className="text-[11px] text-gray-300">·</Text>
+                <Text className="text-[11px] font-medium text-gray-500" numberOfLines={1}>
+                  Mati City
                 </Text>
-                <Ionicons name="chevron-down" size={12} color="#6B7280" />
-              </Pressable>
+              </View>
             </View>
           </View>
 
           {/* Right Action Icons */}
-          <View className="flex-row items-center gap-1.5 shrink-0">
-            {/* QR Scan Button */}
+          <View className="flex-row items-center gap-2 shrink-0">
             <Pressable
+              accessibilityRole="button"
               accessibilityLabel="Scan Store QR Code"
               onPress={handleOpenScanner}
-              className="w-8 h-8 rounded-full bg-gray-50 border border-gray-200 items-center justify-center active:bg-gray-100"
+              className="w-9 h-9 rounded-full bg-gray-50 border border-gray-200 items-center justify-center active:bg-gray-100 cursor-pointer"
             >
-              <Ionicons name="qr-code-outline" size={15} color="#374151" />
+              <Ionicons name="qr-code-outline" size={16} color="#374151" />
             </Pressable>
 
-            {/* If Logged In: Notifications Bell */}
             {isLoggedIn ? (
               <Pressable
+                accessibilityRole="button"
                 accessibilityLabel="View Notifications"
                 onPress={() => setShowNotificationsModal(true)}
-                className="w-8 h-8 rounded-full bg-gray-50 border border-gray-200 items-center justify-center relative active:bg-gray-100"
+                className="w-9 h-9 rounded-full bg-gray-50 border border-gray-200 items-center justify-center relative active:bg-gray-100 cursor-pointer"
               >
-                <Ionicons name="notifications-outline" size={15} color="#374151" />
+                <Ionicons name="notifications-outline" size={16} color="#374151" />
                 {displayUnreadCount > 0 && (
-                  <View className="absolute -top-1 -right-1 bg-red-600 rounded-full min-w-[15px] h-[15px] items-center justify-center px-1 border border-white">
-                    <Text className="text-white text-[8px] font-black">{displayUnreadCount}</Text>
+                  <View className="absolute -top-1 -right-1 bg-[#EA5410] rounded-full min-w-[16px] h-[16px] items-center justify-center px-1 border border-white">
+                    <Text className="text-white text-[8px] font-black">
+                      {displayUnreadCount}
+                    </Text>
                   </View>
                 )}
               </Pressable>
             ) : (
-              /* If Guest: Prominent One-Tap Sign In Pill */
               <Pressable
+                accessibilityRole="button"
                 onPress={() => router.push("/(mobile)/auth/customer-login")}
-                className="bg-[#EA5410] px-3 py-1 rounded-full flex-row items-center gap-1 shadow-xs active:opacity-90"
+                className="bg-[#EA5410] px-3.5 py-2 rounded-full flex-row items-center gap-1.5 active:opacity-90 cursor-pointer"
               >
-                <Ionicons name="log-in-outline" size={13} color="white" />
-                <Text className="text-white text-[11px] font-black">Sign In</Text>
+                <Ionicons name="log-in-outline" size={14} color="white" />
+                <Text className="text-white text-xs font-bold">Sign In</Text>
               </Pressable>
             )}
           </View>
@@ -503,7 +600,7 @@ export default function MobileHomeScreen() {
 
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ paddingBottom: 100 }}
+        contentContainerStyle={{ paddingBottom: cartCount > 0 ? 76 : 20 }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -515,445 +612,453 @@ export default function MobileHomeScreen() {
         }
       >
         <View className="w-full max-w-5xl self-center">
-        {/* 2. GUEST WELCOME BANNER OR REGISTERED USER GREETING */}
-        {!isLoggedIn ? (
-          <View className="mx-3.5 mt-2.5 p-3.5 bg-orange-50 border border-orange-200 rounded-xl">
-            <View className="flex-row items-center justify-between flex-wrap gap-1.5 mb-1">
-              <View className="flex-row items-center gap-1.5 flex-1 min-w-[160px]">
-                <Ionicons name="sparkles" size={13} color="#EA5410" />
-                <Text className="text-xs font-black text-gray-900">
-                  Welcome to Mati FoodFinder! 👋
+          {/* 2. HOME WELCOME HEADER (Guest or Registered Customer) */}
+          {!isLoggedIn ? (
+            <View className="mx-4 mt-3.5 p-4 bg-white border border-gray-200 rounded-2xl">
+              <View className="flex-row items-center justify-between gap-2 mb-1">
+                <Text className="text-sm font-black text-gray-900 tracking-tight flex-1">
+                  Welcome to Mati FoodFinder
                 </Text>
-              </View>
-              <View className="bg-orange-100 px-2 py-0.5 rounded-full">
-                <Text className="text-[9px] font-black text-[#EA5410]">GUEST MODE</Text>
-              </View>
-            </View>
-            <Text className="text-[11px] text-gray-600 leading-snug mb-2.5">
-              Explore authentic local menus and secret food spots freely. Sign in when you're ready to order COD or book dining tables.
-            </Text>
-            <View className="flex-row flex-wrap items-center gap-2">
-              <Pressable
-                onPress={() => router.push("/(mobile)/auth/customer-login")}
-                className="flex-1 min-w-[140px] py-2 px-3 bg-[#EA5410] rounded-lg items-center shadow-xs active:opacity-90"
-              >
-                <Text className="text-white font-extrabold text-[11px]">Create Account / Sign In</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => router.push("/(mobile)/(tabs)/map")}
-                className="py-2 px-3 bg-white border border-gray-200 rounded-lg items-center active:bg-gray-50"
-              >
-                <Text className="text-gray-700 font-bold text-[11px]">Explore Map 🗺️</Text>
-              </Pressable>
-            </View>
-          </View>
-        ) : (
-          <View className="mx-3.5 mt-2.5 mb-0.5">
-            <Text className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
-              {new Date().getHours() < 12 ? "Maayong Buntag" : new Date().getHours() < 18 ? "Maayong Hapon" : "Maayong Gabii"}
-            </Text>
-            <Text className="text-base font-black text-gray-900 tracking-tight mt-0.5">
-              Hello, {user?.name?.split(" ")[0] || "Foodie"}! 👋
-            </Text>
-            <Text className="text-[11px] text-gray-500 mt-0.5">
-              What are you craving today in Mati City?
-            </Text>
-          </View>
-        )}
-
-        {/* 3. ACTIVE ORDER BANNER (Only when registered, order is genuinely in progress, and not dismissed) */}
-        {isLoggedIn && activeOrderInProgress && !dismissedOrderIds.includes(activeOrderInProgress.id) && (
-          <View className="mx-3.5 mt-2.5 relative">
-            <Pressable
-              onPress={() => router.push("/(mobile)/(tabs)/orders")}
-              className="bg-gray-900 rounded-xl p-3 flex-row items-center justify-between shadow-xs active:opacity-95"
-            >
-              <View className="flex-row items-center gap-2.5 flex-1 mr-2.5">
-                <View className="w-8 h-8 rounded-full bg-[#EA5410] items-center justify-center">
-                  <Ionicons name="bicycle" size={17} color="white" />
-                </View>
-                <View className="flex-1 pr-4">
-                  <View className="flex-row items-center gap-1.5">
-                    <Text className="text-[10px] font-black text-[#EA5410] uppercase tracking-wider">
-                      {activeOrderInProgress.status === "out_for_delivery"
-                        ? "Out for Delivery"
-                        : activeOrderInProgress.status === "ready_for_pickup"
-                        ? "Ready for Pickup"
-                        : activeOrderInProgress.status === "preparing"
-                        ? "Preparing in Kitchen"
-                        : "Order In Progress"}
-                    </Text>
-                    <Text className="text-[10px] text-gray-400">· {activeOrderInProgress.orderNumber}</Text>
-                  </View>
-                  <Text className="text-[11px] font-bold text-white mt-0.5" numberOfLines={1}>
-                    {activeOrderInProgress.storeName}
-                  </Text>
+                <View className="bg-gray-100 px-2 py-0.5 rounded-full">
+                  <Text className="text-[10px] font-bold text-gray-600">Guest</Text>
                 </View>
               </View>
-              <View className="flex-row items-center gap-1.5">
-                <View className="flex-row items-center gap-1 bg-white/10 px-2.5 py-1 rounded-lg">
-                  <Text className="text-[11px] font-bold text-white">Track</Text>
-                  <Ionicons name="arrow-forward" size={11} color="white" />
-                </View>
+              <Text className="text-xs text-gray-500 leading-5 mb-3">
+                Browse local Mati restaurants and menus freely. Sign in when you are ready to order or reserve a table.
+              </Text>
+              <View className="flex-row items-center gap-2">
                 <Pressable
-                  accessibilityLabel="Dismiss active order banner"
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    setDismissedOrderIds((prev) => [...prev, activeOrderInProgress.id]);
-                  }}
-                  className="w-6 h-6 rounded-full bg-white/10 items-center justify-center active:bg-white/20"
+                  accessibilityRole="button"
+                  onPress={() => router.push("/(mobile)/auth/customer-login")}
+                  className="flex-1 py-2.5 px-3.5 bg-[#EA5410] rounded-xl items-center active:opacity-90 cursor-pointer"
                 >
-                  <Ionicons name="close" size={13} color="#D1D5DB" />
+                  <Text className="text-white font-bold text-xs">Sign In or Register</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.push("/(mobile)/(tabs)/map")}
+                  className="py-2.5 px-3.5 bg-white border border-gray-200 rounded-xl flex-row items-center gap-1.5 active:bg-gray-50 cursor-pointer"
+                >
+                  <Ionicons name="map-outline" size={14} color="#374151" />
+                  <Text className="text-gray-700 font-semibold text-xs">Explore Map</Text>
                 </Pressable>
               </View>
-            </Pressable>
-          </View>
-        )}
-
-        {/* 4. SEARCH BAR */}
-        <View className="px-3.5 mt-2.5 mb-2.5">
-          <View className="flex-row items-center bg-white border border-gray-200 rounded-xl px-3 py-2 shadow-xs">
-            <Ionicons name="search" size={16} color="#9CA3AF" />
-            <TextInput
-              placeholder='Search "humba", "seafood", "karenderia"...'
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              className="flex-1 text-xs text-gray-900 ml-2 font-medium"
-              placeholderTextColor="#9CA3AF"
-            />
-            {searchQuery ? (
-              <Pressable onPress={() => setSearchQuery("")} hitSlop={8}>
-                <Ionicons name="close-circle" size={16} color="#9CA3AF" />
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
-
-        {/* 5. CATEGORY FILTER CHIPS */}
-        <View className="mb-2.5">
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: 14 }}
-          >
-            {categories.map((c) => {
-              const active = selectedCategory === c;
-              return (
-                <Pressable
-                  key={c}
-                  onPress={() => setSelectedCategory(c)}
-                  className={`mr-1.5 px-3 py-1.5 rounded-full border ${
-                    active
-                      ? "bg-gray-900 border-gray-900 shadow-xs"
-                      : "bg-white border-gray-200"
-                  }`}
-                >
-                  <Text
-                    className={`text-[11px] font-bold ${
-                      active ? "text-white" : "text-gray-700"
-                    }`}
-                  >
-                    {c}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        {/* 5b. QUICK FILTERS BAR (Pillar 3: Open Now, Fastest, Top Rated, Budget) */}
-        <View className="mb-3.5">
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: 14 }}
-          >
-            <View className="flex-row items-center gap-1.5">
-              <Pressable
-                onPress={() => setQuickFilter("all")}
-                className={`px-2.5 py-1 rounded-full border flex-row items-center gap-1 ${
-                  quickFilter === "all"
-                    ? "bg-[#EA5410] border-[#EA5410]"
-                    : "bg-white border-gray-200"
-                }`}
-              >
-                <Text
-                  className={`text-[10px] font-black ${
-                    quickFilter === "all" ? "text-white" : "text-gray-700"
-                  }`}
-                >
-                  All Spots
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => setQuickFilter("open_now")}
-                className={`px-2.5 py-1 rounded-full border flex-row items-center gap-1 ${
-                  quickFilter === "open_now"
-                    ? "bg-emerald-600 border-emerald-600"
-                    : "bg-white border-gray-200"
-                }`}
-              >
-                <View className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                <Text
-                  className={`text-[10px] font-bold ${
-                    quickFilter === "open_now" ? "text-white" : "text-gray-700"
-                  }`}
-                >
-                  Open Now
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => setQuickFilter("fastest")}
-                className={`px-2.5 py-1 rounded-full border flex-row items-center gap-1 ${
-                  quickFilter === "fastest"
-                    ? "bg-amber-600 border-amber-600"
-                    : "bg-white border-gray-200"
-                }`}
-              >
-                <Ionicons
-                  name="flash"
-                  size={10}
-                  color={quickFilter === "fastest" ? "white" : "#D97706"}
-                />
-                <Text
-                  className={`text-[10px] font-bold ${
-                    quickFilter === "fastest" ? "text-white" : "text-gray-700"
-                  }`}
-                >
-                  Fastest Delivery
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => setQuickFilter("top_rated")}
-                className={`px-2.5 py-1 rounded-full border flex-row items-center gap-1 ${
-                  quickFilter === "top_rated"
-                    ? "bg-amber-500 border-amber-500"
-                    : "bg-white border-gray-200"
-                }`}
-              >
-                <Ionicons
-                  name="star"
-                  size={10}
-                  color={quickFilter === "top_rated" ? "white" : "#D97706"}
-                />
-                <Text
-                  className={`text-[10px] font-bold ${
-                    quickFilter === "top_rated" ? "text-white" : "text-gray-700"
-                  }`}
-                >
-                  Top Rated (4.8+)
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => setQuickFilter("budget")}
-                className={`px-2.5 py-1 rounded-full border flex-row items-center gap-1 ${
-                  quickFilter === "budget"
-                    ? "bg-blue-600 border-blue-600"
-                    : "bg-white border-gray-200"
-                }`}
-              >
-                <Text
-                  className={`text-[10px] font-bold ${
-                    quickFilter === "budget" ? "text-white" : "text-gray-700"
-                  }`}
-                >
-                  ₱ Budget Friendly
-                </Text>
-              </Pressable>
             </View>
-          </ScrollView>
-        </View>
-
-        {/* 6. POPULAR NEAR YOU (Proportionally Scaled Foodie Restaurant Cards) */}
-        <View className="mb-4">
-          <View className="px-3.5 pb-2 flex-row items-baseline justify-between">
-            <View>
+          ) : (
+            <View className="mx-4 mt-3.5 mb-1">
               <Text className="text-base font-black text-gray-900 tracking-tight">
-                Popular near you
+                Welcome back, {user?.name?.split(" ")[0] || "Customer"}
               </Text>
-              <Text className="text-[11px] text-gray-500 mt-0.5">
-                Top rated dining spots across Mati City
+              <Text className="text-xs text-gray-500 mt-0.5">
+                Discover live restaurants and menus across Mati City.
               </Text>
             </View>
-            <Pressable onPress={() => { setSelectedCategory("All"); setQuickFilter("all"); }}>
-              <Text className="text-[11px] font-bold text-[#EA5410]">
-                See all
+          )}
+
+          {/* 3. ACTIVE ORDER BANNER */}
+          {isLoggedIn &&
+            activeOrderInProgress &&
+            !dismissedOrderIds.includes(activeOrderInProgress.id) && (
+              <View className="mx-4 mt-3 relative">
+                <Pressable
+                  onPress={() => router.push("/(mobile)/(tabs)/orders")}
+                  className="bg-gray-900 rounded-2xl p-3.5 flex-row items-center justify-between active:opacity-95 cursor-pointer"
+                >
+                  <View className="flex-row items-center gap-2.5 flex-1 mr-2.5">
+                    <View className="w-8 h-8 rounded-full bg-[#EA5410] items-center justify-center">
+                      <Ionicons name="bicycle" size={16} color="white" />
+                    </View>
+                    <View className="flex-1 pr-2">
+                      <View className="flex-row items-center gap-1.5">
+                        <Text className="text-[10px] font-bold text-[#EA5410] uppercase tracking-wider">
+                          {activeOrderInProgress.status === "out_for_delivery"
+                            ? "Out for Delivery"
+                            : activeOrderInProgress.status === "ready_for_pickup"
+                            ? "Ready for Pickup"
+                            : activeOrderInProgress.status === "preparing"
+                            ? "Preparing"
+                            : "Order In Progress"}
+                        </Text>
+                        <Text className="text-[10px] text-gray-400">
+                          · {activeOrderInProgress.orderNumber}
+                        </Text>
+                      </View>
+                      <Text className="text-xs font-bold text-white mt-0.5" numberOfLines={1}>
+                        {activeOrderInProgress.storeName}
+                      </Text>
+                    </View>
+                  </View>
+                  <View className="flex-row items-center gap-1.5">
+                    <View className="flex-row items-center gap-1 bg-white/10 px-2.5 py-1 rounded-lg">
+                      <Text className="text-[11px] font-bold text-white">Track</Text>
+                      <Ionicons name="arrow-forward" size={11} color="white" />
+                    </View>
+                    <Pressable
+                      accessibilityLabel="Dismiss active order banner"
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        setDismissedOrderIds((prev) => [...prev, activeOrderInProgress.id]);
+                      }}
+                      className="w-6 h-6 rounded-full bg-white/10 items-center justify-center active:bg-white/20"
+                    >
+                      <Ionicons name="close" size={13} color="#D1D5DB" />
+                    </Pressable>
+                  </View>
+                </Pressable>
+              </View>
+            )}
+
+          {/* 4. SEARCH & CATEGORY DROPDOWN FILTER */}
+          <View className="px-4 mt-3.5 mb-3.5 gap-2.5">
+            <View className="flex-row items-center bg-white border border-gray-200 rounded-xl px-3 py-2.5">
+              <Ionicons name="search" size={16} color="#9CA3AF" />
+              <TextInput
+                placeholder="Search restaurants, dishes, or barangay..."
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                className="flex-1 text-xs text-gray-900 ml-2 font-medium"
+                placeholderTextColor="#9CA3AF"
+              />
+              {searchQuery ? (
+                <Pressable onPress={() => setSearchQuery("")} hitSlop={8}>
+                  <Ionicons name="close-circle" size={16} color="#9CA3AF" />
+                </Pressable>
+              ) : null}
+            </View>
+
+            {/* Clean Category Filter Dropdown Row */}
+            <View className="flex-row items-center justify-between gap-2">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Filter by store category"
+                onPress={() => setShowCategoryDropdown(true)}
+                className={`flex-row items-center gap-2 px-3 py-2 rounded-xl border bg-white cursor-pointer ${
+                  selectedCategory !== "All" ? "border-[#EA5410]" : "border-gray-200"
+                }`}
+              >
+                <Ionicons
+                  name={CATEGORY_ICONS[selectedCategory] || "filter-outline"}
+                  size={14}
+                  color={selectedCategory !== "All" ? "#EA5410" : "#4B5563"}
+                />
+                <Text
+                  className={`text-xs font-semibold ${
+                    selectedCategory !== "All" ? "text-[#EA5410]" : "text-gray-800"
+                  }`}
+                >
+                  {selectedCategoryLabel}
+                </Text>
+                <Ionicons
+                  name="chevron-down"
+                  size={14}
+                  color={selectedCategory !== "All" ? "#EA5410" : "#6B7280"}
+                />
+              </Pressable>
+
+              <View className="flex-row items-center gap-2">
+                {(selectedCategory !== "All" || searchQuery.trim().length > 0) && (
+                  <Pressable
+                    onPress={() => {
+                      setSelectedCategory("All");
+                      setSearchQuery("");
+                    }}
+                    className="px-2 py-1 cursor-pointer"
+                  >
+                    <Text className="text-xs font-semibold text-[#EA5410]">Reset</Text>
+                  </Pressable>
+                )}
+                <Text className="text-xs font-medium text-gray-500">
+                  {restaurantList.length} {restaurantList.length === 1 ? "store" : "stores"}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* 5. RESTAURANTS LIST (100% Live Supabase Data) */}
+          <View className="mb-4">
+            <View className="px-4 pb-2.5 flex-row items-center justify-between">
+              <Text className="text-base font-black text-gray-900 tracking-tight">
+                Restaurants in Mati City
               </Text>
-            </Pressable>
-          </View>
+            </View>
 
-          <View className="px-3.5 flex-row flex-wrap gap-3">
-            {restaurantList.map((resto) => (
-              <Pressable
-                key={resto.name}
-                onPress={() => handleOpenRestaurant(resto.name)}
-                style={isTwoCol ? { width: "48.8%" } : { width: "100%" }}
-                className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-xs active:scale-[0.99] transition-transform"
-              >
-                {/* Hero Food Photography Banner (Explicit height & relative bounds prevent text overlap) */}
-                <View
-                  style={{ width: "100%", height: 144, position: "relative" }}
-                  className="bg-gray-100 overflow-hidden"
-                >
-                  <Image
-                    source={{
-                      uri:
-                        resto.imageUrl ||
-                        "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=800&auto=format&fit=crop&q=80",
-                    }}
-                    style={{ width: "100%", height: "100%" }}
-                    className="w-full h-full"
-                    resizeMode="cover"
-                  />
-
-                  {/* Gradient / Dark overlay on top for badge readability */}
-                  <View className="absolute inset-0 bg-black/15" />
-
-                  {/* Top Badges */}
-                  <View className="absolute top-2.5 left-2.5 right-2.5 flex-row items-center justify-between gap-1.5">
-                    <View className="bg-white/95 px-2 py-0.5 rounded-full shadow-xs flex-row items-center gap-1 max-w-[60%]">
-                      <Ionicons name="bicycle" size={11} color="#EA5410" />
-                      <Text className="text-[9px] font-black text-gray-900" numberOfLines={1}>
-                        {resto.promo || "Fast Mati delivery"}
-                      </Text>
-                    </View>
-
-                    <View className="bg-emerald-600/95 px-2 py-0.5 rounded-full shadow-xs flex-row items-center gap-1 shrink-0">
-                      <Ionicons name="restaurant-outline" size={10} color="white" />
-                      <Text className="text-[9px] font-black text-white">
-                        {resto.availableTables} tables open
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                {/* Card Content & Details (Scaled from p-4 to p-3) */}
-                <View className="p-3">
-                  <View className="flex-row items-center justify-between mb-0.5">
-                    <Text className="text-sm font-black text-gray-900 flex-1 mr-1.5 tracking-tight" numberOfLines={1}>
-                      {resto.name}
-                    </Text>
-                    <View className="flex-row items-center gap-1 bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-200">
-                      <Ionicons name="star" size={10} color="#D97706" />
-                      <Text className="text-[11px] font-black text-amber-900">
-                        {resto.rating}
-                      </Text>
-                      <Text className="text-[9px] text-amber-700 font-semibold">
-                        ({resto.reviews || 84})
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Text className="text-[11px] text-gray-500 font-medium mb-2" numberOfLines={1}>
-                    {resto.category} · {resto.address.split(",")[0]}
-                  </Text>
-
-                  {/* Clean Metadata Pills */}
-                  <View className="flex-row items-center gap-2.5 pt-2 border-t border-gray-100">
-                    <View className="flex-row items-center gap-1">
-                      <Ionicons name="time-outline" size={12} color="#6B7280" />
-                      <Text className="text-[11px] font-bold text-gray-700">
-                        {resto.deliveryTime || "20-30 min"}
-                      </Text>
-                    </View>
-                    <View className="flex-row items-center gap-1">
-                      <Ionicons name="bicycle-outline" size={12} color="#6B7280" />
-                      <Text className="text-[11px] font-bold text-gray-700">
-                        ₱{resto.deliveryFee || 35} fee
-                      </Text>
-                    </View>
-                    <View className="ml-auto flex-row items-center gap-1">
-                      <Ionicons name="checkmark-circle" size={12} color="#047857" />
-                      <Text className="text-[10px] font-bold text-emerald-800">
-                        Verified
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
-        {/* 7. TRENDING DISHES (Proportionally Scaled Food Carousel) */}
-        <View className="mb-3.5">
-          <View className="px-3.5 pb-2">
-            <Text className="text-base font-black text-gray-900 tracking-tight">
-              Trending dishes
-            </Text>
-            <Text className="text-[11px] text-gray-500 mt-0.5">
-              Popular orders enjoyed by Mati foodies today
-            </Text>
-          </View>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: 14 }}
-          >
-            {trendingDishes.map((dish) => (
-              <Pressable
-                key={dish.id}
-                onPress={() => handleOpenCheckout(dish)}
-                className="w-36 mr-3 bg-white rounded-xl border border-gray-200 overflow-hidden shadow-xs active:scale-[0.98] transition-transform"
-              >
-                <View
-                  style={{ width: "100%", height: 96, position: "relative" }}
-                  className="bg-gray-100 overflow-hidden"
-                >
-                  <Image
-                    source={{
-                      uri:
-                        dish.imageUrl ||
-                        "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500&auto=format&fit=crop&q=80",
-                    }}
-                    style={{ width: "100%", height: "100%" }}
-                    className="w-full h-full"
-                    resizeMode="cover"
-                  />
-                  <View className="absolute top-1.5 right-1.5 bg-white/90 px-1.5 py-0.5 rounded-md shadow-xs">
-                    <Text className="text-[9px] font-bold text-gray-800">★ {dish.rating}</Text>
-                  </View>
-                </View>
-
-                <View className="p-2.5">
-                  <Text
-                    className="text-xs font-black text-gray-900 leading-tight"
-                    numberOfLines={1}
+            {!catalogLoaded ? (
+              <View className="px-4 gap-3">
+                {[0, 1].map((idx) => (
+                  <View
+                    key={idx}
+                    className="bg-white rounded-2xl border border-gray-200 overflow-hidden"
                   >
-                    {dish.name}
-                  </Text>
-                  <Text
-                    className="text-[10px] text-gray-500 mt-0.5"
-                    numberOfLines={1}
-                  >
-                    {dish.store}
-                  </Text>
-                  <View className="flex-row items-center justify-between mt-1.5 pt-1.5 border-t border-gray-100">
-                    <Text className="text-xs font-black text-[#EA5410]">
-                      ₱{dish.price.toFixed(2)}
-                    </Text>
-                    <View className="w-5 h-5 rounded-full bg-orange-50 items-center justify-center border border-orange-200">
-                      <Ionicons name="add" size={12} color="#EA5410" />
+                    <View className="w-full h-36 bg-gray-100" />
+                    <View className="p-3.5 gap-2">
+                      <View className="h-4 w-44 rounded bg-gray-200" />
+                      <View className="h-3 w-32 rounded bg-gray-100" />
                     </View>
                   </View>
-                </View>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
+                ))}
+              </View>
+            ) : restaurantList.length === 0 ? (
+              <View className="mx-4 p-6 bg-white rounded-2xl border border-gray-200 items-center">
+                <Ionicons name="storefront-outline" size={28} color="#9CA3AF" />
+                <Text className="text-sm font-bold text-gray-900 mt-2">
+                  No restaurants found
+                </Text>
+                <Text className="text-xs text-gray-500 text-center mt-1">
+                  {searchQuery || selectedCategory !== "All"
+                    ? "Try a different category or clear your search filter."
+                    : "Live restaurants from Mati City will appear here as soon as stores are published."}
+                </Text>
+              </View>
+            ) : (
+              <View className="px-4 flex-row flex-wrap gap-3">
+                {restaurantList.map(({ store: resto, eta }) => {
+                  const hasRatings = (resto.reviews ?? 0) > 0 && Boolean(resto.rating);
+                  const availableTablesCount =
+                    typeof resto.availableTables === "number" ? resto.availableTables : 0;
+                  const tablesLabel =
+                    availableTablesCount === 0
+                      ? "No available tables"
+                      : availableTablesCount === 1
+                      ? "1 available table"
+                      : `${availableTablesCount} available tables`;
+
+                  return (
+                    <Pressable
+                      key={resto.id || resto.name}
+                      onPress={() => handleOpenRestaurant(resto.name)}
+                      style={isTwoCol ? { width: "48.8%" } : { width: "100%" }}
+                      className="bg-white rounded-2xl border border-gray-200 overflow-hidden active:opacity-95 cursor-pointer"
+                    >
+                      {/* Restaurant Cover Photo */}
+                      <View
+                        style={{ width: "100%", height: 148, position: "relative" }}
+                        className="bg-gray-100 overflow-hidden"
+                      >
+                        <Image
+                          source={{
+                            uri:
+                              resto.imageUrl ||
+                              "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=800&auto=format&fit=crop&q=80",
+                          }}
+                          style={{ width: "100%", height: "100%" }}
+                          className="w-full h-full"
+                          resizeMode="cover"
+                        />
+
+                        {/* Subtle Status / Table Availability Badges */}
+                        <View className="absolute top-2.5 left-2.5 right-2.5 flex-row items-center justify-between gap-2">
+                          {resto.isOpen === false ? (
+                            <View className="bg-gray-900/85 px-2.5 py-1 rounded-full">
+                              <Text className="text-[10px] font-bold text-white">Closed</Text>
+                            </View>
+                          ) : (
+                            <View />
+                          )}
+
+                          {resto.reservationsEnabled !== false && (
+                            <View className="bg-white/95 px-2.5 py-1 rounded-full flex-row items-center gap-1 border border-gray-200/80">
+                              <Ionicons name="restaurant-outline" size={11} color="#374151" />
+                              <Text className="text-[10px] font-bold text-gray-800">
+                                {tablesLabel}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                      </View>
+
+                      {/* Card Content */}
+                      <View className="p-3.5">
+                        <View className="flex-row items-center justify-between gap-2 mb-0.5">
+                          <Text
+                            className="text-sm font-black text-gray-900 flex-1 tracking-tight"
+                            numberOfLines={1}
+                          >
+                            {resto.name}
+                          </Text>
+
+                          {hasRatings ? (
+                            <View className="flex-row items-center gap-1 bg-gray-100 px-2 py-0.5 rounded-md">
+                              <Ionicons name="star" size={11} color="#EA5410" />
+                              <Text className="text-[11px] font-bold text-gray-900">
+                                {resto.rating}
+                              </Text>
+                              <Text className="text-[10px] text-gray-500 font-medium">
+                                ({resto.reviews})
+                              </Text>
+                            </View>
+                          ) : (
+                            <Text className="text-[11px] font-medium text-gray-400">
+                              No ratings yet
+                            </Text>
+                          )}
+                        </View>
+
+                        <Text
+                          className="text-xs text-gray-500 font-medium mb-2.5"
+                          numberOfLines={1}
+                        >
+                          {resto.category}
+                          {resto.address ? ` · ${resto.address.split(",")[0]}` : ""}
+                        </Text>
+
+                        {/* Distance-Based Delivery Time (No Delivery Fee on Home Card) */}
+                        <View className="flex-row items-center justify-between pt-2.5 border-t border-gray-100">
+                          <View className="flex-row items-center gap-1.5">
+                            <Ionicons name="time-outline" size={13} color="#6B7280" />
+                            <Text className="text-xs font-semibold text-gray-700">
+                              {resto.deliveryEnabled
+                                ? `${eta.etaLabel} · ${eta.distanceLabel}`
+                                : "Dine-in & pickup only"}
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={14} color="#9CA3AF" />
+                        </View>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+
+          {/* 6. LIVE MENU DISHES (Only shown when real Supabase menu items exist) */}
+          {trendingDishes.length > 0 && (
+            <View className="mb-2">
+              <View className="px-4 pb-2.5">
+                <Text className="text-base font-black text-gray-900 tracking-tight">
+                  Featured Dishes
+                </Text>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ paddingHorizontal: 16 }}
+              >
+                {trendingDishes.map((dish) => (
+                  <Pressable
+                    key={dish.menuItemId || dish.id}
+                    onPress={() => handleOpenCheckout(dish)}
+                    className="w-40 mr-3 bg-white rounded-2xl border border-gray-200 overflow-hidden active:opacity-95 cursor-pointer"
+                  >
+                    <View
+                      style={{ width: "100%", height: 96 }}
+                      className="bg-gray-100 overflow-hidden"
+                    >
+                      <Image
+                        source={{
+                          uri:
+                            dish.imageUrl ||
+                            "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500&auto=format&fit=crop&q=80",
+                        }}
+                        style={{ width: "100%", height: "100%" }}
+                        className="w-full h-full"
+                        resizeMode="cover"
+                      />
+                    </View>
+
+                    <View className="p-2.5">
+                      <Text
+                        className="text-xs font-bold text-gray-900 leading-tight"
+                        numberOfLines={1}
+                      >
+                        {dish.name}
+                      </Text>
+                      <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                        {dish.store}
+                      </Text>
+                      <View className="flex-row items-center justify-between mt-2 pt-2 border-t border-gray-100">
+                        <Text className="text-xs font-black text-gray-900">
+                          ₱{dish.price.toFixed(2)}
+                        </Text>
+                        <View className="w-6 h-6 rounded-full bg-[#EA5410] items-center justify-center">
+                          <Ionicons name="add" size={14} color="white" />
+                        </View>
+                      </View>
+                    </View>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          )}
         </View>
       </ScrollView>
 
-      {/* 8. MODALS & SHEETS */}
+      {/* CATEGORY DROPDOWN MODAL */}
+      <Modal
+        visible={showCategoryDropdown}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowCategoryDropdown(false)}
+        statusBarTranslucent
+      >
+        <View style={styles.dropdownBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setShowCategoryDropdown(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close category filter"
+          />
+          <View
+            style={styles.dropdownCard}
+            className="bg-white rounded-2xl p-4 border border-gray-100"
+          >
+            <View className="flex-row items-center justify-between pb-3 mb-2 border-b border-gray-100">
+              <Text className="text-sm font-bold text-gray-900">Filter by Category</Text>
+              <Pressable
+                onPress={() => setShowCategoryDropdown(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                className="w-7 h-7 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
+              >
+                <Ionicons name="close" size={15} color="#4B5563" />
+              </Pressable>
+            </View>
+
+            <View className="gap-1">
+              {categories.map((cat) => {
+                const isSelected = selectedCategory === cat;
+                const label = cat === "All" ? "All Categories" : cat;
+                return (
+                  <Pressable
+                    key={cat}
+                    onPress={() => {
+                      setSelectedCategory(cat);
+                      setShowCategoryDropdown(false);
+                    }}
+                    className={`flex-row items-center justify-between px-3 py-2.5 rounded-xl cursor-pointer ${
+                      isSelected ? "bg-orange-50" : "hover:bg-gray-50"
+                    }`}
+                  >
+                    <View className="flex-row items-center gap-2.5">
+                      <Ionicons
+                        name={CATEGORY_ICONS[cat] || "restaurant-outline"}
+                        size={16}
+                        color={isSelected ? "#EA5410" : "#6B7280"}
+                      />
+                      <Text
+                        className={`text-xs ${
+                          isSelected ? "font-bold text-[#EA5410]" : "font-medium text-gray-800"
+                        }`}
+                      >
+                        {label}
+                      </Text>
+                    </View>
+                    {isSelected && <Ionicons name="checkmark" size={16} color="#EA5410" />}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* 7. MODALS & SHEETS */}
       <StoreQrScannerModal
         visible={showScanQrModal}
         onClose={() => setShowScanQrModal(false)}
-        userName={user?.name || "Juan dela Cruz"}
+        userName={user?.name}
+        stores={qrStoreOptions}
         onPerformCheckIn={handlePerformCheckIn}
       />
 
@@ -1016,7 +1121,7 @@ export default function MobileHomeScreen() {
         visible={showReservationModal}
         onClose={() => setShowReservationModal(false)}
         initialRestaurant={reservationResto}
-        restaurants={matiRestaurantsData}
+        restaurants={restaurants}
         onConfirmReservation={handleConfirmReservationFromSheet}
       />
 
@@ -1025,12 +1130,12 @@ export default function MobileHomeScreen() {
         onClose={() => setShowGuestGateModal(false)}
         actionDescription={guestGateAction}
         onQuickSignIn={() => {
-          router.push("/(mobile)/auth/customer-login");
           setShowGuestGateModal(false);
+          router.push("/(mobile)/auth/customer-login");
         }}
         onNavigateToAuth={() => {
           setShowGuestGateModal(false);
-          router.push("/(mobile)/(tabs)/profile");
+          router.push("/(mobile)/auth/customer-register");
         }}
       />
 
@@ -1039,3 +1144,23 @@ export default function MobileHomeScreen() {
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  dropdownBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20,
+    zIndex: 9999,
+  },
+  dropdownCard: {
+    width: "100%",
+    maxWidth: 320,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.2,
+    shadowRadius: 20,
+    elevation: 14,
+  },
+});

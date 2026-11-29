@@ -1153,3 +1153,65 @@ test("Official Mati FoodFinder logo (assets/logo.jpg) is unified across website 
   assert.equal(fs.existsSync(path.join(ROOT, "assets/splash-icon.png")), true);
   assert.equal(fs.existsSync(path.join(ROOT, "assets/android-icon-foreground.png")), true);
 });
+
+test("Customer/Guest Home page uses 100% live Supabase data, simplified UI, category dropdown, distance ETA, clean QR modals, and no bottom void", async () => {
+  const { estimateDeliveryTimeFromDistance, MATI_CITY_HALL_COORDS } = await import(
+    "../../lib/geo-serviceability"
+  );
+
+  // Distance-based delivery ETA scales with real distance
+  const nearEta = estimateDeliveryTimeFromDistance(MATI_CITY_HALL_COORDS, {
+    latitude: 6.956,
+    longitude: 126.217,
+  });
+  const farEta = estimateDeliveryTimeFromDistance(MATI_CITY_HALL_COORDS, {
+    latitude: 6.918,
+    longitude: 126.275,
+  });
+  assert.equal(nearEta.minMinutes < farEta.minMinutes, true);
+  assert.match(nearEta.etaLabel, /^\d+-\d+ min$/);
+  assert.match(farEta.distanceLabel, /^\d+\.\d km$/);
+
+  const discoverSrc = readSource("app/(mobile)/(tabs)/discover.tsx");
+  const guestModalSrc = readSource("components/auth/GuestGateModal.tsx");
+  const qrModalSrc = readSource("components/qr/StoreQrScannerModal.tsx");
+
+  // No mock data or redundant home details
+  assert.equal(discoverSrc.includes("MATI_RESTAURANTS_DATA"), false);
+  assert.equal(discoverSrc.includes("FOOD_ITEMS"), false);
+  assert.equal(discoverSrc.includes("Fast Mati delivery"), false);
+  assert.equal(discoverSrc.includes("tables open"), false);
+  assert.equal(discoverSrc.includes("All Spots"), false);
+  assert.equal(discoverSrc.includes("Open Now"), false);
+  assert.equal(discoverSrc.includes("Fastest Delivery"), false);
+  assert.equal(discoverSrc.includes("DELIVER TO"), false);
+  assert.equal(discoverSrc.includes("fee"), false);
+
+  // Live features, Home header identity, and category dropdown
+  assert.equal(discoverSrc.includes("available tables"), true);
+  assert.equal(discoverSrc.includes("No ratings yet"), true);
+  assert.equal(discoverSrc.includes("estimateDeliveryTimeFromDistance"), true);
+  assert.equal(discoverSrc.includes("subscribeToCatalogLiveSignals"), true);
+  assert.equal(discoverSrc.includes("Filter by Category"), true);
+  assert.equal(discoverSrc.includes("All Categories"), true);
+  assert.equal(discoverSrc.includes(">Home<"), true);
+
+  // Simplified floating QR modals for guest & logged-in views
+  assert.equal(guestModalSrc.includes("p-4.5"), false);
+  assert.equal(guestModalSrc.includes("p-6"), true);
+  assert.equal(qrModalSrc.includes("Mama Letty's Karenderia"), false);
+  assert.equal(qrModalSrc.includes("Available Mati Stores"), true);
+
+  // No 100px/110px blank bottom void across all customer tabs
+  for (const tabFile of [
+    "app/(mobile)/(tabs)/discover.tsx",
+    "app/(mobile)/(tabs)/community.tsx",
+    "app/(mobile)/(tabs)/map.tsx",
+    "app/(mobile)/(tabs)/orders.tsx",
+    "app/(mobile)/(tabs)/profile.tsx",
+  ]) {
+    const src = readSource(tabFile);
+    assert.equal(src.includes("paddingBottom: 100"), false, `${tabFile} should not have paddingBottom: 100`);
+    assert.equal(src.includes("paddingBottom: 110"), false, `${tabFile} should not have paddingBottom: 110`);
+  }
+});

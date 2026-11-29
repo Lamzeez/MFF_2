@@ -548,7 +548,7 @@ export default function MobileCustomerProfileScreen() {
 
       <ScrollView
         className="flex-1 px-3.5 sm:px-4 pt-3.5"
-        contentContainerStyle={{ paddingBottom: 100 }}
+        contentContainerStyle={{ paddingBottom: 20 }}
         showsVerticalScrollIndicator={false}
       >
         <View className="w-full max-w-2xl self-center">

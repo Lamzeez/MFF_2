@@ -1068,7 +1068,7 @@ export default function MobileOrdersScreen() {
               tintColor="#EA5410"
             />
           }
-          contentContainerStyle={{ paddingBottom: 110 }}
+          contentContainerStyle={{ paddingBottom: 20 }}
           showsVerticalScrollIndicator={false}
         />
       ) : (
@@ -1114,7 +1114,7 @@ export default function MobileOrdersScreen() {
               tintColor="#EA5410"
             />
           }
-          contentContainerStyle={{ paddingBottom: 110 }}
+          contentContainerStyle={{ paddingBottom: 20 }}
           showsVerticalScrollIndicator={false}
         />
       )}

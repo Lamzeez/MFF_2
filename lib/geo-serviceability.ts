@@ -409,3 +409,43 @@ export function isStoreCurrentlyOpen(
       : `Store is currently closed. Operating hours: ${opensAt} – ${closesAt}. Please order during open hours.`,
   };
 }
+
+export interface DistanceDeliveryEstimate {
+  straightLineKm: number;
+  roadDistanceKm: number;
+  roadMinutes: number;
+  minMinutes: number;
+  maxMinutes: number;
+  etaLabel: string;
+  distanceLabel: string;
+}
+
+/**
+ * Computes realistic delivery time (kitchen prep + road transit) from
+ * customer coordinates to a store's live PostGIS coordinates.
+ */
+export function estimateDeliveryTimeFromDistance(
+  userCoords: GeoCoordinates,
+  storeCoords: GeoCoordinates
+): DistanceDeliveryEstimate {
+  const straightLineKm = calculateHaversineDistanceKm(
+    userCoords.latitude,
+    userCoords.longitude,
+    storeCoords.latitude,
+    storeCoords.longitude
+  );
+  const roadDistanceKm = estimateRoadDistanceKm(straightLineKm);
+  const roadMinutes = estimateRoadRouteMinutes(straightLineKm);
+  const minMinutes = Math.max(12, 10 + Math.round(roadMinutes * 0.85));
+  const maxMinutes = Math.max(minMinutes + 5, 15 + Math.round(roadMinutes * 1.15));
+
+  return {
+    straightLineKm,
+    roadDistanceKm,
+    roadMinutes,
+    minMinutes,
+    maxMinutes,
+    etaLabel: `${minMinutes}-${maxMinutes} min`,
+    distanceLabel: `${roadDistanceKm.toFixed(1)} km`,
+  };
+}

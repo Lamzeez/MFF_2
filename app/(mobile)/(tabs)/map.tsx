@@ -1154,7 +1154,7 @@ export default function MobileMapScreen() {
             /* Welcoming Live Location Hub & Nearest Spots Recommendations when no store is selected */
             <ScrollView
               className={`flex-1 ${isWideMap ? "w-[360px]" : "w-full"}`}
-              contentContainerStyle={{ padding: 12, paddingBottom: 60 }}
+              contentContainerStyle={{ padding: 12, paddingBottom: 20 }}
               showsVerticalScrollIndicator={false}
             >
               {/* 1. Live Location & Service Area Status Card */}
@@ -1265,7 +1265,7 @@ export default function MobileMapScreen() {
         /* LIST VIEW: SORTED BY PROXIMITY & SERVICEABILITY */
         <ScrollView
           className="flex-1 px-4 pt-3"
-          contentContainerStyle={{ paddingBottom: 110 }}
+          contentContainerStyle={{ paddingBottom: 20 }}
           showsVerticalScrollIndicator={false}
         >
           <View className="w-full max-w-5xl self-center">

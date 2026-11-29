@@ -736,7 +736,7 @@ export default function MobileCommunityScreen() {
             tintColor="#EA5410"
           />
         }
-        contentContainerStyle={{ paddingBottom: 110 }}
+        contentContainerStyle={{ paddingBottom: 20 }}
         showsVerticalScrollIndicator={false}
       />
 
