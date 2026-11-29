@@ -308,12 +308,15 @@ export function ImageUploadDropzone({
                   ? "Drop image to upload"
                   : title}
             </Text>
-            <Text className="text-[11px] text-gray-500 text-center mt-0.5">
-              {subtitle}
-            </Text>
-            <Text className="text-[10px] text-gray-400 text-center mt-1">
-              Drag & drop or click to browse • JPEG, PNG, WebP up to {maxMb}MB
-            </Text>
+            {subtitle ? (
+              <Text className="text-[11px] text-gray-500 text-center mt-0.5">
+                {subtitle}
+              </Text>
+            ) : (
+              <Text className="text-[10px] text-gray-400 text-center mt-1">
+                JPEG, PNG, WebP up to {maxMb}MB
+              </Text>
+            )}
           </Pressable>
         )}
       </View>

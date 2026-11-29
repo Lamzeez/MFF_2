@@ -4,6 +4,35 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-29.
 
+## Phase 78: Rider Registration Live Validation, Floating Error Prompt Modal, Document Enforcement & Copy Cleanup (`rider-register.tsx`) (2026-11-29)
+
+### Completed Work
+- **Rider Registration Validation Helpers (`lib/rider-registration.ts`)**:
+  - Added pure per-field validators (`validateRiderFullName`, `validateRiderBarangay`, `validateRiderMotorcycle`, `validateRiderPlate`, `validateRiderLicenseNumber`, `validateRiderLicenseExpiry`, `validateRiderRegistrationFields`) covering all required fields plus mandatory Driver's License and OR/CR document uploads.
+- **Centered Floating Error Prompt Modal (`components/ui/FloatingErrorModal.tsx`)**:
+  - Replaced all web-silent `Alert.alert(...)` calls in `app/(mobile)/auth/rider-register.tsx` with `FloatingErrorModal` — a compact centered floating prompt over a dimmed gray backdrop (`rgba(15, 23, 42, 0.55)`) that dismisses immediately when clicking/tapping anywhere outside.
+- **Rider Form UX, Required Fields, Document Enforcement & Redundancy Cleanup (`app/(mobile)/auth/rider-register.tsx`, `components/merchant/ImageUploadDropzone.tsx`, `components/auth/FieldValidationRow.tsx`)**:
+  - Extracted shared `FieldValidationRow` (`components/auth/FieldValidationRow.tsx`) and integrated live inline error/valid feedback across all courier inputs and both upload dropzones (`Driver's License Photo *`, `Vehicle Registration (OR / CR) *`).
+  - Muted the `Submit Courier Application` button whenever any field is invalid, either document is missing, or the Terms checkbox is unchecked (`canSubmit = isFormValid && riderCodAgreed`), and surfaced the blocking issue in `FloatingErrorModal` when clicked while incomplete so registration cannot proceed without uploaded documents.
+  - Fixed the Privacy Policy checkbox container alignment (`flex-row items-start gap-3`, `mt-0.5 shrink-0`, `flex-1 text-left leading-5`).
+  - Removed redundant wording (`Full Legal Name *` -> `Full Name *`, `Mobile Number (Active for Dispatch) *` -> `Mobile Number *`, `Email Address (Account Sign-In) *` -> `Email Address *`, `Barangay of Residence in Mati City *` -> `Barangay *`, `Plate Number / MV File No. *` -> `Plate Number *`, `Password (12+ characters) *` -> `Password *`, and duplicate `Drag & drop or click to browse • JPEG, PNG, WebP up to 5MB` line in `ImageUploadDropzone`).
+- **Verification**:
+  - Extended `tests/foundation/terms-and-conditions.test.ts` covering `lib/rider-registration.ts`, `FloatingErrorModal`, document upload enforcement, checkbox alignment, and redundant copy removal.
+
+## Phase 77: Customer Registration Live Input Validation, Required Fields & Privacy Box Alignment (`AccountForm.tsx`) (2026-11-29)
+
+### Completed Work
+- **Customer Registration Validation Helpers (`lib/customer-registration.ts`)**:
+  - Added pure field validators (`validateCustomerFullName`, `validateCustomerMobile`, `validateCustomerEmail`, `validateCustomerRegistrationFields`) and input filters reusing `filterOwnerNameInput`, `filterEmailInput`, `evaluateMerchantPassword`, and `isValidPhilippineMobile`.
+  - Enforces strict `09XX XXX XXXX` digits-only Philippine mobile validation (`filterPhoneInput` + 11-digit `/^09\d{9}$/`) and strict `@domain.tld` email syntax (`gmail.com`, `proton.me`, etc.).
+- **Live Automatic Validation, Required Field Markers & Submit Gate (`components/auth/AccountForm.tsx`)**:
+  - Marked all registration fields as required (`Full Name *`, `Mobile Number *`, `Email Address *`, `Password *`, `Confirm Password *`) with live sanitization on input and automatic inline error / valid checkmark feedback (`FieldValidationRow` and `LivePasswordSentence`).
+  - Gated the `Create Account` button via `canSubmitRegister` (`isRegistrationValid && customerTermsAgreed`) so submission is enabled only once all 5 required inputs pass validation and the Terms checkbox is checked.
+- **Privacy Policy Container Alignment (`components/auth/AccountForm.tsx`)**:
+  - Updated the registration agreement card from an un-flexed centered row (`text-center`) to `flex-row items-start gap-3` with `mt-0.5 shrink-0` on the checkbox and `flex-1 text-left leading-5` on the label so wrapped lines align cleanly beside the checkbox on narrow viewports.
+- **Verification**:
+  - Extended `tests/foundation/terms-and-conditions.test.ts` to test live mobile formatting, email/name/registration validation edge cases, required `*` labels, `canSubmitRegister`, and checkbox container alignment.
+
 ## Phase 76: Welcome Page Carousel Swipe Restoration with Unified Slide Animation (`LandingPage.tsx`) (2026-11-29)
 
 ### Completed Work

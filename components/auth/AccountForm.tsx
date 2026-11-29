@@ -4,15 +4,20 @@ import { Ionicons } from "@expo/vector-icons";
 import { TermsModal } from "../ui/TermsModal";
 import { EmailAlreadyRegisteredModal } from "../ui/EmailAlreadyRegisteredModal";
 import { LivePasswordSentence } from "./LivePasswordSentence";
+import { FieldValidationRow } from "./FieldValidationRow";
 import { useSession } from "../../context/SessionContext";
 import { AccountError, authMessage } from "../../services/auth";
 import { evaluateMerchantPassword } from "../../services/merchant-registration";
 import {
-  PH_MOBILE_ERROR_MESSAGE,
   filterPhoneInput,
-  isValidPhilippineMobile,
   sanitizePhoneNumber,
 } from "../../lib/phone";
+import {
+  type CustomerRegistrationFieldKey,
+  filterCustomerEmailInput,
+  filterCustomerNameInput,
+  validateCustomerRegistrationFields,
+} from "../../lib/customer-registration";
 
 type Mode = "login" | "register" | "confirm" | "recover" | "recover-code" | "password";
 
@@ -37,6 +42,9 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [touchedPassword, setTouchedPassword] = useState(false);
+  const [touchedFields, setTouchedFields] = useState<
+    Partial<Record<CustomerRegistrationFieldKey, boolean>>
+  >({});
   const [code, setCode] = useState("");
   const [countdown, setCountdown] = useState(60);
   const [busy, setBusy] = useState(false);
@@ -46,6 +54,19 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
   const [customerTermsAgreed, setCustomerTermsAgreed] = useState(false);
   const [showExistingAccountModal, setShowExistingAccountModal] = useState(false);
   const passwordEval = useMemo(() => evaluateMerchantPassword(password), [password]);
+  const regErrors = useMemo(
+    () =>
+      validateCustomerRegistrationFields({
+        name,
+        phone: phoneDigits,
+        email,
+        password,
+        confirmPassword,
+      }),
+    [name, phoneDigits, email, password, confirmPassword]
+  );
+  const isRegistrationValid = Object.keys(regErrors).length === 0;
+  const canSubmitRegister = isRegistrationValid && customerTermsAgreed;
 
   const pending = useRef(false);
   const mounted = useRef(true);
@@ -103,6 +124,7 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
     setPassword("");
     setConfirmPassword("");
     setTouchedPassword(false);
+    setTouchedFields({});
     setCode("");
     setError(null);
     setNotice(null);
@@ -121,30 +143,32 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
           }
           break;
         case "register": {
-          const cleanPhone = sanitizePhoneNumber(phoneDigits);
-          if (!cleanPhone) {
-            throw new AccountError("Please enter your Philippine mobile number.");
-          }
-          if (!isValidPhilippineMobile(cleanPhone)) {
-            throw new AccountError(PH_MOBILE_ERROR_MESSAGE);
-          }
-          if (!passwordEval.isValid) {
-            setTouchedPassword(true);
-            throw new AccountError(
-              "Password must be 12+ characters with uppercase, lowercase, and a number."
-            );
-          }
-          if (password !== confirmPassword) {
-            throw new AccountError(
-              "Passwords do not match. Please verify both password fields."
-            );
+          setTouchedPassword(true);
+          setTouchedFields({
+            name: true,
+            phone: true,
+            email: true,
+            password: true,
+            confirmPassword: true,
+          });
+          const firstFieldError =
+            regErrors.name ||
+            regErrors.phone ||
+            regErrors.email ||
+            regErrors.password ||
+            regErrors.confirmPassword;
+          if (firstFieldError) {
+            throw new AccountError(firstFieldError);
           }
           if (!customerTermsAgreed) {
             throw new AccountError(
               "Please read and agree to the Privacy Policy and Terms & Conditions."
             );
           }
-          const signUpResult = await auth.signUp(name, email, password, cleanPhone);
+          const cleanName = name.replace(/\s+/g, " ").trim();
+          const cleanPhone = sanitizePhoneNumber(phoneDigits);
+          const cleanEmail = email.trim().toLowerCase();
+          const signUpResult = await auth.signUp(cleanName, cleanEmail, password, cleanPhone);
           if (signUpResult?.isExistingUser) {
             setShowExistingAccountModal(true);
             return;
@@ -262,7 +286,7 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
       {/* FULL NAME (Registration) */}
       {mode === "register" && (
         <View className="mb-3.5">
-          <Text className="text-xs font-bold text-gray-700 mb-1.5">Full Name</Text>
+          <Text className="text-xs font-bold text-gray-700 mb-1.5">Full Name *</Text>
           <View className="relative flex-row items-center">
             <View className="absolute left-3.5 z-10">
               <Ionicons name="person-outline" size={18} color="#9ca3af" />
@@ -272,14 +296,27 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
               placeholder="e.g. Maria Santos"
               placeholderTextColor="#9ca3af"
               value={name}
-              onChangeText={setName}
+              onChangeText={(text) => setName(filterCustomerNameInput(text))}
+              onBlur={() => setTouchedFields((prev) => ({ ...prev, name: true }))}
               editable={!busy}
               autoCapitalize="words"
               autoCorrect={false}
-              maxLength={120}
-              className="flex-1 bg-gray-50 border border-gray-200 rounded-xl pl-10 pr-3.5 py-3 text-sm text-gray-900 font-medium"
+              maxLength={100}
+              className={`flex-1 bg-gray-50 border rounded-xl pl-10 pr-3.5 py-3 text-sm text-gray-900 font-medium ${
+                (touchedFields.name || name.length > 0) && regErrors.name
+                  ? "border-red-300"
+                  : name.trim().length > 0 && !regErrors.name
+                  ? "border-emerald-300"
+                  : "border-gray-200"
+              }`}
             />
           </View>
+          <FieldValidationRow
+            error={regErrors.name}
+            validMessage="Valid full name."
+            showError={Boolean((touchedFields.name || name.length > 0) && regErrors.name)}
+            showValid={Boolean(name.trim().length > 0 && !regErrors.name)}
+          />
         </View>
       )}
 
@@ -293,42 +330,76 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
             </View>
             <TextInput
               accessibilityLabel="Contact phone number"
-              placeholder="0912 345 6789"
+              placeholder="09XX XXX XXXX"
               placeholderTextColor="#9ca3af"
               value={phoneDigits}
               onChangeText={(text) => setPhoneDigits(filterPhoneInput(text))}
+              onBlur={() => setTouchedFields((prev) => ({ ...prev, phone: true }))}
               editable={!busy}
               keyboardType="phone-pad"
+              inputMode="numeric"
               maxLength={13}
-              className="flex-1 bg-gray-50 border border-gray-200 rounded-xl pl-10 pr-3.5 py-3 text-sm text-gray-900 font-medium"
+              className={`flex-1 bg-gray-50 border rounded-xl pl-10 pr-3.5 py-3 text-sm text-gray-900 font-medium ${
+                (touchedFields.phone || phoneDigits.length > 0) && regErrors.phone
+                  ? "border-red-300"
+                  : phoneDigits.length > 0 && !regErrors.phone
+                  ? "border-emerald-300"
+                  : "border-gray-200"
+              }`}
             />
           </View>
+          <FieldValidationRow
+            error={regErrors.phone}
+            validMessage="Valid Philippine mobile number."
+            showError={Boolean((touchedFields.phone || phoneDigits.length > 0) && regErrors.phone)}
+            showValid={Boolean(phoneDigits.length > 0 && !regErrors.phone)}
+          />
         </View>
       )}
 
       {/* EMAIL ADDRESS */}
       {mode !== "password" && (
         <View className="mb-3.5">
-          <Text className="text-xs font-bold text-gray-700 mb-1.5">Email Address</Text>
+          <Text className="text-xs font-bold text-gray-700 mb-1.5">
+            {mode === "register" ? "Email Address *" : "Email Address"}
+          </Text>
           <View className="relative flex-row items-center">
             <View className="absolute left-3.5 z-10">
               <Ionicons name="mail-outline" size={18} color="#9ca3af" />
             </View>
             <TextInput
               accessibilityLabel="Email address"
-              placeholder="name@example.com"
+              placeholder={mode === "register" ? "name@gmail.com" : "name@example.com"}
               placeholderTextColor="#9ca3af"
               value={email}
-              onChangeText={setEmail}
+              onChangeText={(text) => setEmail(filterCustomerEmailInput(text))}
+              onBlur={() =>
+                mode === "register" &&
+                setTouchedFields((prev) => ({ ...prev, email: true }))
+              }
               editable={!busy && mode !== "confirm" && mode !== "recover-code"}
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
-              className={`flex-1 bg-gray-50 border border-gray-200 rounded-xl pl-10 pr-3.5 py-3 text-sm text-gray-900 font-medium ${
-                mode === "confirm" || mode === "recover-code" ? "opacity-60 bg-gray-100" : ""
+              className={`flex-1 bg-gray-50 border rounded-xl pl-10 pr-3.5 py-3 text-sm text-gray-900 font-medium ${
+                mode === "confirm" || mode === "recover-code"
+                  ? "border-gray-200 opacity-60 bg-gray-100"
+                  : mode === "register" && (touchedFields.email || email.length > 0) && regErrors.email
+                  ? "border-red-300"
+                  : mode === "register" && email.length > 0 && !regErrors.email
+                  ? "border-emerald-300"
+                  : "border-gray-200"
               }`}
             />
           </View>
+          {mode === "register" && (
+            <FieldValidationRow
+              error={regErrors.email}
+              validMessage="Valid email address."
+              showError={Boolean((touchedFields.email || email.length > 0) && regErrors.email)}
+              showValid={Boolean(email.length > 0 && !regErrors.email)}
+            />
+          )}
         </View>
       )}
 
@@ -336,7 +407,9 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
       {(mode === "login" || mode === "register" || mode === "password") && (
         <View className="mb-3.5">
           <View className="flex-row items-center justify-between mb-1.5">
-            <Text className="text-xs font-bold text-gray-700">Password</Text>
+            <Text className="text-xs font-bold text-gray-700">
+              {mode === "register" || mode === "password" ? "Password *" : "Password"}
+            </Text>
             {mode === "login" && (
               <Pressable disabled={busy} onPress={() => changeMode("recover")}>
                 <Text className="text-xs font-bold text-[#EA5410]">Forgot?</Text>
@@ -361,6 +434,8 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
               className={`flex-1 bg-gray-50 border rounded-xl pl-10 pr-11 py-3 text-sm text-gray-900 font-medium ${
                 (mode === "register" || mode === "password") && touchedPassword && !passwordEval.isValid
                   ? "border-red-300"
+                  : mode === "register" && passwordEval.isValid
+                  ? "border-emerald-300"
                   : "border-gray-200"
               }`}
             />
@@ -404,13 +479,21 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
               placeholderTextColor="#9ca3af"
               value={confirmPassword}
               onChangeText={setConfirmPassword}
+              onBlur={() =>
+                setTouchedFields((prev) => ({ ...prev, confirmPassword: true }))
+              }
               editable={!busy}
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry={!showConfirmPassword}
               className={`flex-1 bg-gray-50 border rounded-xl pl-10 pr-11 py-3 text-sm text-gray-900 font-medium ${
-                confirmPassword.length > 0 && confirmPassword !== password
+                (touchedFields.confirmPassword || confirmPassword.length > 0) &&
+                regErrors.confirmPassword
                   ? "border-red-300"
+                  : confirmPassword.length > 0 &&
+                    !regErrors.confirmPassword &&
+                    passwordEval.isValid
+                  ? "border-emerald-300"
                   : "border-gray-200"
               }`}
             />
@@ -428,22 +511,23 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
               />
             </Pressable>
           </View>
-          {confirmPassword.length > 0 && confirmPassword !== password && (
-            <View className="flex-row items-center gap-1 mt-1.5 ml-0.5">
-              <Ionicons name="alert-circle-outline" size={12} color="#DC2626" />
-              <Text className="text-[11px] font-medium text-red-600 flex-1">
-                Passwords do not match.
-              </Text>
-            </View>
-          )}
-          {confirmPassword.length > 0 && confirmPassword === password && passwordEval.isValid && (
-            <View className="flex-row items-center gap-1 mt-1.5 ml-0.5">
-              <Ionicons name="checkmark-circle" size={12} color="#059669" />
-              <Text className="text-[11px] font-medium text-emerald-700 flex-1">
-                Passwords match.
-              </Text>
-            </View>
-          )}
+          <FieldValidationRow
+            error={
+              confirmPassword.length > 0 && confirmPassword !== password
+                ? "Passwords do not match."
+                : regErrors.confirmPassword
+            }
+            validMessage="Passwords match."
+            showError={Boolean(
+              (touchedFields.confirmPassword || confirmPassword.length > 0) &&
+                regErrors.confirmPassword
+            )}
+            showValid={Boolean(
+              confirmPassword.length > 0 &&
+                !regErrors.confirmPassword &&
+                passwordEval.isValid
+            )}
+          />
         </View>
       )}
 
@@ -510,11 +594,11 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
 
       {/* Checkbox Agreement (Required for registration) */}
       {mode === "register" && (
-        <View className="bg-white border border-gray-200/90 rounded-2xl p-4 sm:p-5 mb-4 shadow-2xs">
-          <View className="flex-row items-center justify-center gap-2.5">
+        <View className="bg-white border border-gray-200/90 rounded-2xl px-4 py-3.5 mb-4 shadow-2xs">
+          <View className="flex-row items-start gap-3">
             <Pressable
               onPress={() => setCustomerTermsAgreed(!customerTermsAgreed)}
-              className="cursor-pointer"
+              className="mt-0.5 shrink-0 cursor-pointer"
               accessibilityRole="checkbox"
               accessibilityState={{ checked: customerTermsAgreed }}
             >
@@ -524,7 +608,7 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
                 color={customerTermsAgreed ? "#EA5410" : "#6B7280"}
               />
             </Pressable>
-            <Text className="text-xs sm:text-[13px] text-gray-800 text-center">
+            <Text className="flex-1 text-xs sm:text-[13px] text-gray-800 text-left leading-5">
               <Text
                 onPress={() => setCustomerTermsAgreed(!customerTermsAgreed)}
                 className="cursor-pointer"
@@ -566,11 +650,11 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
         disabled={
           busy ||
           auth.status === "loading" ||
-          (mode === "register" && !customerTermsAgreed)
+          (mode === "register" && !canSubmitRegister)
         }
         onPress={submit}
         className={`w-full py-4 rounded-2xl items-center shadow-sm mb-4 transition-colors ${
-          mode === "register" && !customerTermsAgreed
+          mode === "register" && !canSubmitRegister
             ? "bg-gray-300 cursor-not-allowed"
             : "bg-[#EA5410] active:opacity-90 cursor-pointer"
         }`}
@@ -578,8 +662,8 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
           opacity:
             busy || auth.status === "loading"
               ? 0.6
-              : mode === "register" && !customerTermsAgreed
-              ? 0.5
+              : mode === "register" && !canSubmitRegister
+              ? 0.6
               : 1,
         }}
       >
