@@ -4,6 +4,22 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-30.
 
+## Phase 82: Community Feed Polish — In-Place Close, Auto Live Store Star Rating, Own-Post Controls, Inline See More, Topnav & Bottom Nav Fix (2026-11-30)
+
+### Completed Work
+- **Fixed In-Place Post Close (`X`) Ordering (`app/(mobile)/(tabs)/community.tsx`)**:
+  - Added `rankingPrefsSnapshot` so clicking `(X)` on any post keeps its `"Post hidden. We will show fewer posts like this. [Undo] [X]"` notice card pinned in the exact slot where it was closed instead of immediately re-ranking it to the bottom of the feed; accumulated personalization preferences apply cleanly on refresh, sort switch, or subsequent loads.
+- **Auto Live Store Rating & Single Star Display (`app/(mobile)/(tabs)/community.tsx`, `components/community/PostDetailModal.tsx`, `components/community/CustomerPublicProfileModal.tsx`, `lib/community-validation.ts`, `services/community.ts`)**:
+  - Removed post-level star rating selection from Write Review (`validateCommunityPostDraft` now validates tagged restaurant + review text only).
+  - Automatically resolves each tagged store's live overall rating from Supabase via `formatCompactStarRating` (`"5"`, `"4"`, `"4.8"`, or `"No ratings"` when unrated) and renders **1 single star icon** next to the rating, with wrapped Store Name, Tagged Dish, and Rating pills so all three remain clearly visible.
+- **Own-Post Action Guard (`lib/community-validation.ts`, `app/(mobile)/(tabs)/community.tsx`, `components/community/PostDetailModal.tsx`)**:
+  - Added `isOwnCommunityPost` and hid both the Report and Close (`X`) buttons on posts authored by the currently signed-in customer (also guarded in handlers).
+- **Accurate Overflow Detection & Inline `"See More..."` (`components/community/ExpandablePostText.tsx`, `app/(mobile)/(tabs)/community.tsx`)**:
+  - Created `ExpandablePostText` using real DOM `scrollHeight > clientHeight + 2` overflow measurement on web and `onTextLayout` on native so `"See More..."` only renders when text genuinely exceeds 3 lines, and clicking `"See More..."` expands/collapses the description inline (`"See Less"`) without opening `PostDetailModal`.
+- **Topnav & Bottom Nav Fixes (`app/(mobile)/(tabs)/discover.tsx`, `app/(mobile)/(tabs)/community.tsx`, `app/(mobile)/(tabs)/_layout.tsx`)**:
+  - Removed `"Mati City"` from the topnav subtitle on both Home (`Home`) and Feed (`Community`).
+  - Increased bottom tab bar height (`68 + bottomInset`), tightened icon pill sizing (`28px`), and added explicit `tabBarItemStyle` and `lineHeight: 14` so bottom navigation labels are never cut off.
+
 ## Phase 81: Community Page Revamp, Scalable Store Autofill, Focused Post View, Public Profiles & System-Wide Floating Prompt (2026-11-30)
 
 ### Completed Work

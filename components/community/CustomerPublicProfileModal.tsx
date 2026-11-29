@@ -22,6 +22,7 @@ interface CustomerPublicProfileModalProps {
   authorId: string | null;
   authorName: string;
   isCurrentUser?: boolean;
+  storeRatingByName?: Record<string, string | null>;
   onViewOwnProfile?: () => void;
   onSelectPost: (post: SocialPost) => void;
   onClose: () => void;
@@ -36,6 +37,7 @@ export function CustomerPublicProfileModal({
   authorId,
   authorName,
   isCurrentUser = false,
+  storeRatingByName = {},
   onViewOwnProfile,
   onSelectPost,
   onClose,
@@ -209,38 +211,51 @@ export function CustomerPublicProfileModal({
                   </View>
                 ) : (
                   <View className="gap-2.5">
-                    {profile.posts.map((post) => (
-                      <Pressable
-                        key={post.id}
-                        onPress={() => {
-                          onClose();
-                          onSelectPost(post);
-                        }}
-                        className="bg-gray-50 hover:bg-gray-100/80 border border-gray-200/80 rounded-xl p-3 cursor-pointer"
-                      >
-                        <View className="flex-row items-center justify-between gap-2 mb-1">
-                          <Text className="text-xs font-bold text-gray-900 flex-1" numberOfLines={1}>
-                            {post.taggedRestaurant || "Mati City"}
-                            {post.taggedDish ? ` · ${post.taggedDish}` : ""}
+                    {profile.posts.map((post) => {
+                      const storeKey = (post.taggedRestaurant || "").trim().toLowerCase();
+                      const liveRating = storeKey ? storeRatingByName[storeKey] ?? null : null;
+                      return (
+                        <Pressable
+                          key={post.id}
+                          onPress={() => {
+                            onClose();
+                            onSelectPost(post);
+                          }}
+                          className="bg-gray-50 hover:bg-gray-100/80 border border-gray-200/80 rounded-xl p-3 cursor-pointer"
+                        >
+                          <View className="flex-row flex-wrap items-center justify-between gap-1.5 mb-1">
+                            <Text className="text-xs font-bold text-gray-900 flex-1">
+                              {post.taggedRestaurant || "Mati FoodFinder"}
+                              {post.taggedDish ? ` · ${post.taggedDish}` : ""}
+                            </Text>
+                            {post.taggedRestaurant ? (
+                              <View className="flex-row items-center gap-1 shrink-0">
+                                <Ionicons
+                                  name={liveRating ? "star" : "star-outline"}
+                                  size={11}
+                                  color={liveRating ? "#EA5410" : "#9CA3AF"}
+                                />
+                                <Text
+                                  className={`text-[11px] font-bold ${
+                                    liveRating ? "text-gray-800" : "text-gray-500"
+                                  }`}
+                                >
+                                  {liveRating || "No ratings"}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                          <Text className="text-xs text-gray-600 leading-5" numberOfLines={2}>
+                            {post.content}
                           </Text>
-                          {typeof post.rating === "number" && (
-                            <View className="flex-row items-center gap-0.5 shrink-0">
-                              <Ionicons name="star" size={11} color="#EA5410" />
-                              <Text className="text-[11px] font-bold text-gray-800">
-                                {post.rating}.0
-                              </Text>
-                            </View>
-                          )}
-                        </View>
-                        <Text className="text-xs text-gray-600 leading-5" numberOfLines={2}>
-                          {post.content}
-                        </Text>
-                        <Text className="text-[10px] text-gray-400 mt-1.5">
-                          {post.timestamp} · {post.likes} {post.likes === 1 ? "like" : "likes"} ·{" "}
-                          {post.comments.length} {post.comments.length === 1 ? "comment" : "comments"}
-                        </Text>
-                      </Pressable>
-                    ))}
+                          <Text className="text-[10px] text-gray-400 mt-1.5">
+                            {post.timestamp} · {post.likes} {post.likes === 1 ? "like" : "likes"} ·{" "}
+                            {post.comments.length}{" "}
+                            {post.comments.length === 1 ? "comment" : "comments"}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
                   </View>
                 )}
               </>

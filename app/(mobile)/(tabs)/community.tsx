@@ -45,12 +45,15 @@ import { FieldValidationRow } from "../../../components/auth/FieldValidationRow"
 import { StoreTagAutofillInput } from "../../../components/community/StoreTagAutofillInput";
 import { PostDetailModal } from "../../../components/community/PostDetailModal";
 import { CustomerPublicProfileModal } from "../../../components/community/CustomerPublicProfileModal";
+import { ExpandablePostText } from "../../../components/community/ExpandablePostText";
 import { getCustomerProfile } from "../../../lib/customer-profile";
 import {
   type CommunityDishSearchOption,
   type CommunityStoreSearchOption,
   type UserFeedPreferences,
   applyPersonalizedFeedRanking,
+  formatCompactStarRating,
+  isOwnCommunityPost,
   loadUserFeedPreferences,
   saveUserFeedPreferences,
   validateCommunityComment,
@@ -114,13 +117,16 @@ export default function MobileCommunityScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Personalized Feed Preferences (dismissed posts, reported posts, restaurant affinities)
+  // Keep a ranking snapshot so in-session (X) closes stay in place instead of jumping to the bottom
   const [feedPrefs, setFeedPrefs] = useState<UserFeedPreferences>(() =>
+    loadUserFeedPreferences(user?.id)
+  );
+  const [rankingPrefsSnapshot, setRankingPrefsSnapshot] = useState<UserFeedPreferences>(() =>
     loadUserFeedPreferences(user?.id)
   );
   const [sessionDismissedIds, setSessionDismissedIds] = useState<Record<string, boolean>>({});
   const [removedNoticeIds, setRemovedNoticeIds] = useState<Record<string, boolean>>({});
   const [sessionReportedIds, setSessionReportedIds] = useState<Record<string, boolean>>({});
-  const [truncatedPostIds, setTruncatedPostIds] = useState<Record<string, boolean>>({});
 
   // Modals
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -138,17 +144,15 @@ export default function MobileCommunityScreen() {
   const [reportDetails, setReportDetails] = useState("");
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
 
-  // Write Review Form State (all required fields validated live)
+  // Write Review Form State (tagged store + optional dish + review text validated live; store rating displays automatically)
   const [newPostText, setNewPostText] = useState("");
   const [selectedStore, setSelectedStore] = useState<CommunityStoreSearchOption | null>(null);
   const [newPostDish, setNewPostDish] = useState("");
-  const [newPostRating, setNewPostRating] = useState<number>(0);
   const [selectedImageUri, setSelectedImageUri] = useState<string | null>(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [touchedPostFields, setTouchedPostFields] = useState<{
     content?: boolean;
     taggedRestaurant?: boolean;
-    rating?: boolean;
   }>({});
 
   // Comment Input State
@@ -159,6 +163,7 @@ export default function MobileCommunityScreen() {
   useEffect(() => {
     const loaded = loadUserFeedPreferences(user?.id);
     setFeedPrefs(loaded);
+    setRankingPrefsSnapshot(loaded);
     setSessionDismissedIds({});
     setRemovedNoticeIds({});
     setSessionReportedIds({});
@@ -229,13 +234,23 @@ export default function MobileCommunityScreen() {
 
   const handleSwitchFeedSort = (newSort: FeedSortOption) => {
     if (newSort === feedSort) return;
+    setRankingPrefsSnapshot(feedPrefs);
     setFeedSort(newSort);
     void loadInitialPosts(newSort);
   };
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
-    await loadInitialPosts(feedSort);
+    setRankingPrefsSnapshot(feedPrefs);
+    setSessionDismissedIds({});
+    setSessionReportedIds({});
+    setRemovedNoticeIds({});
+    await Promise.all([
+      loadInitialPosts(feedSort),
+      fetchLiveStores()
+        .then((stores) => setLiveStores(stores))
+        .catch(() => {}),
+    ]);
     setIsRefreshing(false);
   };
 
@@ -288,9 +303,23 @@ export default function MobileCommunityScreen() {
         barangay: s.barangay,
         category: s.category,
         categories: s.categories,
+        rating: s.rating ? Number(s.rating) : 0,
+        reviewsCount: s.reviews,
       })),
     [liveStores]
   );
+
+  // Live store overall rating lookup (formatted concisely: "5", "4", "4.8", or null if unrated)
+  const storeRatingByName = useMemo<Record<string, string | null>>(() => {
+    const map: Record<string, string | null> = {};
+    for (const store of liveStores) {
+      map[store.name.trim().toLowerCase()] = formatCompactStarRating(
+        store.rating,
+        store.reviews
+      );
+    }
+    return map;
+  }, [liveStores]);
 
   // Guest Gate helper
   const verifyRegisteredUser = (actionDescription: string): boolean => {
@@ -363,8 +392,9 @@ export default function MobileCommunityScreen() {
     }
   };
 
-  // Close (X) a post to personalize the user's feed algorithm, leaving an Undo / Remove notice
+  // Close (X) a post to personalize the user's feed algorithm, leaving an Undo / Remove notice in-place
   const handleDismissPost = (post: SocialPost) => {
+    if (isOwnCommunityPost(post, user)) return;
     setSessionDismissedIds((prev) => ({ ...prev, [post.id]: true }));
     updatePrefs((prev) => {
       const nextDismissed = prev.dismissedPostIds.includes(post.id)
@@ -478,6 +508,7 @@ export default function MobileCommunityScreen() {
   // Initiate Report Post
   const handleInitiateReport = (post: SocialPost) => {
     if (!verifyRegisteredUser("report community content")) return;
+    if (isOwnCommunityPost(post, user)) return;
     setActivePostDetailId(null);
     setReportingPost(post);
     setReportReason(COMMUNITY_REPORT_REASONS[0]);
@@ -544,16 +575,15 @@ export default function MobileCommunityScreen() {
     }
   };
 
-  // Live Write Review Validation
+  // Live Write Review Validation (tagged store + review text; store rating auto-displays)
   const postDraftErrors = useMemo(
     () =>
       validateCommunityPostDraft({
         content: newPostText,
         taggedRestaurant: selectedStore?.name || "",
         taggedDish: newPostDish,
-        rating: newPostRating,
       }),
-    [newPostText, selectedStore, newPostDish, newPostRating]
+    [newPostText, selectedStore, newPostDish]
   );
   const canPublishPost = Object.keys(postDraftErrors).length === 0 && !isUploadingImage;
 
@@ -561,7 +591,6 @@ export default function MobileCommunityScreen() {
     setNewPostText("");
     setSelectedStore(null);
     setNewPostDish("");
-    setNewPostRating(0);
     setSelectedImageUri(null);
     setTouchedPostFields({});
   };
@@ -570,10 +599,9 @@ export default function MobileCommunityScreen() {
   const handleCreatePost = async () => {
     if (!verifyRegisteredUser("post in the foodie community")) return;
 
-    setTouchedPostFields({ content: true, taggedRestaurant: true, rating: true });
+    setTouchedPostFields({ content: true, taggedRestaurant: true });
 
-    const firstError =
-      postDraftErrors.taggedRestaurant || postDraftErrors.rating || postDraftErrors.content;
+    const firstError = postDraftErrors.taggedRestaurant || postDraftErrors.content;
     if (firstError) {
       showError("Incomplete Review", firstError);
       return;
@@ -599,7 +627,6 @@ export default function MobileCommunityScreen() {
         content: newPostText.trim(),
         taggedRestaurant: selectedStore!.name,
         taggedDish: newPostDish.trim() || undefined,
-        rating: newPostRating,
         imageUrl: finalImageUrl,
       });
 
@@ -616,6 +643,7 @@ export default function MobileCommunityScreen() {
   };
 
   // Personalized & filtered posts list
+  // Uses rankingPrefsSnapshot so closing (X) or liking a post never jumps its card to the bottom mid-scroll
   const visibleFeedPosts = useMemo(() => {
     const persistedDismissed = new Set(feedPrefs.dismissedPostIds);
     const persistedReported = new Set(feedPrefs.reportedPostIds);
@@ -628,10 +656,12 @@ export default function MobileCommunityScreen() {
       return true;
     });
 
-    return applyPersonalizedFeedRanking(filtered, feedPrefs, feedSort);
+    return applyPersonalizedFeedRanking(filtered, rankingPrefsSnapshot, feedSort);
   }, [
     socialPosts,
-    feedPrefs,
+    feedPrefs.dismissedPostIds,
+    feedPrefs.reportedPostIds,
+    rankingPrefsSnapshot,
     feedSort,
     removedNoticeIds,
     sessionReportedIds,
@@ -699,12 +729,9 @@ export default function MobileCommunityScreen() {
     const avatarUri =
       post.authorAvatarUrl ||
       (post.authorId && user?.id && post.authorId === user.id ? currentUserAvatarUrl : null);
-    const ratingValue =
-      typeof post.rating === "number" ? Math.min(5, Math.max(1, post.rating)) : null;
-    const isLongContent =
-      Boolean(truncatedPostIds[post.id]) ||
-      post.content.length > 135 ||
-      post.content.split("\n").length > 3;
+    const isOwnPost = isOwnCommunityPost(post, user);
+    const storeKey = (post.taggedRestaurant || "").trim().toLowerCase();
+    const storeRatingLabel = storeKey ? storeRatingByName[storeKey] ?? null : null;
 
     return (
       <View className="w-full max-w-2xl self-center px-4">
@@ -734,90 +761,74 @@ export default function MobileCommunityScreen() {
               className="flex-1 h-9 cursor-pointer"
             />
 
-            {/* Right Controls: Report Flag & Close (X) */}
-            <View className="flex-row items-center gap-1.5 shrink-0">
-              <Pressable
-                onPress={() => handleInitiateReport(post)}
-                className="w-7 h-7 rounded-full items-center justify-center bg-gray-50 hover:bg-gray-100 border border-gray-200/80 cursor-pointer"
-                accessibilityRole="button"
-                accessibilityLabel="Report post"
-              >
-                <Ionicons name="flag-outline" size={12} color="#6B7280" />
-              </Pressable>
+            {/* Right Controls: Report Flag & Close (X) — hidden on the customer's own posts */}
+            {!isOwnPost && (
+              <View className="flex-row items-center gap-1.5 shrink-0">
+                <Pressable
+                  onPress={() => handleInitiateReport(post)}
+                  className="w-7 h-7 rounded-full items-center justify-center bg-gray-50 hover:bg-gray-100 border border-gray-200/80 cursor-pointer"
+                  accessibilityRole="button"
+                  accessibilityLabel="Report post"
+                >
+                  <Ionicons name="flag-outline" size={12} color="#6B7280" />
+                </Pressable>
 
-              <Pressable
-                onPress={() => handleDismissPost(post)}
-                className="w-7 h-7 rounded-full items-center justify-center bg-gray-50 hover:bg-gray-100 border border-gray-200/80 cursor-pointer"
-                accessibilityRole="button"
-                accessibilityLabel="Hide post"
-              >
-                <Ionicons name="close" size={14} color="#6B7280" />
-              </Pressable>
-            </View>
-          </View>
-
-          {/* Tagged Restaurant / Dish + Accurate 5-Star Rating */}
-          <View className="flex-row flex-wrap items-center justify-between gap-2 mb-2.5">
-            {post.taggedRestaurant ? (
-              <Pressable
-                onPress={() => handleOpenRestaurant(post.taggedRestaurant!)}
-                className="bg-gray-100 hover:bg-gray-200/70 px-2.5 py-1 rounded-lg flex-row items-center gap-1.5 cursor-pointer max-w-[72%]"
-              >
-                <Ionicons name="storefront-outline" size={12} color="#EA5410" />
-                <Text className="text-[11px] font-bold text-gray-900" numberOfLines={1}>
-                  {post.taggedRestaurant}
-                </Text>
-                {post.taggedDish ? (
-                  <>
-                    <Text className="text-gray-400">·</Text>
-                    <Text className="text-[11px] font-medium text-gray-600" numberOfLines={1}>
-                      {post.taggedDish}
-                    </Text>
-                  </>
-                ) : null}
-              </Pressable>
-            ) : (
-              <View />
-            )}
-
-            {ratingValue !== null && (
-              <View className="flex-row items-center gap-0.5 bg-gray-50 border border-gray-200 px-2 py-1 rounded-lg shrink-0">
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <Ionicons
-                    key={star}
-                    name={ratingValue >= star ? "star" : "star-outline"}
-                    size={11}
-                    color={ratingValue >= star ? "#EA5410" : "#D1D5DB"}
-                  />
-                ))}
-                <Text className="text-[11px] font-bold text-gray-800 ml-1">
-                  {ratingValue}.0
-                </Text>
+                <Pressable
+                  onPress={() => handleDismissPost(post)}
+                  className="w-7 h-7 rounded-full items-center justify-center bg-gray-50 hover:bg-gray-100 border border-gray-200/80 cursor-pointer"
+                  accessibilityRole="button"
+                  accessibilityLabel="Hide post"
+                >
+                  <Ionicons name="close" size={14} color="#6B7280" />
+                </Pressable>
               </View>
             )}
           </View>
 
-          {/* Post Content — Fixed to 3 lines max on feed with "See More..." */}
-          <Pressable
-            onPress={() => handleOpenPostDetail(post)}
-            className="mb-2.5 cursor-pointer"
-          >
-            <Text
-              numberOfLines={3}
-              ellipsizeMode="tail"
-              onTextLayout={(e) => {
-                if (e.nativeEvent.lines.length > 3 && !truncatedPostIds[post.id]) {
-                  setTruncatedPostIds((prev) => ({ ...prev, [post.id]: true }));
-                }
-              }}
-              className="text-xs text-gray-800 leading-5 font-medium"
-            >
-              {post.content}
-            </Text>
-            {isLongContent && (
-              <Text className="text-xs font-bold text-[#EA5410] mt-1">See More...</Text>
-            )}
-          </Pressable>
+          {/* Tagged Store Name, Tagged Dish, and Live Store Overall Star Rating (1 Star Icon) */}
+          {post.taggedRestaurant ? (
+            <View className="flex-row flex-wrap items-center gap-1.5 mb-2.5">
+              <Pressable
+                onPress={() => handleOpenRestaurant(post.taggedRestaurant!)}
+                className="bg-gray-100 hover:bg-gray-200/70 px-2.5 py-1 rounded-lg flex-row items-center gap-1.5 cursor-pointer"
+              >
+                <Ionicons name="storefront-outline" size={12} color="#EA5410" />
+                <Text className="text-[11px] font-bold text-gray-900">
+                  {post.taggedRestaurant}
+                </Text>
+              </Pressable>
+
+              {post.taggedDish ? (
+                <Pressable
+                  onPress={() => handleOpenRestaurant(post.taggedRestaurant!)}
+                  className="bg-orange-50/70 border border-orange-100 px-2.5 py-1 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                >
+                  <Ionicons name="restaurant-outline" size={11} color="#EA5410" />
+                  <Text className="text-[11px] font-semibold text-gray-800">
+                    {post.taggedDish}
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              <View className="flex-row items-center gap-1 bg-gray-50 border border-gray-200 px-2 py-1 rounded-lg shrink-0">
+                <Ionicons
+                  name={storeRatingLabel ? "star" : "star-outline"}
+                  size={12}
+                  color={storeRatingLabel ? "#EA5410" : "#9CA3AF"}
+                />
+                <Text
+                  className={`text-[11px] font-bold ${
+                    storeRatingLabel ? "text-gray-800" : "text-gray-500"
+                  }`}
+                >
+                  {storeRatingLabel || "No ratings"}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Post Content — Fixed to 3 lines max on feed; "See More..." expands inline only when genuinely overflowing */}
+          <ExpandablePostText text={post.content} maxLines={3} />
 
           {/* Food Photo (only when user uploaded a real photo; clicking opens focused Post Detail) */}
           {post.imageUrl ? (
@@ -1002,13 +1013,7 @@ export default function MobileCommunityScreen() {
               >
                 Mati FoodFinder
               </Text>
-              <View className="flex-row items-center gap-1 mt-0.5">
-                <Text className="text-[11px] font-semibold text-[#EA5410]">Community</Text>
-                <Text className="text-[11px] text-gray-300">·</Text>
-                <Text className="text-[11px] font-medium text-gray-500" numberOfLines={1}>
-                  Mati City
-                </Text>
-              </View>
+              <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">Community</Text>
             </View>
           </View>
 
@@ -1176,45 +1181,7 @@ export default function MobileCommunityScreen() {
                 disabled={isUploadingImage}
               />
 
-              {/* 2. Required 5-Star Rating Selector */}
-              <View>
-                <Text className="text-xs font-bold text-gray-700 mb-1.5">
-                  Your Rating *
-                </Text>
-                <View className="flex-row items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <Pressable
-                      key={star}
-                      onPress={() => {
-                        setNewPostRating(star);
-                        setTouchedPostFields((prev) => ({ ...prev, rating: true }));
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Rate ${star} ${star === 1 ? "star" : "stars"}`}
-                      className="p-0.5 cursor-pointer"
-                    >
-                      <Ionicons
-                        name={newPostRating >= star ? "star" : "star-outline"}
-                        size={24}
-                        color={newPostRating >= star ? "#EA5410" : "#CBD5E1"}
-                      />
-                    </Pressable>
-                  ))}
-                  <Text className="text-xs font-bold text-gray-700 ml-2">
-                    {newPostRating > 0 ? `${newPostRating}.0 / 5.0` : "Tap to rate"}
-                  </Text>
-                </View>
-                <FieldValidationRow
-                  error={postDraftErrors.rating}
-                  validMessage={
-                    newPostRating > 0 ? `Rated ${newPostRating}.0 out of 5.0 stars.` : undefined
-                  }
-                  showError={Boolean(touchedPostFields.rating && postDraftErrors.rating)}
-                  showValid={newPostRating >= 1 && newPostRating <= 5}
-                />
-              </View>
-
-              {/* 3. Required Food Experience Text */}
+              {/* 2. Required Food Experience Text */}
               <View>
                 <View className="flex-row items-center justify-between mb-1.5">
                   <Text className="text-xs font-bold text-gray-700">Your Review *</Text>
@@ -1323,6 +1290,12 @@ export default function MobileCommunityScreen() {
         visible={Boolean(activeDetailPost)}
         post={activeDetailPost}
         isLoggedIn={isLoggedIn}
+        isOwnPost={activeDetailPost ? isOwnCommunityPost(activeDetailPost, user) : false}
+        storeRatingLabel={
+          activeDetailPost?.taggedRestaurant
+            ? storeRatingByName[activeDetailPost.taggedRestaurant.trim().toLowerCase()] ?? null
+            : null
+        }
         commentText={newCommentText}
         isSubmittingComment={isSubmittingComment}
         onChangeCommentText={setNewCommentText}
@@ -1492,6 +1465,7 @@ export default function MobileCommunityScreen() {
         authorId={viewingAuthor?.id || null}
         authorName={viewingAuthor?.name || ""}
         isCurrentUser={Boolean(isLoggedIn && user?.id && viewingAuthor?.id === user.id)}
+        storeRatingByName={storeRatingByName}
         onViewOwnProfile={() => router.push("/(mobile)/(tabs)/profile")}
         onSelectPost={(post) => {
           setSocialPosts((prev) =>

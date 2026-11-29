@@ -11,6 +11,8 @@ import {
 import { SEED_SOCIAL_POSTS } from "../../mock/posts";
 import {
   applyPersonalizedFeedRanking,
+  formatCompactStarRating,
+  isOwnCommunityPost,
   searchCommunityStores,
   searchStoreDishes,
   validateCommunityComment,
@@ -242,9 +244,24 @@ test("Guest users can browse community feed while all write interactions and com
   assert.equal(communitySource.includes("Alert.alert"), false);
   assert.equal(communitySource.includes("usePrompt"), true);
 
-  // 5. Required UX features: 3-line clamp + See More, focused PostDetailModal, public profiles, dismiss/report notices
-  assert.equal(communitySource.includes("numberOfLines={3}"), true);
-  assert.equal(communitySource.includes("See More..."), true);
+  // 5. Required UX features: ExpandablePostText (inline See More), focused PostDetailModal, public profiles, in-place dismiss/report notices
+  const expandableSource = fs.readFileSync(
+    path.join(process.cwd(), "components/community/ExpandablePostText.tsx"),
+    "utf8"
+  );
+  const tabsLayoutSource = fs.readFileSync(
+    path.join(process.cwd(), "app/(mobile)/(tabs)/_layout.tsx"),
+    "utf8"
+  );
+  const discoverSource = fs.readFileSync(
+    path.join(process.cwd(), "app/(mobile)/(tabs)/discover.tsx"),
+    "utf8"
+  );
+
+  assert.equal(communitySource.includes("ExpandablePostText"), true);
+  assert.equal(expandableSource.includes("See More..."), true);
+  assert.equal(expandableSource.includes("See Less"), true);
+  assert.equal(expandableSource.includes("scrollHeight"), true);
   assert.equal(communitySource.includes("PostDetailModal"), true);
   assert.equal(communitySource.includes("CustomerPublicProfileModal"), true);
   assert.equal(communitySource.includes("StoreTagAutofillInput"), true);
@@ -253,45 +270,90 @@ test("Guest users can browse community feed while all write interactions and com
     true
   );
   assert.equal(communitySource.includes("handleUndoDismissPost"), true);
+  assert.equal(communitySource.includes("rankingPrefsSnapshot"), true);
+
+  // 6. Star rating selector removed from Write Review; single star icon + live store rating displayed
+  assert.equal(communitySource.includes("Your Rating *"), false);
+  assert.equal(communitySource.includes("[1, 2, 3, 4, 5].map"), false);
+  assert.equal(postDetailSource.includes("[1, 2, 3, 4, 5].map"), false);
+  assert.equal(communitySource.includes("storeRatingByName"), true);
+  assert.equal(communitySource.includes("isOwnCommunityPost"), true);
+  assert.equal(postDetailSource.includes("!isOwnPost"), true);
+
+  // 7. Topnav removes "Mati City" on both Home and Feed; bottom tab bar has non-clipping height/label sizing
+  assert.equal(discoverSource.includes(">Home<"), true);
+  assert.equal(discoverSource.includes(">\n                  Mati City\n                <"), false);
+  assert.equal(communitySource.includes(">Community<"), true);
+  assert.equal(communitySource.includes(">\n                  Mati City\n                <"), false);
+  assert.equal(tabsLayoutSource.includes("const tabHeight = 68 + bottomInset"), true);
+  assert.equal(tabsLayoutSource.includes("lineHeight: 14"), true);
 });
 
-test("validateCommunityPostDraft enforces tagged restaurant, 1-5 star rating, and valid review text", () => {
+test("validateCommunityPostDraft enforces tagged restaurant and valid review text without post-level star rating", () => {
   // Missing everything -> invalid
   const emptyErrors = validateCommunityPostDraft({
     content: "",
     taggedRestaurant: "",
-    rating: 0,
   });
   assert.ok(emptyErrors.taggedRestaurant);
-  assert.ok(emptyErrors.rating);
   assert.ok(emptyErrors.content);
 
   // "None" store name -> invalid
   const noneStoreErrors = validateCommunityPostDraft({
     content: "Great food and super fast service here in Mati City!",
     taggedRestaurant: "None",
-    rating: 4,
   });
   assert.ok(noneStoreErrors.taggedRestaurant);
   assert.equal(noneStoreErrors.content, undefined);
-  assert.equal(noneStoreErrors.rating, undefined);
 
   // Short review -> invalid
   const shortContentErrors = validateCommunityPostDraft({
     content: "Good!",
     taggedRestaurant: "Estoy Watapamps Store",
-    rating: 5,
   });
   assert.ok(shortContentErrors.content);
 
-  // Valid restaurant, rating, and review content -> valid (no field errors)
+  // Valid restaurant and review content -> valid (no field errors)
   const validErrors = validateCommunityPostDraft({
     content: "Loved the freshly grilled tuna belly and warm service.",
     taggedRestaurant: "Estoy Watapamps Store",
     taggedDish: "Grilled Tuna Belly",
-    rating: 4,
   });
   assert.deepEqual(validErrors, {});
+});
+
+test("formatCompactStarRating formats whole and decimal live store ratings cleanly and handles unrated stores", () => {
+  assert.equal(formatCompactStarRating(5.0, 12), "5");
+  assert.equal(formatCompactStarRating(4.0, 3), "4");
+  assert.equal(formatCompactStarRating(4.76, 8), "4.8");
+  assert.equal(formatCompactStarRating(0, 0), null);
+  assert.equal(formatCompactStarRating(5, 0), null);
+  assert.equal(formatCompactStarRating(null, undefined), null);
+});
+
+test("isOwnCommunityPost accurately identifies posts authored by the current customer", () => {
+  assert.equal(
+    isOwnCommunityPost(
+      { authorId: "user-123", author: "Carlos Mendoza" },
+      { id: "user-123", name: "Carlos Mendoza" }
+    ),
+    true
+  );
+  assert.equal(
+    isOwnCommunityPost(
+      { authorId: "user-999", author: "Ana Santos" },
+      { id: "user-123", name: "Carlos Mendoza" }
+    ),
+    false
+  );
+  assert.equal(
+    isOwnCommunityPost(
+      { authorId: undefined, author: "Carlos Mendoza" },
+      { id: "user-123", name: "carlos mendoza" }
+    ),
+    true
+  );
+  assert.equal(isOwnCommunityPost({ authorId: "user-123", author: "Carlos" }, null), false);
 });
 
 test("validateCommunityComment and validateCommunityReport reject empty or overly long inputs", () => {

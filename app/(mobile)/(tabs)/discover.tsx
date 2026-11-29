@@ -522,13 +522,7 @@ export default function MobileHomeScreen() {
               >
                 Mati FoodFinder
               </Text>
-              <View className="flex-row items-center gap-1 mt-0.5">
-                <Text className="text-[11px] font-semibold text-[#EA5410]">Home</Text>
-                <Text className="text-[11px] text-gray-300">·</Text>
-                <Text className="text-[11px] font-medium text-gray-500" numberOfLines={1}>
-                  Mati City
-                </Text>
-              </View>
+              <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">Home</Text>
             </View>
           </View>
 

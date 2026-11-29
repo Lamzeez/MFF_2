@@ -4,13 +4,11 @@ export interface CommunityPostDraftInput {
   content: string;
   taggedRestaurant: string;
   taggedDish?: string;
-  rating: number;
 }
 
 export interface CommunityPostFieldErrors {
   content?: string;
   taggedRestaurant?: string;
-  rating?: string;
 }
 
 export interface CommunityStoreSearchOption {
@@ -19,6 +17,8 @@ export interface CommunityStoreSearchOption {
   barangay?: string;
   category?: string;
   categories?: string[];
+  rating?: number;
+  reviewsCount?: number;
 }
 
 export interface CommunityDishSearchOption {
@@ -65,11 +65,42 @@ export function validateCommunityPostDraft(
     errors.taggedRestaurant = "Select a Mati restaurant or dish to tag.";
   }
 
-  if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {
-    errors.rating = "Select a star rating from 1 to 5.";
-  }
-
   return errors;
+}
+
+/**
+ * Formats a store's live overall star rating concisely (e.g. "5", "4", "4.8"),
+ * or returns null when the store has no ratings yet.
+ */
+export function formatCompactStarRating(
+  rating: number | string | null | undefined,
+  reviewsCount?: number
+): string | null {
+  if (typeof reviewsCount === "number" && reviewsCount <= 0) return null;
+  const numericRating = typeof rating === "string" ? Number(rating) : rating;
+  if (typeof numericRating !== "number" || !Number.isFinite(numericRating) || numericRating <= 0) {
+    return null;
+  }
+  const clamped = Math.min(5, Math.max(1, Math.round(numericRating * 10) / 10));
+  return Number.isInteger(clamped) ? String(clamped) : clamped.toFixed(1);
+}
+
+/**
+ * Determines whether the currently signed-in customer authored a given community post.
+ * Customers cannot report or close their own posts.
+ */
+export function isOwnCommunityPost(
+  post: Pick<SocialPost, "authorId" | "author">,
+  currentUser?: { id?: string | null; name?: string | null } | null
+): boolean {
+  if (!currentUser) return false;
+  if (currentUser.id && post.authorId) {
+    return currentUser.id === post.authorId;
+  }
+  if (currentUser.name && post.author) {
+    return currentUser.name.trim().toLowerCase() === post.author.trim().toLowerCase();
+  }
+  return false;
 }
 
 export function validateCommunityComment(text: string): string | undefined {

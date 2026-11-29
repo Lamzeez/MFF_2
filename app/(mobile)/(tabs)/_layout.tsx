@@ -34,9 +34,9 @@ export default function MobileTabsLayout() {
     }
   }, [width, router]);
 
-  // Ensure ample bottom clearance so Android 3-button navigation doesn't overlap the tabs
-  const bottomInset = insets.bottom > 0 ? insets.bottom : (Platform.OS === "android" ? 16 : 8);
-  const tabHeight = 60 + bottomInset;
+  // Ensure ample bottom clearance so mobile web, iOS home indicator, and Android 3-button nav never clip labels
+  const bottomInset = insets.bottom > 0 ? insets.bottom : Platform.OS === "android" ? 14 : 10;
+  const tabHeight = 68 + bottomInset;
   const wideHorizontalPadding =
     Platform.OS === "web" && width >= 900 ? Math.max(0, Math.round((width - 720) / 2)) : 0;
 
@@ -54,7 +54,7 @@ export default function MobileTabsLayout() {
           borderTopColor: "#E7EAEF",
           height: tabHeight,
           paddingBottom: bottomInset,
-          paddingTop: 8,
+          paddingTop: 6,
           paddingHorizontal: wideHorizontalPadding,
           elevation: 8,
           shadowColor: "#101828",
@@ -62,10 +62,20 @@ export default function MobileTabsLayout() {
           shadowOpacity: 0.06,
           shadowRadius: 4,
         },
+        tabBarItemStyle: {
+          paddingVertical: 2,
+          justifyContent: "center",
+          alignItems: "center",
+        },
+        tabBarIconStyle: {
+          marginBottom: 0,
+        },
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: "700",
+          lineHeight: 14,
           marginTop: 2,
+          marginBottom: 0,
         },
       }}
     >
@@ -74,20 +84,20 @@ export default function MobileTabsLayout() {
         options={{
           title: "Home",
           tabBarIcon: ({ focused }) => (
-            <View 
+            <View
               style={{
                 alignItems: "center",
                 justifyContent: "center",
                 width: 44,
-                height: 30,
-                borderRadius: 15,
+                height: 28,
+                borderRadius: 14,
                 backgroundColor: focused ? "#FEF1E8" : "transparent",
               }}
             >
-              <Ionicons 
-                name={focused ? "home" : "home-outline"} 
-                size={21} 
-                color={focused ? "#EA5410" : "#98A2B3"} 
+              <Ionicons
+                name={focused ? "home" : "home-outline"}
+                size={20}
+                color={focused ? "#EA5410" : "#98A2B3"}
               />
             </View>
           ),
@@ -99,45 +109,45 @@ export default function MobileTabsLayout() {
         options={{
           title: "Feed",
           tabBarIcon: ({ focused }) => (
-            <View 
+            <View
               style={{
                 alignItems: "center",
                 justifyContent: "center",
                 width: 44,
-                height: 30,
-                borderRadius: 15,
+                height: 28,
+                borderRadius: 14,
                 backgroundColor: focused ? "#FEF1E8" : "transparent",
               }}
             >
-              <Ionicons 
-                name={focused ? "chatbubbles" : "chatbubbles-outline"} 
-                size={21} 
-                color={focused ? "#EA5410" : "#98A2B3"} 
+              <Ionicons
+                name={focused ? "chatbubbles" : "chatbubbles-outline"}
+                size={20}
+                color={focused ? "#EA5410" : "#98A2B3"}
               />
             </View>
           ),
         }}
       />
-      
+
       <Tabs.Screen
         name="map"
         options={{
           title: "Explore",
           tabBarIcon: ({ focused }) => (
-            <View 
+            <View
               style={{
                 alignItems: "center",
                 justifyContent: "center",
                 width: 44,
-                height: 30,
-                borderRadius: 15,
+                height: 28,
+                borderRadius: 14,
                 backgroundColor: focused ? "#FEF1E8" : "transparent",
               }}
             >
-              <Ionicons 
-                name={focused ? "map" : "map-outline"} 
-                size={21} 
-                color={focused ? "#EA5410" : "#98A2B3"} 
+              <Ionicons
+                name={focused ? "map" : "map-outline"}
+                size={20}
+                color={focused ? "#EA5410" : "#98A2B3"}
               />
             </View>
           ),
@@ -150,20 +160,20 @@ export default function MobileTabsLayout() {
           href: isLoggedIn ? undefined : null,
           title: "Orders",
           tabBarIcon: ({ focused }) => (
-            <View 
+            <View
               style={{
                 alignItems: "center",
                 justifyContent: "center",
                 width: 44,
-                height: 30,
-                borderRadius: 15,
+                height: 28,
+                borderRadius: 14,
                 backgroundColor: focused ? "#FEF1E8" : "transparent",
               }}
             >
-              <Ionicons 
-                name={focused ? "receipt" : "receipt-outline"} 
-                size={21} 
-                color={focused ? "#EA5410" : "#98A2B3"} 
+              <Ionicons
+                name={focused ? "receipt" : "receipt-outline"}
+                size={20}
+                color={focused ? "#EA5410" : "#98A2B3"}
               />
             </View>
           ),
@@ -175,20 +185,20 @@ export default function MobileTabsLayout() {
         options={{
           title: "Profile",
           tabBarIcon: ({ focused }) => (
-            <View 
+            <View
               style={{
                 alignItems: "center",
                 justifyContent: "center",
                 width: 44,
-                height: 30,
-                borderRadius: 15,
+                height: 28,
+                borderRadius: 14,
                 backgroundColor: focused ? "#FEF1E8" : "transparent",
               }}
             >
-              <Ionicons 
-                name={focused ? "person" : "person-outline"} 
-                size={21} 
-                color={focused ? "#EA5410" : "#98A2B3"} 
+              <Ionicons
+                name={focused ? "person" : "person-outline"}
+                size={20}
+                color={focused ? "#EA5410" : "#98A2B3"}
               />
             </View>
           ),

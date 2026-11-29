@@ -9,7 +9,7 @@ export interface CreatePostInput {
   content: string;
   taggedRestaurant: string;
   taggedDish?: string;
-  rating: number;
+  rating?: number;
   imageUrl?: string;
 }
 
@@ -524,7 +524,10 @@ export async function createCommunityPost(input: CreatePostInput): Promise<Commu
 
   const cleanContent = input.content.trim();
   const cleanRestaurant = input.taggedRestaurant.trim();
-  const clampedRating = Math.min(5, Math.max(1, Math.round(input.rating)));
+  const optionalRating =
+    typeof input.rating === "number" && Number.isFinite(input.rating)
+      ? Math.min(5, Math.max(1, Math.round(input.rating)))
+      : undefined;
 
   if (!cleanContent) {
     throw new Error("Please write your review before publishing.");
@@ -546,7 +549,7 @@ export async function createCommunityPost(input: CreatePostInput): Promise<Commu
       content: cleanContent,
       tagged_restaurant: cleanRestaurant,
       tagged_dish: input.taggedDish?.trim() || "",
-      rating: clampedRating,
+      ...(optionalRating !== undefined ? { rating: optionalRating } : {}),
       image_url: input.imageUrl?.trim() || "",
     })
     .select()

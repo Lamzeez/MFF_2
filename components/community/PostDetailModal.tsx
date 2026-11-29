@@ -20,6 +20,8 @@ interface PostDetailModalProps {
   visible: boolean;
   post: SocialPost | null;
   isLoggedIn: boolean;
+  isOwnPost?: boolean;
+  storeRatingLabel?: string | null;
   commentText: string;
   isSubmittingComment: boolean;
   onChangeCommentText: (text: string) => void;
@@ -77,6 +79,8 @@ export function PostDetailModal({
   visible,
   post,
   isLoggedIn,
+  isOwnPost = false,
+  storeRatingLabel = null,
   commentText,
   isSubmittingComment,
   onChangeCommentText,
@@ -103,7 +107,6 @@ export function PostDetailModal({
   if (!visible || !post) return null;
 
   const canSendComment = commentText.trim().length > 0 && !isSubmittingComment;
-  const ratingValue = typeof post.rating === "number" ? Math.min(5, Math.max(1, post.rating)) : null;
 
   return (
     <Modal
@@ -146,14 +149,16 @@ export function PostDetailModal({
             </Pressable>
 
             <View className="flex-row items-center gap-1.5 shrink-0">
-              <Pressable
-                onPress={() => onReport(post)}
-                accessibilityRole="button"
-                accessibilityLabel="Report post"
-                className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer"
-              >
-                <Ionicons name="flag-outline" size={15} color="#4B5563" />
-              </Pressable>
+              {!isOwnPost && (
+                <Pressable
+                  onPress={() => onReport(post)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Report post"
+                  className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer"
+                >
+                  <Ionicons name="flag-outline" size={15} color="#4B5563" />
+                </Pressable>
+              )}
               <Pressable
                 onPress={onClose}
                 accessibilityRole="button"
@@ -171,46 +176,47 @@ export function PostDetailModal({
             contentContainerStyle={{ padding: 16, paddingBottom: 20 }}
             showsVerticalScrollIndicator={false}
           >
-            {/* Tagged Restaurant & Exact 5-Star Rating */}
-            <View className="flex-row flex-wrap items-center justify-between gap-2 mb-3">
-              {post.taggedRestaurant ? (
+            {/* Tagged Restaurant, Dish & Live Store Overall Star Rating (1 Star Icon) */}
+            {post.taggedRestaurant ? (
+              <View className="flex-row flex-wrap items-center gap-1.5 mb-3">
                 <Pressable
                   onPress={() => onPressRestaurant(post.taggedRestaurant!)}
-                  className="bg-gray-100 hover:bg-gray-200/80 px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5 cursor-pointer max-w-full"
+                  className="bg-gray-100 hover:bg-gray-200/80 px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5 cursor-pointer"
                 >
                   <Ionicons name="storefront-outline" size={13} color="#EA5410" />
-                  <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                  <Text className="text-xs font-bold text-gray-900">
                     {post.taggedRestaurant}
                   </Text>
-                  {post.taggedDish ? (
-                    <>
-                      <Text className="text-gray-400">·</Text>
-                      <Text className="text-xs font-medium text-gray-600" numberOfLines={1}>
-                        {post.taggedDish}
-                      </Text>
-                    </>
-                  ) : null}
                 </Pressable>
-              ) : (
-                <View />
-              )}
 
-              {ratingValue !== null && (
-                <View className="flex-row items-center gap-1 bg-gray-50 border border-gray-200 px-2 py-1 rounded-lg">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <Ionicons
-                      key={star}
-                      name={ratingValue >= star ? "star" : "star-outline"}
-                      size={12}
-                      color={ratingValue >= star ? "#EA5410" : "#D1D5DB"}
-                    />
-                  ))}
-                  <Text className="text-[11px] font-bold text-gray-800 ml-1">
-                    {ratingValue}.0
+                {post.taggedDish ? (
+                  <Pressable
+                    onPress={() => onPressRestaurant(post.taggedRestaurant!)}
+                    className="bg-orange-50/70 border border-orange-100 px-2.5 py-1.5 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                  >
+                    <Ionicons name="restaurant-outline" size={12} color="#EA5410" />
+                    <Text className="text-xs font-semibold text-gray-800">
+                      {post.taggedDish}
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                <View className="flex-row items-center gap-1 bg-gray-50 border border-gray-200 px-2.5 py-1.5 rounded-lg">
+                  <Ionicons
+                    name={storeRatingLabel ? "star" : "star-outline"}
+                    size={12}
+                    color={storeRatingLabel ? "#EA5410" : "#9CA3AF"}
+                  />
+                  <Text
+                    className={`text-xs font-bold ${
+                      storeRatingLabel ? "text-gray-800" : "text-gray-500"
+                    }`}
+                  >
+                    {storeRatingLabel || "No ratings"}
                   </Text>
                 </View>
-              )}
-            </View>
+              </View>
+            ) : null}
 
             {/* Full Untruncated Description */}
             <Text className="text-sm text-gray-800 leading-6 mb-3.5">{post.content}</Text>
