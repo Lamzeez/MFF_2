@@ -1,57 +1,85 @@
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  View,
-  Text,
-  FlatList,
-  Pressable,
-  Alert,
-  Platform,
-  RefreshControl,
+  ActivityIndicator,
   Image,
+  Platform,
+  Pressable,
+  RefreshControl,
+  SectionList,
+  Text,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../../context/AuthContext";
-import { useRouter, useLocalSearchParams, Redirect } from "expo-router";
-
-const mffLogo = require("../../../assets/logo.jpg");
+import { usePrompt } from "../../../context/PromptContext";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import {
   createOrder,
   fetchCustomerOrders,
+  LiveOrder,
   subscribeToOrders,
   updateOrderStatus,
-  LiveOrder,
 } from "../../../services/orders";
 import {
+  CustomerReservation,
   fetchCustomerReservations,
   subscribeToCustomerReservations,
   updateReservationStatus,
-  CustomerReservation,
 } from "../../../services/reservations";
 import { callPhoneNumber } from "../../../lib/phone";
 import { QuickDispatchModal } from "../../../components/orders/QuickDispatchModal";
 import {
-  subscribeToQuickDispatch,
   QuickDispatchMessage,
+  subscribeToQuickDispatch,
 } from "../../../services/quick-dispatch";
 import {
-  sendSystemNotification,
   getOrderStatusNotificationCopy,
+  sendSystemNotification,
 } from "../../../services/device-notifications";
 import { PostDeliveryRatingModal } from "../../../components/orders/PostDeliveryRatingModal";
 import { fetchOrderReview, OrderReview } from "../../../services/reviews";
 import { getOrderStatusTheme, getReservationStatusTheme } from "../../../lib/status-tokens";
-import { formatReservationDate } from "../../../lib/reservation-dates";
+import {
+  evaluateReservationLifecycle,
+  getLiveOrderEtaLabel,
+  isOrderActiveStatus,
+  isOrderStaleUnaccepted,
+} from "../../../lib/orders-lifecycle";
 import MatiInteractiveMap, { MapMarker } from "../../../components/map/MatiInteractiveMap";
 import { resolveMatiCoordinates } from "../../../lib/mati-routing";
 import { calculateHaversineDistanceKm } from "../../../lib/geo-serviceability";
 
+const mffLogo = require("../../../assets/logo.jpg");
+
+const isUuid = (val?: string | null): val is string =>
+  typeof val === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+
 export default function MobileOrdersScreen() {
   const { isLoggedIn, user } = useAuth();
+  const { showError, showSuccess, showPrompt } = usePrompt();
   const router = useRouter();
   const params = useLocalSearchParams<{ tab?: string; from?: string }>();
 
   const [activeTab, setActiveTab] = useState<"deliveries" | "reservations">("deliveries");
+  const [liveOrders, setLiveOrders] = useState<LiveOrder[]>([]);
+  const [liveReservations, setLiveReservations] = useState<CustomerReservation[]>([]);
+  const [isLoadingInitial, setIsLoadingInitial] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [cancellingReservationId, setCancellingReservationId] = useState<string | null>(null);
+  const [reorderingOrderId, setReorderingOrderId] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  const [activeMessageOrder, setActiveMessageOrder] = useState<LiveOrder | null>(null);
+  const [showQuickMessageModal, setShowQuickMessageModal] = useState(false);
+  const [latestMessages, setLatestMessages] = useState<Record<string, QuickDispatchMessage>>({});
+  const [selectedRatingOrder, setSelectedRatingOrder] = useState<LiveOrder | null>(null);
+  const [showRatingModal, setShowRatingModal] = useState(false);
+  const [orderReviews, setOrderReviews] = useState<Record<string, OrderReview>>({});
+  const autoPromptedOrdersRef = useRef<Set<string>>(new Set());
+  const previousStatusesRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
     if (params.tab === "reservations") {
@@ -60,22 +88,16 @@ export default function MobileOrdersScreen() {
       setActiveTab("deliveries");
     }
   }, [params.tab]);
-  const [liveOrders, setLiveOrders] = useState<LiveOrder[]>([]);
-  const [liveReservations, setLiveReservations] = useState<CustomerReservation[]>([]);
-  const [activeMessageOrder, setActiveMessageOrder] = useState<LiveOrder | null>(null);
-  const [showQuickMessageModal, setShowQuickMessageModal] = useState(false);
-  const [latestMessages, setLatestMessages] = useState<Record<string, QuickDispatchMessage>>({});
-  const [selectedRatingOrder, setSelectedRatingOrder] = useState<LiveOrder | null>(null);
-  const [showRatingModal, setShowRatingModal] = useState(false);
-  const [orderReviews, setOrderReviews] = useState<Record<string, OrderReview>>({});
-  const autoPromptedOrdersRef = React.useRef<Set<string>>(new Set());
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const previousStatusesRef = React.useRef<Record<string, string>>({});
 
-  const loadLiveOrders = async () => {
+  // Keep reservation expiration & stale-order timers fresh every minute
+  useEffect(() => {
+    const interval = setInterval(() => setNowTick(Date.now()), 60000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const loadLiveOrders = useCallback(async () => {
     try {
       const data = await fetchCustomerOrders();
-      // Detect order lifecycle state transitions and dispatch in-system notifications
       data.forEach((order) => {
         const prevStatus = previousStatusesRef.current[order.id];
         if (prevStatus && prevStatus !== order.status) {
@@ -97,58 +119,74 @@ export default function MobileOrdersScreen() {
       });
       setLiveOrders(data);
 
-      // Fetch reviews for delivered orders and prompt unrated order
+      // Fetch reviews for delivered orders and prompt for unrated delivered orders once
       const deliveredOrders = data.filter((o) => o.status === "delivered");
       for (const d of deliveredOrders) {
-        fetchOrderReview(d.id).then((rev) => {
-          if (rev) {
-            setOrderReviews((prev) => ({ ...prev, [d.id]: rev }));
-          } else if (!autoPromptedOrdersRef.current.has(d.id)) {
-            autoPromptedOrdersRef.current.add(d.id);
-            setSelectedRatingOrder(d);
-            setShowRatingModal(true);
-          }
-        });
+        fetchOrderReview(d.id)
+          .then((rev) => {
+            if (rev) {
+              setOrderReviews((prev) => ({ ...prev, [d.id]: rev }));
+            } else if (!autoPromptedOrdersRef.current.has(d.id)) {
+              autoPromptedOrdersRef.current.add(d.id);
+              setSelectedRatingOrder(d);
+              setShowRatingModal(true);
+            }
+          })
+          .catch(() => {});
       }
-    } catch (err) {
-      console.error("Error fetching live orders:", err);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Could not load your orders right now.";
+      showError("Orders Error", message);
     }
-  };
+  }, [showError]);
 
-  const loadLiveReservations = async () => {
+  const loadLiveReservations = useCallback(async () => {
     try {
       const data = await fetchCustomerReservations();
       setLiveReservations(data);
-    } catch (err) {
-      console.error("Error fetching live reservations:", err);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Could not load your table bookings right now.";
+      showError("Bookings Error", message);
     }
-  };
+  }, [showError]);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
+    setNowTick(Date.now());
     await Promise.all([loadLiveOrders(), loadLiveReservations()]);
     setIsRefreshing(false);
   };
 
   useEffect(() => {
-    if (isLoggedIn) {
-      loadLiveOrders();
-      loadLiveReservations();
-      const unsubOrders = subscribeToOrders(null, loadLiveOrders);
-      const unsubReservations = user?.id
-        ? subscribeToCustomerReservations(user.id, loadLiveReservations)
-        : () => {};
-      return () => {
-        unsubOrders();
-        unsubReservations();
-      };
-    }
-  }, [isLoggedIn, user?.id]);
+    if (!isLoggedIn) return;
+    let active = true;
 
+    Promise.all([loadLiveOrders(), loadLiveReservations()]).finally(() => {
+      if (active) setIsLoadingInitial(false);
+    });
+
+    const unsubOrders = subscribeToOrders(
+      user?.id ? { customerId: user.id } : null,
+      () => void loadLiveOrders(),
+      "customer"
+    );
+    const unsubReservations = user?.id
+      ? subscribeToCustomerReservations(user.id, () => void loadLiveReservations())
+      : () => {};
+
+    return () => {
+      active = false;
+      unsubOrders();
+      unsubReservations();
+    };
+  }, [isLoggedIn, user?.id, loadLiveOrders, loadLiveReservations]);
+
+  // Real-time Rider <-> Customer quick-dispatch messaging for active assigned deliveries
   useEffect(() => {
     const unsubs: (() => void)[] = [];
     const activeDelivs = liveOrders.filter(
-      (o) => o.status !== "delivered" && o.status !== "cancelled" && o.riderId
+      (o) => isOrderActiveStatus(o.status) && Boolean(o.riderId)
     );
     activeDelivs.forEach((order) => {
       const unsub = subscribeToQuickDispatch(order.id, (msg) => {
@@ -161,905 +199,1225 @@ export default function MobileOrdersScreen() {
     };
   }, [liveOrders]);
 
-  // Pillar 1: 1-Tap "Order Again" (Re-order previous completed meal)
+  // Split orders into Active vs Past cleanly
+  const orderSections = useMemo(() => {
+    const active = liveOrders.filter((o) => isOrderActiveStatus(o.status));
+    const past = liveOrders.filter((o) => !isOrderActiveStatus(o.status));
+    const sections: Array<{ title: string; data: LiveOrder[] }> = [];
+    if (active.length > 0) {
+      sections.push({ title: `Active Orders (${active.length})`, data: active });
+    }
+    if (past.length > 0) {
+      sections.push({ title: `Past Orders (${past.length})`, data: past });
+    }
+    return sections;
+  }, [liveOrders]);
+
+  const activeOrderCount = useMemo(
+    () => liveOrders.filter((o) => isOrderActiveStatus(o.status)).length,
+    [liveOrders]
+  );
+
+  // Split reservations into Upcoming vs Past / Expired cleanly
+  const { reservationSections, activeReservationCount } = useMemo(() => {
+    const nowDate = new Date(nowTick);
+    const upcoming: CustomerReservation[] = [];
+    const past: CustomerReservation[] = [];
+
+    for (const res of liveReservations) {
+      const lifecycle = evaluateReservationLifecycle(res, nowDate);
+      if (lifecycle.isActiveBooking) {
+        upcoming.push(res);
+      } else {
+        past.push(res);
+      }
+    }
+
+    const sections: Array<{ title: string; data: CustomerReservation[] }> = [];
+    if (upcoming.length > 0) {
+      sections.push({ title: `Upcoming Bookings (${upcoming.length})`, data: upcoming });
+    }
+    if (past.length > 0) {
+      sections.push({ title: `Past & Expired Bookings (${past.length})`, data: past });
+    }
+    return {
+      reservationSections: sections,
+      activeReservationCount: upcoming.length,
+    };
+  }, [liveReservations, nowTick]);
+
+  // 1-Tap Re-order with strict store UUID validation and floating prompt confirmation
   const handleReorder = (order: LiveOrder) => {
-    const itemsSummary = order.items.map((i: any) => `${i.quantity}x ${i.name}`).join(", ");
-    Alert.alert(
-      "Re-order Your Meal? 🛵",
-      `Repeat your previous order from ${order.storeName}?\n\n• Items: ${itemsSummary}\n• Total: ₱${order.total.toFixed(2)} (Cash on Delivery)\n• Destination: ${order.deliveryAddress}, Brgy. ${order.barangay}`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Confirm & Place Order",
-          onPress: async () => {
-            try {
-              const newOrder = await createOrder({
-                storeId: order.storeId || "11111111-1111-1111-1111-111111111111",
-                items: order.items.map((i: any) => ({
-                  menuItemId: i.menuItemId,
-                  name: i.name,
-                  price: i.price,
-                  quantity: i.quantity,
-                })),
-                fulfillmentType: order.fulfillmentType || "delivery",
-                paymentMethod: "cod",
-                deliveryAddress: order.deliveryAddress,
-                barangay: order.barangay,
-                notes: order.notes,
-              });
-              await loadLiveOrders();
-              Alert.alert(
-                "Re-order Placed! 🛵",
-                `Order #${newOrder.orderNumber} is confirmed! The kitchen has received your order. Handshake PIN: ${newOrder.handshakePin}.`
-              );
-            } catch (err: any) {
-              Alert.alert("Re-order Failed", err?.message || "Could not place re-order.");
-            }
-          },
-        },
-      ]
-    );
+    if (!isUuid(order.storeId)) {
+      showError("Store Unavailable", "Could not identify the restaurant for this past order.");
+      return;
+    }
+    if (!order.items || order.items.length === 0) {
+      showError("Re-order Unavailable", "This past order has no line items available to repeat.");
+      return;
+    }
+
+    const itemsSummary = order.items.map((i) => `${i.quantity}x ${i.name}`).join(", ");
+    showPrompt({
+      title: `Re-order from ${order.storeName}?`,
+      message: `${itemsSummary} · Total ₱${order.total.toFixed(2)} (COD) to ${order.deliveryAddress}, Brgy. ${order.barangay}.`,
+      tone: "success",
+      actionLabel: "Place Order",
+      onAction: async () => {
+        setReorderingOrderId(order.id);
+        try {
+          const newOrder = await createOrder({
+            storeId: order.storeId,
+            items: order.items.map((i) => ({
+              menuItemId: i.menuItemId || undefined,
+              name: i.name,
+              price: i.price,
+              quantity: i.quantity,
+            })),
+            fulfillmentType: order.fulfillmentType || "delivery",
+            paymentMethod: "cod",
+            deliveryAddress: order.deliveryAddress,
+            barangay: order.barangay,
+            notes: order.notes,
+          });
+          await loadLiveOrders();
+          showSuccess(
+            "Re-order Placed",
+            `Order #${newOrder.orderNumber} has been sent to ${order.storeName}. Handshake PIN: ${newOrder.handshakePin}.`
+          );
+        } catch (err: unknown) {
+          const message =
+            err instanceof Error ? err.message : "Could not place your re-order right now.";
+          showError("Re-order Failed", message);
+        } finally {
+          setReorderingOrderId(null);
+        }
+      },
+    });
   };
 
-  const displayOrders = liveOrders;
-  const displayReservations = liveReservations;
+  // Customer cancels a placed order (explicitly using "customer" auth scope)
+  const handleCancelOrder = (order: LiveOrder) => {
+    showPrompt({
+      title: `Cancel Order #${order.orderNumber}?`,
+      message: `Your pending order at ${order.storeName} will be cancelled immediately.`,
+      tone: "error",
+      actionLabel: "Cancel Order",
+      onAction: async () => {
+        setCancellingOrderId(order.id);
+        try {
+          await updateOrderStatus(order.id, "cancelled", "customer", "Cancelled by customer");
+          await loadLiveOrders();
+          showSuccess("Order Cancelled", `Order #${order.orderNumber} has been cancelled.`);
+        } catch (err: unknown) {
+          const message =
+            err instanceof Error ? err.message : "Failed to cancel order. Please try again.";
+          showError("Cancellation Failed", message);
+        } finally {
+          setCancellingOrderId(null);
+        }
+      },
+    });
+  };
+
+  // Customer cancels a pending or upcoming confirmed reservation
+  const handleCancelReservation = (res: CustomerReservation, restoName: string) => {
+    showPrompt({
+      title: "Cancel Table Booking?",
+      message: `Cancel your table reservation request at ${restoName}?`,
+      tone: "error",
+      actionLabel: "Cancel Booking",
+      onAction: async () => {
+        setCancellingReservationId(res.id);
+        try {
+          await updateReservationStatus(
+            res.id,
+            "cancelled",
+            "Cancelled by customer",
+            "customer"
+          );
+          await loadLiveReservations();
+          showSuccess("Booking Cancelled", `Your table booking at ${restoName} has been cancelled.`);
+        } catch (err: unknown) {
+          const message =
+            err instanceof Error ? err.message : "Could not cancel your reservation.";
+          showError("Cancellation Failed", message);
+        } finally {
+          setCancellingReservationId(null);
+        }
+      },
+    });
+  };
 
   // Orders screen is strictly for registered customers. Guest users are redirected to Home.
   if (!isLoggedIn) {
     return <Redirect href="/(mobile)/(tabs)/discover" />;
   }
 
-  // Render individual Order Card for Virtualized FlatList
+  // Render Order Card
   const renderOrderItem = ({ item: order }: { item: LiveOrder }) => {
-    const restaurantTitle = (order as any).restaurantName || (order as any).storeName || "Mati Kitchen";
-    const isStep1 = ["placed", "accepted", "confirmed", "preparing", "prepped", "ready_for_pickup", "out_for_delivery", "on_the_way", "delivered"].includes(order.status);
-    const isStep2 = ["accepted", "preparing", "prepped", "ready_for_pickup", "out_for_delivery", "on_the_way", "delivered"].includes(order.status);
+    const restaurantTitle = order.storeName || "Restaurant";
+    const isStep1 = [
+      "placed",
+      "accepted",
+      "confirmed",
+      "preparing",
+      "prepped",
+      "ready_for_pickup",
+      "out_for_delivery",
+      "on_the_way",
+      "delivered",
+    ].includes(order.status);
+    const isStep2 = [
+      "accepted",
+      "preparing",
+      "prepped",
+      "ready_for_pickup",
+      "out_for_delivery",
+      "on_the_way",
+      "delivered",
+    ].includes(order.status);
     const isStep3 = ["out_for_delivery", "on_the_way", "delivered"].includes(order.status);
     const isStep4 = order.status === "delivered";
 
     const orderTheme = getOrderStatusTheme(order.status);
-    const statusLabel = orderTheme.label;
+    const isStalePlaced = isOrderStaleUnaccepted(order.status, order.createdAt, nowTick);
+
+    // Real PostGIS store coordinates when available, with barangay fallback for drop-off
+    const storeCoords =
+      typeof order.storeLatitude === "number" && typeof order.storeLongitude === "number"
+        ? { latitude: order.storeLatitude, longitude: order.storeLongitude }
+        : resolveMatiCoordinates(order.storeAddress || order.storeName);
+    const custCoords = resolveMatiCoordinates(order.barangay || order.deliveryAddress);
+
+    const courierCoords =
+      typeof order.courierLatitude === "number" && typeof order.courierLongitude === "number"
+        ? {
+            latitude: order.courierLatitude,
+            longitude: order.courierLongitude,
+            heading: order.courierHeading ?? 0,
+          }
+        : undefined;
+
+    const distToCustomer = courierCoords
+      ? calculateHaversineDistanceKm(
+          courierCoords.latitude,
+          courierCoords.longitude,
+          custCoords.latitude,
+          custCoords.longitude
+        )
+      : null;
+
+    const isCourierNearby = distToCustomer !== null && distToCustomer < 0.5;
+    const liveEtaLabel = getLiveOrderEtaLabel(order.status, distToCustomer);
+    const isCancelling = cancellingOrderId === order.id;
+    const isReordering = reorderingOrderId === order.id;
 
     return (
       <View className="w-full max-w-3xl self-center px-3.5 sm:px-4">
-      <View className="bg-white rounded-2xl border border-gray-200/90 p-3.5 shadow-xs mb-3.5">
-        {/* Order Header */}
-        <View className="flex-row justify-between items-start border-b border-gray-100 pb-2.5 mb-2.5">
-          <View className="flex-1 pr-2">
-            <View className="flex-row items-center gap-1.5 mb-0.5 flex-wrap">
-              <Text className="font-black text-gray-900 text-sm">
-                {order.orderNumber}
-              </Text>
-              <View className="bg-orange-100 px-1.5 py-0.5 rounded-md">
-                <Text className="text-[9px] font-black text-[#EA5410] uppercase">
-                  COD
-                </Text>
-              </View>
-              <View className={`${orderTheme.badgeBg} px-1.5 py-0.5 rounded-md`}>
-                <Text className={`text-[9px] font-black uppercase ${orderTheme.badgeText}`}>
-                  {orderTheme.label}
-                </Text>
-              </View>
-            </View>
-            <View className="flex-row items-center gap-1.5 flex-wrap">
-              <Text className="text-xs text-gray-600 font-semibold">
-                {restaurantTitle}
-              </Text>
-              {order.storePhone ? (
-                <Pressable
-                  onPress={() => callPhoneNumber(order.storePhone, restaurantTitle)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Call ${restaurantTitle}`}
-                  className="flex-row items-center gap-1 px-1.5 py-0.5 rounded-full bg-orange-50 border border-orange-200 active:bg-orange-100"
-                >
-                  <Ionicons name="call" size={9} color="#EA5410" />
-                  <Text className="text-[9px] font-bold text-[#EA5410]">Call Store</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
-          <View className="items-end">
-            <Text className="font-black text-[#EA5410] text-base">
-              ₱{order.total.toFixed(2)}
-            </Text>
-            {order.discount && order.discount > 0 ? (
-              <Text className="text-[9px] text-emerald-600 font-bold">
-                Saved ₱{order.discount.toFixed(2)}
-              </Text>
-            ) : null}
-            <Text className="text-[9px] text-gray-400 font-medium">
-              {new Date(order.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-            </Text>
-          </View>
-        </View>
-
-        {/* Order Items */}
-        <View className="gap-1 mb-3 bg-gray-50/80 p-3 rounded-xl border border-gray-100">
-          {order.items.map((item: any, idx: number) => (
-            <View key={idx} className="flex-row justify-between items-center">
-              <Text className="text-[11px] text-gray-800 font-medium">
-                {item.quantity}x {item.name}
-              </Text>
-              <Text className="text-[11px] text-gray-500 font-semibold">
-                ₱{(item.price * item.quantity).toFixed(2)}
-              </Text>
-            </View>
-          ))}
-          {order.discount && order.discount > 0 ? (
-            <View className="flex-row justify-between items-center bg-emerald-50/90 px-2 py-1 rounded-lg border border-emerald-200 mt-0.5">
-              <View className="flex-row items-center gap-1">
-                <Ionicons name="pricetag" size={10} color="#059669" />
-                <Text className="text-[10px] font-black text-emerald-800">
-                  Voucher Discount {order.voucherCode ? `(${order.voucherCode})` : ""}
-                </Text>
-              </View>
-              <Text className="text-[10px] font-black text-emerald-700">
-                -₱{order.discount.toFixed(2)}
-              </Text>
-            </View>
-          ) : null}
-          <View className="flex-row items-center gap-1 pt-1.5 mt-0.5 border-t border-gray-200/60">
-            <Ionicons name="location-sharp" size={11} color="#EA5410" />
-            <Text className="text-[10px] text-gray-500 flex-1" numberOfLines={1}>
-              {order.deliveryAddress}, Brgy. {order.barangay}
-            </Text>
-          </View>
-        </View>
-
-        {/* Delivery Progress Bar & Handshake PIN OR Cancellation Alert */}
-        {order.status === "cancelled" ? (
-          <View className="bg-rose-50 rounded-xl p-3 border border-rose-200 mb-3">
-            <View className="flex-row items-center gap-1.5 mb-1">
-              <Ionicons name="alert-circle" size={15} color="#be123c" />
-              <Text className="text-[11px] font-black text-rose-800 uppercase tracking-wide">
-                {order.notes?.toLowerCase().includes("no-show")
-                  ? "⚠️ Delivery Cancelled — Customer No-Show"
-                  : "⚠️ Delivery Cancelled"}
-              </Text>
-            </View>
-            <Text className="text-[11px] text-rose-700 leading-snug">
-              {order.notes?.toLowerCase().includes("no-show")
-                ? "The courier arrived at your delivery address but was unable to reach you. Verified courier GPS coordinates were logged at your drop-off location. Repeated customer no-shows will suspend COD ordering privileges."
-                : (order.notes || "This delivery order has been cancelled.")}
-            </Text>
-          </View>
-        ) : (
-          <>
-            {/* Delivery Progress Bar (Pillar 4: Scaled Visual Stepper) */}
-            <View className="bg-orange-50/40 rounded-xl p-3 border border-orange-100 mb-3">
-              <View className="flex-row justify-between items-center mb-2">
-                <View className="flex-row items-center gap-1.5">
-                  <View className="w-2 h-2 rounded-full bg-[#EA5410]" />
-                  <Text className="text-xs font-black text-gray-900">
-                    Status: {statusLabel}
+        <View className="bg-white rounded-2xl border border-gray-200 p-3.5 mb-3">
+          {/* Order Header */}
+          <View className="flex-row justify-between items-start border-b border-gray-100 pb-2.5 mb-2.5 gap-2">
+            <View className="flex-1 min-w-0">
+              <View className="flex-row items-center gap-1.5 mb-1 flex-wrap">
+                <Text className="font-black text-gray-900 text-sm">{order.orderNumber}</Text>
+                <View className="bg-gray-100 border border-gray-200 px-1.5 py-0.5 rounded-md">
+                  <Text className="text-[10px] font-bold text-gray-700 uppercase">
+                    {order.fulfillmentType === "pickup" ? "Pickup" : "COD"}
                   </Text>
                 </View>
-                <Text className="text-[11px] font-bold text-[#EA5410]">
-                  {order.status === "delivered" ? "Delivered ✓" : "~10-15 mins away"}
-                </Text>
+                <View className={`${orderTheme.badgeBg} px-2 py-0.5 rounded-md`}>
+                  <Text className={`text-[10px] font-bold uppercase ${orderTheme.badgeText}`}>
+                    {orderTheme.label}
+                  </Text>
+                </View>
               </View>
 
-              {/* 4-Step Visual Stepper */}
-              <View className="flex-row items-center justify-between px-1">
-                {/* Step 1: Placed */}
-                <View className="items-center">
-                  <View className={`w-6 h-6 rounded-full items-center justify-center ${isStep1 ? "bg-[#EA5410]" : "bg-gray-200"}`}>
-                    <Ionicons name="receipt-outline" size={12} color={isStep1 ? "white" : "#6B7280"} />
-                  </View>
-                  <Text className={`text-[8px] mt-0.5 font-bold ${isStep1 ? "text-gray-900" : "text-gray-400"}`}>Placed</Text>
-                </View>
-
-                <View className={`flex-1 h-0.5 mx-1 ${isStep2 ? "bg-[#EA5410]" : "bg-gray-200"}`} />
-
-                {/* Step 2: Preparing */}
-                <View className="items-center">
-                  <View className={`w-6 h-6 rounded-full items-center justify-center ${isStep2 ? "bg-[#EA5410]" : "bg-gray-200"}`}>
-                    <Ionicons name="restaurant-outline" size={12} color={isStep2 ? "white" : "#6B7280"} />
-                  </View>
-                  <Text className={`text-[8px] mt-0.5 font-bold ${isStep2 ? "text-gray-900" : "text-gray-400"}`}>Preparing</Text>
-                </View>
-
-                <View className={`flex-1 h-0.5 mx-1 ${isStep3 ? "bg-[#EA5410]" : "bg-gray-200"}`} />
-
-                {/* Step 3: On The Way */}
-                <View className="items-center">
-                  <View className={`w-6 h-6 rounded-full items-center justify-center ${isStep3 ? "bg-[#EA5410]" : "bg-gray-200"}`}>
-                    <Ionicons name="bicycle" size={12} color={isStep3 ? "white" : "#6B7280"} />
-                  </View>
-                  <Text className={`text-[8px] mt-0.5 font-bold ${isStep3 ? "text-[#EA5410]" : "text-gray-400"}`}>On The Way</Text>
-                </View>
-
-                <View className={`flex-1 h-0.5 mx-1 ${isStep4 ? "bg-emerald-600" : "bg-gray-200"}`} />
-
-                {/* Step 4: Delivered */}
-                <View className="items-center">
-                  <View className={`w-6 h-6 rounded-full items-center justify-center ${isStep4 ? "bg-emerald-600" : "bg-gray-200"}`}>
-                    <Ionicons name="home-outline" size={12} color={isStep4 ? "white" : "#6B7280"} />
-                  </View>
-                  <Text className={`text-[8px] mt-0.5 font-bold ${isStep4 ? "text-emerald-700" : "text-gray-400"}`}>Delivered</Text>
-                </View>
+              <View className="flex-row items-center gap-2 flex-wrap">
+                <Text className="text-xs text-gray-700 font-semibold">{restaurantTitle}</Text>
+                {order.storePhone ? (
+                  <Pressable
+                    onPress={() => callPhoneNumber(order.storePhone, restaurantTitle)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Call ${restaurantTitle}`}
+                    className="flex-row items-center gap-1 px-2 py-0.5 rounded-full bg-gray-50 border border-gray-200 active:bg-gray-100 cursor-pointer"
+                  >
+                    <Ionicons name="call-outline" size={10} color="#EA5410" />
+                    <Text className="text-[10px] font-bold text-[#EA5410]">Call Store</Text>
+                  </Pressable>
+                ) : null}
               </View>
             </View>
 
-            {/* Live Courier Tracking Map during Out for Delivery */}
-            {(order.status === "out_for_delivery" || (order.status as string) === "on_the_way") && (
-              <View className="mb-4 rounded-2xl overflow-hidden border border-orange-200 bg-orange-50/40 shadow-xs">
-                <View className="bg-gray-900 px-3.5 py-2 flex-row items-center justify-between">
-                  <View className="flex-row items-center gap-1.5">
-                    <Ionicons name="bicycle" size={15} color="#EA5410" />
-                    <Text className="text-[11px] font-black text-white uppercase tracking-wider">
-                      Live Courier Delivery Tracking
-                    </Text>
-                  </View>
-                  <View className="bg-orange-500/20 px-2 py-0.5 rounded border border-orange-500/40">
-                    <Text className="text-[10px] font-bold text-orange-300">
-                      Mati City Road
-                    </Text>
-                  </View>
+            <View className="items-end shrink-0">
+              <Text className="font-black text-[#EA5410] text-base">
+                ₱{order.total.toFixed(2)}
+              </Text>
+              {order.discount && order.discount > 0 ? (
+                <Text className="text-[10px] text-emerald-700 font-semibold">
+                  Saved ₱{order.discount.toFixed(2)}
+                </Text>
+              ) : null}
+              <Text className="text-[10px] text-gray-400 font-medium mt-0.5">
+                {new Date(order.createdAt).toLocaleDateString([], {
+                  month: "short",
+                  day: "numeric",
+                })}{" "}
+                ·{" "}
+                {new Date(order.createdAt).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </Text>
+            </View>
+          </View>
+
+          {/* Order Items & Delivery Address */}
+          <View className="gap-1.5 mb-3 bg-gray-50 p-3 rounded-xl border border-gray-100">
+            {order.items.length > 0 ? (
+              order.items.map((item, idx) => (
+                <View key={item.id || idx} className="flex-row justify-between items-center gap-2">
+                  <Text className="text-xs text-gray-800 font-medium flex-1" numberOfLines={1}>
+                    {item.quantity}x {item.name}
+                  </Text>
+                  <Text className="text-xs text-gray-600 font-semibold shrink-0">
+                    ₱{(item.price * item.quantity).toFixed(2)}
+                  </Text>
                 </View>
+              ))
+            ) : (
+              <Text className="text-xs text-gray-500">Order items unavailable</Text>
+            )}
 
-                {(() => {
-                  const storeCoords = resolveMatiCoordinates(order.storeAddress || order.storeName);
-                  const custCoords = resolveMatiCoordinates(order.barangay || order.deliveryAddress);
-                  const markers: MapMarker[] = [
-                    {
-                      id: "store",
-                      latitude: storeCoords.latitude,
-                      longitude: storeCoords.longitude,
-                      title: restaurantTitle,
-                      subtitle: "Restaurant Kitchen",
-                      type: "store",
-                    },
-                    {
-                      id: "customer",
-                      latitude: custCoords.latitude,
-                      longitude: custCoords.longitude,
-                      title: "Your Delivery Location",
-                      subtitle: `${order.deliveryAddress}, Brgy. ${order.barangay}`,
-                      type: "customer",
-                    },
-                  ];
-
-                  const courierCoords = order.courierLatitude && order.courierLongitude
-                    ? {
-                        latitude: order.courierLatitude,
-                        longitude: order.courierLongitude,
-                        heading: order.courierHeading ?? 0,
-                      }
-                    : undefined;
-
-                  const distToCustomer = courierCoords
-                    ? calculateHaversineDistanceKm(
-                        courierCoords.latitude,
-                        courierCoords.longitude,
-                        custCoords.latitude,
-                        custCoords.longitude
-                      )
-                    : null;
-
-                  const isNearby = distToCustomer !== null && distToCustomer < 0.5;
-
-                  return (
-                    <>
-                      <MatiInteractiveMap
-                        markers={markers}
-                        liveRider={courierCoords}
-                        showLandmarks={true}
-                        interactive={true}
-                        height={200}
-                      />
-
-                      {isNearby ? (
-                        <View className="bg-amber-100 border-t border-amber-300 p-2.5 flex-row items-center gap-2">
-                          <Ionicons name="flash" size={16} color="#B45309" />
-                          <View className="flex-1">
-                            <Text className="text-xs font-black text-amber-950">
-                              🛵 Courier is nearby (&lt;500m)!
-                            </Text>
-                            <Text className="text-[10px] text-amber-900 font-medium">
-                              Please prepare exact COD cash (₱{order.total.toFixed(2)}) and your 4-digit PIN ({order.handshakePin}).
-                            </Text>
-                          </View>
-                        </View>
-                      ) : (
-                        <View className="bg-white px-3 py-1.5 border-t border-gray-200 flex-row items-center justify-between">
-                          <View className="flex-row items-center gap-1.5">
-                            <View className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                            <Text className="text-[10px] font-bold text-gray-700">
-                              {courierCoords ? "Courier beacon active" : "Courier en route to store/dropoff"}
-                            </Text>
-                          </View>
-                          {distToCustomer !== null && (
-                            <Text className="text-[10px] font-bold text-orange-600">
-                              ~{distToCustomer.toFixed(1)} km away
-                            </Text>
-                          )}
-                        </View>
-                      )}
-                    </>
-                  );
-                })()}
+            {order.deliveryFee > 0 && (
+              <View className="flex-row justify-between items-center">
+                <Text className="text-[11px] text-gray-500 font-medium">Delivery Fee</Text>
+                <Text className="text-[11px] text-gray-500 font-semibold">
+                  ₱{order.deliveryFee.toFixed(2)}
+                </Text>
               </View>
             )}
 
-            {/* Verified Proof of Delivery Photo (if captured) */}
-            {order.status === "delivered" && order.podImageUrl ? (
-              <View className="bg-gray-50 border border-gray-200 p-3 rounded-2xl mb-3.5 flex-row items-center gap-3">
-                <Image
-                  source={{ uri: order.podImageUrl }}
-                  className="w-14 h-14 rounded-xl bg-gray-200"
-                  resizeMode="cover"
-                />
-                <View className="flex-1">
-                  <View className="flex-row items-center gap-1.5 mb-0.5">
-                    <Ionicons name="camera" size={13} color="#047857" />
-                    <Text className="text-xs font-black text-gray-900">
-                      Proof of Delivery (POD) Verified 📸
-                    </Text>
-                  </View>
-                  <Text className="text-[10px] text-gray-500 leading-snug">
-                    Photo captured by courier upon arrival in Mati City.
+            {order.discount && order.discount > 0 ? (
+              <View className="flex-row justify-between items-center bg-emerald-50 px-2 py-1 rounded-lg border border-emerald-200 mt-0.5">
+                <View className="flex-row items-center gap-1">
+                  <Ionicons name="pricetag-outline" size={11} color="#059669" />
+                  <Text className="text-[11px] font-bold text-emerald-800">
+                    Voucher {order.voucherCode ? `(${order.voucherCode})` : "Discount"}
                   </Text>
-                  {order.podTimestamp && (
-                    <Text className="text-[9px] text-gray-400 font-mono mt-0.5">
-                      {new Date(order.podTimestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                    </Text>
-                  )}
                 </View>
+                <Text className="text-[11px] font-bold text-emerald-700">
+                  -₱{order.discount.toFixed(2)}
+                </Text>
               </View>
             ) : null}
 
-            {/* Delivery Completion & Rating or PIN Card */}
-            {order.status === "delivered" ? (
-              <View className="mb-3">
-                {/* Pillar 1: 1-Tap "Order Again" Action */}
-                <Pressable
-                  onPress={() => handleReorder(order)}
-                  className="w-full py-2.5 px-3 bg-[#EA5410] rounded-xl flex-row items-center justify-center gap-1.5 mb-2 shadow-xs active:opacity-90"
-                >
-                  <Ionicons name="repeat" size={14} color="white" />
-                  <Text className="text-white text-xs font-black">Order Again (1-Tap Re-order)</Text>
-                </Pressable>
+            <View className="flex-row items-center gap-1.5 pt-1.5 mt-0.5 border-t border-gray-200/70">
+              <Ionicons name="location-outline" size={12} color="#6B7280" />
+              <Text className="text-[11px] text-gray-600 flex-1" numberOfLines={1}>
+                {order.deliveryAddress}
+                {order.barangay ? `, Brgy. ${order.barangay}` : ""}
+              </Text>
+            </View>
+          </View>
 
-                {orderReviews[order.id] ? (
-                  <View className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl flex-row items-center justify-between shadow-xs">
-                    <View className="flex-row items-center gap-2 flex-1 mr-2">
-                      <Ionicons name="checkmark-circle" size={18} color="#059669" />
-                      <View className="flex-1">
-                        <Text className="text-xs font-black text-emerald-950">
-                          Rated {orderReviews[order.id].foodRating} ⭐ for Food
-                          {orderReviews[order.id].riderRating
-                            ? ` · ${orderReviews[order.id].riderRating} ⭐ for Courier`
-                            : ""}
-                        </Text>
-                        <Text className="text-[10px] text-emerald-700">
-                          Thank you! Your feedback helps Mati City diners.
-                        </Text>
-                      </View>
+          {/* Cancellation Notice OR Live Progress Stepper + Tracking + PIN */}
+          {order.status === "cancelled" ? (
+            <View className="bg-rose-50 rounded-xl p-3 border border-rose-200 mb-3">
+              <View className="flex-row items-center gap-1.5 mb-1">
+                <Ionicons name="alert-circle-outline" size={15} color="#be123c" />
+                <Text className="text-xs font-bold text-rose-800">
+                  {order.notes?.toLowerCase().includes("no-show")
+                    ? "Delivery Cancelled — Customer No-Show"
+                    : "Order Cancelled"}
+                </Text>
+              </View>
+              <Text className="text-xs text-rose-700 leading-5">
+                {order.notes?.toLowerCase().includes("no-show")
+                  ? "The courier arrived at your delivery address but could not reach you. Repeated no-shows may restrict COD privileges."
+                  : order.notes || "This order has been cancelled."}
+              </Text>
+            </View>
+          ) : (
+            <>
+              {/* Stale Unaccepted Order Alert */}
+              {isStalePlaced && (
+                <View className="bg-amber-50 rounded-xl p-3 border border-amber-200 mb-3 flex-row items-start gap-2">
+                  <Ionicons
+                    name="time-outline"
+                    size={15}
+                    color="#B45309"
+                    style={{ marginTop: 1 }}
+                  />
+                  <View className="flex-1">
+                    <Text className="text-xs font-bold text-amber-900">
+                      Still awaiting store response
+                    </Text>
+                    <Text className="text-[11px] text-amber-800 leading-4 mt-0.5">
+                      {restaurantTitle} has not accepted this order yet. You can call the store or cancel below at no charge.
+                    </Text>
+                  </View>
+                </View>
+              )}
+
+              {/* Live Progress Stepper (Truthful Status & Live Beacon ETA) */}
+              <View className="bg-gray-50 rounded-xl p-3 border border-gray-200/80 mb-3">
+                <View className="flex-row justify-between items-center gap-2 mb-2.5">
+                  <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
+                    <View
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isStep4 ? "bg-emerald-600" : "bg-[#EA5410]"
+                      }`}
+                    />
+                    <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                      {orderTheme.label}
+                    </Text>
+                  </View>
+                  <Text
+                    className={`text-[11px] font-bold shrink-0 ${
+                      isStep4
+                        ? "text-emerald-700"
+                        : order.status === "out_for_delivery"
+                        ? "text-[#2563EB]"
+                        : "text-gray-600"
+                    }`}
+                  >
+                    {liveEtaLabel}
+                  </Text>
+                </View>
+
+                {/* 4-Step Visual Stepper */}
+                <View className="flex-row items-center justify-between px-1">
+                  <View className="items-center">
+                    <View
+                      className={`w-6 h-6 rounded-full items-center justify-center ${
+                        isStep1 ? "bg-[#EA5410]" : "bg-gray-200"
+                      }`}
+                    >
+                      <Ionicons
+                        name="receipt-outline"
+                        size={12}
+                        color={isStep1 ? "white" : "#6B7280"}
+                      />
                     </View>
-                    {orderReviews[order.id].postedToCommunity && (
-                      <View className="bg-emerald-200 px-2 py-0.5 rounded-full">
-                        <Text className="text-[8px] font-black text-emerald-900 uppercase">
-                          Foodie Feed ✓
-                        </Text>
-                      </View>
+                    <Text
+                      className={`text-[9px] mt-1 font-bold ${
+                        isStep1 ? "text-gray-900" : "text-gray-400"
+                      }`}
+                    >
+                      Placed
+                    </Text>
+                  </View>
+
+                  <View className={`flex-1 h-0.5 mx-1 ${isStep2 ? "bg-[#EA5410]" : "bg-gray-200"}`} />
+
+                  <View className="items-center">
+                    <View
+                      className={`w-6 h-6 rounded-full items-center justify-center ${
+                        isStep2 ? "bg-[#EA5410]" : "bg-gray-200"
+                      }`}
+                    >
+                      <Ionicons
+                        name="restaurant-outline"
+                        size={12}
+                        color={isStep2 ? "white" : "#6B7280"}
+                      />
+                    </View>
+                    <Text
+                      className={`text-[9px] mt-1 font-bold ${
+                        isStep2 ? "text-gray-900" : "text-gray-400"
+                      }`}
+                    >
+                      Preparing
+                    </Text>
+                  </View>
+
+                  <View className={`flex-1 h-0.5 mx-1 ${isStep3 ? "bg-[#EA5410]" : "bg-gray-200"}`} />
+
+                  <View className="items-center">
+                    <View
+                      className={`w-6 h-6 rounded-full items-center justify-center ${
+                        isStep3 ? "bg-[#2563EB]" : "bg-gray-200"
+                      }`}
+                    >
+                      <Ionicons
+                        name="bicycle-outline"
+                        size={12}
+                        color={isStep3 ? "white" : "#6B7280"}
+                      />
+                    </View>
+                    <Text
+                      className={`text-[9px] mt-1 font-bold ${
+                        isStep3 ? "text-[#2563EB]" : "text-gray-400"
+                      }`}
+                    >
+                      On The Way
+                    </Text>
+                  </View>
+
+                  <View
+                    className={`flex-1 h-0.5 mx-1 ${isStep4 ? "bg-emerald-600" : "bg-gray-200"}`}
+                  />
+
+                  <View className="items-center">
+                    <View
+                      className={`w-6 h-6 rounded-full items-center justify-center ${
+                        isStep4 ? "bg-emerald-600" : "bg-gray-200"
+                      }`}
+                    >
+                      <Ionicons
+                        name="home-outline"
+                        size={12}
+                        color={isStep4 ? "white" : "#6B7280"}
+                      />
+                    </View>
+                    <Text
+                      className={`text-[9px] mt-1 font-bold ${
+                        isStep4 ? "text-emerald-700" : "text-gray-400"
+                      }`}
+                    >
+                      Delivered
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* Live Courier Tracking Map during Out for Delivery */}
+              {(order.status === "out_for_delivery" || (order.status as string) === "on_the_way") && (
+                <View className="mb-3 rounded-2xl overflow-hidden border border-gray-200 bg-white">
+                  <View className="bg-gray-900 px-3.5 py-2 flex-row items-center justify-between">
+                    <View className="flex-row items-center gap-1.5">
+                      <Ionicons name="bicycle" size={14} color="#60A5FA" />
+                      <Text className="text-[11px] font-bold text-white">
+                        Live Courier Tracking
+                      </Text>
+                    </View>
+                    <Text className="text-[10px] font-semibold text-gray-300">
+                      {courierCoords ? "GPS Live" : "Awaiting GPS"}
+                    </Text>
+                  </View>
+
+                  {(() => {
+                    const markers: MapMarker[] = [
+                      {
+                        id: "store",
+                        latitude: storeCoords.latitude,
+                        longitude: storeCoords.longitude,
+                        title: restaurantTitle,
+                        subtitle: "Restaurant Kitchen",
+                        type: "store",
+                      },
+                      {
+                        id: "customer",
+                        latitude: custCoords.latitude,
+                        longitude: custCoords.longitude,
+                        title: "Delivery Address",
+                        subtitle: `${order.deliveryAddress}, Brgy. ${order.barangay}`,
+                        type: "customer",
+                      },
+                    ];
+
+                    return (
+                      <>
+                        <MatiInteractiveMap
+                          markers={markers}
+                          liveRider={courierCoords}
+                          showLandmarks={true}
+                          interactive={true}
+                          height={200}
+                        />
+
+                        {isCourierNearby ? (
+                          <View className="bg-blue-50 border-t border-blue-200 p-2.5 flex-row items-center gap-2">
+                            <Ionicons name="navigate" size={15} color="#2563EB" />
+                            <View className="flex-1">
+                              <Text className="text-xs font-bold text-gray-900">
+                                Courier is nearby (&lt;500m)
+                              </Text>
+                              <Text className="text-[11px] text-gray-600">
+                                Prepare exact COD cash (₱{order.total.toFixed(2)})
+                                {order.handshakePin ? ` and PIN ${order.handshakePin}` : ""}.
+                              </Text>
+                            </View>
+                          </View>
+                        ) : (
+                          <View className="bg-white px-3 py-2 border-t border-gray-100 flex-row items-center justify-between">
+                            <View className="flex-row items-center gap-1.5">
+                              <View className="w-2 h-2 rounded-full bg-emerald-500" />
+                              <Text className="text-[11px] font-semibold text-gray-700">
+                                {courierCoords
+                                  ? "Courier location updating live"
+                                  : "Courier en route to destination"}
+                              </Text>
+                            </View>
+                            {distToCustomer !== null && (
+                              <Text className="text-[11px] font-bold text-[#2563EB]">
+                                {distToCustomer.toFixed(1)} km away
+                              </Text>
+                            )}
+                          </View>
+                        )}
+                      </>
+                    );
+                  })()}
+                </View>
+              )}
+
+              {/* Verified Proof of Delivery Photo (if captured) */}
+              {order.status === "delivered" && order.podImageUrl ? (
+                <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl mb-3 flex-row items-center gap-3">
+                  <Image
+                    source={{ uri: order.podImageUrl }}
+                    className="w-14 h-14 rounded-xl bg-gray-200 shrink-0"
+                    resizeMode="cover"
+                  />
+                  <View className="flex-1 min-w-0">
+                    <View className="flex-row items-center gap-1.5 mb-0.5">
+                      <Ionicons name="camera-outline" size={13} color="#059669" />
+                      <Text className="text-xs font-bold text-gray-900">
+                        Proof of Delivery Verified
+                      </Text>
+                    </View>
+                    <Text className="text-[11px] text-gray-500">
+                      Captured by courier upon handoff.
+                    </Text>
+                    {order.podTimestamp && (
+                      <Text className="text-[10px] text-gray-400 mt-0.5">
+                        {new Date(order.podTimestamp).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </Text>
                     )}
                   </View>
-                ) : (
+                </View>
+              ) : null}
+
+              {/* Delivered Actions (Re-order + Rate) OR Active Handshake PIN */}
+              {order.status === "delivered" ? (
+                <View className="mb-3 gap-2">
                   <Pressable
-                    onPress={() => {
-                      setSelectedRatingOrder(order);
-                      setShowRatingModal(true);
-                    }}
-                    className="bg-amber-50 border border-amber-200 p-2.5 rounded-xl flex-row items-center justify-between active:bg-amber-100"
+                    onPress={() => handleReorder(order)}
+                    disabled={isReordering}
+                    className="w-full py-2.5 px-3 bg-[#EA5410] rounded-xl flex-row items-center justify-center gap-1.5 active:opacity-90 cursor-pointer"
                   >
-                    <View className="flex-row items-center gap-2 flex-1 mr-2">
-                      <Ionicons name="star" size={15} color="#D97706" />
-                      <View className="flex-1">
-                        <Text className="text-xs font-black text-amber-950">Rate Food & Courier</Text>
-                        <Text className="text-[10px] text-amber-800">
-                          Help neighbors discover great food in Mati!
-                        </Text>
-                      </View>
-                    </View>
-                    <View className="bg-amber-600 px-2.5 py-1 rounded-lg">
-                      <Text className="text-[11px] font-black text-white">Rate ⭐</Text>
-                    </View>
+                    {isReordering ? (
+                      <ActivityIndicator size="small" color="white" />
+                    ) : (
+                      <Ionicons name="repeat" size={14} color="white" />
+                    )}
+                    <Text className="text-white text-xs font-bold">
+                      {isReordering ? "Placing Order..." : "Order Again"}
+                    </Text>
                   </Pressable>
-                )}
-              </View>
-            ) : (
-              <View className="bg-[#EA5410]/5 p-3 rounded-xl border border-[#EA5410]/20 mb-3 flex-row items-center justify-between">
-                <View className="flex-1 pr-2.5">
-                  <View className="flex-row items-center gap-1.5 mb-0.5">
-                    <Ionicons name="shield-checkmark" size={12} color="#EA5410" />
-                    <Text className="text-[9px] font-black text-[#EA5410] uppercase tracking-wider">
-                      DELIVERY HANDSHAKE PIN
+
+                  {orderReviews[order.id] ? (
+                    <View className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl flex-row items-center justify-between gap-2">
+                      <View className="flex-row items-center gap-2 flex-1 min-w-0">
+                        <Ionicons name="checkmark-circle" size={16} color="#059669" />
+                        <View className="flex-1 min-w-0">
+                          <Text className="text-xs font-bold text-emerald-950">
+                            Rated {orderReviews[order.id].foodRating}/5 Food
+                            {orderReviews[order.id].riderRating
+                              ? ` · ${orderReviews[order.id].riderRating}/5 Courier`
+                              : ""}
+                          </Text>
+                          <Text className="text-[11px] text-emerald-700">
+                            Thank you for rating your order.
+                          </Text>
+                        </View>
+                      </View>
+                      {orderReviews[order.id].postedToCommunity && (
+                        <View className="bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-full shrink-0">
+                          <Text className="text-[10px] font-bold text-emerald-800">Shared</Text>
+                        </View>
+                      )}
+                    </View>
+                  ) : (
+                    <Pressable
+                      onPress={() => {
+                        setSelectedRatingOrder(order);
+                        setShowRatingModal(true);
+                      }}
+                      className="bg-gray-50 border border-gray-200 p-3 rounded-xl flex-row items-center justify-between gap-2 active:bg-gray-100 cursor-pointer"
+                    >
+                      <View className="flex-row items-center gap-2 flex-1 min-w-0">
+                        <Ionicons name="star" size={15} color="#EA5410" />
+                        <View className="flex-1 min-w-0">
+                          <Text className="text-xs font-bold text-gray-900">
+                            Rate Food & Courier
+                          </Text>
+                          <Text className="text-[11px] text-gray-500">
+                            Share your feedback to help update store ratings.
+                          </Text>
+                        </View>
+                      </View>
+                      <View className="bg-[#EA5410] px-3 py-1.5 rounded-lg shrink-0">
+                        <Text className="text-xs font-bold text-white">Rate</Text>
+                      </View>
+                    </Pressable>
+                  )}
+                </View>
+              ) : order.handshakePin ? (
+                <View className="bg-orange-50/50 p-3 rounded-xl border border-orange-200/80 mb-3 flex-row items-center justify-between gap-2.5">
+                  <View className="flex-1 min-w-0">
+                    <View className="flex-row items-center gap-1.5 mb-0.5">
+                      <Ionicons name="shield-checkmark-outline" size={13} color="#EA5410" />
+                      <Text className="text-[11px] font-bold text-[#EA5410]">
+                        Delivery Handshake PIN
+                      </Text>
+                    </View>
+                    <Text className="text-[11px] text-gray-600 leading-4">
+                      Share this 4-digit code with your courier upon arrival for COD handoff.
                     </Text>
                   </View>
-                  <Text className="text-[10px] text-gray-600 leading-snug">
-                    Tell this 4-digit code to the rider upon arrival for safe COD handoff
+                  <View className="bg-gray-900 px-3 py-1.5 rounded-lg shrink-0">
+                    <Text className="text-sm font-black text-white font-mono tracking-widest">
+                      {order.handshakePin}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+            </>
+          )}
+
+          {/* Latest Quick Dispatch Message Banner (Live Rider <-> Customer Sync) */}
+          {latestMessages[order.id] && (
+            <View className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl mb-3 flex-row items-start gap-2.5">
+              <View className="w-7 h-7 rounded-full bg-emerald-100 items-center justify-center shrink-0">
+                <Ionicons
+                  name={
+                    latestMessages[order.id].senderRole === "rider"
+                      ? "bicycle-outline"
+                      : "chatbubble-ellipses-outline"
+                  }
+                  size={14}
+                  color="#059669"
+                />
+              </View>
+              <View className="flex-1 min-w-0">
+                <View className="flex-row justify-between items-center gap-2 mb-0.5">
+                  <Text className="text-[11px] font-bold text-emerald-800" numberOfLines={1}>
+                    {latestMessages[order.id].senderRole === "rider"
+                      ? `Courier (${latestMessages[order.id].senderName})`
+                      : "Your Message"}
+                  </Text>
+                  <Text className="text-[10px] text-emerald-600 shrink-0">
+                    {latestMessages[order.id].timestamp}
                   </Text>
                 </View>
-                <View className="bg-[#111827] px-3 py-1.5 rounded-lg shadow-xs">
-                  <Text className="text-sm font-black text-white font-mono tracking-widest">
-                    {order.handshakePin || "4821"}
-                  </Text>
-                </View>
-              </View>
-            )}
-          </>
-        )}
-
-        {/* Latest Quick Dispatch Message Banner */}
-        {latestMessages[order.id] && (
-          <View className="bg-emerald-50 border border-emerald-300 p-3.5 rounded-2xl mb-3 flex-row items-start gap-2.5 shadow-xs">
-            <View className="w-7 h-7 rounded-full bg-emerald-100 items-center justify-center">
-              <Ionicons
-                name={
-                  latestMessages[order.id].senderRole === "rider"
-                    ? "bicycle"
-                    : "chatbubble-ellipses"
-                }
-                size={14}
-                color="#059669"
-              />
-            </View>
-            <View className="flex-1">
-              <View className="flex-row justify-between items-center mb-0.5">
-                <Text className="text-[10px] font-black uppercase text-emerald-800">
-                  {latestMessages[order.id].senderRole === "rider"
-                    ? `Courier Update (${latestMessages[order.id].senderName})`
-                    : "Your Message"}
-                </Text>
-                <Text className="text-[10px] text-emerald-600 font-medium">
-                  {latestMessages[order.id].timestamp}
+                <Text className="text-xs font-semibold text-emerald-950">
+                  "{latestMessages[order.id].message}"
                 </Text>
               </View>
-              <Text className="text-xs font-extrabold text-emerald-950">
-                "{latestMessages[order.id].message}"
-              </Text>
             </View>
-          </View>
-        )}
+          )}
 
-        {/* Courier Re-broadcast / Re-assignment Banner */}
-        {order.isRebroadcast && order.status === "ready_for_pickup" && (
-          <View className="bg-amber-50 border border-amber-300 p-3 rounded-2xl mb-3 flex-row items-center gap-2.5 shadow-xs">
-            <View className="w-7 h-7 rounded-full bg-amber-100 items-center justify-center">
-              <Ionicons name="megaphone-outline" size={14} color="#d97706" />
+          {/* Courier Re-broadcast / Re-assignment Notice */}
+          {order.isRebroadcast && order.status === "ready_for_pickup" && (
+            <View className="bg-amber-50 border border-amber-200 p-3 rounded-xl mb-3 flex-row items-center gap-2.5">
+              <Ionicons name="megaphone-outline" size={16} color="#B45309" />
+              <View className="flex-1">
+                <Text className="text-xs font-bold text-amber-900">
+                  Courier Re-assignment in Progress
+                </Text>
+                <Text className="text-[11px] text-amber-800 leading-4">
+                  The store re-broadcasted your order to find an available nearby courier.
+                </Text>
+              </View>
             </View>
-            <View className="flex-1">
-              <Text className="text-xs font-black text-amber-900">
-                Courier Re-assignment in Progress 📢
-              </Text>
-              <Text className="text-[10px] text-amber-800 leading-snug">
-                The restaurant re-broadcasted your order to dispatch a faster courier nearby.
-              </Text>
-            </View>
-          </View>
-        )}
+          )}
 
-        {/* Rider Info Card */}
-        <View className="flex-row items-center justify-between bg-gray-50 p-3 rounded-xl border border-gray-100">
-          <View className="flex-row items-center gap-2.5 flex-1 mr-2">
-            <View className={`w-8 h-8 rounded-full items-center justify-center ${order.riderName ? "bg-[#111827]" : "bg-orange-100"}`}>
-              <Ionicons name={order.riderName ? "bicycle" : "time-outline"} size={16} color={order.riderName ? "white" : "#EA5410"} />
+          {/* Courier Status & Contact Card */}
+          <View className="flex-row items-center justify-between bg-gray-50 p-3 rounded-xl border border-gray-100 gap-2">
+            <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+              <View
+                className={`w-8 h-8 rounded-full items-center justify-center shrink-0 ${
+                  order.riderName ? "bg-gray-900" : "bg-gray-200"
+                }`}
+              >
+                <Ionicons
+                  name={order.riderName ? "bicycle" : "time-outline"}
+                  size={15}
+                  color={order.riderName ? "white" : "#4B5563"}
+                />
+              </View>
+              <View className="flex-1 min-w-0">
+                <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                  {order.riderName
+                    ? `${order.riderName} (Courier)`
+                    : order.status === "cancelled"
+                    ? "Order Cancelled"
+                    : order.isRebroadcast
+                    ? "Re-broadcasting to Couriers"
+                    : order.status === "ready_for_pickup"
+                    ? "Waiting for Nearby Courier"
+                    : "Awaiting Courier Dispatch"}
+                </Text>
+                <Text className="text-[11px] text-gray-500" numberOfLines={1}>
+                  {order.riderName
+                    ? order.riderPhone || "Assigned Delivery Courier"
+                    : order.status === "cancelled"
+                    ? "No courier assigned"
+                    : order.status === "ready_for_pickup"
+                    ? "Order is ready for pickup"
+                    : "Assigned once kitchen prepares your order"}
+                </Text>
+              </View>
             </View>
-            <View className="flex-1">
-              <Text className="text-xs font-bold text-gray-900">
-                {order.riderName
-                  ? `${order.riderName} (Courier)`
-                  : order.status === "cancelled"
-                  ? "Order Cancelled"
-                  : order.isRebroadcast
-                  ? "Re-broadcasting Courier 📢"
-                  : order.status === "ready_for_pickup"
-                  ? "Broadcasting to Couriers..."
-                  : "Awaiting Courier Dispatch"}
-              </Text>
-              <Text className="text-[10px] text-gray-500">
-                {order.riderName
-                  ? (order.riderPhone ? `Contact: ${order.riderPhone}` : "Mati City Independent Courier")
-                  : order.status === "cancelled"
-                  ? "No courier assigned"
-                  : order.isRebroadcast
-                  ? "Looking for a closer Mati courier"
-                  : order.status === "ready_for_pickup"
-                  ? "Looking for nearby Mati riders"
-                  : "Assigned upon kitchen completion"}
-              </Text>
-            </View>
+
+            {order.riderName && order.status !== "cancelled" ? (
+              <View className="flex-row items-center gap-1.5 shrink-0">
+                <Pressable
+                  onPress={() => {
+                    setActiveMessageOrder(order);
+                    setShowQuickMessageModal(true);
+                  }}
+                  className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-xl flex-row items-center gap-1 active:bg-gray-100 cursor-pointer"
+                >
+                  <Ionicons name="chatbubble-ellipses-outline" size={12} color="#374151" />
+                  <Text className="text-[11px] font-bold text-gray-700">Message</Text>
+                </Pressable>
+                {order.riderPhone ? (
+                  <Pressable
+                    onPress={() => callPhoneNumber(order.riderPhone, order.riderName)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Call ${order.riderName}`}
+                    className="w-8 h-8 bg-white border border-gray-200 rounded-full items-center justify-center active:bg-gray-100 cursor-pointer"
+                  >
+                    <Ionicons name="call-outline" size={14} color="#EA5410" />
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
           </View>
-          {order.riderName && order.status !== "cancelled" ? (
-            <View className="flex-row items-center gap-1.5">
+
+          {/* Customer Cancel Action while order is still awaiting store acceptance */}
+          {order.status === "placed" && (
+            <View className="mt-2.5 pt-2.5 border-t border-gray-100 flex-row items-center justify-between gap-2">
+              <Text className="text-[11px] text-gray-500 font-medium flex-1">
+                Awaiting store kitchen acceptance
+              </Text>
               <Pressable
-                onPress={() => {
-                  setActiveMessageOrder(order);
-                  setShowQuickMessageModal(true);
-                }}
-                className="px-2 py-1 bg-emerald-50 border border-emerald-200 rounded-full flex-row items-center gap-1 active:bg-emerald-100"
+                onPress={() => handleCancelOrder(order)}
+                disabled={isCancelling}
+                className="px-3 py-1.5 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl cursor-pointer"
               >
-                <Ionicons name="chatbubble-ellipses" size={12} color="#059669" />
-                <Text className="text-[10px] font-bold text-emerald-800">Message</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => callPhoneNumber(order.riderPhone, order.riderName)}
-                className="w-8 h-8 bg-[#EA5410]/10 border border-[#EA5410]/20 rounded-full items-center justify-center active:bg-[#EA5410]/20"
-              >
-                <Ionicons name="call" size={14} color="#EA5410" />
+                <Text className="text-xs font-bold text-gray-700">
+                  {isCancelling ? "Cancelling..." : "Cancel Order"}
+                </Text>
               </Pressable>
             </View>
-          ) : null}
+          )}
         </View>
-
-        {/* Allow customer cancellation while order is placed/pending kitchen acceptance */}
-        {order.status === "placed" && (
-          <View className="mt-2.5 pt-2 border-t border-gray-100 flex-row items-center justify-between">
-            <Text className="text-[10px] text-gray-500 font-medium">Order awaiting kitchen acceptance</Text>
-            <Pressable
-              onPress={() => {
-                Alert.alert(
-                  "Cancel Order?",
-                  `Are you sure you want to cancel Order #${order.orderNumber}?`,
-                  [
-                    { text: "Keep Order", style: "cancel" },
-                    {
-                      text: "Cancel Order",
-                      style: "destructive",
-                      onPress: async () => {
-                        try {
-                          await updateOrderStatus(order.id, "cancelled");
-                          loadLiveOrders();
-                          Alert.alert("Order Cancelled", `Order #${order.orderNumber} has been cancelled.`);
-                        } catch (err: any) {
-                          Alert.alert("Cancellation Error", err.message || "Failed to cancel order");
-                        }
-                      },
-                    },
-                  ]
-                );
-              }}
-              className="px-2.5 py-1 bg-gray-100 border border-gray-200 rounded-lg active:bg-gray-200"
-            >
-              <Text className="text-[10px] font-bold text-gray-600">Cancel Order</Text>
-            </Pressable>
-          </View>
-        )}
-      </View>
       </View>
     );
   };
 
-  // Render individual Reservation Card for Virtualized FlatList
+  // Render Table Reservation Card (with automatic past-date & expired-pending handling)
   const renderReservationItem = ({ item: res }: { item: CustomerReservation }) => {
-    const restoName = res.storeName || "Mati Restaurant";
+    const restoName = res.storeName || "Restaurant";
     const bookingRef = res.reservation_number || `#${(res.id || "").slice(0, 8).toUpperCase()}`;
-    const resDate = formatReservationDate(res.reservation_date);
-    const resTime = res.reservation_time;
-    const partySize = res.party_size;
-    const specialNotes = res.special_notes;
-    const isConfirmed = res.status === "confirmed";
-    const isPending = res.status === "pending";
-    const isDeclined = res.status === "declined";
-    const isCancelled = res.status === "cancelled";
+    const lifecycle = evaluateReservationLifecycle(res, new Date(nowTick));
 
-    const resTheme = getReservationStatusTheme(res.status);
+    const isConfirmed = res.status === "confirmed" && !lifecycle.isPastConfirmed;
+    const isPending = res.status === "pending" && !lifecycle.isExpiredPending;
+    const isExpired = lifecycle.isExpiredPending || lifecycle.isAutoExpiredCancelled;
+    const isPastConfirmed = lifecycle.isPastConfirmed;
+    const isDeclined = res.status === "declined";
+    const isCancelledManual = res.status === "cancelled" && !lifecycle.isAutoExpiredCancelled;
+    const isCancelling = cancellingReservationId === res.id;
+
+    const baseTheme = getReservationStatusTheme(res.status);
+    const badgeLabel = isExpired
+      ? "Expired"
+      : isPastConfirmed
+      ? "Past Booking"
+      : baseTheme.label;
+    const badgeBg = isExpired || isPastConfirmed ? "bg-gray-100" : baseTheme.badgeBg;
+    const badgeBorder = isExpired || isPastConfirmed ? "border-gray-200" : baseTheme.borderColor;
+    const badgeText = isExpired || isPastConfirmed ? "text-gray-600" : baseTheme.badgeText;
 
     return (
       <View className="w-full max-w-3xl self-center px-3.5 sm:px-4">
-      <View
-        className={`bg-white rounded-2xl p-3.5 border mb-3 shadow-xs ${
-          isConfirmed
-            ? "border-emerald-300"
-            : isPending
-            ? "border-amber-300"
-            : isDeclined
-            ? "border-rose-300"
-            : "border-gray-200"
-        }`}
-      >
-        <View className="flex-row justify-between items-start mb-2.5 gap-2">
-          <View className="flex-1 pr-2 min-w-0">
-            <Text className="text-sm font-black text-gray-900">{restoName}</Text>
-            <Text className="text-[10px] text-gray-400 font-medium">Booking {bookingRef}</Text>
-          </View>
-          <View
-            className={`px-2.5 py-0.5 rounded-full shrink-0 ${resTheme.badgeBg} border ${resTheme.borderColor}`}
-          >
-            <Text
-              className={`text-[9px] font-black uppercase ${resTheme.badgeText}`}
-            >
-              {resTheme.label}
-            </Text>
-          </View>
-        </View>
-
-        <View className="bg-gray-50 p-2.5 rounded-xl mb-2.5 border border-gray-100 flex-row flex-wrap justify-between gap-2">
-          <View className="flex-row items-center gap-1.5">
-            <Ionicons name="calendar-outline" size={14} color="#EA5410" />
-            <Text className="text-[11px] font-bold text-gray-800">{resDate}</Text>
-          </View>
-          <View className="flex-row items-center gap-1.5">
-            <Ionicons name="time-outline" size={14} color="#EA5410" />
-            <Text className="text-[11px] font-bold text-gray-800">{resTime}</Text>
-          </View>
-          <View className="flex-row items-center gap-1.5">
-            <Ionicons name="people-outline" size={14} color="#EA5410" />
-            <Text className="text-[11px] font-bold text-gray-800">{partySize} Guests</Text>
-          </View>
-        </View>
-
-        {specialNotes ? (
-          <View className="bg-gray-50/70 p-2 rounded-lg mb-2.5 border border-gray-100">
-            <Text className="text-[10px] text-gray-500 italic">"{specialNotes}"</Text>
-          </View>
-        ) : null}
-
-        {isPending ? (
-          <View className="pt-2 border-t border-gray-100 flex-row flex-wrap items-center justify-between gap-2">
-            <Text className="text-[10px] text-gray-500 font-medium flex-1 min-w-[140px]">Awaiting confirmation...</Text>
-            <View className="flex-row items-center gap-1.5">
-              {res.storePhone ? (
-                <Pressable
-                  onPress={() => callPhoneNumber(res.storePhone, restoName)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Call ${restoName}`}
-                  className="py-1 px-2.5 bg-orange-50 border border-orange-200 rounded-lg flex-row items-center gap-1 active:bg-orange-100"
-                >
-                  <Ionicons name="call" size={11} color="#EA5410" />
-                  <Text className="text-[11px] font-bold text-[#EA5410]">Call</Text>
-                </Pressable>
-              ) : null}
-              <Pressable
-                onPress={async () => {
-                  try {
-                    await updateReservationStatus(res.id, "cancelled");
-                    loadLiveReservations();
-                    Alert.alert("Reservation Cancelled", "Your booking request has been cancelled.");
-                  } catch (err: any) {
-                    Alert.alert("Error", err.message);
-                  }
-                }}
-                className="py-1 px-2.5 bg-gray-100 rounded-lg"
-              >
-                <Text className="text-[11px] font-bold text-gray-600">Cancel</Text>
-              </Pressable>
+        <View
+          className={`bg-white rounded-2xl p-3.5 border mb-3 ${
+            isConfirmed
+              ? "border-emerald-200"
+              : isPending
+              ? "border-amber-200"
+              : isDeclined
+              ? "border-rose-200"
+              : "border-gray-200"
+          }`}
+        >
+          <View className="flex-row justify-between items-start mb-2.5 gap-2">
+            <View className="flex-1 min-w-0">
+              <Text className="text-sm font-black text-gray-900" numberOfLines={1}>
+                {restoName}
+              </Text>
+              <Text className="text-[11px] text-gray-400 font-medium">Booking {bookingRef}</Text>
+            </View>
+            <View className={`px-2.5 py-0.5 rounded-full shrink-0 border ${badgeBg} ${badgeBorder}`}>
+              <Text className={`text-[10px] font-bold uppercase ${badgeText}`}>{badgeLabel}</Text>
             </View>
           </View>
-        ) : isConfirmed ? (
-          <View className="pt-2 border-t border-gray-100 flex-row flex-wrap items-center justify-between gap-2">
-            <View className="flex-row items-center gap-1 flex-1 min-w-[140px] pr-1">
-              <Ionicons name="checkmark-circle" size={14} color="#059669" />
-              <Text className="text-[11px] font-bold text-emerald-800">Seating Ready Upon Arrival</Text>
+
+          <View className="bg-gray-50 p-2.5 rounded-xl mb-2.5 border border-gray-100 flex-row flex-wrap justify-between gap-2">
+            <View className="flex-row items-center gap-1.5">
+              <Ionicons name="calendar-outline" size={14} color="#EA5410" />
+              <Text className="text-xs font-bold text-gray-800">{lifecycle.displayDate}</Text>
             </View>
             <View className="flex-row items-center gap-1.5">
-              {res.storePhone ? (
-                <Pressable
-                  onPress={() => callPhoneNumber(res.storePhone, restoName)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Call ${restoName}`}
-                  className="py-1 px-2.5 bg-orange-50 border border-orange-200 rounded-lg flex-row items-center gap-1 active:bg-orange-100"
-                >
-                  <Ionicons name="call" size={11} color="#EA5410" />
-                  <Text className="text-[11px] font-bold text-[#EA5410]">Call</Text>
-                </Pressable>
-              ) : null}
-              <Pressable
-                onPress={() => {
-                  router.push({
-                    pathname: "/(mobile)/(tabs)/map",
-                    params: { storeName: restoName, storeId: res.store_id },
-                  });
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={`View directions to ${restoName}`}
-                className="py-1 px-2.5 bg-emerald-50 border border-emerald-200 rounded-lg flex-row items-center gap-1 active:bg-emerald-100"
-              >
-                <Ionicons name="navigate-outline" size={11} color="#065f46" />
-                <Text className="text-[11px] font-bold text-emerald-800">Directions</Text>
-              </Pressable>
+              <Ionicons name="time-outline" size={14} color="#EA5410" />
+              <Text className="text-xs font-bold text-gray-800">{lifecycle.displayTime}</Text>
             </View>
-          </View>
-        ) : res.status === "completed" ? (
-          <View className="pt-2 border-t border-gray-100 flex-row items-center gap-1.5">
-            <Ionicons name="restaurant" size={14} color="#0284c7" />
-            <Text className="text-[11px] font-bold text-sky-800">
-              Dining Completed ✓ Thank you for dining with us!
-            </Text>
-          </View>
-        ) : res.status === "no_show" ? (
-          <View className="pt-2 border-t border-gray-100 flex-row items-center gap-1.5">
-            <Ionicons name="alert-circle" size={15} color="#e11d48" />
-            <Text className="text-xs font-bold text-rose-800">
-              Table Released (No-Show) • Grace period elapsed
-            </Text>
-          </View>
-        ) : isDeclined ? (
-          <View className="pt-2.5 border-t border-gray-100 gap-2">
-            <View className="bg-rose-50 border border-rose-200 rounded-xl p-2.5">
-              <View className="flex-row items-center gap-1.5 mb-0.5">
-                <Ionicons name="close-circle" size={14} color="#e11d48" />
-                <Text className="text-xs font-bold text-rose-800">
-                  Booking Unavailable
-                </Text>
-              </View>
-              <Text className="text-xs text-rose-700 leading-relaxed">
-                {res.store_notes?.trim()
-                  ? `Message from store: "${res.store_notes.trim()}"`
-                  : "The restaurant could not accommodate this date, time, or party size."}
+            <View className="flex-row items-center gap-1.5">
+              <Ionicons name="people-outline" size={14} color="#EA5410" />
+              <Text className="text-xs font-bold text-gray-800">
+                {res.party_size} {res.party_size === 1 ? "Guest" : "Guests"}
               </Text>
             </View>
-            <View className="flex-row items-center justify-end gap-2">
-              {res.storePhone ? (
-                <Pressable
-                  onPress={() => callPhoneNumber(res.storePhone, restoName)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Call ${restoName}`}
-                  className="py-1 px-2.5 bg-orange-50 border border-orange-200 rounded-lg flex-row items-center gap-1 active:bg-orange-100"
-                >
-                  <Ionicons name="call" size={12} color="#EA5410" />
-                  <Text className="text-xs font-bold text-[#EA5410]">Call Store</Text>
-                </Pressable>
-              ) : null}
-            </View>
           </View>
-        ) : null}
-      </View>
+
+          {res.special_notes ? (
+            <View className="bg-gray-50 p-2.5 rounded-xl mb-2.5 border border-gray-100">
+              <Text className="text-xs text-gray-600 italic">"{res.special_notes}"</Text>
+            </View>
+          ) : null}
+
+          {isPending ? (
+            <View className="pt-2.5 border-t border-gray-100 flex-row flex-wrap items-center justify-between gap-2">
+              <Text className="text-xs text-gray-500 font-medium flex-1 min-w-[140px]">
+                Pending restaurant confirmation
+              </Text>
+              <View className="flex-row items-center gap-1.5">
+                {res.storePhone ? (
+                  <Pressable
+                    onPress={() => callPhoneNumber(res.storePhone, restoName)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Call ${restoName}`}
+                    className="py-1.5 px-3 bg-white border border-gray-200 rounded-xl flex-row items-center gap-1 active:bg-gray-50 cursor-pointer"
+                  >
+                    <Ionicons name="call-outline" size={12} color="#EA5410" />
+                    <Text className="text-xs font-bold text-[#EA5410]">Call</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  onPress={() => handleCancelReservation(res, restoName)}
+                  disabled={isCancelling}
+                  className="py-1.5 px-3 bg-gray-100 hover:bg-gray-200 rounded-xl cursor-pointer"
+                >
+                  <Text className="text-xs font-bold text-gray-700">
+                    {isCancelling ? "Cancelling..." : "Cancel"}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : isConfirmed ? (
+            <View className="pt-2.5 border-t border-gray-100 flex-row flex-wrap items-center justify-between gap-2">
+              <View className="flex-row items-center gap-1.5 flex-1 min-w-[140px]">
+                <Ionicons name="checkmark-circle" size={15} color="#059669" />
+                <Text className="text-xs font-bold text-emerald-800">
+                  Confirmed · Held 15 mins past slot
+                </Text>
+              </View>
+              <View className="flex-row items-center gap-1.5">
+                {res.storePhone ? (
+                  <Pressable
+                    onPress={() => callPhoneNumber(res.storePhone, restoName)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Call ${restoName}`}
+                    className="py-1.5 px-3 bg-white border border-gray-200 rounded-xl flex-row items-center gap-1 active:bg-gray-50 cursor-pointer"
+                  >
+                    <Ionicons name="call-outline" size={12} color="#EA5410" />
+                    <Text className="text-xs font-bold text-[#EA5410]">Call</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  onPress={() => {
+                    router.push({
+                      pathname: "/(mobile)/(tabs)/map",
+                      params: { storeName: restoName, storeId: res.store_id },
+                    });
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View directions to ${restoName}`}
+                  className="py-1.5 px-3 bg-blue-50 border border-blue-200 rounded-xl flex-row items-center gap-1 active:bg-blue-100 cursor-pointer"
+                >
+                  <Ionicons name="navigate-outline" size={12} color="#2563EB" />
+                  <Text className="text-xs font-bold text-[#2563EB]">Directions</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : isExpired ? (
+            <View className="pt-2.5 border-t border-gray-100 gap-2">
+              <View className="bg-gray-50 border border-gray-200 rounded-xl p-2.5 flex-row items-start gap-2">
+                <Ionicons
+                  name="time-outline"
+                  size={15}
+                  color="#6B7280"
+                  style={{ marginTop: 1 }}
+                />
+                <Text className="text-xs text-gray-600 leading-5 flex-1">
+                  This request expired automatically because the scheduled reservation time passed without store confirmation.
+                </Text>
+              </View>
+              <View className="flex-row items-center justify-end gap-2">
+                <Pressable
+                  onPress={() =>
+                    router.push({
+                      pathname: "/(mobile)/store/[id]",
+                      params: { id: res.store_id, name: restoName },
+                    })
+                  }
+                  className="py-1.5 px-3 bg-[#EA5410] rounded-xl cursor-pointer active:opacity-90"
+                >
+                  <Text className="text-xs font-bold text-white">Book New Time</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : isPastConfirmed ? (
+            <View className="pt-2.5 border-t border-gray-100 flex-row items-center justify-between gap-2">
+              <View className="flex-row items-center gap-1.5 flex-1">
+                <Ionicons name="calendar-outline" size={14} color="#6B7280" />
+                <Text className="text-xs font-medium text-gray-600">
+                  Scheduled dining time has already passed.
+                </Text>
+              </View>
+              <Pressable
+                onPress={() =>
+                  router.push({
+                    pathname: "/(mobile)/store/[id]",
+                    params: { id: res.store_id, name: restoName },
+                  })
+                }
+                className="py-1.5 px-3 bg-gray-100 hover:bg-gray-200 rounded-xl cursor-pointer shrink-0"
+              >
+                <Text className="text-xs font-bold text-gray-700">Book Again</Text>
+              </Pressable>
+            </View>
+          ) : res.status === "completed" ? (
+            <View className="pt-2.5 border-t border-gray-100 flex-row items-center gap-1.5">
+              <Ionicons name="checkmark-done-outline" size={15} color="#0284c7" />
+              <Text className="text-xs font-semibold text-sky-800">
+                Dining completed. Thank you for visiting.
+              </Text>
+            </View>
+          ) : res.status === "no_show" ? (
+            <View className="pt-2.5 border-t border-gray-100 flex-row items-center gap-1.5">
+              <Ionicons name="alert-circle-outline" size={15} color="#e11d48" />
+              <Text className="text-xs font-semibold text-rose-800">
+                Table released (No-Show) · 15-minute hold period elapsed
+              </Text>
+            </View>
+          ) : isDeclined ? (
+            <View className="pt-2.5 border-t border-gray-100 gap-2">
+              <View className="bg-rose-50 border border-rose-200 rounded-xl p-2.5">
+                <View className="flex-row items-center gap-1.5 mb-0.5">
+                  <Ionicons name="close-circle-outline" size={14} color="#e11d48" />
+                  <Text className="text-xs font-bold text-rose-800">Booking Unavailable</Text>
+                </View>
+                <Text className="text-xs text-rose-700 leading-5">
+                  {res.store_notes?.trim()
+                    ? `Message from store: "${res.store_notes.trim()}"`
+                    : "The restaurant could not accommodate this date, time, or party size."}
+                </Text>
+              </View>
+              <View className="flex-row items-center justify-end gap-2">
+                {res.storePhone ? (
+                  <Pressable
+                    onPress={() => callPhoneNumber(res.storePhone, restoName)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Call ${restoName}`}
+                    className="py-1.5 px-3 bg-white border border-gray-200 rounded-xl flex-row items-center gap-1 active:bg-gray-50 cursor-pointer"
+                  >
+                    <Ionicons name="call-outline" size={12} color="#EA5410" />
+                    <Text className="text-xs font-bold text-[#EA5410]">Call Store</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          ) : isCancelledManual ? (
+            <View className="pt-2.5 border-t border-gray-100 flex-row items-center justify-between gap-2">
+              <Text className="text-xs text-gray-500 font-medium">Booking cancelled</Text>
+              <Pressable
+                onPress={() =>
+                  router.push({
+                    pathname: "/(mobile)/store/[id]",
+                    params: { id: res.store_id, name: restoName },
+                  })
+                }
+                className="py-1.5 px-3 bg-gray-100 hover:bg-gray-200 rounded-xl cursor-pointer"
+              >
+                <Text className="text-xs font-bold text-gray-700">Book Again</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
       </View>
     );
   };
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-[#F8FAFC]">
-      {/* Top Header */}
-      <View className="px-3.5 sm:px-4 pt-2 pb-2.5 bg-white border-b border-gray-100 shadow-xs">
+      {/* Unified Clean Top App Bar matching Home, Feed & Explore */}
+      <View className="px-4 py-2.5 bg-white border-b border-gray-100">
         <View className="w-full max-w-3xl self-center">
-        <View className="flex-row justify-between items-center mb-2 gap-2">
-          <View className="flex-row items-center gap-2 flex-1 min-w-0">
-            {params.from === "profile" && (
-              <Pressable
-                onPress={() => router.push("/(mobile)/(tabs)/profile")}
-                accessibilityRole="button"
-                accessibilityLabel="Back to Profile"
-                className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200 mr-1"
-              >
-                <Ionicons name="arrow-back" size={16} color="#1F2937" />
-              </Pressable>
-            )}
-            <View className="w-8 h-8 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs shrink-0">
-              <Image
-                source={mffLogo}
-                style={{ width: 26, height: 26, borderRadius: 6 }}
-                resizeMode="contain"
-                accessibilityLabel="Mati FoodFinder logo"
-              />
+          <View className="flex-row justify-between items-center mb-2.5 gap-3">
+            <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+              {params.from === "profile" && (
+                <Pressable
+                  onPress={() => router.push("/(mobile)/(tabs)/profile")}
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to Profile"
+                  className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200 cursor-pointer"
+                >
+                  <Ionicons name="arrow-back" size={16} color="#1F2937" />
+                </Pressable>
+              )}
+              <View className="w-9 h-9 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shrink-0">
+                <Image
+                  source={mffLogo}
+                  style={{ width: 28, height: 28, borderRadius: 6 }}
+                  resizeMode="contain"
+                  accessibilityLabel="Mati FoodFinder logo"
+                />
+              </View>
+              <View className="flex-1 min-w-0">
+                <Text
+                  className="text-sm font-black text-gray-900 tracking-tight"
+                  numberOfLines={1}
+                >
+                  Mati FoodFinder
+                </Text>
+                <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">Orders</Text>
+              </View>
             </View>
-            <View className="flex-1 min-w-0">
-              <Text className="text-[10px] font-extrabold text-[#EA5410] uppercase tracking-wider">
-                MATI ORDERS & BOOKINGS
-              </Text>
-              <Text className="text-base font-black text-gray-900 tracking-tight" numberOfLines={1}>
-                Your Orders & Bookings
-              </Text>
-            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push("/(mobile)/(tabs)/discover")}
+              className="bg-[#EA5410] px-3.5 py-2 rounded-full flex-row items-center gap-1.5 shrink-0 active:opacity-90 cursor-pointer"
+            >
+              <Ionicons name="add-circle-outline" size={14} color="white" />
+              <Text className="text-xs font-bold text-white">New Order</Text>
+            </Pressable>
           </View>
-          <Pressable
-            onPress={() => router.push("/(mobile)/(tabs)/discover")}
-            className="bg-[#EA5410]/10 border border-[#EA5410]/20 px-2.5 py-1 rounded-full flex-row items-center gap-1 shrink-0"
-          >
-            <Ionicons name="add-circle-outline" size={13} color="#EA5410" />
-            <Text className="text-[11px] font-bold text-[#EA5410]">New Order</Text>
-          </Pressable>
-        </View>
 
-        {/* View Switcher Segmented Control */}
-        <View className="flex-row bg-gray-100 p-1 rounded-xl gap-1">
-          <Pressable
-            onPress={() => setActiveTab("deliveries")}
-            className={`flex-1 py-1.5 rounded-lg items-center flex-row justify-center gap-1.5 ${
-              activeTab === "deliveries" ? "bg-white shadow-xs" : "bg-transparent"
-            }`}
-          >
-            <Ionicons
-              name="bicycle"
-              size={14}
-              color={activeTab === "deliveries" ? "#EA5410" : "#6b7280"}
-            />
-            <Text
-              className={`text-xs font-bold ${
-                activeTab === "deliveries" ? "text-gray-900" : "text-gray-500"
+          {/* Clean View Switcher Segmented Control */}
+          <View className="flex-row bg-gray-100 p-1 rounded-xl gap-1 border border-gray-200/80">
+            <Pressable
+              onPress={() => setActiveTab("deliveries")}
+              className={`flex-1 py-2 rounded-lg items-center flex-row justify-center gap-1.5 cursor-pointer ${
+                activeTab === "deliveries"
+                  ? "bg-white border border-gray-200/80"
+                  : "bg-transparent"
               }`}
             >
-              COD Deliveries
-            </Text>
-            <View
-              className={`px-1.5 py-0.2 rounded-full ${
-                activeTab === "deliveries" ? "bg-[#EA5410]/10" : "bg-gray-200"
-              }`}
-            >
+              <Ionicons
+                name="bicycle-outline"
+                size={14}
+                color={activeTab === "deliveries" ? "#EA5410" : "#6B7280"}
+              />
               <Text
-                className={`text-[9px] font-black ${
-                  activeTab === "deliveries" ? "text-[#EA5410]" : "text-gray-600"
+                className={`text-xs font-bold ${
+                  activeTab === "deliveries" ? "text-gray-900" : "text-gray-500"
                 }`}
               >
-                {displayOrders.length}
+                Deliveries
               </Text>
-            </View>
-          </Pressable>
-
-          <Pressable
-            onPress={() => setActiveTab("reservations")}
-            className={`flex-1 py-1.5 rounded-lg items-center flex-row justify-center gap-1.5 ${
-              activeTab === "reservations" ? "bg-white shadow-xs" : "bg-transparent"
-            }`}
-          >
-            <Ionicons
-              name="calendar"
-              size={13}
-              color={activeTab === "reservations" ? "#EA5410" : "#6b7280"}
-            />
-            <Text
-              className={`text-xs font-bold ${
-                activeTab === "reservations" ? "text-gray-900" : "text-gray-500"
-              }`}
-            >
-              Table Bookings
-            </Text>
-            <View
-              className={`px-1.5 py-0.2 rounded-full ${
-                activeTab === "reservations" ? "bg-[#EA5410]/10" : "bg-gray-200"
-              }`}
-            >
-              <Text
-                className={`text-[9px] font-black ${
-                  activeTab === "reservations" ? "text-[#EA5410]" : "text-gray-600"
+              <View
+                className={`px-1.5 py-0.5 rounded-full ${
+                  activeTab === "deliveries" ? "bg-orange-50" : "bg-gray-200"
                 }`}
               >
-                {liveReservations.length}
+                <Text
+                  className={`text-[10px] font-bold ${
+                    activeTab === "deliveries" ? "text-[#EA5410]" : "text-gray-600"
+                  }`}
+                >
+                  {activeOrderCount}
+                </Text>
+              </View>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setActiveTab("reservations")}
+              className={`flex-1 py-2 rounded-lg items-center flex-row justify-center gap-1.5 cursor-pointer ${
+                activeTab === "reservations"
+                  ? "bg-white border border-gray-200/80"
+                  : "bg-transparent"
+              }`}
+            >
+              <Ionicons
+                name="calendar-outline"
+                size={13}
+                color={activeTab === "reservations" ? "#EA5410" : "#6B7280"}
+              />
+              <Text
+                className={`text-xs font-bold ${
+                  activeTab === "reservations" ? "text-gray-900" : "text-gray-500"
+                }`}
+              >
+                Table Bookings
               </Text>
-            </View>
-          </Pressable>
-        </View>
+              <View
+                className={`px-1.5 py-0.5 rounded-full ${
+                  activeTab === "reservations" ? "bg-orange-50" : "bg-gray-200"
+                }`}
+              >
+                <Text
+                  className={`text-[10px] font-bold ${
+                    activeTab === "reservations" ? "text-[#EA5410]" : "text-gray-600"
+                  }`}
+                >
+                  {activeReservationCount}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
         </View>
       </View>
 
-      {/* Virtualized Lists */}
-      {activeTab === "deliveries" ? (
-        <FlatList
-          data={displayOrders}
+      {/* Live Lists Split Cleanly Into Active vs Past Sections */}
+      {isLoadingInitial ? (
+        <View className="flex-1 items-center justify-center py-16">
+          <ActivityIndicator size="small" color="#EA5410" />
+          <Text className="text-xs text-gray-500 mt-2.5">Loading your live orders and bookings...</Text>
+        </View>
+      ) : activeTab === "deliveries" ? (
+        <SectionList
+          sections={orderSections}
           keyExtractor={(item) => item.id}
           renderItem={renderOrderItem}
-          ListHeaderComponent={
-            <View className="w-full max-w-3xl self-center px-4 sm:px-5 pt-4 pb-2">
-              <Text className="text-xs font-extrabold text-gray-400 uppercase tracking-wider">
-                ACTIVE DELIVERIES ({displayOrders.length})
+          renderSectionHeader={({ section: { title } }) => (
+            <View className="w-full max-w-3xl self-center px-4 pt-4 pb-2 bg-[#F8FAFC]">
+              <Text className="text-xs font-black text-gray-500 uppercase tracking-wider">
+                {title}
               </Text>
             </View>
-          }
+          )}
           ListEmptyComponent={
-            <View className="w-full max-w-3xl self-center px-4 sm:px-5">
-            <View className="bg-white p-8 rounded-3xl border border-gray-200/80 items-center justify-center my-6 shadow-sm">
-              <View className="w-16 h-16 rounded-2xl bg-[#EA5410]/10 items-center justify-center mb-3">
-                <Ionicons name="fast-food-outline" size={32} color="#EA5410" />
+            <View className="w-full max-w-3xl self-center px-4">
+              <View className="bg-white p-7 rounded-2xl border border-gray-200 items-center justify-center my-6">
+                <Ionicons name="fast-food-outline" size={30} color="#9CA3AF" />
+                <Text className="text-sm font-bold text-gray-900 mt-2">
+                  No orders yet
+                </Text>
+                <Text className="text-xs text-gray-500 text-center mt-1 mb-4 max-w-xs leading-5">
+                  Browse local restaurants and place an order with Cash on Delivery.
+                </Text>
+                <Pressable
+                  onPress={() => router.push("/(mobile)/(tabs)/discover")}
+                  className="bg-[#EA5410] px-5 py-2.5 rounded-xl active:opacity-90 cursor-pointer"
+                >
+                  <Text className="text-white font-bold text-xs">Browse Restaurants</Text>
+                </Pressable>
               </View>
-              <Text className="text-base font-black text-gray-900 mt-1">No active orders right now</Text>
-              <Text className="text-xs text-gray-500 text-center mt-1.5 mb-5 max-w-xs leading-relaxed">
-                Browse Mati City restaurants and order freshly cooked food with Cash on Delivery.
-              </Text>
-              <Pressable
-                onPress={() => router.push("/(mobile)/(tabs)/discover")}
-                className="bg-[#EA5410] px-6 py-3 rounded-2xl shadow-sm active:opacity-90"
-              >
-                <Text className="text-white font-extrabold text-xs">Browse Restaurants & Menus</Text>
-              </Pressable>
-            </View>
             </View>
           }
-          initialNumToRender={5}
-          maxToRenderPerBatch={6}
-          windowSize={5}
-          removeClippedSubviews={Platform.OS !== "web"}
+          stickySectionHeadersEnabled={false}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -1072,40 +1430,37 @@ export default function MobileOrdersScreen() {
           showsVerticalScrollIndicator={false}
         />
       ) : (
-        <FlatList
-          data={displayReservations}
+        <SectionList
+          sections={reservationSections}
           keyExtractor={(item) => item.id}
           renderItem={renderReservationItem}
-          ListHeaderComponent={
-            <View className="w-full max-w-3xl self-center px-4 sm:px-5 pt-4 pb-2">
-              <Text className="text-xs font-extrabold text-gray-400 uppercase tracking-wider">
-                TABLE BOOKINGS ({displayReservations.length})
+          renderSectionHeader={({ section: { title } }) => (
+            <View className="w-full max-w-3xl self-center px-4 pt-4 pb-2 bg-[#F8FAFC]">
+              <Text className="text-xs font-black text-gray-500 uppercase tracking-wider">
+                {title}
               </Text>
             </View>
-          }
+          )}
           ListEmptyComponent={
-            <View className="w-full max-w-3xl self-center px-4 sm:px-5">
-            <View className="bg-white p-8 rounded-3xl border border-gray-200/80 items-center justify-center my-6 shadow-sm">
-              <View className="w-16 h-16 rounded-2xl bg-[#EA5410]/10 items-center justify-center mb-3">
-                <Ionicons name="calendar-outline" size={32} color="#EA5410" />
+            <View className="w-full max-w-3xl self-center px-4">
+              <View className="bg-white p-7 rounded-2xl border border-gray-200 items-center justify-center my-6">
+                <Ionicons name="calendar-outline" size={30} color="#9CA3AF" />
+                <Text className="text-sm font-bold text-gray-900 mt-2">
+                  No table bookings yet
+                </Text>
+                <Text className="text-xs text-gray-500 text-center mt-1 mb-4 max-w-xs leading-5">
+                  Reserve dining tables directly at Mati restaurants and track store confirmation here.
+                </Text>
+                <Pressable
+                  onPress={() => router.push("/(mobile)/(tabs)/discover")}
+                  className="bg-[#EA5410] px-5 py-2.5 rounded-xl active:opacity-90 cursor-pointer"
+                >
+                  <Text className="text-white font-bold text-xs">Reserve a Table</Text>
+                </Pressable>
               </View>
-              <Text className="text-base font-black text-gray-900 mt-1">No table bookings yet</Text>
-              <Text className="text-xs text-gray-500 text-center mt-1.5 mb-5 max-w-xs leading-relaxed">
-                Skip waiting in line by reserving dining tables at popular Mati restaurants.
-              </Text>
-              <Pressable
-                onPress={() => router.push("/(mobile)/(tabs)/discover")}
-                className="bg-[#EA5410] px-6 py-3 rounded-2xl shadow-sm active:opacity-90"
-              >
-                <Text className="text-white font-extrabold text-xs">Reserve a Table</Text>
-              </Pressable>
-            </View>
             </View>
           }
-          initialNumToRender={5}
-          maxToRenderPerBatch={6}
-          windowSize={5}
-          removeClippedSubviews={Platform.OS !== "web"}
+          stickySectionHeadersEnabled={false}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}

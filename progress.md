@@ -4,6 +4,21 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-30.
 
+## Phase 85: Orders & Bookings Revamp — Zero Mock Data, Stale/Expired Reservation Auto-Reconciliation, Customer Cancel Scope Fix & Live Tracking (2026-11-30)
+
+### Completed Work
+- **Order & Reservation Lifecycle Engine (`lib/orders-lifecycle.ts`, `services/reservations.ts`, `services/orders.ts`)**:
+  - Added `evaluateReservationLifecycle`, `resolveReservationSchedule`, and `formatReservationTimeDisplay` (converting 24h times like `19:00` to `7:00 PM` and anchoring legacy `"Today"`/`"Tomorrow"` strings to `created_at` so old bookings never remain stuck showing `"Today"`).
+  - Added `reconcileExpiredCustomerReservations` in `services/reservations.ts` to automatically transition past-due `pending` bookings (whose scheduled Mati City `+08:00` time elapsed without store confirmation) to `cancelled` in Supabase with `"Expired: Scheduled reservation time elapsed without store confirmation."`.
+  - Added `getLiveOrderEtaLabel` (replacing hardcoded `"~10-15 mins away"` with real status copy and live courier beacon distance ETA), `isOrderActiveStatus`, and `isOrderStaleUnaccepted` (alerting customers when a `placed` order waits ≥30 minutes without kitchen acceptance).
+  - Added `storeLatitude`/`storeLongitude` from PostGIS `stores.location` in `services/orders.ts` (`fetchCustomerOrders`) so live courier tracking maps pin exact store coordinates.
+- **Orders & Bookings UI Revamp & Bug Fixes (`app/(mobile)/(tabs)/orders.tsx`)**:
+  - Fixed a critical bug where customer **Cancel Order** called `updateOrderStatus(order.id, "cancelled")` without `"customer"` scope (accidentally defaulting to `"merchant"` client). Now passes `"customer"` explicitly.
+  - Removed all hardcoded/mock fallbacks (`"~10-15 mins away"`, fake `"4821"` PIN, hardcoded `"11111111-1111-1111-1111-111111111111"` store ID) and all emojis.
+  - Matched the unified **`Mati FoodFinder` / `Orders`** header, split Deliveries into **Active Orders** vs **Past Orders** and Table Bookings into **Upcoming Bookings** vs **Past & Expired Bookings**, scoped real-time order subscriptions to `customerId`, added initial loading state, and replaced all `Alert.alert` calls with `usePrompt()` centered floating prompts.
+- **Verification**:
+  - Extended `tests/foundation/responsive-layout.test.ts` with lifecycle tests covering expired 12-day-old pending bookings, legacy `"Today"` anchoring, past confirmed grace-period handling, truthful order ETAs, stale unaccepted order detection, and source contracts on `orders.tsx` and `services/reservations.ts`.
+
 ## Phase 84: Explore Map Real Working Filters (Near Me ≤3km, Operating-Hours Open Now, Deliverable), Category Dropdown & Asia/Manila Schedule Enforcement (2026-11-30)
 
 ### Completed Work

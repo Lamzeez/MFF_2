@@ -2,6 +2,10 @@ import { getSupabaseClient } from "../lib/supabase/client";
 import type { AuthPortalScope } from "../types/auth";
 import { Database } from "../types/database";
 import { createNotification } from "./notifications";
+import {
+  EXPIRED_PENDING_RESERVATION_NOTE,
+  evaluateReservationLifecycle,
+} from "../lib/orders-lifecycle";
 
 export type ReservationRow = Database["public"]["Tables"]["table_reservations"]["Row"];
 export type ReservationStatus = Database["public"]["Enums"]["reservation_status"];
@@ -71,8 +75,8 @@ export async function createReservation(input: CreateReservationInput): Promise<
   try {
     await createNotification({
       userId: session.user.id,
-      title: "Table Reservation Requested! 📅",
-      message: `Your booking for ${input.partySize} guest(s) on ${input.reservationDate} at ${input.reservationTime} has been submitted and is pending confirmation.`,
+      title: "Table Reservation Requested",
+      message: `Your booking for ${input.partySize} guest(s) on ${input.reservationDate} at ${input.reservationTime} has been submitted and is pending store confirmation.`,
       type: "reservation",
     });
   } catch (nErr) {
@@ -113,12 +117,60 @@ export async function fetchCustomerReservations(): Promise<CustomerReservation[]
     throw new Error(error.message);
   }
 
-  return (data || []).map((row: any) => ({
+  const rows: CustomerReservation[] = (data || []).map((row: any) => ({
     ...row,
     storeName: row.stores?.name,
     storeAddress: row.stores?.address_text,
     storePhone: row.stores?.public_phone,
   }));
+
+  return reconcileExpiredCustomerReservations(rows);
+}
+
+/**
+ * Automatically expires pending reservations whose scheduled date/time has already
+ * elapsed without store confirmation, persisting the cancellation to Supabase so
+ * stale requests never remain stuck in "Awaiting Confirmation".
+ */
+export async function reconcileExpiredCustomerReservations(
+  reservations: CustomerReservation[]
+): Promise<CustomerReservation[]> {
+  const expiredPending = reservations.filter(
+    (res) => evaluateReservationLifecycle(res).isExpiredPending
+  );
+  if (expiredPending.length === 0) return reservations;
+
+  const supabase = getSupabaseClient("customer");
+  const reconciledMap = new Map<string, Partial<CustomerReservation>>();
+
+  await Promise.all(
+    expiredPending.map(async (res) => {
+      try {
+        const { error } = await supabase
+          .from("table_reservations")
+          .update({
+            status: "cancelled",
+            store_notes: EXPIRED_PENDING_RESERVATION_NOTE,
+          })
+          .eq("id", res.id)
+          .eq("status", "pending");
+
+        if (!error) {
+          reconciledMap.set(res.id, {
+            status: "cancelled",
+            store_notes: EXPIRED_PENDING_RESERVATION_NOTE,
+          });
+        }
+      } catch {
+        // Non-fatal: UI still flags isExpiredPending cleanly if offline
+      }
+    })
+  );
+
+  if (reconciledMap.size === 0) return reservations;
+  return reservations.map((res) =>
+    reconciledMap.has(res.id) ? { ...res, ...reconciledMap.get(res.id)! } : res
+  );
 }
 
 /**
@@ -174,7 +226,7 @@ export async function updateReservationStatus(
       const isCancelled = status === "cancelled";
       const isCompleted = status === "completed";
       const title = isConfirmed
-        ? "Table Reservation Confirmed! 🍽️"
+        ? "Table Reservation Confirmed"
         : isDeclined
         ? "Reservation Declined"
         : isCancelled

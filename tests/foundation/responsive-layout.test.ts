@@ -1400,3 +1400,112 @@ test("Explore Map Option B filters enforce real Near Me (<=3km), operating-hours
   assert.equal(mapSrc.includes("Filter by Category"), true);
   assert.equal(mapSrc.includes("Reset Filters"), true);
 });
+
+test("Orders & Bookings screen removes mock/hardcoded data, fixes customer cancel scope, and auto-expires past-due reservations", async () => {
+  const {
+    EXPIRED_PENDING_RESERVATION_NOTE,
+    evaluateReservationLifecycle,
+    formatReservationTimeDisplay,
+    getLiveOrderEtaLabel,
+    isOrderActiveStatus,
+    isOrderStaleUnaccepted,
+  } = await import("../../lib/orders-lifecycle");
+
+  const nov30 = new Date("2026-11-30T06:35:00+08:00");
+
+  // 1. 13-day-old pending booking is flagged expired and excluded from active bookings
+  const stalePending = evaluateReservationLifecycle(
+    {
+      status: "pending",
+      reservation_date: "2026-11-17",
+      reservation_time: "6:45 PM",
+      created_at: "2026-11-17T08:00:00Z",
+    },
+    nov30
+  );
+  assert.equal(stalePending.isExpiredPending, true);
+  assert.equal(stalePending.isActiveBooking, false);
+
+  // 2. Legacy "Today" string anchors to created_at so old rows do not stay stuck as "Today"
+  const legacyToday = evaluateReservationLifecycle(
+    {
+      status: "pending",
+      reservation_date: "Today",
+      reservation_time: "7:30 PM",
+      created_at: "2026-11-18T02:00:00Z",
+    },
+    nov30
+  );
+  assert.equal(legacyToday.resolvedIsoDate, "2026-11-18");
+  assert.equal(legacyToday.isExpiredPending, true);
+  assert.equal(legacyToday.displayDate.includes("Today"), false);
+
+  // 3. Past confirmed booking formats 24h time cleanly and moves to Past Bookings
+  const pastConfirmed = evaluateReservationLifecycle(
+    {
+      status: "confirmed",
+      reservation_date: "2026-10-05",
+      reservation_time: "19:00",
+      created_at: "2026-10-04T09:00:00Z",
+    },
+    nov30
+  );
+  assert.equal(formatReservationTimeDisplay("19:00"), "7:00 PM");
+  assert.equal(pastConfirmed.displayTime, "7:00 PM");
+  assert.equal(pastConfirmed.isPastConfirmed, true);
+  assert.equal(pastConfirmed.isActiveBooking, false);
+
+  // 4. Upcoming booking stays active
+  const upcoming = evaluateReservationLifecycle(
+    {
+      status: "pending",
+      reservation_date: "2026-11-30",
+      reservation_time: "7:30 PM",
+      created_at: "2026-11-30T06:00:00+08:00",
+    },
+    nov30
+  );
+  assert.equal(upcoming.isExpiredPending, false);
+  assert.equal(upcoming.isActiveBooking, true);
+
+  // 5. Reconciled expired cancellation is recognized distinctly
+  const autoExpired = evaluateReservationLifecycle(
+    {
+      status: "cancelled",
+      reservation_date: "2026-11-17",
+      reservation_time: "6:45 PM",
+      store_notes: EXPIRED_PENDING_RESERVATION_NOTE,
+    },
+    nov30
+  );
+  assert.equal(autoExpired.isAutoExpiredCancelled, true);
+
+  // 6. Truthful order ETA & stale-unaccepted detection
+  assert.equal(getLiveOrderEtaLabel("placed", null), "Awaiting store confirmation");
+  assert.equal(getLiveOrderEtaLabel("preparing", null), "Kitchen preparing");
+  assert.match(getLiveOrderEtaLabel("out_for_delivery", 1.2), /^~\d+ min away \(1\.2 km\)$/);
+  assert.equal(isOrderActiveStatus("delivered"), false);
+  assert.equal(isOrderActiveStatus("placed"), true);
+  assert.equal(
+    isOrderStaleUnaccepted("placed", "2026-11-30T05:00:00+08:00", nov30.getTime()),
+    true
+  );
+
+  // 7. Source verification on orders.tsx and services/reservations.ts
+  const ordersSrc = readSource("app/(mobile)/(tabs)/orders.tsx");
+  const reservationsSvcSrc = readSource("services/reservations.ts");
+
+  assert.equal(ordersSrc.includes("Alert.alert"), false);
+  assert.equal(ordersSrc.includes("~10-15 mins away"), false);
+  assert.equal(ordersSrc.includes('"4821"'), false);
+  assert.equal(ordersSrc.includes("11111111-1111-1111-1111-111111111111"), false);
+  assert.equal(ordersSrc.includes("MATI ORDERS & BOOKINGS"), false);
+  assert.equal(ordersSrc.includes(">Orders<"), true);
+  assert.equal(ordersSrc.includes("usePrompt"), true);
+  assert.equal(ordersSrc.includes('updateOrderStatus(order.id, "cancelled", "customer"'), true);
+  assert.equal(ordersSrc.includes("Active Orders ("), true);
+  assert.equal(ordersSrc.includes("Past Orders ("), true);
+  assert.equal(ordersSrc.includes("Upcoming Bookings ("), true);
+  assert.equal(ordersSrc.includes("Past & Expired Bookings ("), true);
+  assert.equal(reservationsSvcSrc.includes("reconcileExpiredCustomerReservations"), true);
+});

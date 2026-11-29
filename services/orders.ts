@@ -51,6 +51,8 @@ export interface LiveOrder {
   storeName: string;
   storeAddress?: string;
   storePhone?: string;
+  storeLatitude?: number | null;
+  storeLongitude?: number | null;
   customerName?: string;
   customerPhone?: string;
   riderId?: string | null;
@@ -125,6 +127,8 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     }
   }
 
+  const parsedStoreCoords = parsePostGisPoint(row.stores?.location);
+
   return {
     id: row.id,
     orderNumber: row.order_number,
@@ -133,6 +137,8 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     storeName: row.stores?.name || "Mati Restaurant",
     storeAddress: row.stores?.address_text,
     storePhone: row.stores?.public_phone,
+    storeLatitude: parsedStoreCoords?.latitude ?? null,
+    storeLongitude: parsedStoreCoords?.longitude ?? null,
     customerName: row.customer?.display_name || row.profiles?.display_name || "Mati Foodie",
     customerPhone: row.customer_phone || row.customer?.contact_phone || row.profiles?.contact_phone || "",
     riderId: row.rider_id,
@@ -366,7 +372,7 @@ export async function fetchCustomerOrders(): Promise<LiveOrder[]> {
 
     const { data, error } = await client
       .from("orders")
-      .select("*, order_items(*), stores(name, address_text, public_phone), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+      .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
       .eq("customer_id", user.id)
       .order("created_at", { ascending: false });
 
