@@ -4,6 +4,20 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-30.
 
+## Phase 87: Table Bookings Filters, 5-Minute Cancel Grace Countermeasures & System-Wide Floating Success Prompts (2026-11-30)
+
+### Completed Work
+- **Table Bookings Status Filter Bar (`lib/orders-lifecycle.ts`, `app/(mobile)/(tabs)/orders.tsx`)**:
+  - Added `matchesReservationFilter` and `getReservationFilterCounts` supporting `All`, `Pending`, `Approved`, `Declined`, `Expired`, and `Cancelled` with live per-chip counts, section headers, and a filter-aware empty state with 1-tap `Show All Bookings` reset.
+- **5-Minute Post-Acceptance / Post-Approval Cancellation Grace Countermeasure (`lib/orders-lifecycle.ts`, `app/(mobile)/(tabs)/orders.tsx`, `supabase/migrations/20261130000200_five_minute_cancel_grace_rls.sql`)**:
+  - Added `CANCEL_GRACE_WINDOW_MINUTES = 5`, `formatRemainingGraceLabel`, `getGraceWindowRemainingMs`, `getReservationCancelPolicy`, and extended `getCustomerCancelPolicy(status, updatedAt, nowMs)` so customers can cancel `placed` orders and `pending` bookings anytime, and have a live 5-minute grace window after merchant acceptance (`accepted`) or approval (`confirmed`) before direct cancellation locks and routes to 1-tap `Call Store`.
+  - Added a dynamic 1-second countdown tick in `orders.tsx` active only while an item is inside its 5-minute grace window, plus pre-submit re-checks and graceful `Call Store` fallback if the window elapses mid-action.
+  - Applied `20261130000200_five_minute_cancel_grace_rls.sql` to hosted Supabase via `npx supabase db push --linked` enforcing `updated_at >= now() - interval '5 minutes'` server-side on both `orders_update` and `table_reservations_update` RLS policies.
+- **Consistent Floating Success & Error Prompts Across Customer Actions (`components/ui/FloatingErrorModal.tsx`, `app/(mobile)/store/[id].tsx`, `app/(mobile)/(tabs)/discover.tsx`, `app/(mobile)/(tabs)/map.tsx`, `components/checkout/CheckoutSheet.tsx`, `components/orders/PostDeliveryRatingModal.tsx`)**:
+  - Replaced remaining `Alert.alert` popups in Store Profile (`store/[id].tsx`), `CheckoutSheet.tsx`, and `PostDeliveryRatingModal.tsx` with `usePrompt()` floating prompts (`showSuccess` / `showError`), added `View Bookings` CTA to reservation success prompts, ensured `Tap anywhere outside to dismiss` displays consistently, and deferred post-sheet `showSuccess` cleanly by 180ms so bottom-sheet dismissal animations never swallow floating success prompts.
+- **Verification**:
+  - Extended `tests/foundation/responsive-layout.test.ts` with Phase 87 tests covering Table Bookings filters & live counts, 5-minute order and reservation cancel grace policies, floating prompt wiring, and the 5-minute RLS migration.
+
 ## Phase 86: Orders Follow-Up — Merchant Auto-Expiration, Customer Drop-Off GPS Pin, Self-Pickup UI & Pre-Prep Cancellation (2026-11-30)
 
 ### Completed Work
@@ -17,9 +31,10 @@
   - Wired exact `storeLatitude`/`storeLongitude` and `customerLatitude`/`customerLongitude` into Customer live tracking (`orders.tsx`) and Rider job/active delivery maps (`app/(mobile)/rider/index.tsx`) before falling back to barangay center heuristics.
 - **Tailored Self-Pickup Order UI (`app/(mobile)/(tabs)/orders.tsx`, `lib/orders-lifecycle.ts`)**:
   - For `fulfillment_type === "pickup"` orders, tailored the 4-step tracker (Step 3 `Ready` with `bag-handle-outline`, Step 4 `Picked Up` with `checkmark-done-outline`), added pickup-specific ETA copy (`"Preparing for pickup"`, `"Ready at counter"`, `"Picked up"`), hid the courier map and `"Awaiting Courier Dispatch"` box, displayed `"Counter Pickup Code"`, and added a `"Self-Pickup at Store"` card with a 1-tap `"Directions"` button to `/map`.
-- **Pre-Prep Customer Order Cancellation (`lib/orders-lifecycle.ts`, `app/(mobile)/(tabs)/orders.tsx`, `supabase/migrations/20261130000100_orders_dropoff_coords_and_cancel_rls.sql`)**:
-  - Added `getCustomerCancelPolicy(status)` (`placed` -> `direct`, `accepted` -> `pre_prep`, `preparing` -> `call_store`, later statuses -> `none`) and updated `orders_update` RLS in the new migration to permit customer cancellation on both `placed` and `accepted` orders.
+- **Pre-Prep Customer Order Cancellation & RLS Fix (`lib/orders-lifecycle.ts`, `app/(mobile)/(tabs)/orders.tsx`, `supabase/migrations/20261130000100_orders_dropoff_coords_and_cancel_rls.sql`)**:
+  - Added `getCustomerCancelPolicy(status)` (`placed` -> `direct`, `accepted` -> `pre_prep`, `preparing` -> `call_store`, later statuses -> `none`) and fixed/expanded `orders_update` AND `table_reservations_update` RLS policies with explicit `WITH CHECK` clauses so customer cancellations (`placed`/`accepted` -> `cancelled` on orders; `pending`/`confirmed` -> `cancelled` on reservations) and auto-expiration updates pass PostgreSQL RLS cleanly without 42501 errors.
   - Added graceful fallback to a 1-tap `"Call Store"` floating prompt if `accepted` cancellation is rejected before the migration is applied, and a direct `"Call Store"` footer button once the kitchen starts `preparing`.
+  - Applied `20261130000100_orders_dropoff_coords_and_cancel_rls.sql` directly to hosted Supabase via `npx supabase db push --linked` (including immediate one-time cleanup sweep of existing stale pending bookings & abandoned orders).
 - **Verification**:
   - Added Phase 86 unit tests in `tests/foundation/responsive-layout.test.ts` covering abandoned order expiration, GPS tag round-trip & column precedence, cancel policy matrix, pickup ETA labels, and source contracts.
 

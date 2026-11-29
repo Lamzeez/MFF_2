@@ -8,9 +8,9 @@ import {
   TextInput,
   Switch,
   ActivityIndicator,
-  Alert,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { usePrompt } from "../../context/PromptContext";
 import {
   COURIER_COMPLIMENT_OPTIONS,
   CourierCompliment,
@@ -41,6 +41,7 @@ export function PostDeliveryRatingModal({
   riderName,
   onReviewSubmitted,
 }: PostDeliveryRatingModalProps) {
+  const { showError, showSuccess } = usePrompt();
   const [foodRating, setFoodRating] = useState<number>(5);
   const [riderRating, setRiderRating] = useState<number>(5);
   const [selectedCompliments, setSelectedCompliments] = useState<CourierCompliment[]>([
@@ -77,15 +78,19 @@ export function PostDeliveryRatingModal({
         onReviewSubmitted(review);
       }
       onClose();
-      Alert.alert(
-        "Salamat Kaayo! ⭐",
-        postToCommunity
-          ? "Your review has been saved and shared to the Mati Foodie Community Feed!"
-          : "Your review has been submitted successfully."
-      );
-    } catch (err: any) {
+      setTimeout(() => {
+        showSuccess(
+          "Review Submitted",
+          postToCommunity
+            ? "Your review has been saved and shared to the Mati Foodie Community Feed."
+            : "Your review has been submitted successfully."
+        );
+      }, 180);
+    } catch (err: unknown) {
       console.error("[PostDeliveryRatingModal] Submission failed:", err);
-      Alert.alert("Submission Failed", err?.message || "Please check your network and try again.");
+      const message =
+        err instanceof Error ? err.message : "Please check your network and try again.";
+      showError("Submission Failed", message);
     } finally {
       setIsSubmitting(false);
     }

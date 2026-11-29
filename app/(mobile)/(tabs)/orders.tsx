@@ -5,6 +5,7 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   SectionList,
   Text,
   View,
@@ -42,10 +43,15 @@ import { fetchOrderReview, OrderReview } from "../../../services/reviews";
 import { getOrderStatusTheme, getReservationStatusTheme } from "../../../lib/status-tokens";
 import {
   evaluateReservationLifecycle,
+  formatRemainingGraceLabel,
   getCustomerCancelPolicy,
   getLiveOrderEtaLabel,
+  getReservationCancelPolicy,
+  getReservationFilterCounts,
   isOrderActiveStatus,
   isOrderStaleUnaccepted,
+  matchesReservationFilter,
+  ReservationFilterKey,
 } from "../../../lib/orders-lifecycle";
 import MatiInteractiveMap, { MapMarker } from "../../../components/map/MatiInteractiveMap";
 import { resolveMatiCoordinates } from "../../../lib/mati-routing";
@@ -64,6 +70,7 @@ export default function MobileOrdersScreen() {
   const params = useLocalSearchParams<{ tab?: string; from?: string }>();
 
   const [activeTab, setActiveTab] = useState<"deliveries" | "reservations">("deliveries");
+  const [bookingFilter, setBookingFilter] = useState<ReservationFilterKey>("all");
   const [liveOrders, setLiveOrders] = useState<LiveOrder[]>([]);
   const [liveReservations, setLiveReservations] = useState<CustomerReservation[]>([]);
   const [isLoadingInitial, setIsLoadingInitial] = useState(true);
@@ -90,11 +97,23 @@ export default function MobileOrdersScreen() {
     }
   }, [params.tab]);
 
-  // Keep reservation expiration & stale-order timers fresh every minute
+  // Tick every 1 second when any accepted order or approved booking is inside its 5-minute cancel grace window;
+  // otherwise refresh every minute for expiration and stale-order timers.
+  const hasActiveCancelGraceWindow = useMemo(() => {
+    const orderInGrace = liveOrders.some(
+      (o) => getCustomerCancelPolicy(o.status, o.updatedAt, nowTick).mode === "pre_prep"
+    );
+    if (orderInGrace) return true;
+    return liveReservations.some(
+      (r) => getReservationCancelPolicy(r, nowTick).mode === "approved_grace"
+    );
+  }, [liveOrders, liveReservations, nowTick]);
+
   useEffect(() => {
-    const interval = setInterval(() => setNowTick(Date.now()), 60000);
+    const intervalMs = hasActiveCancelGraceWindow ? 1000 : 60000;
+    const interval = setInterval(() => setNowTick(Date.now()), intervalMs);
     return () => clearInterval(interval);
-  }, []);
+  }, [hasActiveCancelGraceWindow]);
 
   const loadLiveOrders = useCallback(async () => {
     try {
@@ -219,13 +238,49 @@ export default function MobileOrdersScreen() {
     [liveOrders]
   );
 
-  // Split reservations into Upcoming vs Past / Expired cleanly
+  // Live per-filter counts for Table Bookings
+  const reservationFilterCounts = useMemo(
+    () => getReservationFilterCounts(liveReservations, new Date(nowTick)),
+    [liveReservations, nowTick]
+  );
+
+  // Split reservations into Upcoming vs Past / Expired cleanly (and respect active filter chip)
   const { reservationSections, activeReservationCount } = useMemo(() => {
     const nowDate = new Date(nowTick);
+    let activeCount = 0;
+
+    for (const res of liveReservations) {
+      if (evaluateReservationLifecycle(res, nowDate).isActiveBooking) {
+        activeCount += 1;
+      }
+    }
+
+    const filtered = liveReservations.filter((res) =>
+      matchesReservationFilter(res, bookingFilter, nowDate)
+    );
+
+    if (bookingFilter !== "all") {
+      const filterTitleMap: Record<Exclude<ReservationFilterKey, "all">, string> = {
+        pending: "Pending Bookings",
+        approved: "Approved Bookings",
+        declined: "Declined Bookings",
+        expired: "Expired Bookings",
+        cancelled: "Cancelled Bookings",
+      };
+      const sections: Array<{ title: string; data: CustomerReservation[] }> =
+        filtered.length > 0
+          ? [{ title: `${filterTitleMap[bookingFilter]} (${filtered.length})`, data: filtered }]
+          : [];
+      return {
+        reservationSections: sections,
+        activeReservationCount: activeCount,
+      };
+    }
+
     const upcoming: CustomerReservation[] = [];
     const past: CustomerReservation[] = [];
 
-    for (const res of liveReservations) {
+    for (const res of filtered) {
       const lifecycle = evaluateReservationLifecycle(res, nowDate);
       if (lifecycle.isActiveBooking) {
         upcoming.push(res);
@@ -243,9 +298,9 @@ export default function MobileOrdersScreen() {
     }
     return {
       reservationSections: sections,
-      activeReservationCount: upcoming.length,
+      activeReservationCount: activeCount,
     };
-  }, [liveReservations, nowTick]);
+  }, [liveReservations, bookingFilter, nowTick]);
 
   // 1-Tap Re-order with strict store UUID validation and floating prompt confirmation
   const handleReorder = (order: LiveOrder) => {
@@ -302,17 +357,60 @@ export default function MobileOrdersScreen() {
     });
   };
 
-  // Customer cancels a pre-prep order (placed or accepted; explicitly using "customer" auth scope)
+  // Customer cancels a pre-prep order (placed anytime; accepted within 5-minute grace window)
   const handleCancelOrder = (order: LiveOrder) => {
+    const livePolicy = getCustomerCancelPolicy(order.status, order.updatedAt, Date.now());
+    if (!livePolicy.canDirectCancel) {
+      if (order.storePhone) {
+        showPrompt({
+          title: "Cancel Window Ended",
+          message: `The 5-minute cancellation window after ${order.storeName} accepted your order has passed. Please call the store directly to request changes.`,
+          tone: "error",
+          actionLabel: "Call Store",
+          onAction: () => callPhoneNumber(order.storePhone, order.storeName),
+        });
+      } else {
+        showError(
+          "Cancel Window Ended",
+          "The 5-minute cancellation window has passed. Please contact the store directly."
+        );
+      }
+      return;
+    }
+
     const isPrePrepAccepted = order.status === "accepted";
+    const graceCopy =
+      livePolicy.remainingMs !== null
+        ? ` (${formatRemainingGraceLabel(livePolicy.remainingMs)} remaining in your 5-minute window)`
+        : "";
+
     showPrompt({
       title: `Cancel Order #${order.orderNumber}?`,
       message: isPrePrepAccepted
-        ? `This order was accepted by ${order.storeName} but has not started cooking yet. Cancel now?`
+        ? `${order.storeName} has accepted this order, but you are still within your 5-minute grace period${graceCopy}. Cancel now?`
         : `Your pending order at ${order.storeName} will be cancelled immediately.`,
       tone: "error",
       actionLabel: "Cancel Order",
       onAction: async () => {
+        const recheck = getCustomerCancelPolicy(order.status, order.updatedAt, Date.now());
+        if (!recheck.canDirectCancel) {
+          if (order.storePhone) {
+            showPrompt({
+              title: "Cancel Window Ended",
+              message: `The 5-minute cancellation window just ended for Order #${order.orderNumber}. Please call ${order.storeName} directly.`,
+              tone: "error",
+              actionLabel: "Call Store",
+              onAction: () => callPhoneNumber(order.storePhone, order.storeName),
+            });
+          } else {
+            showError(
+              "Cancel Window Ended",
+              "The 5-minute cancellation window just ended. Please contact the store directly."
+            );
+          }
+          return;
+        }
+
         setCancellingOrderId(order.id);
         try {
           await updateOrderStatus(order.id, "cancelled", "customer", "Cancelled by customer");
@@ -324,7 +422,7 @@ export default function MobileOrdersScreen() {
           if (isPrePrepAccepted && order.storePhone) {
             showPrompt({
               title: "Call Store to Cancel",
-              message: `This order has already been accepted by ${order.storeName}. Please call the store directly to cancel it.`,
+              message: `This order can no longer be cancelled directly (the 5-minute window ended or the kitchen started preparing). Please call ${order.storeName} directly.`,
               tone: "error",
               actionLabel: "Call Store",
               onAction: () => callPhoneNumber(order.storePhone, order.storeName),
@@ -339,14 +437,60 @@ export default function MobileOrdersScreen() {
     });
   };
 
-  // Customer cancels a pending or upcoming confirmed reservation
+  // Customer cancels a pending booking anytime, or an approved booking within 5 minutes of approval
   const handleCancelReservation = (res: CustomerReservation, restoName: string) => {
+    const livePolicy = getReservationCancelPolicy(res, Date.now());
+    if (!livePolicy.canDirectCancel) {
+      if (res.storePhone) {
+        showPrompt({
+          title: "Cancel Window Ended",
+          message: `The 5-minute cancellation window after ${restoName} approved your table has ended. Please call the restaurant directly to cancel or reschedule.`,
+          tone: "error",
+          actionLabel: "Call Store",
+          onAction: () => callPhoneNumber(res.storePhone, restoName),
+        });
+      } else {
+        showError(
+          "Cancel Window Ended",
+          "The 5-minute cancellation window after approval has ended. Please contact the restaurant directly."
+        );
+      }
+      return;
+    }
+
+    const isApprovedGrace = livePolicy.mode === "approved_grace";
+    const graceCopy =
+      livePolicy.remainingMs !== null
+        ? ` (${formatRemainingGraceLabel(livePolicy.remainingMs)} remaining in your 5-minute window)`
+        : "";
+
     showPrompt({
       title: "Cancel Table Booking?",
-      message: `Cancel your table reservation request at ${restoName}?`,
+      message: isApprovedGrace
+        ? `${restoName} has approved your table, and you are still within your 5-minute grace period${graceCopy}. Cancel this booking?`
+        : `Cancel your pending table reservation request at ${restoName}?`,
       tone: "error",
       actionLabel: "Cancel Booking",
       onAction: async () => {
+        const recheck = getReservationCancelPolicy(res, Date.now());
+        if (!recheck.canDirectCancel) {
+          if (res.storePhone) {
+            showPrompt({
+              title: "Cancel Window Ended",
+              message: `The 5-minute cancellation window just ended for your booking at ${restoName}. Please call the restaurant directly.`,
+              tone: "error",
+              actionLabel: "Call Store",
+              onAction: () => callPhoneNumber(res.storePhone, restoName),
+            });
+          } else {
+            showError(
+              "Cancel Window Ended",
+              "The 5-minute cancellation window just ended. Please contact the restaurant directly."
+            );
+          }
+          return;
+        }
+
         setCancellingReservationId(res.id);
         try {
           await updateReservationStatus(
@@ -360,7 +504,17 @@ export default function MobileOrdersScreen() {
         } catch (err: unknown) {
           const message =
             err instanceof Error ? err.message : "Could not cancel your reservation.";
-          showError("Cancellation Failed", message);
+          if (isApprovedGrace && res.storePhone) {
+            showPrompt({
+              title: "Call Store to Cancel",
+              message: `The 5-minute cancellation window after approval has ended. Please call ${restoName} directly to cancel or reschedule.`,
+              tone: "error",
+              actionLabel: "Call Store",
+              onAction: () => callPhoneNumber(res.storePhone, restoName),
+            });
+          } else {
+            showError("Cancellation Failed", message);
+          }
         } finally {
           setCancellingReservationId(null);
         }
@@ -404,7 +558,7 @@ export default function MobileOrdersScreen() {
 
     const orderTheme = getOrderStatusTheme(order.status);
     const isStalePlaced = isOrderStaleUnaccepted(order.status, order.createdAt, nowTick);
-    const cancelPolicy = getCustomerCancelPolicy(order.status);
+    const cancelPolicy = getCustomerCancelPolicy(order.status, order.updatedAt, nowTick);
 
     // Real PostGIS store coordinates & exact customer checkout drop-off GPS coordinates when available
     const storeCoords =
@@ -1075,12 +1229,18 @@ export default function MobileOrdersScreen() {
             </View>
           )}
 
-          {/* Customer Cancellation Policy Footer (placed & pre-prep accepted -> Cancel Order; preparing -> Call Store) */}
+          {/* Customer Cancellation Policy Footer (placed & 5-min accepted grace -> Cancel Order; expired/preparing -> Call Store) */}
           {cancelPolicy.mode !== "none" && (
             <View className="mt-2.5 pt-2.5 border-t border-gray-100 flex-row items-center justify-between gap-2">
-              <Text className="text-[11px] text-gray-500 font-medium flex-1">
-                {cancelPolicy.hint}
-              </Text>
+              <View className="flex-1 min-w-0">
+                <Text
+                  className={`text-[11px] font-medium ${
+                    cancelPolicy.mode === "pre_prep" ? "text-amber-700 font-semibold" : "text-gray-500"
+                  }`}
+                >
+                  {cancelPolicy.hint}
+                </Text>
+              </View>
               {cancelPolicy.canDirectCancel ? (
                 <Pressable
                   onPress={() => handleCancelOrder(order)}
@@ -1091,7 +1251,8 @@ export default function MobileOrdersScreen() {
                     {isCancelling ? "Cancelling..." : "Cancel Order"}
                   </Text>
                 </Pressable>
-              ) : cancelPolicy.mode === "call_store" && order.storePhone ? (
+              ) : (cancelPolicy.mode === "call_store" || cancelPolicy.mode === "grace_expired") &&
+                order.storePhone ? (
                 <Pressable
                   onPress={() => callPhoneNumber(order.storePhone, restaurantTitle)}
                   className="px-3 py-1.5 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl flex-row items-center gap-1 cursor-pointer shrink-0"
@@ -1120,6 +1281,7 @@ export default function MobileOrdersScreen() {
     const isDeclined = res.status === "declined";
     const isCancelledManual = res.status === "cancelled" && !lifecycle.isAutoExpiredCancelled;
     const isCancelling = cancellingReservationId === res.id;
+    const resCancelPolicy = getReservationCancelPolicy(res, nowTick);
 
     const baseTheme = getReservationStatusTheme(res.status);
     const badgeLabel = isExpired
@@ -1208,40 +1370,65 @@ export default function MobileOrdersScreen() {
               </View>
             </View>
           ) : isConfirmed ? (
-            <View className="pt-2.5 border-t border-gray-100 flex-row flex-wrap items-center justify-between gap-2">
-              <View className="flex-row items-center gap-1.5 flex-1 min-w-[140px]">
-                <Ionicons name="checkmark-circle" size={15} color="#059669" />
-                <Text className="text-xs font-bold text-emerald-800">
-                  Confirmed · Held 15 mins past slot
-                </Text>
-              </View>
-              <View className="flex-row items-center gap-1.5">
-                {res.storePhone ? (
+            <View className="pt-2.5 border-t border-gray-100 gap-2">
+              <View className="flex-row flex-wrap items-center justify-between gap-2">
+                <View className="flex-row items-center gap-1.5 flex-1 min-w-[140px]">
+                  <Ionicons name="checkmark-circle" size={15} color="#059669" />
+                  <Text className="text-xs font-bold text-emerald-800">
+                    Approved · Held 15 mins past slot
+                  </Text>
+                </View>
+                <View className="flex-row items-center gap-1.5 flex-wrap">
+                  {res.storePhone ? (
+                    <Pressable
+                      onPress={() => callPhoneNumber(res.storePhone, restoName)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Call ${restoName}`}
+                      className="py-1.5 px-3 bg-white border border-gray-200 rounded-xl flex-row items-center gap-1 active:bg-gray-50 cursor-pointer"
+                    >
+                      <Ionicons name="call-outline" size={12} color="#EA5410" />
+                      <Text className="text-xs font-bold text-[#EA5410]">Call</Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable
-                    onPress={() => callPhoneNumber(res.storePhone, restoName)}
+                    onPress={() => {
+                      router.push({
+                        pathname: "/(mobile)/(tabs)/map",
+                        params: { storeName: restoName, storeId: res.store_id },
+                      });
+                    }}
                     accessibilityRole="button"
-                    accessibilityLabel={`Call ${restoName}`}
-                    className="py-1.5 px-3 bg-white border border-gray-200 rounded-xl flex-row items-center gap-1 active:bg-gray-50 cursor-pointer"
+                    accessibilityLabel={`View directions to ${restoName}`}
+                    className="py-1.5 px-3 bg-blue-50 border border-blue-200 rounded-xl flex-row items-center gap-1 active:bg-blue-100 cursor-pointer"
                   >
-                    <Ionicons name="call-outline" size={12} color="#EA5410" />
-                    <Text className="text-xs font-bold text-[#EA5410]">Call</Text>
+                    <Ionicons name="navigate-outline" size={12} color="#2563EB" />
+                    <Text className="text-xs font-bold text-[#2563EB]">Directions</Text>
                   </Pressable>
-                ) : null}
-                <Pressable
-                  onPress={() => {
-                    router.push({
-                      pathname: "/(mobile)/(tabs)/map",
-                      params: { storeName: restoName, storeId: res.store_id },
-                    });
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`View directions to ${restoName}`}
-                  className="py-1.5 px-3 bg-blue-50 border border-blue-200 rounded-xl flex-row items-center gap-1 active:bg-blue-100 cursor-pointer"
-                >
-                  <Ionicons name="navigate-outline" size={12} color="#2563EB" />
-                  <Text className="text-xs font-bold text-[#2563EB]">Directions</Text>
-                </Pressable>
+                  {resCancelPolicy.canDirectCancel ? (
+                    <Pressable
+                      onPress={() => handleCancelReservation(res, restoName)}
+                      disabled={isCancelling}
+                      className="py-1.5 px-3 bg-gray-100 hover:bg-gray-200 rounded-xl cursor-pointer"
+                    >
+                      <Text className="text-xs font-bold text-gray-700">
+                        {isCancelling ? "Cancelling..." : "Cancel"}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
+              {resCancelPolicy.mode === "approved_grace" && resCancelPolicy.remainingMs !== null ? (
+                <View className="bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5 flex-row items-center gap-1.5">
+                  <Ionicons name="time-outline" size={13} color="#B45309" />
+                  <Text className="text-[11px] font-semibold text-amber-800 flex-1">
+                    {formatRemainingGraceLabel(resCancelPolicy.remainingMs)} left to cancel online (5-min grace window)
+                  </Text>
+                </View>
+              ) : resCancelPolicy.mode === "grace_expired" ? (
+                <Text className="text-[11px] text-gray-500 font-medium">
+                  {resCancelPolicy.hint}
+                </Text>
+              ) : null}
             </View>
           ) : isExpired ? (
             <View className="pt-2.5 border-t border-gray-100 gap-2">
@@ -1470,6 +1657,57 @@ export default function MobileOrdersScreen() {
               </View>
             </Pressable>
           </View>
+
+          {/* Table Bookings Status Filter Pills */}
+          {activeTab === "reservations" && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              className="mt-2.5"
+              contentContainerStyle={{ gap: 6, paddingRight: 8 }}
+            >
+              {(
+                [
+                  { key: "all", label: "All", count: reservationFilterCounts.all },
+                  { key: "pending", label: "Pending", count: reservationFilterCounts.pending },
+                  { key: "approved", label: "Approved", count: reservationFilterCounts.approved },
+                  { key: "declined", label: "Declined", count: reservationFilterCounts.declined },
+                  { key: "expired", label: "Expired", count: reservationFilterCounts.expired },
+                  { key: "cancelled", label: "Cancelled", count: reservationFilterCounts.cancelled },
+                ] as Array<{ key: ReservationFilterKey; label: string; count: number }>
+              ).map((chip) => {
+                const isSelected = bookingFilter === chip.key;
+                return (
+                  <Pressable
+                    key={chip.key}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    onPress={() => setBookingFilter(chip.key)}
+                    className={`px-3 py-1.5 rounded-full border flex-row items-center gap-1.5 cursor-pointer ${
+                      isSelected
+                        ? "bg-[#EA5410] border-[#EA5410]"
+                        : "bg-white border-gray-200 active:bg-gray-50"
+                    }`}
+                  >
+                    <Text
+                      className={`text-xs font-bold ${
+                        isSelected ? "text-white" : "text-gray-700"
+                      }`}
+                    >
+                      {chip.label}
+                    </Text>
+                    <Text
+                      className={`text-[10px] font-bold ${
+                        isSelected ? "text-orange-100" : "text-gray-400"
+                      }`}
+                    >
+                      {chip.count}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
         </View>
       </View>
 
@@ -1539,17 +1777,30 @@ export default function MobileOrdersScreen() {
               <View className="bg-white p-7 rounded-2xl border border-gray-200 items-center justify-center my-6">
                 <Ionicons name="calendar-outline" size={30} color="#9CA3AF" />
                 <Text className="text-sm font-bold text-gray-900 mt-2">
-                  No table bookings yet
+                  {bookingFilter === "all"
+                    ? "No table bookings yet"
+                    : `No ${bookingFilter} bookings`}
                 </Text>
                 <Text className="text-xs text-gray-500 text-center mt-1 mb-4 max-w-xs leading-5">
-                  Reserve dining tables directly at Mati restaurants and track store confirmation here.
+                  {bookingFilter === "all"
+                    ? "Reserve dining tables directly at Mati restaurants and track store confirmation here."
+                    : `You don't have any table bookings matching the ${bookingFilter} filter right now.`}
                 </Text>
-                <Pressable
-                  onPress={() => router.push("/(mobile)/(tabs)/discover")}
-                  className="bg-[#EA5410] px-5 py-2.5 rounded-xl active:opacity-90 cursor-pointer"
-                >
-                  <Text className="text-white font-bold text-xs">Reserve a Table</Text>
-                </Pressable>
+                {bookingFilter !== "all" ? (
+                  <Pressable
+                    onPress={() => setBookingFilter("all")}
+                    className="bg-[#EA5410] px-5 py-2.5 rounded-xl active:opacity-90 cursor-pointer"
+                  >
+                    <Text className="text-white font-bold text-xs">Show All Bookings</Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={() => router.push("/(mobile)/(tabs)/discover")}
+                    className="bg-[#EA5410] px-5 py-2.5 rounded-xl active:opacity-90 cursor-pointer"
+                  >
+                    <Text className="text-white font-bold text-xs">Reserve a Table</Text>
+                  </Pressable>
+                )}
               </View>
             </View>
           }

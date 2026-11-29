@@ -312,10 +312,18 @@ export default function MobileHomeScreen() {
       setShowReservationModal(false);
       await loadLiveCatalog();
 
-      showSuccess(
-        "Reservation Request Sent",
-        `Your reservation for ${data.partySize} at ${data.restaurantName} on ${data.date} (${data.time}) is pending store confirmation.`
-      );
+      setTimeout(() => {
+        showSuccess(
+          "Booking Request Sent",
+          `Your reservation for ${data.partySize} at ${data.restaurantName} on ${data.date} (${data.time}) is pending store confirmation.`,
+          "View Bookings",
+          () =>
+            router.push({
+              pathname: "/(mobile)/(tabs)/orders",
+              params: { tab: "reservations" },
+            })
+        );
+      }, 180);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Failed to submit reservation";
       showError("Reservation Error", message);
@@ -380,12 +388,14 @@ export default function MobileHomeScreen() {
 
       setShowCheckoutModal(false);
 
-      showSuccess(
-        "Order Placed",
-        `Order #${createdOrder.orderNumber} has been received. Handshake PIN: ${createdOrder.handshakePin}.`,
-        "View Orders",
-        () => router.push("/(mobile)/(tabs)/orders")
-      );
+      setTimeout(() => {
+        showSuccess(
+          "Order Placed",
+          `Order #${createdOrder.orderNumber} has been received. Handshake PIN: ${createdOrder.handshakePin}.`,
+          "View Orders",
+          () => router.push("/(mobile)/(tabs)/orders")
+        );
+      }, 180);
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : "Could not place order. Please try again.";

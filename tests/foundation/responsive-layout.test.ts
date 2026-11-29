@@ -1592,5 +1592,136 @@ test("Phase 86: merchant auto-expiration, customer drop-off GPS pin, pickup UI, 
   assert.equal(riderSrc.includes("customerLatitude"), true);
   assert.equal(migrationSrc.includes("customer_latitude"), true);
   assert.equal(migrationSrc.includes("status in ('placed', 'accepted')"), true);
+  assert.equal(migrationSrc.includes("with check ("), true);
+  assert.equal(migrationSrc.includes("table_reservations_update"), true);
   assert.equal(migrationSrc.includes("expire_stale_orders_and_reservations"), true);
+});
+
+test("Phase 87: table booking filters, 5-minute cancel grace countermeasures, and floating success prompts", async () => {
+  const {
+    CANCEL_GRACE_WINDOW_MINUTES,
+    EXPIRED_PENDING_RESERVATION_NOTE,
+    formatRemainingGraceLabel,
+    getCustomerCancelPolicy,
+    getReservationCancelPolicy,
+    getReservationFilterCounts,
+    matchesReservationFilter,
+  } = await import("../../lib/orders-lifecycle");
+
+  const nowDate = new Date("2026-11-30T10:00:00+08:00");
+  const nowMs = nowDate.getTime();
+  assert.equal(CANCEL_GRACE_WINDOW_MINUTES, 5);
+  assert.equal(formatRemainingGraceLabel(245000), "4m 05s");
+  assert.equal(formatRemainingGraceLabel(45000), "45s");
+
+  // 1. Table Bookings status filters & live counts
+  const bookings = [
+    {
+      status: "pending",
+      reservation_date: "2026-11-30",
+      reservation_time: "7:00 PM",
+      created_at: "2026-11-30T09:00:00+08:00",
+    },
+    {
+      status: "confirmed",
+      reservation_date: "2026-11-30",
+      reservation_time: "8:00 PM",
+      created_at: "2026-11-30T09:00:00+08:00",
+      updated_at: "2026-11-30T09:57:00+08:00",
+    },
+    {
+      status: "declined",
+      reservation_date: "2026-11-30",
+      reservation_time: "6:00 PM",
+      store_notes: "Fully booked for tonight",
+    },
+    {
+      status: "cancelled",
+      reservation_date: "2026-11-17",
+      reservation_time: "6:45 PM",
+      store_notes: EXPIRED_PENDING_RESERVATION_NOTE,
+    },
+    {
+      status: "cancelled",
+      reservation_date: "2026-11-29",
+      reservation_time: "7:00 PM",
+      store_notes: "Cancelled by customer",
+    },
+  ];
+
+  const counts = getReservationFilterCounts(bookings, nowDate);
+  assert.deepEqual(counts, {
+    all: 5,
+    pending: 1,
+    approved: 1,
+    declined: 1,
+    expired: 1,
+    cancelled: 1,
+  });
+  assert.equal(matchesReservationFilter(bookings[0], "pending", nowDate), true);
+  assert.equal(matchesReservationFilter(bookings[1], "approved", nowDate), true);
+  assert.equal(matchesReservationFilter(bookings[2], "declined", nowDate), true);
+  assert.equal(matchesReservationFilter(bookings[3], "expired", nowDate), true);
+  assert.equal(matchesReservationFilter(bookings[4], "cancelled", nowDate), true);
+
+  // 2. Order 5-minute post-acceptance cancellation grace window
+  const acceptedWithinGrace = getCustomerCancelPolicy(
+    "accepted",
+    "2026-11-30T09:57:00+08:00",
+    nowMs
+  );
+  assert.equal(acceptedWithinGrace.mode, "pre_prep");
+  assert.equal(acceptedWithinGrace.canDirectCancel, true);
+  assert.equal(acceptedWithinGrace.remainingMs, 120000);
+
+  const acceptedAfterGrace = getCustomerCancelPolicy(
+    "accepted",
+    "2026-11-30T09:54:00+08:00",
+    nowMs
+  );
+  assert.equal(acceptedAfterGrace.mode, "grace_expired");
+  assert.equal(acceptedAfterGrace.canDirectCancel, false);
+  assert.equal(acceptedAfterGrace.remainingMs, 0);
+
+  // 3. Table Booking 5-minute post-approval cancellation grace window
+  const pendingPolicy = getReservationCancelPolicy(bookings[0], nowMs);
+  assert.equal(pendingPolicy.mode, "direct");
+  assert.equal(pendingPolicy.canDirectCancel, true);
+
+  const approvedWithinGrace = getReservationCancelPolicy(bookings[1], nowMs);
+  assert.equal(approvedWithinGrace.mode, "approved_grace");
+  assert.equal(approvedWithinGrace.canDirectCancel, true);
+  assert.equal(approvedWithinGrace.remainingMs, 120000);
+
+  const approvedAfterGrace = getReservationCancelPolicy(
+    {
+      ...bookings[1],
+      updated_at: "2026-11-30T09:50:00+08:00",
+    },
+    nowMs
+  );
+  assert.equal(approvedAfterGrace.mode, "grace_expired");
+  assert.equal(approvedAfterGrace.canDirectCancel, false);
+
+  // 4. Source verification: booking filters, floating success prompts, and 5-min RLS migration
+  const ordersSrc = readSource("app/(mobile)/(tabs)/orders.tsx");
+  const storeSrc = readSource("app/(mobile)/store/[id].tsx");
+  const ratingSrc = readSource("components/orders/PostDeliveryRatingModal.tsx");
+  const checkoutSrc = readSource("components/checkout/CheckoutSheet.tsx");
+  const graceMigrationSrc = readSource(
+    "supabase/migrations/20261130000200_five_minute_cancel_grace_rls.sql"
+  );
+
+  assert.equal(ordersSrc.includes("getReservationFilterCounts"), true);
+  assert.equal(ordersSrc.includes("getReservationCancelPolicy"), true);
+  assert.equal(ordersSrc.includes("Show All Bookings"), true);
+  assert.equal(ordersSrc.includes("5-min grace window"), true);
+  assert.equal(storeSrc.includes("usePrompt"), true);
+  assert.equal(storeSrc.includes("Booking Request Sent"), true);
+  assert.equal(storeSrc.includes("Alert.alert"), false);
+  assert.equal(ratingSrc.includes("usePrompt"), true);
+  assert.equal(ratingSrc.includes("Alert.alert"), false);
+  assert.equal(checkoutSrc.includes("Alert.alert"), false);
+  assert.equal(graceMigrationSrc.includes("interval '5 minutes'"), true);
+  assert.equal(graceMigrationSrc.includes("table_reservations_update"), true);
 });

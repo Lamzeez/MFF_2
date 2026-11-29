@@ -77,11 +77,10 @@ export function FloatingErrorModal({
               >
                 <Text className="text-xs font-bold text-white">{actionLabel}</Text>
               </Pressable>
-            ) : (
-              <Text className="text-[10px] font-medium text-gray-400 mt-3.5 text-center">
-                Tap anywhere outside to dismiss
-              </Text>
-            )}
+            ) : null}
+            <Text className="text-[10px] font-medium text-gray-400 mt-3 text-center">
+              Tap anywhere outside to dismiss
+            </Text>
           </View>
         </View>
       </View>

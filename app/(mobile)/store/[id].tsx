@@ -6,7 +6,6 @@ import {
   Pressable,
   Image,
   ActivityIndicator,
-  Alert,
   Platform,
   useWindowDimensions,
   Modal,
@@ -16,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useAuth } from "../../../context/AuthContext";
 import { useCart } from "../../../context/CartContext";
+import { usePrompt } from "../../../context/PromptContext";
 
 const mffLogo = require("../../../assets/logo.jpg");
 import { RestaurantProfile, FoodItem } from "../../../types/restaurant";
@@ -52,6 +52,7 @@ export default function StoreProfileScreen() {
 
   const { isLoggedIn } = useAuth();
   const { addItem, updateQuantity, getItemQuantity, items: cartItems } = useCart();
+  const { showError, showSuccess } = usePrompt();
 
   const [store, setStore] = useState<RestaurantProfile | LiveStoreProfile | null>(null);
   const [menuItems, setMenuItems] = useState<FoodItem[]>([]);
@@ -202,8 +203,11 @@ export default function StoreProfileScreen() {
         typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
       const storeId =
         (store?.id && isUuid(store.id) ? store.id : null) ||
-        (isUuid(params.id) ? params.id : null) ||
-        "11111111-1111-1111-1111-111111111111";
+        (isUuid(params.id) ? params.id : null);
+      if (!storeId) {
+        showError("Reservation Error", "This restaurant is currently unavailable for table bookings.");
+        return;
+      }
 
       await createBackendReservation({
         storeId,
@@ -215,16 +219,21 @@ export default function StoreProfileScreen() {
       });
 
       setShowReservationSheet(false);
-      Alert.alert(
-        "Reservation Submitted! 📅",
-        `Your dining table request for ${data.partySize} guests at ${store?.name} on ${data.date} (${data.time}) has been sent to the store. You will receive live status updates in the Orders tab.`,
-        [
-          { text: "View Bookings", onPress: () => router.push("/(mobile)/(tabs)/orders") },
-          { text: "OK" },
-        ]
-      );
-    } catch (err: any) {
-      Alert.alert("Reservation Notice", err?.message || "Failed to submit booking");
+      setTimeout(() => {
+        showSuccess(
+          "Booking Request Sent",
+          `Your table request for ${data.partySize} at ${store?.name || data.restaurantName} on ${data.date} (${data.time}) is pending store confirmation.`,
+          "View Bookings",
+          () =>
+            router.push({
+              pathname: "/(mobile)/(tabs)/orders",
+              params: { tab: "reservations" },
+            })
+        );
+      }, 180);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to submit booking.";
+      showError("Reservation Error", message);
     }
   };
 
@@ -241,8 +250,11 @@ export default function StoreProfileScreen() {
       const storeId =
         (store?.id && isUuid(store.id) ? store.id : null) ||
         (payload.storeId && isUuid(payload.storeId) ? payload.storeId : null) ||
-        (isUuid(params.id) ? params.id : null) ||
-        "11111111-1111-1111-1111-111111111111";
+        (isUuid(params.id) ? params.id : null);
+      if (!storeId) {
+        showError("Order Error", "Could not identify the restaurant for this order.");
+        return;
+      }
 
       const itemsToOrder =
         payload.items && payload.items.length > 0
@@ -273,16 +285,17 @@ export default function StoreProfileScreen() {
       });
 
       setShowCheckoutSheet(false);
-      Alert.alert(
-        "Order Placed Successfully! 🛵",
-        `Order #${created.orderNumber} has been received by ${store?.name}. Handshake PIN: ${created.handshakePin}. Cash on Delivery (COD).`,
-        [
-          { text: "Track Order", onPress: () => router.push("/(mobile)/(tabs)/orders") },
-          { text: "OK" },
-        ]
-      );
-    } catch (err: any) {
-      Alert.alert("Order Error", err?.message || "Could not complete order.");
+      setTimeout(() => {
+        showSuccess(
+          "Order Placed",
+          `Order #${created.orderNumber} has been sent to ${store?.name || "the restaurant"}. Handshake PIN: ${created.handshakePin}.`,
+          "Track Order",
+          () => router.push("/(mobile)/(tabs)/orders")
+        );
+      }, 180);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Could not complete order.";
+      showError("Order Failed", message);
     }
   };
 

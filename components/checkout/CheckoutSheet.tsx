@@ -7,7 +7,6 @@ import {
   Pressable,
   KeyboardAvoidingView,
   Platform,
-  Alert,
   Image,
   ActivityIndicator,
 } from "react-native";
@@ -304,7 +303,7 @@ export function CheckoutSheet({
 
   const handleNextStep = () => {
     if (effectiveItems.length === 0) {
-      Alert.alert("Empty Basket", "Please add at least one item to proceed.");
+      showError("Empty Basket", "Please add at least one item to proceed.");
       return;
     }
     setStep(2);
@@ -316,12 +315,12 @@ export function CheckoutSheet({
 
   const handleSubmit = (handleDismiss: () => void) => {
     if (fulfillment === "delivery" && !address.trim()) {
-      Alert.alert("Address Required", "Please provide a street, landmark, or house description.");
+      showError("Address Required", "Please provide a street, landmark, or house description.");
       return;
     }
 
     if (effectiveItems.length === 0) {
-      Alert.alert("Empty Basket", "Please add at least one item to proceed.");
+      showError("Empty Basket", "Please add at least one item to proceed.");
       return;
     }
 
@@ -529,7 +528,7 @@ export function CheckoutSheet({
                   <Pressable
                     onPress={() => {
                       if (!codEligibility.eligible) {
-                        Alert.alert(
+                        showError(
                           "COD Delivery Suspended",
                           `This account has ${codEligibility.strikes} unfulfilled delivery attempts. Cash on Delivery is disabled. Please select Self-Pickup.`
                         );
