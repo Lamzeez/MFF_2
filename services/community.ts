@@ -1,17 +1,79 @@
 import { getSupabaseClient } from "../lib/supabase/client";
 import { Database } from "../types/database";
 import { SocialPost, FeedComment } from "../types/post";
-import { SEED_SOCIAL_POSTS } from "../mock/posts";
 
 export type CommunityPostRow = Database["public"]["Tables"]["community_posts"]["Row"];
 export type CommunityCommentRow = Database["public"]["Tables"]["community_comments"]["Row"];
 
 export interface CreatePostInput {
   content: string;
-  taggedRestaurant?: string;
+  taggedRestaurant: string;
   taggedDish?: string;
-  rating?: number;
+  rating: number;
   imageUrl?: string;
+}
+
+export interface PublicCustomerProfile {
+  authorId: string;
+  name: string;
+  initial: string;
+  avatarUrl: string | null;
+  coverPhotoUrl: string | null;
+  totalReviews: number;
+  totalLikes: number;
+  reviewedRestaurants: string[];
+  posts: SocialPost[];
+}
+
+const storageAssetCache = new Map<string, string | null>();
+
+async function resolveCustomerStorageAssetUrl(
+  userId: string | null | undefined,
+  kind: "avatar" | "cover"
+): Promise<string | null> {
+  if (!userId) return null;
+  const safeUserId = userId.replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!safeUserId) return null;
+
+  const cacheKey = `${safeUserId}:${kind}`;
+  if (storageAssetCache.has(cacheKey)) {
+    return storageAssetCache.get(cacheKey) ?? null;
+  }
+
+  try {
+    const supabase = getSupabaseClient();
+    const folder = `customer-profiles/${safeUserId}/${kind}`;
+    const { data, error } = await supabase.storage
+      .from("foodie-uploads")
+      .list(folder, {
+        limit: 1,
+        sortBy: { column: "created_at", order: "desc" },
+      });
+
+    if (error || !data || data.length === 0 || !data[0]?.name) {
+      storageAssetCache.set(cacheKey, null);
+      return null;
+    }
+
+    const { data: pub } = supabase.storage
+      .from("foodie-uploads")
+      .getPublicUrl(`${folder}/${data[0].name}`);
+    const url = pub?.publicUrl || null;
+    storageAssetCache.set(cacheKey, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveAvatarsForUsers(
+  userIds: Iterable<string>
+): Promise<Map<string, string | null>> {
+  const uniqueIds = Array.from(new Set(Array.from(userIds).filter(Boolean)));
+  const entries = await Promise.all(
+    uniqueIds.map(async (id) => [id, await resolveCustomerStorageAssetUrl(id, "avatar")] as const)
+  );
+  return new Map(entries);
 }
 
 /**
@@ -208,21 +270,31 @@ export async function fetchCommunityPosts(
 
   if (postsError) {
     console.warn("[services/community] fetchCommunityPosts notice:", postsError.message);
-    return SEED_SOCIAL_POSTS;
+    return [];
   }
 
   if (!posts || posts.length === 0) {
-    return SEED_SOCIAL_POSTS;
+    return [];
   }
 
   const postIds = posts.map((p) => p.id);
 
-  // 2. Fetch comments for these posts
+  // 2. Fetch comments for these posts (sorted chronologically by date)
   const { data: comments } = await supabase
     .from("community_comments")
     .select("*")
     .in("post_id", postIds)
     .order("created_at", { ascending: true });
+
+  // Resolve real customer profile pictures from Supabase Storage
+  const authorIds = new Set<string>();
+  for (const p of posts) {
+    if (p.author_id) authorIds.add(p.author_id);
+  }
+  for (const c of comments || []) {
+    if (c.author_id) authorIds.add(c.author_id);
+  }
+  const avatarMap = await resolveAvatarsForUsers(authorIds);
 
   const commentsByPost: Record<string, FeedComment[]> = {};
   for (const c of comments || []) {
@@ -231,10 +303,13 @@ export async function fetchCommunityPosts(
     }
     commentsByPost[c.post_id].push({
       id: c.id,
+      authorId: c.author_id || undefined,
       author: c.author_name,
+      authorAvatarUrl: (c.author_id ? avatarMap.get(c.author_id) : null) || undefined,
       avatarColor: "bg-[#EA5410]",
       text: c.text,
       timestamp: formatRelativeTime(c.created_at),
+      createdAt: c.created_at,
     });
   }
 
@@ -269,17 +344,18 @@ export async function fetchCommunityPosts(
 
     return {
       id: p.id,
+      authorId: p.author_id || undefined,
       author: p.author_name,
       authorInitial: p.author_name.charAt(0).toUpperCase() || "F",
+      authorAvatarUrl: (p.author_id ? avatarMap.get(p.author_id) : null) || undefined,
       avatarBg: "bg-[#EA5410]",
-      roleBadge: "Verified Foodie",
       timestamp: formatRelativeTime(p.created_at),
       createdAt: p.created_at,
       content: p.content,
-      rating: p.rating,
+      rating: typeof p.rating === "number" ? p.rating : undefined,
       taggedRestaurant: p.tagged_restaurant || undefined,
       taggedDish: p.tagged_dish || undefined,
-      imageUrl: p.image_url || undefined,
+      imageUrl: p.image_url && p.image_url.trim() ? p.image_url.trim() : undefined,
       likes: p.likes_count,
       hasLiked: userLikedPostIds.has(p.id),
       comments: postComments,
@@ -300,7 +376,141 @@ export async function fetchCommunityPosts(
 }
 
 /**
- * Creates a new community post review.
+ * Fetches a customer's public profile summary and live community reviews
+ * so both guests and registered users can tap any post author to view their profile.
+ */
+export async function fetchPublicCustomerProfile(
+  authorId: string,
+  fallbackName: string = "Mati Customer"
+): Promise<PublicCustomerProfile> {
+  const supabase = getSupabaseClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  const currentUserId = session?.user?.id;
+
+  const [avatarUrl, coverPhotoUrl, postsRes] = await Promise.all([
+    resolveCustomerStorageAssetUrl(authorId, "avatar"),
+    resolveCustomerStorageAssetUrl(authorId, "cover"),
+    supabase
+      .from("community_posts")
+      .select("*")
+      .eq("author_id", authorId)
+      .neq("is_hidden", true)
+      .order("created_at", { ascending: false })
+      .limit(30),
+  ]);
+
+  const rows = postsRes.data || [];
+  const postIds = rows.map((p) => p.id);
+
+  let commentsByPost: Record<string, FeedComment[]> = {};
+  const userLikedPostIds = new Set<string>();
+
+  if (postIds.length > 0) {
+    const [commentsRes, likesRes] = await Promise.all([
+      supabase
+        .from("community_comments")
+        .select("*")
+        .in("post_id", postIds)
+        .order("created_at", { ascending: true }),
+      currentUserId
+        ? supabase
+            .from("community_likes")
+            .select("post_id")
+            .eq("user_id", currentUserId)
+            .in("post_id", postIds)
+        : Promise.resolve({ data: [] as Array<{ post_id: string }> }),
+    ]);
+
+    const commentAuthorIds = new Set<string>();
+    for (const c of commentsRes.data || []) {
+      if (c.author_id) commentAuthorIds.add(c.author_id);
+    }
+    const commentAvatars = await resolveAvatarsForUsers(commentAuthorIds);
+
+    for (const c of commentsRes.data || []) {
+      if (!commentsByPost[c.post_id]) commentsByPost[c.post_id] = [];
+      commentsByPost[c.post_id].push({
+        id: c.id,
+        authorId: c.author_id || undefined,
+        author: c.author_name,
+        authorAvatarUrl: (c.author_id ? commentAvatars.get(c.author_id) : null) || undefined,
+        avatarColor: "bg-[#EA5410]",
+        text: c.text,
+        timestamp: formatRelativeTime(c.created_at),
+        createdAt: c.created_at,
+      });
+    }
+
+    for (const l of likesRes.data || []) {
+      userLikedPostIds.add(l.post_id);
+    }
+  }
+
+  const resolvedName = rows[0]?.author_name || fallbackName;
+  const posts: SocialPost[] = rows.map((p) => ({
+    id: p.id,
+    authorId: p.author_id || undefined,
+    author: p.author_name,
+    authorInitial: p.author_name.charAt(0).toUpperCase() || "F",
+    authorAvatarUrl: avatarUrl || undefined,
+    avatarBg: "bg-[#EA5410]",
+    timestamp: formatRelativeTime(p.created_at),
+    createdAt: p.created_at,
+    content: p.content,
+    rating: typeof p.rating === "number" ? p.rating : undefined,
+    taggedRestaurant: p.tagged_restaurant || undefined,
+    taggedDish: p.tagged_dish || undefined,
+    imageUrl: p.image_url && p.image_url.trim() ? p.image_url.trim() : undefined,
+    likes: p.likes_count,
+    hasLiked: userLikedPostIds.has(p.id),
+    comments: commentsByPost[p.id] || [],
+  }));
+
+  const totalLikes = posts.reduce((sum, p) => sum + (p.likes || 0), 0);
+  const reviewedRestaurants = Array.from(
+    new Set(posts.map((p) => p.taggedRestaurant).filter((v): v is string => Boolean(v)))
+  );
+
+  return {
+    authorId,
+    name: resolvedName,
+    initial: resolvedName.charAt(0).toUpperCase() || "C",
+    avatarUrl,
+    coverPhotoUrl,
+    totalReviews: posts.length,
+    totalLikes,
+    reviewedRestaurants,
+    posts,
+  };
+}
+
+/**
+ * Fetches post IDs previously reported by the currently signed-in customer.
+ */
+export async function fetchUserReportedPostIds(): Promise<string[]> {
+  try {
+    const supabase = getSupabaseClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user?.id) return [];
+
+    const { data, error } = await supabase
+      .from("post_reports")
+      .select("post_id")
+      .eq("reporter_id", session.user.id);
+
+    if (error || !data) return [];
+    return Array.from(new Set(data.map((row) => row.post_id).filter(Boolean)));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Creates a new community post review with mandatory store tag and exact 1-5 rating.
  */
 export async function createCommunityPost(input: CreatePostInput): Promise<CommunityPostRow> {
   const supabase = getSupabaseClient();
@@ -309,31 +519,42 @@ export async function createCommunityPost(input: CreatePostInput): Promise<Commu
   } = await supabase.auth.getSession();
 
   if (!session?.user) {
-    throw new Error("You must be signed in to post a foodie review.");
+    throw new Error("You must be signed in to post a food review.");
+  }
+
+  const cleanContent = input.content.trim();
+  const cleanRestaurant = input.taggedRestaurant.trim();
+  const clampedRating = Math.min(5, Math.max(1, Math.round(input.rating)));
+
+  if (!cleanContent) {
+    throw new Error("Please write your review before publishing.");
+  }
+  if (!cleanRestaurant) {
+    throw new Error("Please tag a Mati restaurant before publishing.");
   }
 
   const authorName =
     session.user.user_metadata?.display_name ||
     session.user.email?.split("@")[0] ||
-    "Foodie";
+    "Customer";
 
   const { data, error } = await supabase
     .from("community_posts")
     .insert({
       author_id: session.user.id,
       author_name: authorName,
-      content: input.content,
-      tagged_restaurant: input.taggedRestaurant || "",
-      tagged_dish: input.taggedDish || "",
-      rating: input.rating !== undefined ? input.rating : 5,
-      image_url: input.imageUrl || "",
+      content: cleanContent,
+      tagged_restaurant: cleanRestaurant,
+      tagged_dish: input.taggedDish?.trim() || "",
+      rating: clampedRating,
+      image_url: input.imageUrl?.trim() || "",
     })
     .select()
     .single();
 
   if (error || !data) {
     console.error("[services/community] createCommunityPost error:", error);
-    throw new Error(error?.message || "Failed to create community post");
+    throw new Error(error?.message || "Failed to publish your review.");
   }
 
   return data;
@@ -393,12 +614,17 @@ export async function addCommunityComment(
     throw new Error(error?.message || "Failed to add comment");
   }
 
+  const avatarUrl = await resolveCustomerStorageAssetUrl(session.user.id, "avatar");
+
   return {
     id: data.id,
+    authorId: session.user.id,
     author: data.author_name,
+    authorAvatarUrl: avatarUrl || undefined,
     avatarColor: "bg-[#EA5410]",
     text: data.text,
     timestamp: "Just now",
+    createdAt: data.created_at,
   };
 }
 

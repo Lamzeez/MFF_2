@@ -469,7 +469,9 @@ export default function MenuManager() {
           resetItemModal();
           setBanner({
             type: "success",
-            message: `Updated "${res.data.name}" successfully.`,
+            message: res.addedStoreCategory
+              ? `Updated "${res.data.name}" successfully. "${res.addedStoreCategory}" has also been added to your store profile's categories.`
+              : `Updated "${res.data.name}" successfully.`,
           });
         } else {
           setModalError("Failed to update item: " + (res.error || "Unknown error"));
@@ -491,7 +493,9 @@ export default function MenuManager() {
           resetItemModal();
           setBanner({
             type: "success",
-            message: `Item "${res.data.name}" added to your menu.`,
+            message: res.addedStoreCategory
+              ? `Item "${res.data.name}" added to your menu. "${res.addedStoreCategory}" has also been added to your store profile's categories.`
+              : `Item "${res.data.name}" added to your menu.`,
           });
         } else {
           setModalError("Failed to add item: " + (res.error || "Unknown error"));

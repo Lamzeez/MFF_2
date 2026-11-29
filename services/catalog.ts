@@ -24,6 +24,43 @@ export const MENU_ITEM_CATEGORIES = [
   "Beverages",
 ] as const;
 
+/**
+ * Pure helper that checks whether a dish's category is missing from a store's
+ * current categories list and returns the merged canonical categories array.
+ */
+export function mergeStoreCategoriesWithItemCategory(
+  currentCategories: readonly string[] | null | undefined,
+  itemCategory: string | null | undefined
+): { nextCategories: string[]; addedCategory: string | null } {
+  const canonicalLookup = new Map<string, string>(
+    MENU_ITEM_CATEGORIES.map((cat) => [cat.toLowerCase(), cat])
+  );
+
+  const normalizedCurrent: string[] = [];
+  for (const raw of currentCategories || []) {
+    if (typeof raw !== "string") continue;
+    const match = canonicalLookup.get(raw.trim().toLowerCase());
+    if (match && !normalizedCurrent.includes(match)) {
+      normalizedCurrent.push(match);
+    }
+  }
+
+  const trimmedItem = (itemCategory || "").trim();
+  const canonicalItem = canonicalLookup.get(trimmedItem.toLowerCase());
+  if (!canonicalItem) {
+    return { nextCategories: normalizedCurrent, addedCategory: null };
+  }
+
+  if (normalizedCurrent.includes(canonicalItem)) {
+    return { nextCategories: normalizedCurrent, addedCategory: null };
+  }
+
+  return {
+    nextCategories: [...normalizedCurrent, canonicalItem],
+    addedCategory: canonicalItem,
+  };
+}
+
 export interface LiveStoreProfile extends RestaurantProfile {
   id: string;
   slug: string;
@@ -420,6 +457,7 @@ export async function updateStoreProfile(
     logo_url?: string;
     table_capacity?: number;
     reservations_enabled?: boolean;
+    categories?: string[];
   }
 ): Promise<{ success: boolean; error?: string }> {
   try {
@@ -446,6 +484,54 @@ export async function updateStoreProfile(
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Ensures the store's `categories` array includes `itemCategory`.
+ * If missing, appends it to `public.stores.categories` and returns the added category name.
+ */
+export async function ensureStoreCategoryIncludes(
+  storeId: string,
+  itemCategory: string
+): Promise<{ addedCategory: string | null; categories: string[]; error?: string }> {
+  try {
+    const client = getSupabaseClient("merchant");
+    const { data, error } = await client
+      .from("stores")
+      .select("categories")
+      .eq("id", storeId)
+      .single();
+
+    if (error || !data) {
+      return { addedCategory: null, categories: [], error: error?.message };
+    }
+
+    const currentCategories = Array.isArray((data as { categories?: unknown }).categories)
+      ? ((data as { categories: string[] }).categories)
+      : [];
+
+    const { nextCategories, addedCategory } = mergeStoreCategoriesWithItemCategory(
+      currentCategories,
+      itemCategory
+    );
+
+    if (!addedCategory) {
+      return { addedCategory: null, categories: nextCategories };
+    }
+
+    const updateRes = await updateStoreProfile(storeId, { categories: nextCategories });
+    if (!updateRes.success) {
+      return {
+        addedCategory: null,
+        categories: currentCategories,
+        error: updateRes.error,
+      };
+    }
+
+    return { addedCategory, categories: nextCategories };
+  } catch (err: any) {
+    return { addedCategory: null, categories: [], error: err?.message };
   }
 }
 
@@ -477,15 +563,21 @@ export async function createStoreMenuItem(
     isAvailable?: boolean;
     modifiers?: import("../types/restaurant").DishModifierGroup[];
   }
-): Promise<{ success: boolean; data?: FoodItem; error?: string }> {
+): Promise<{
+  success: boolean;
+  data?: FoodItem;
+  addedStoreCategory?: string | null;
+  error?: string;
+}> {
   try {
     const client = getSupabaseClient("merchant");
     const priceCentavos = Math.round(item.price * 100);
+    const resolvedCategory = item.category?.trim() || "Meals";
     const insertPayload: any = {
       store_id: storeId,
       name: item.name.trim(),
       price_centavos: priceCentavos,
-      category: item.category?.trim() || "Meals",
+      category: resolvedCategory,
       description: item.description?.trim() || "",
       image_url: item.imageUrl?.trim() || null,
       is_available: item.isAvailable ?? true,
@@ -515,7 +607,14 @@ export async function createStoreMenuItem(
     if (item.modifiers && (!mapped.modifiers || mapped.modifiers.length === 0)) {
       mapped.modifiers = item.modifiers;
     }
-    return { success: true, data: mapped };
+
+    const syncRes = await ensureStoreCategoryIncludes(storeId, resolvedCategory);
+
+    return {
+      success: true,
+      data: mapped,
+      addedStoreCategory: syncRes.addedCategory,
+    };
   } catch (err: any) {
     return { success: false, error: err.message };
   }
@@ -532,7 +631,12 @@ export async function updateStoreMenuItem(
     isAvailable?: boolean;
     modifiers?: import("../types/restaurant").DishModifierGroup[];
   }
-): Promise<{ success: boolean; data?: FoodItem; error?: string }> {
+): Promise<{
+  success: boolean;
+  data?: FoodItem;
+  addedStoreCategory?: string | null;
+  error?: string;
+}> {
   try {
     const client = getSupabaseClient("merchant");
     const payload: any = {};
@@ -568,7 +672,19 @@ export async function updateStoreMenuItem(
     if (updates.modifiers && (!mapped.modifiers || mapped.modifiers.length === 0)) {
       mapped.modifiers = updates.modifiers;
     }
-    return { success: true, data: mapped };
+
+    let addedStoreCategory: string | null = null;
+    const itemStoreId = (res.data as { store_id?: string } | null)?.store_id;
+    if (itemStoreId && updates.category) {
+      const syncRes = await ensureStoreCategoryIncludes(itemStoreId, updates.category);
+      addedStoreCategory = syncRes.addedCategory;
+    }
+
+    return {
+      success: true,
+      data: mapped,
+      addedStoreCategory,
+    };
   } catch (err: any) {
     return { success: false, error: err.message };
   }

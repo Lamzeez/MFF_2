@@ -2,7 +2,42 @@
 
 > Living project memory for Codex/agents. Update after meaningful
 > development sessions. Last repository review used for this snapshot:
-> 2026-11-29.
+> 2026-11-30.
+
+## Phase 81: Community Page Revamp, Scalable Store Autofill, Focused Post View, Public Profiles & System-Wide Floating Prompt (2026-11-30)
+
+### Completed Work
+- **Community UI/UX Simplification & 100% Live Data (`app/(mobile)/(tabs)/community.tsx`, `services/community.ts`, `types/post.ts`)**:
+  - Aligned the `/community` header (`Mati FoodFinder` / `Community · Mati City`), neutral card styling, and simplified `#EA5410` brand accent with `/discover` for both Guest and Registered users; removed all emojis and removed `"⭐ + Rate Restaurant"` from the registered user compose card.
+  - Eliminated all mock/hardcoded data from `/community` (`SEED_SOCIAL_POSTS` fallback removed from `services/community.ts`, `DEFAULT_MATI_STORES` and Unsplash stock image fallback removed from `community.tsx`).
+  - Added live circular customer profile photo resolution (`foodie-uploads/customer-profiles/{userId}/avatar`) with explicit `38x38` / `36x36` / `28x28` circular styles (fixing the squashed `w-7.5 h-7.5` avatar bug) and clickable author profiles (`components/community/CustomerPublicProfileModal.tsx`) for both Guests and Registered users.
+- **Write Review Modal, Scalable Store Autofill & 5-Star Rating (`components/community/StoreTagAutofillInput.tsx`, `lib/community-validation.ts`, `app/(mobile)/(tabs)/community.tsx`)**:
+  - Replaced the horizontal restaurant chip filter with `StoreTagAutofillInput` (modeled on `BarangayAutofillInput`), using prefix/word/substring ranked search capped at 25 visible matches so it scales cleanly to hundreds or thousands of registered stores, plus optional live dish autofill from the tagged store's menu.
+  - Enforced mandatory registered restaurant tagging, required 1–5 star rating (accurately rendered as visual stars + numeric score on published posts), and live validation via `validateCommunityPostDraft`; grayed out the `Publish Review` button until all fields are valid.
+- **3-Line Feed Clamping, Focused Post Detail View & Guest Comment Lock (`components/community/PostDetailModal.tsx`, `app/(mobile)/(tabs)/community.tsx`)**:
+  - Clamped feed descriptions to `numberOfLines={3}` with `"See More..."` on overflow; clicking `"See More..."`, the post content, the post image, or the invisible post top area opens `PostDetailModal` with the full description, full image, exact 5-star rating, and all comments sorted chronologically by date.
+  - Removed the clickable comment `<TextInput>` completely for Guests in `PostDetailModal`, showing a clean sign-in prompt bar instead.
+- **Personalized Feed Controls & Clean Reporting (`lib/community-validation.ts`, `app/(mobile)/(tabs)/community.tsx`)**:
+  - Added a close (`X`) button on every post card so customers can hide posts and tune their own feed ranking (`applyPersonalizedFeedRanking`), leaving a compact inline notice with an `Undo` button and a secondary `X` dismiss button.
+  - Upgraded the Report modal with clean validation and no emojis; after reporting, the post is replaced in-feed solely by `"You reported this post. It is no longer showing in your feed."`.
+- **System-Wide Floating Centered Error Prompt (`context/PromptContext.tsx`, `app/_layout.tsx`, `app/(mobile)/(tabs)/discover.tsx`, `services/reviews.ts`)**:
+  - Mounted `PromptProvider` globally in `app/_layout.tsx`, rendering `FloatingErrorModal` centered over a dimmed backdrop (`rgba(15, 23, 42, 0.55)`) that dismisses when clicking anywhere outside, and bridged `Alert.alert` system-wide so all screens use the same consistent floating prompt behavior.
+  - Replaced direct `Alert.alert` calls in `community.tsx` and `discover.tsx` with `usePrompt()` (`showError` / `showSuccess`).
+- **Verification**:
+  - Expanded `tests/foundation/community-ranking.test.ts` with tests for `validateCommunityPostDraft`, `validateCommunityComment`, `validateCommunityReport`, scalable `searchCommunityStores` (400-store benchmark), `searchStoreDishes`, `applyPersonalizedFeedRanking`, Guest comment input hiding, zero mock data, and global `PromptProvider` mounting.
+
+## Phase 80: Auto-Sync Store Categories on Menu Item Save & Strict Home Category Filtering (2026-11-29)
+
+### Completed Work
+- **Auto-Sync Missing Store Categories (`services/catalog.ts`)**:
+  - Added pure helper `mergeStoreCategoriesWithItemCategory` and `ensureStoreCategoryIncludes` (extending `updateStoreProfile` to accept `categories?: string[]`).
+  - Wired `createStoreMenuItem` and `updateStoreMenuItem` to automatically append a dish's category to `public.stores.categories` when the store profile does not already include it, returning `addedStoreCategory`.
+- **Merchant Menu Manager Notification Prompt (`app/(web)/dashboard/menu.tsx`)**:
+  - Updated the dish add/update success banner in `handleSaveItem` so when `res.addedStoreCategory` is returned, the store owner is notified that the category was also automatically added to their store profile's categories alongside the dish success confirmation.
+- **Strict Store & Dish Category Filtering (`app/(mobile)/(tabs)/discover.tsx`)**:
+  - Replaced loose `storeHasMenuInCat` and reversed `targetCat.includes(...)` substring matching (which also suffered from `.includes("") === true`) with exact normalized matching against `r.categories` for stores and `d.category` for dishes.
+- **Verification**:
+  - Added automated assertions in `tests/foundation/responsive-layout.test.ts` testing `mergeStoreCategoriesWithItemCategory`, strict Home filtering, and merchant category-sync banner messaging.
 
 ## Phase 79: Customer/Guest Home Page Simplification, 100% Live Supabase Data, Category Dropdown, QR Modals & Bottom Gap Fix (2026-11-29)
 

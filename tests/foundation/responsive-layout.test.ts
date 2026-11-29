@@ -1215,3 +1215,35 @@ test("Customer/Guest Home page uses 100% live Supabase data, simplified UI, cate
     assert.equal(src.includes("paddingBottom: 110"), false, `${tabFile} should not have paddingBottom: 110`);
   }
 });
+
+test("Adding a dish auto-syncs missing store categories with merchant prompt and Home strictly filters store categories", async () => {
+  const { mergeStoreCategoriesWithItemCategory } = await import("../../services/catalog");
+
+  // Appends missing category when owner forgot it at store creation
+  const added = mergeStoreCategoriesWithItemCategory(["Meals", "Seafood"], "Beverages");
+  assert.deepEqual(added.nextCategories, ["Meals", "Seafood", "Beverages"]);
+  assert.equal(added.addedCategory, "Beverages");
+
+  // Does not duplicate an already-assigned store category
+  const unchanged = mergeStoreCategoriesWithItemCategory(["Meals", "Seafood"], "seafood");
+  assert.deepEqual(unchanged.nextCategories, ["Meals", "Seafood"]);
+  assert.equal(unchanged.addedCategory, null);
+
+  // Handles empty initial store categories cleanly
+  const fromEmpty = mergeStoreCategoriesWithItemCategory([], "Merienda");
+  assert.deepEqual(fromEmpty.nextCategories, ["Merienda"]);
+  assert.equal(fromEmpty.addedCategory, "Merienda");
+
+  // Home screen filters strictly by store categories without menu spillover or empty-string substring bugs
+  const discoverSrc = readSource("app/(mobile)/(tabs)/discover.tsx");
+  assert.equal(discoverSrc.includes("storeHasMenuInCat"), false);
+  assert.equal(discoverSrc.includes("targetCat.includes("), false);
+
+  // Merchant menu manager prompts when a new category is auto-added to the store profile
+  const menuSrc = readSource("app/(web)/dashboard/menu.tsx");
+  assert.equal(menuSrc.includes("res.addedStoreCategory"), true);
+  assert.equal(
+    menuSrc.includes("has also been added to your store profile's categories."),
+    true,
+  );
+});

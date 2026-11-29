@@ -6,7 +6,6 @@ import {
   TextInput,
   Pressable,
   Image,
-  Alert,
   Modal,
   StyleSheet,
   RefreshControl,
@@ -17,6 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import { useAuth } from "../../../context/AuthContext";
 import { useCart } from "../../../context/CartContext";
+import { usePrompt } from "../../../context/PromptContext";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { FoodItem } from "../../../types/restaurant";
 import { MATI_BARANGAYS } from "../../../mock/barangays";
@@ -75,6 +75,7 @@ const isUuid = (val?: string | null): val is string =>
 
 export default function MobileHomeScreen() {
   const { isLoggedIn, user } = useAuth();
+  const { showError, showSuccess } = usePrompt();
   const { totalCount: cartCount } = useCart();
   const router = useRouter();
   const { category } = useLocalSearchParams<{ category?: string }>();
@@ -293,7 +294,7 @@ export default function MobileHomeScreen() {
     );
     const storeId = match?.id && isUuid(match.id) ? match.id : null;
     if (!storeId) {
-      Alert.alert("Reservation Error", "Selected restaurant is currently unavailable.");
+      showError("Reservation Error", "Selected restaurant is currently unavailable.");
       return;
     }
 
@@ -310,14 +311,13 @@ export default function MobileHomeScreen() {
       setShowReservationModal(false);
       await loadLiveCatalog();
 
-      Alert.alert(
+      showSuccess(
         "Reservation Request Sent",
-        `Your reservation for ${data.partySize} at ${data.restaurantName} on ${data.date} (${data.time}) is pending store confirmation.`,
-        [{ text: "OK" }]
+        `Your reservation for ${data.partySize} at ${data.restaurantName} on ${data.date} (${data.time}) is pending store confirmation.`
       );
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Failed to submit reservation";
-      Alert.alert("Reservation Error", message);
+      showError("Reservation Error", message);
     }
   };
 
@@ -345,7 +345,7 @@ export default function MobileHomeScreen() {
       targetStoreId = match?.id && isUuid(match.id) ? match.id : null;
     }
     if (!targetStoreId) {
-      Alert.alert("Order Error", "Could not identify the store for this order.");
+      showError("Order Error", "Could not identify the store for this order.");
       return;
     }
 
@@ -378,18 +378,16 @@ export default function MobileHomeScreen() {
 
       setShowCheckoutModal(false);
 
-      Alert.alert(
+      showSuccess(
         "Order Placed",
         `Order #${createdOrder.orderNumber} has been received. Handshake PIN: ${createdOrder.handshakePin}.`,
-        [
-          { text: "View Orders", onPress: () => router.push("/(mobile)/(tabs)/orders") },
-          { text: "Continue Browsing" },
-        ]
+        "View Orders",
+        () => router.push("/(mobile)/(tabs)/orders")
       );
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : "Could not place order. Please try again.";
-      Alert.alert("Order Failed", message);
+      showError("Order Failed", message);
     }
   };
 
@@ -412,7 +410,7 @@ export default function MobileHomeScreen() {
       (match?.id && isUuid(match.id) ? match.id : null);
 
     if (!storeId) {
-      Alert.alert("Check-in Error", "Could not locate that store for check-in.");
+      showError("Check-in Error", "Could not locate that store for check-in.");
       return;
     }
 
@@ -421,14 +419,13 @@ export default function MobileHomeScreen() {
       void loadNotificationsData();
       setShowScanQrModal(false);
 
-      Alert.alert(
+      showSuccess(
         "Check-in Confirmed",
-        `You checked in at ${storeName}. Your visit has been recorded.`,
-        [{ text: "OK" }]
+        `You checked in at ${storeName}. Your visit has been recorded.`
       );
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Could not record check-in.";
-      Alert.alert("Check-in Error", message);
+      showError("Check-in Error", message);
     }
   };
 
@@ -436,39 +433,25 @@ export default function MobileHomeScreen() {
 
   // Filtered live restaurants with real distance-based delivery ETA
   const restaurantList = useMemo(() => {
-    const targetCat = selectedCategory.toLowerCase().trim().replace(/s$/, "");
+    const targetCat = selectedCategory.toLowerCase().trim();
     const cleanQuery = searchQuery.trim().toLowerCase();
 
     return allLiveStores
       .filter((r) => {
-        const storeHasMenuInCat = foodItems.some(
-          (dish) =>
-            (dish.store?.toLowerCase() === r.name.toLowerCase() ||
-              (dish.storeId && dish.storeId === r.id)) &&
-            (dish.category?.toLowerCase().trim().replace(/s$/, "") === targetCat ||
-              dish.category?.toLowerCase().includes(targetCat) ||
-              targetCat.includes(dish.category?.toLowerCase() || ""))
-        );
-
+        const storeCategories = Array.isArray(r.categories) ? r.categories : [];
         const matchesCat =
           selectedCategory === "All" ||
-          storeHasMenuInCat ||
-          Boolean(
-            r.categories?.some((cat) => {
-              const clean = cat.toLowerCase().trim().replace(/s$/, "");
-              return clean === targetCat || clean.includes(targetCat) || targetCat.includes(clean);
-            })
-          ) ||
-          r.category.toLowerCase().replace(/s$/, "").includes(targetCat) ||
-          targetCat.includes(r.category.toLowerCase().replace(/s$/, "")) ||
-          r.name.toLowerCase().includes(targetCat);
+          storeCategories.some((cat) => {
+            const clean = cat.toLowerCase().trim();
+            return clean.length > 0 && clean === targetCat;
+          });
 
         const matchesQuery =
           cleanQuery === "" ||
           r.name.toLowerCase().includes(cleanQuery) ||
           r.category.toLowerCase().includes(cleanQuery) ||
           (r.barangay || "").toLowerCase().includes(cleanQuery) ||
-          Boolean(r.categories?.some((cat) => cat.toLowerCase().includes(cleanQuery)));
+          storeCategories.some((cat) => cat.toLowerCase().includes(cleanQuery));
 
         return matchesCat && matchesQuery;
       })
@@ -480,26 +463,18 @@ export default function MobileHomeScreen() {
         }),
       }))
       .sort((a, b) => a.eta.roadDistanceKm - b.eta.roadDistanceKm);
-  }, [allLiveStores, foodItems, searchQuery, selectedCategory, userCoords]);
+  }, [allLiveStores, searchQuery, selectedCategory, userCoords]);
 
   // Filtered live dishes
   const trendingDishes = useMemo(() => {
+    const targetCat = selectedCategory.toLowerCase().trim();
     const cleanQuery = searchQuery.trim().toLowerCase();
     return foodItems
       .filter((d) => d.available)
       .filter((d) => {
         if (selectedCategory !== "All") {
-          const target = selectedCategory.toLowerCase().trim().replace(/s$/, "");
-          const dCat = (d.category || "").toLowerCase().trim().replace(/s$/, "");
-          const dName = (d.name || "").toLowerCase().trim();
-          const dStore = (d.store || "").toLowerCase().trim();
-          const matches =
-            dCat === target ||
-            dCat.includes(target) ||
-            target.includes(dCat) ||
-            dName.includes(target) ||
-            dStore.includes(target);
-          if (!matches) return false;
+          const dCat = (d.category || "").toLowerCase().trim();
+          if (!dCat || dCat !== targetCat) return false;
         }
         if (cleanQuery) {
           return (

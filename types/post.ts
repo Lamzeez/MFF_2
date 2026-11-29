@@ -4,14 +4,18 @@
 
 export interface FeedComment {
   id: string;
+  authorId?: string;
   author: string;
+  authorAvatarUrl?: string;
   avatarColor: string;
   text: string;
   timestamp: string;
+  createdAt?: string;
 }
 
 export interface SocialPost {
   id: string;
+  authorId?: string;
   author: string;
   authorInitial: string;
   authorAvatarUrl?: string;

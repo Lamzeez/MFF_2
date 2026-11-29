@@ -9,6 +9,14 @@ import {
   ENGAGEMENT_WEIGHTS,
 } from "../../services/community";
 import { SEED_SOCIAL_POSTS } from "../../mock/posts";
+import {
+  applyPersonalizedFeedRanking,
+  searchCommunityStores,
+  searchStoreDishes,
+  validateCommunityComment,
+  validateCommunityPostDraft,
+  validateCommunityReport,
+} from "../../lib/community-validation";
 
 test("isPopularMatiEatery identifies canonical Mati culinary spots case-insensitively", () => {
   assert.equal(isPopularMatiEatery("Mama Letty's Karenderia"), true);
@@ -198,13 +206,21 @@ test("SEED_SOCIAL_POSTS provides rich initial reviews and fallback for guest bro
   }
 });
 
-test("Guest users can browse community feed while all write interactions are strictly gated", () => {
+test("Guest users can browse community feed while all write interactions and comment input are strictly gated", () => {
   const communitySource = fs.readFileSync(
     path.join(process.cwd(), "app/(mobile)/(tabs)/community.tsx"),
     "utf8"
   );
+  const postDetailSource = fs.readFileSync(
+    path.join(process.cwd(), "components/community/PostDetailModal.tsx"),
+    "utf8"
+  );
+  const serviceSource = fs.readFileSync(
+    path.join(process.cwd(), "services/community.ts"),
+    "utf8"
+  );
 
-  // 1. Loading and fetch state for seamless feed synchronization
+  // 1. Loading and fetch state for seamless live feed synchronization
   assert.equal(communitySource.includes("isLoadingInitial"), true);
 
   // 2. Gating on write interactions
@@ -212,10 +228,175 @@ test("Guest users can browse community feed while all write interactions are str
   assert.equal(communitySource.includes('verifyRegisteredUser("comment on foodie community posts")'), true);
   assert.equal(communitySource.includes('verifyRegisteredUser("post in the foodie community")'), true);
   assert.equal(communitySource.includes('verifyRegisteredUser("report community content")'), true);
-
-  // 3. Guest Mode Welcome Banner & Read-only comments
-  assert.equal(communitySource.includes("GUEST MODE"), true);
-  assert.equal(communitySource.includes("editable={isLoggedIn}"), true);
   assert.equal(communitySource.includes("GuestGateModal"), true);
+
+  // 3. Clean Guest card & NO comment TextInput rendered for Guests in PostDetailModal
+  assert.equal(communitySource.includes("Sign In or Register"), true);
+  assert.equal(postDetailSource.includes("Sign in to leave a comment on this review."), true);
+  assert.equal(postDetailSource.includes("{isLoggedIn ? ("), true);
+
+  // 4. Zero mock fallbacks, Rate Restaurant removed, and floating error prompt used
+  assert.equal(serviceSource.includes("SEED_SOCIAL_POSTS"), false);
+  assert.equal(communitySource.includes("DEFAULT_MATI_STORES"), false);
+  assert.equal(communitySource.includes("Rate Restaurant"), false);
+  assert.equal(communitySource.includes("Alert.alert"), false);
+  assert.equal(communitySource.includes("usePrompt"), true);
+
+  // 5. Required UX features: 3-line clamp + See More, focused PostDetailModal, public profiles, dismiss/report notices
+  assert.equal(communitySource.includes("numberOfLines={3}"), true);
+  assert.equal(communitySource.includes("See More..."), true);
+  assert.equal(communitySource.includes("PostDetailModal"), true);
+  assert.equal(communitySource.includes("CustomerPublicProfileModal"), true);
+  assert.equal(communitySource.includes("StoreTagAutofillInput"), true);
+  assert.equal(
+    communitySource.includes("You reported this post. It is no longer showing in your feed."),
+    true
+  );
+  assert.equal(communitySource.includes("handleUndoDismissPost"), true);
+});
+
+test("validateCommunityPostDraft enforces tagged restaurant, 1-5 star rating, and valid review text", () => {
+  // Missing everything -> invalid
+  const emptyErrors = validateCommunityPostDraft({
+    content: "",
+    taggedRestaurant: "",
+    rating: 0,
+  });
+  assert.ok(emptyErrors.taggedRestaurant);
+  assert.ok(emptyErrors.rating);
+  assert.ok(emptyErrors.content);
+
+  // "None" store name -> invalid
+  const noneStoreErrors = validateCommunityPostDraft({
+    content: "Great food and super fast service here in Mati City!",
+    taggedRestaurant: "None",
+    rating: 4,
+  });
+  assert.ok(noneStoreErrors.taggedRestaurant);
+  assert.equal(noneStoreErrors.content, undefined);
+  assert.equal(noneStoreErrors.rating, undefined);
+
+  // Short review -> invalid
+  const shortContentErrors = validateCommunityPostDraft({
+    content: "Good!",
+    taggedRestaurant: "Estoy Watapamps Store",
+    rating: 5,
+  });
+  assert.ok(shortContentErrors.content);
+
+  // Valid restaurant, rating, and review content -> valid (no field errors)
+  const validErrors = validateCommunityPostDraft({
+    content: "Loved the freshly grilled tuna belly and warm service.",
+    taggedRestaurant: "Estoy Watapamps Store",
+    taggedDish: "Grilled Tuna Belly",
+    rating: 4,
+  });
+  assert.deepEqual(validErrors, {});
+});
+
+test("validateCommunityComment and validateCommunityReport reject empty or overly long inputs", () => {
+  assert.ok(validateCommunityComment(""));
+  assert.ok(validateCommunityComment("   "));
+  assert.equal(validateCommunityComment("Looks delicious!"), undefined);
+
+  assert.ok(validateCommunityReport(""));
+  assert.ok(validateCommunityReport("   "));
+  assert.ok(validateCommunityReport("Spam", "x".repeat(401)));
+  assert.equal(validateCommunityReport("Spam or Unrelated Promotion"), undefined);
+});
+
+test("searchCommunityStores scales cleanly across hundreds of stores with prefix-first ranking", () => {
+  const manyStores = Array.from({ length: 400 }, (_, i) => ({
+    id: `store-${i}`,
+    name: i === 250 ? "Mati Bay Grill" : i === 300 ? "Central Mati Diner" : `Eatery #${i}`,
+    category: i % 2 === 0 ? "Meals" : "Seafood",
+    barangay: i % 3 === 0 ? "Dahican" : "Central",
+  }));
+
+  const search = searchCommunityStores(manyStores, "mati", 25);
+  assert.equal(search.totalMatches, 2);
+  assert.equal(search.results[0].name, "Mati Bay Grill");
+  assert.equal(search.results[1].name, "Central Mati Diner");
+
+  // Empty query caps returned results to keep dropdown fast even with 400+ stores
+  const capped = searchCommunityStores(manyStores, "", 25);
+  assert.equal(capped.totalMatches, 400);
+  assert.equal(capped.results.length, 25);
+
+  // Dish search filters strictly by tagged store
+  const dishes = searchStoreDishes(
+    [
+      { id: "d1", name: "Grilled Tuna", storeId: "store-250", storeName: "Mati Bay Grill", price: 180 },
+      { id: "d2", name: "Halo-Halo", storeId: "store-300", storeName: "Central Mati Diner", price: 95 },
+    ],
+    "Mati Bay Grill",
+    "store-250",
+    "tuna"
+  );
+  assert.equal(dishes.length, 1);
+  assert.equal(dishes[0].name, "Grilled Tuna");
+});
+
+test("applyPersonalizedFeedRanking adjusts feed order based on likes and closed posts", () => {
+  const posts = [
+    {
+      id: "p1",
+      author: "Ana",
+      authorInitial: "A",
+      avatarBg: "bg-[#EA5410]",
+      content: "Review 1",
+      timestamp: "1h ago",
+      likes: 1,
+      hasLiked: false,
+      comments: [],
+      taggedRestaurant: "Disliked Store",
+      engagementScore: 10,
+    },
+    {
+      id: "p2",
+      author: "Ben",
+      authorInitial: "B",
+      avatarBg: "bg-[#EA5410]",
+      content: "Review 2",
+      timestamp: "1h ago",
+      likes: 1,
+      hasLiked: false,
+      comments: [],
+      taggedRestaurant: "Favorite Store",
+      engagementScore: 10,
+    },
+  ];
+
+  const ranked = applyPersonalizedFeedRanking(
+    posts,
+    {
+      dismissedPostIds: [],
+      reportedPostIds: [],
+      dislikedRestaurants: { "disliked store": 2 },
+      likedRestaurants: { "favorite store": 2 },
+    },
+    "trending"
+  );
+
+  assert.equal(ranked[0].id, "p2");
+  assert.equal(ranked[1].id, "p1");
+});
+
+test("Root layout mounts global PromptProvider for system-wide floating dimmed error prompts", () => {
+  const layoutSource = fs.readFileSync(path.join(process.cwd(), "app/_layout.tsx"), "utf8");
+  const promptContextSource = fs.readFileSync(
+    path.join(process.cwd(), "context/PromptContext.tsx"),
+    "utf8"
+  );
+  const discoverSource = fs.readFileSync(
+    path.join(process.cwd(), "app/(mobile)/(tabs)/discover.tsx"),
+    "utf8"
+  );
+
+  assert.equal(layoutSource.includes("PromptProvider"), true);
+  assert.equal(promptContextSource.includes("FloatingErrorModal"), true);
+  assert.equal(promptContextSource.includes("Alert.alert ="), true);
+  assert.equal(discoverSource.includes("Alert.alert"), false);
+  assert.equal(discoverSource.includes("usePrompt"), true);
 });
 

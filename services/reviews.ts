@@ -128,16 +128,19 @@ export async function submitOrderReview(payload: SubmitReviewPayload): Promise<O
 
   // If customer opted to share to Foodie Feed, publish community post
   if (payload.postToCommunity) {
-    try {
-      await createCommunityPost({
-        content:
-          cleanReviewText ||
-          `Just ordered from ${payload.storeName || "Mati Restaurant"}! Rated ${payload.foodRating} ⭐. Highly recommended!`,
-        taggedRestaurant: payload.storeName,
-        rating: payload.foodRating,
-      });
-    } catch (communityErr) {
-      console.warn("[services/reviews] Community post creation failed non-fatally:", communityErr);
+    const resolvedStoreName = (payload.storeName || "").trim();
+    if (resolvedStoreName) {
+      try {
+        await createCommunityPost({
+          content:
+            cleanReviewText ||
+            `Just ordered from ${resolvedStoreName}! Rated ${payload.foodRating}/5 stars. Highly recommended!`,
+          taggedRestaurant: resolvedStoreName,
+          rating: payload.foodRating,
+        });
+      } catch (communityErr) {
+        console.warn("[services/reviews] Community post creation failed non-fatally:", communityErr);
+      }
     }
   }
 
