@@ -48,14 +48,21 @@ export async function fetchNotifications(): Promise<NotificationRow[]> {
 }
 
 /**
- * Marks a specific notification as read.
+ * Marks a specific notification as read for the authenticated user.
  */
 export async function markNotificationRead(notificationId: string): Promise<void> {
   const supabase = getSupabaseClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  if (!session?.user) return;
+
   const { error } = await supabase
     .from("notifications")
     .update({ is_read: true })
-    .eq("id", notificationId);
+    .eq("id", notificationId)
+    .eq("user_id", session.user.id);
 
   if (error) {
     console.error("[services/notifications] markNotificationRead error:", error);

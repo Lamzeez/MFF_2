@@ -1725,3 +1725,112 @@ test("Phase 87: table booking filters, 5-minute cancel grace countermeasures, an
   assert.equal(graceMigrationSrc.includes("interval '5 minutes'"), true);
   assert.equal(graceMigrationSrc.includes("table_reservations_update"), true);
 });
+
+test("Phase 88: Profile revamp, high-impact Personalization, notification mark-as-read, unified TermsModal, and clean FloatingErrorModal", async () => {
+  const {
+    buildPersonalizationInsights,
+    buildPersonalizationSignals,
+    rankDishesForPersonalization,
+    rankStoresForPersonalization,
+    scoreStorePersonalization,
+  } = await import("../../lib/personalization");
+  const { getStreamlinedPolicyForRole } = await import("../../lib/terms-and-conditions");
+
+  // 1. Personalization respects opt-in consent strictly
+  const stores = [
+    { id: "store-a", name: "Alpha Grill", categories: ["BBQ & Grill"] },
+    { id: "store-b", name: "Baywalk Seafood", categories: ["Seafood"] },
+    { id: "store-c", name: "Central Cafe", categories: ["Beverages"] },
+  ];
+
+  const disabledSignals = buildPersonalizationSignals({
+    enabled: false,
+    visits: [{ store_id: "store-b", storeName: "Baywalk Seafood" }],
+    orders: [{ storeId: "store-b", status: "delivered" }],
+    storesById: {
+      "store-a": { categories: ["BBQ & Grill"], name: "Alpha Grill" },
+      "store-b": { categories: ["Seafood"], name: "Baywalk Seafood" },
+      "store-c": { categories: ["Beverages"], name: "Central Cafe" },
+    },
+    favoriteDish: "Kinilaw",
+  });
+  const unranked = rankStoresForPersonalization(stores, disabledSignals);
+  assert.deepEqual(
+    unranked.map((s) => s.id),
+    ["store-a", "store-b", "store-c"]
+  );
+  assert.equal(scoreStorePersonalization(stores[1], disabledSignals).isPersonalizedMatch, false);
+
+  const enabledSignals = buildPersonalizationSignals({
+    enabled: true,
+    visits: [{ store_id: "store-b", storeName: "Baywalk Seafood" }],
+    orders: [{ storeId: "store-b", status: "delivered" }],
+    storesById: {
+      "store-a": { categories: ["BBQ & Grill"], name: "Alpha Grill" },
+      "store-b": { categories: ["Seafood"], name: "Baywalk Seafood" },
+      "store-c": { categories: ["Beverages"], name: "Central Cafe" },
+    },
+    favoriteDish: "Kinilaw",
+  });
+  const ranked = rankStoresForPersonalization(stores, enabledSignals);
+  assert.equal(ranked[0].id, "store-b");
+  assert.equal(ranked[0].personalizationReason, "Frequent favorite");
+
+  const rankedDishes = rankDishesForPersonalization(
+    [
+      { id: "d1", name: "Iced Coffee", storeId: "store-c", category: "Beverages" },
+      { id: "d2", name: "Tuna Kinilaw", storeId: "store-b", category: "Seafood" },
+    ],
+    enabledSignals
+  );
+  assert.equal(rankedDishes[0].id, "d2");
+
+  const insights = buildPersonalizationInsights(enabledSignals, {
+    "store-b": "Baywalk Seafood",
+  });
+  assert.equal(insights.totalCheckIns, 1);
+  assert.equal(insights.totalOrdersTracked, 1);
+  assert.equal(insights.topStoreName, "Baywalk Seafood");
+  assert.deepEqual(insights.topCategories, ["Seafood"]);
+
+  // 2. Unified streamlined Privacy Policy & Terms & Conditions across all roles
+  for (const role of ["customer", "merchant", "rider"] as const) {
+    const policy = getStreamlinedPolicyForRole(role);
+    assert.equal(policy.roleName, "Privacy Policy & Terms & Conditions");
+    assert.equal(policy.sections.length, 2);
+    assert.equal(policy.sections[0].title, "Privacy Policy");
+    assert.match(policy.sections[0].content, /Data Privacy Act of 2012/);
+    assert.equal(policy.sections[1].title, "Terms & Conditions");
+  }
+
+  // 3. Source verification across Profile, FloatingErrorModal, TermsModal, Notifications & Tabs
+  const floatingModalSrc = readSource("components/ui/FloatingErrorModal.tsx");
+  const termsModalSrc = readSource("components/ui/TermsModal.tsx");
+  const profileSrc = readSource("app/(mobile)/(tabs)/profile.tsx");
+  const discoverSrc = readSource("app/(mobile)/(tabs)/discover.tsx");
+  const communitySrc = readSource("app/(mobile)/(tabs)/community.tsx");
+  const mapSrc = readSource("app/(mobile)/(tabs)/map.tsx");
+  const ordersSrc = readSource("app/(mobile)/(tabs)/orders.tsx");
+  const notifSheetSrc = readSource("components/notifications/NotificationsSheet.tsx");
+
+  assert.equal(floatingModalSrc.includes("Tap anywhere outside to dismiss"), false);
+  assert.equal(termsModalSrc.includes("getStreamlinedPolicyForRole"), true);
+
+  assert.equal(profileSrc.includes("Alert.alert"), false);
+  assert.equal(profileSrc.includes("Mama Letty's Karenderia"), false);
+  assert.equal(profileSrc.includes('accessibilityLabel="Review Terms and Conditions"'), false);
+  assert.equal(profileSrc.includes(">Review<"), false);
+  assert.equal(profileSrc.includes('closeButtonLabel="Close"'), true);
+  assert.equal(profileSrc.includes("evaluateReservationLifecycle"), true);
+  assert.equal(profileSrc.includes("markNotificationRead"), true);
+  assert.equal(profileSrc.includes('tab: "reservations"'), true);
+  assert.equal(profileSrc.includes("buildPersonalizationInsights"), true);
+
+  assert.equal(discoverSrc.includes("markNotificationRead"), true);
+  assert.equal(discoverSrc.includes("rankStoresForPersonalization"), true);
+  assert.equal(discoverSrc.includes("rankDishesForPersonalization"), true);
+  assert.equal(communitySrc.includes("personalizationEnabled"), true);
+  assert.equal(mapSrc.includes("favoriteStoreIds"), true);
+  assert.equal(ordersSrc.includes("params.ts"), true);
+  assert.equal(notifSheetSrc.includes("handleCloseSheet"), true);
+});

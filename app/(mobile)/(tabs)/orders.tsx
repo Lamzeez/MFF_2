@@ -67,9 +67,11 @@ export default function MobileOrdersScreen() {
   const { isLoggedIn, user } = useAuth();
   const { showError, showSuccess, showPrompt } = usePrompt();
   const router = useRouter();
-  const params = useLocalSearchParams<{ tab?: string; from?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; from?: string; ts?: string }>();
 
-  const [activeTab, setActiveTab] = useState<"deliveries" | "reservations">("deliveries");
+  const [activeTab, setActiveTab] = useState<"deliveries" | "reservations">(
+    params.tab === "reservations" ? "reservations" : "deliveries"
+  );
   const [bookingFilter, setBookingFilter] = useState<ReservationFilterKey>("all");
   const [liveOrders, setLiveOrders] = useState<LiveOrder[]>([]);
   const [liveReservations, setLiveReservations] = useState<CustomerReservation[]>([]);
@@ -95,7 +97,7 @@ export default function MobileOrdersScreen() {
     } else if (params.tab === "deliveries") {
       setActiveTab("deliveries");
     }
-  }, [params.tab]);
+  }, [params.tab, params.ts]);
 
   // Tick every 1 second when any accepted order or approved booking is inside its 5-minute cancel grace window;
   // otherwise refresh every minute for expiration and stale-order timers.

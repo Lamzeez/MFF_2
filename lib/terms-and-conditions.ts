@@ -210,6 +210,46 @@ export const RIDER_TERMS: RoleTermsDefinition = {
   ],
 };
 
+export const UNIFIED_PRIVACY_POLICY_CONTENT =
+  "Mati FoodFinder is committed to protecting your personal information and upholding your privacy. All data processing activities adhere to the guiding principles of legitimate purpose, transparency, and proportionality as prescribed in the Data Privacy Act of 2012 (R.A. 10173), its Implementing Rules and Regulations (IRR), and issuances of the National Privacy Commission (NPC).";
+
+/**
+ * Returns the streamlined, unified Privacy Policy & Terms & Conditions copy
+ * matching the Store Registration floating policy modal across the entire system.
+ */
+export function getStreamlinedPolicyForRole(
+  role: "customer" | "merchant" | "rider"
+): RoleTermsDefinition {
+  const termsContentByRole: Record<"customer" | "merchant" | "rider", string> = {
+    merchant:
+      "Your access to and use of the Mati FoodFinder Merchant Platform is conditioned on your acceptance of and compliance with these Terms & Conditions. These terms serve as the agreement between you and Mati FoodFinder in relation to your store registration, merchant operations, food hygiene standards, and order fulfillment.",
+    customer:
+      "Your access to and use of the Mati FoodFinder Platform is conditioned on your acceptance of and compliance with these Terms & Conditions. These terms serve as the agreement between you and Mati FoodFinder in relation to your account registration, food ordering, Cash-on-Delivery (COD) verification, table reservations, and community participation.",
+    rider:
+      "Your access to and use of the Mati FoodFinder Courier Platform is conditioned on your acceptance of and compliance with these Terms & Conditions. These terms serve as the agreement between you and Mati FoodFinder in relation to your courier registration, road safety compliance, delivery fulfillment, and Cash-on-Delivery (COD) remittance.",
+  };
+
+  return {
+    role,
+    roleName: "Privacy Policy & Terms & Conditions",
+    version: "1.0.0",
+    lastUpdated: "November 2026",
+    summary: "",
+    sections: [
+      {
+        id: "privacy-policy",
+        title: "Privacy Policy",
+        content: UNIFIED_PRIVACY_POLICY_CONTENT,
+      },
+      {
+        id: "terms-and-conditions",
+        title: "Terms & Conditions",
+        content: termsContentByRole[role],
+      },
+    ],
+  };
+}
+
 /**
  * Helper to fetch terms by role.
  */

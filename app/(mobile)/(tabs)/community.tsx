@@ -20,7 +20,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { useAuth } from "../../../context/AuthContext";
+import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
+import { fetchUserVisits } from "../../../services/visits";
+import { fetchCustomerOrders } from "../../../services/orders";
 import type { SocialPost } from "../../../types/post";
 import {
   fetchLiveStores,
@@ -100,9 +103,15 @@ function CircularAvatar({
 
 export default function MobileCommunityScreen() {
   const { isLoggedIn, user } = useAuth();
+  const { identity } = useSession();
   const { showError, showSuccess } = usePrompt();
   const router = useRouter();
   const { height: windowHeight } = useWindowDimensions();
+
+  const personalizationEnabled = Boolean(
+    isLoggedIn && (identity?.profile?.personalization_consent ?? true)
+  );
+  const [activityStoreAffinity, setActivityStoreAffinity] = useState<Record<string, number>>({});
 
   // Live Supabase Feed & Catalog State (zero mock/hardcoded data)
   const [socialPosts, setSocialPosts] = useState<SocialPost[]>([]);
@@ -270,6 +279,34 @@ export default function MobileCommunityScreen() {
     });
     return () => unsub();
   }, [isLoggedIn, user?.id, loadInitialPosts]);
+
+  // Feed opt-in Personalization: pull visited & ordered store affinities when enabled
+  useEffect(() => {
+    let active = true;
+    if (!isLoggedIn || !personalizationEnabled) {
+      setActivityStoreAffinity({});
+      return;
+    }
+    Promise.all([fetchUserVisits(), fetchCustomerOrders()])
+      .then(([visits, orders]) => {
+        if (!active) return;
+        const map: Record<string, number> = {};
+        for (const v of visits) {
+          const key = (v.storeName || "").trim().toLowerCase();
+          if (key) map[key] = (map[key] || 0) + 2;
+        }
+        for (const o of orders) {
+          if (o.status === "cancelled") continue;
+          const key = (o.storeName || "").trim().toLowerCase();
+          if (key) map[key] = (map[key] || 0) + 1;
+        }
+        setActivityStoreAffinity(map);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isLoggedIn, personalizationEnabled]);
 
   // Load 100% live stores & dishes from Supabase for the autofill searchbar
   useEffect(() => {
@@ -656,12 +693,41 @@ export default function MobileCommunityScreen() {
       return true;
     });
 
-    return applyPersonalizedFeedRanking(filtered, rankingPrefsSnapshot, feedSort);
+    if (!personalizationEnabled) {
+      return applyPersonalizedFeedRanking(
+        filtered,
+        {
+          likedRestaurants: {},
+          dislikedRestaurants: {},
+          dismissedPostIds: [],
+          reportedPostIds: [],
+        },
+        feedSort
+      );
+    }
+
+    const mergedLikedRestaurants: Record<string, number> = {
+      ...rankingPrefsSnapshot.likedRestaurants,
+    };
+    for (const [storeKey, weight] of Object.entries(activityStoreAffinity)) {
+      mergedLikedRestaurants[storeKey] = (mergedLikedRestaurants[storeKey] || 0) + weight;
+    }
+
+    return applyPersonalizedFeedRanking(
+      filtered,
+      {
+        ...rankingPrefsSnapshot,
+        likedRestaurants: mergedLikedRestaurants,
+      },
+      feedSort
+    );
   }, [
     socialPosts,
     feedPrefs.dismissedPostIds,
     feedPrefs.reportedPostIds,
     rankingPrefsSnapshot,
+    personalizationEnabled,
+    activityStoreAffinity,
     feedSort,
     removedNoticeIds,
     sessionReportedIds,

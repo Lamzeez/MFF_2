@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { View, Text, ScrollView, Pressable } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { AppNotification } from "../../services/notifications";
@@ -20,13 +20,24 @@ export function NotificationsSheet({
   onMarkAllRead,
 }: NotificationsSheetProps) {
   const [selectedFilter, setSelectedFilter] = useState<"all" | "order" | "reservation" | "community">("all");
+  const selectedItemRef = useRef(false);
 
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
   const filteredNotifications = notifications.filter(
     (n) => selectedFilter === "all" || n.type === selectedFilter
   );
 
+  const handleCloseSheet = () => {
+    const wasItemSelect = selectedItemRef.current;
+    selectedItemRef.current = false;
+    if (!wasItemSelect && unreadCount > 0 && onMarkAllRead) {
+      onMarkAllRead();
+    }
+    onClose();
+  };
+
   return (
-    <BottomSheetModal visible={visible} onClose={onClose} heightPercent={0.80}>
+    <BottomSheetModal visible={visible} onClose={handleCloseSheet} heightPercent={0.80}>
       {({ handleDismiss }) => (
         <View className="flex-1 bg-white p-5 flex-col">
           {/* Visual Drag Handle Pill */}
@@ -34,17 +45,17 @@ export function NotificationsSheet({
 
           {/* Header */}
           <View className="flex-row justify-between items-center pb-3 border-b border-gray-100">
-            <View>
+            <View className="flex-1 pr-2">
               <Text className="text-xl font-black text-gray-900 tracking-tight">Notifications</Text>
               <Text className="text-xs text-gray-500 font-medium">
                 Live updates for your Mati orders & reservations
               </Text>
             </View>
-            <View className="flex-row items-center gap-2">
-              {onMarkAllRead && (
+            <View className="flex-row items-center gap-2 shrink-0">
+              {onMarkAllRead && unreadCount > 0 && (
                 <Pressable
                   onPress={onMarkAllRead}
-                  className="px-2.5 py-1 bg-orange-50 border border-orange-200 rounded-xl"
+                  className="px-2.5 py-1 bg-orange-50 border border-orange-200 rounded-xl active:bg-orange-100 cursor-pointer"
                 >
                   <Text className="text-[11px] font-bold text-[#EA5410]">Mark all read</Text>
                 </Pressable>
@@ -53,7 +64,7 @@ export function NotificationsSheet({
                 onPress={handleDismiss}
                 accessibilityRole="button"
                 accessibilityLabel="Close notifications sheet"
-                className="w-9 h-9 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200"
+                className="w-9 h-9 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200 cursor-pointer"
               >
                 <Ionicons name="close" size={20} color="#374151" />
               </Pressable>
@@ -97,10 +108,11 @@ export function NotificationsSheet({
                 <Pressable
                   key={notif.id}
                   onPress={() => {
-                    handleDismiss();
+                    selectedItemRef.current = true;
                     onSelectNotification(notif);
+                    handleDismiss();
                   }}
-                  className={`p-3.5 mb-2.5 rounded-2xl border ${
+                  className={`p-3.5 mb-2.5 rounded-2xl border cursor-pointer ${
                     notif.isRead
                       ? "bg-white border-gray-200"
                       : "bg-orange-50/80 border-orange-200"

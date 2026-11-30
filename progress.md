@@ -4,6 +4,25 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-11-30.
 
+## Phase 88: Profile Revamp, High-Impact Personalization Engine, Notification Mark-As-Read, Exact Shortcut Routing & Unified System-Wide Privacy/Terms Modal (2026-11-30)
+
+### Completed Work
+- **High-Impact Opt-In Personalization Engine (`lib/personalization.ts`, `app/(mobile)/(tabs)/profile.tsx`, `app/(mobile)/(tabs)/discover.tsx`, `app/(mobile)/(tabs)/community.tsx`, `app/(mobile)/(tabs)/map.tsx`)**:
+  - Built deterministic, consent-gated `buildPersonalizationSignals`, `scoreStorePersonalization`, `rankStoresForPersonalization`, `rankDishesForPersonalization`, and `buildPersonalizationInsights` driven by real live QR check-ins (`store_visits`), past orders (`orders`), and saved Favorite Dish.
+  - Wired Personalization across all 4 customer surfaces: **Home (`discover.tsx`)** re-ranks restaurants & featured dishes with transparent match pills (`Frequent favorite`, `Checked in Xx`, `Ordered before`, `Matches your taste`) and gates QR check-in when paused; **Community Feed (`community.tsx`)** respects `personalization_consent` and boosts frequented stores when ON (disabling behavioral re-ranking when OFF); **Explore (`map.tsx`)** highlights & prioritizes frequented stores with a `Favorite` pill; **Profile (`profile.tsx`)** displays real live QR Check-Ins, Orders Tracked, `#1 Favorite Spot` (no hardcoded fallback), Top Taste categories, and active surface indicators.
+- **Profile Revamp, Real Active Counts & Exact Quick Shortcut Routing (`app/(mobile)/(tabs)/profile.tsx`, `app/(mobile)/(tabs)/orders.tsx`)**:
+  - Replaced all `Alert.alert` popups with `usePrompt()` floating prompts, removed hardcoded fallback data (`"Mama Letty's Karenderia"`) and emojis, aligned the top header with `Mati FoodFinder` / `Profile`, and removed the topnav `(?)` icon.
+  - Fixed **QUICK SHORTCUTS** to compute real active counts using `isOrderActiveStatus` and `evaluateReservationLifecycle().isActiveBooking` (plus `useFocusEffect` + real-time subscriptions) so expired/completed bookings are never counted as active.
+  - Fixed shortcut redirection by passing `ts: String(Date.now())` alongside `tab: "deliveries"` / `tab: "reservations"` and syncing `orders.tsx` on `[params.tab, params.ts]`, so clicking **Table Bookings** always opens the Table Bookings tab immediately.
+- **Notifications Mark-As-Read Fix (`services/notifications.ts`, `components/notifications/NotificationsSheet.tsx`, `app/(mobile)/(tabs)/profile.tsx`, `app/(mobile)/(tabs)/discover.tsx`)**:
+  - Clicking a notification immediately marks it read in Supabase (`markNotificationRead`) + updates local badge state optimistically and routes to the exact Orders tab (`reservations` vs `deliveries`), and closing the sheet after viewing marks viewed unread notifications read (`markAllNotificationsRead`).
+- **System-Wide Unified Privacy Policy & Terms & Conditions Modal + Clean Floating Prompts (`lib/terms-and-conditions.ts`, `components/ui/TermsModal.tsx`, `components/ui/FloatingErrorModal.tsx`)**:
+  - Unified `TermsModal` across all roles (`customer`, `merchant`, `rider`) to use the clean streamlined `/auth/store-register` floating modal design (`getStreamlinedPolicyForRole` with R.A. 10173 Privacy Policy + Terms & Conditions).
+  - Updated Profile's `ABOUT MATI FOODFINDER -> Terms & Conditions` row: removed the left `(?)` icon, replaced `Review` on the right with an orange `(?)` icon (`#EA5410`), and configured `<TermsModal closeButtonLabel="Close" />`.
+  - Removed `"Tap anywhere outside to dismiss"` from `FloatingErrorModal.tsx`.
+- **Verification**:
+  - Added Phase 88 unit tests in `tests/foundation/responsive-layout.test.ts` covering opt-in personalization ranking/insights, unified streamlined Privacy/Terms across all 3 roles, `FloatingErrorModal`, `profile.tsx`, `discover.tsx`, `community.tsx`, `map.tsx`, `orders.tsx`, and `NotificationsSheet.tsx`.
+
 ## Phase 87: Table Bookings Filters, 5-Minute Cancel Grace Countermeasures & System-Wide Floating Success Prompts (2026-11-30)
 
 ### Completed Work

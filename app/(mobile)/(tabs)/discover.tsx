@@ -15,6 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import { useAuth } from "../../../context/AuthContext";
+import { useSession } from "../../../context/SessionContext";
 import { useCart } from "../../../context/CartContext";
 import { usePrompt } from "../../../context/PromptContext";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -45,12 +46,23 @@ import { createReservation as createBackendReservation } from "../../../services
 import {
   fetchNotifications,
   markAllNotificationsRead as markAllBackendNotificationsRead,
+  markNotificationRead,
   subscribeToNotifications,
   NotificationRow,
   AppNotification,
   formatNotificationTimestamp,
 } from "../../../services/notifications";
-import { recordStoreVisit } from "../../../services/visits";
+import {
+  fetchUserVisits,
+  recordStoreVisit,
+  StoreVisitWithStore,
+} from "../../../services/visits";
+import { getCustomerProfile } from "../../../lib/customer-profile";
+import {
+  buildPersonalizationSignals,
+  rankDishesForPersonalization,
+  rankStoresForPersonalization,
+} from "../../../lib/personalization";
 import { NotificationsSheet } from "../../../components/notifications/NotificationsSheet";
 import { CheckoutSheet, CheckoutConfirmedPayload } from "../../../components/checkout/CheckoutSheet";
 import { ReservationSheet } from "../../../components/reservation/ReservationSheet";
@@ -76,12 +88,19 @@ const isUuid = (val?: string | null): val is string =>
 
 export default function MobileHomeScreen() {
   const { isLoggedIn, user } = useAuth();
-  const { showError, showSuccess } = usePrompt();
+  const { identity } = useSession();
+  const { showError, showSuccess, showPrompt } = usePrompt();
   const { totalCount: cartCount } = useCart();
   const router = useRouter();
   const { category } = useLocalSearchParams<{ category?: string }>();
   const { width: windowWidth } = useWindowDimensions();
   const isTwoCol = windowWidth >= 768;
+
+  const personalizationEnabled = Boolean(
+    isLoggedIn && (identity?.profile?.personalization_consent ?? true)
+  );
+  const [liveVisits, setLiveVisits] = useState<StoreVisitWithStore[]>([]);
+  const [favoriteDishPref, setFavoriteDishPref] = useState<string>("");
 
   // Filter & Search
   const [selectedCategory, setSelectedCategory] = useState("All");
@@ -232,12 +251,34 @@ export default function MobileHomeScreen() {
 
   const displayUnreadCount = liveNotifications.filter((n) => !n.is_read).length;
 
+  const loadPersonalizationData = useCallback(async () => {
+    if (!isLoggedIn || !personalizationEnabled) {
+      setLiveVisits([]);
+      return;
+    }
+    try {
+      const [visits, profileData] = await Promise.all([
+        fetchUserVisits(),
+        getCustomerProfile(user?.id),
+      ]);
+      setLiveVisits(visits);
+      setFavoriteDishPref(profileData?.favoriteDish || "");
+    } catch {
+      // Keep non-blocking fallback if visits fetch fails
+    }
+  }, [isLoggedIn, personalizationEnabled, user?.id]);
+
+  useEffect(() => {
+    void loadPersonalizationData();
+  }, [loadPersonalizationData]);
+
   const handleRefresh = async () => {
     setIsRefreshing(true);
     await Promise.all([
       loadLiveCatalog(),
       isLoggedIn ? loadNotificationsData() : Promise.resolve(),
       isLoggedIn ? loadOrdersData() : Promise.resolve(),
+      isLoggedIn ? loadPersonalizationData() : Promise.resolve(),
     ]);
     setIsRefreshing(false);
   };
@@ -403,9 +444,20 @@ export default function MobileHomeScreen() {
     }
   };
 
-  // Open QR Scanner
+  // Open QR Scanner (respects opt-in Personalization consent)
   const handleOpenScanner = () => {
     if (!verifyRegisteredUser("check in at store counters")) return;
+    if (!personalizationEnabled) {
+      showPrompt({
+        title: "Personalization Paused",
+        message:
+          "Enable Personalization Mode in your Profile to record in-store QR check-ins and tailor your restaurant recommendations.",
+        tone: "error",
+        actionLabel: "Open Profile",
+        onAction: () => router.push("/(mobile)/(tabs)/profile"),
+      });
+      return;
+    }
     setShowScanQrModal(true);
   };
 
@@ -429,12 +481,15 @@ export default function MobileHomeScreen() {
     try {
       await recordStoreVisit(storeId, "qr_scan");
       void loadNotificationsData();
+      void loadPersonalizationData();
       setShowScanQrModal(false);
 
-      showSuccess(
-        "Check-in Confirmed",
-        `You checked in at ${storeName}. Your visit has been recorded.`
-      );
+      setTimeout(() => {
+        showSuccess(
+          "Check-in Confirmed",
+          `You checked in at ${storeName}. Your personalized recommendations have been updated.`
+        );
+      }, 180);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Could not record check-in.";
       showError("Check-in Error", message);
@@ -443,12 +498,29 @@ export default function MobileHomeScreen() {
 
   const allLiveStores = useMemo(() => Object.values(restaurants), [restaurants]);
 
-  // Filtered live restaurants with real distance-based delivery ETA
+  const personalizationSignals = useMemo(() => {
+    const storesById: Record<
+      string,
+      { categories?: string[] | null; cuisine?: string | null; name?: string | null }
+    > = {};
+    for (const s of allLiveStores) {
+      storesById[s.id] = { categories: s.categories, cuisine: s.category, name: s.name };
+    }
+    return buildPersonalizationSignals({
+      enabled: personalizationEnabled,
+      visits: liveVisits,
+      orders: liveOrders,
+      storesById,
+      favoriteDish: favoriteDishPref,
+    });
+  }, [allLiveStores, personalizationEnabled, liveVisits, liveOrders, favoriteDishPref]);
+
+  // Filtered live restaurants with real distance-based delivery ETA & opt-in personalization ranking
   const restaurantList = useMemo(() => {
     const targetCat = selectedCategory.toLowerCase().trim();
     const cleanQuery = searchQuery.trim().toLowerCase();
 
-    return allLiveStores
+    const matched = allLiveStores
       .filter((r) => {
         const storeCategories = Array.isArray(r.categories) ? r.categories : [];
         const matchesCat =
@@ -475,13 +547,32 @@ export default function MobileHomeScreen() {
         }),
       }))
       .sort((a, b) => a.eta.roadDistanceKm - b.eta.roadDistanceKm);
-  }, [allLiveStores, searchQuery, selectedCategory, userCoords]);
 
-  // Filtered live dishes
+    const rankedStores = rankStoresForPersonalization(
+      matched.map((item) => item.store),
+      personalizationSignals
+    );
+    const etaById = new Map(matched.map((item) => [item.store.id || item.store.name, item.eta]));
+
+    return rankedStores.map((ranked) => ({
+      store: ranked,
+      eta: etaById.get(ranked.id || ranked.name)!,
+      personalizationReason: ranked.personalizationReason,
+    }));
+  }, [allLiveStores, searchQuery, selectedCategory, userCoords, personalizationSignals]);
+
+  const hasActivePersonalizationMatches = useMemo(
+    () =>
+      personalizationEnabled &&
+      restaurantList.some((entry) => Boolean(entry.personalizationReason)),
+    [personalizationEnabled, restaurantList]
+  );
+
+  // Filtered live dishes (re-ranked by opt-in Personalization when enabled)
   const trendingDishes = useMemo(() => {
     const targetCat = selectedCategory.toLowerCase().trim();
     const cleanQuery = searchQuery.trim().toLowerCase();
-    return foodItems
+    const filtered = foodItems
       .filter((d) => d.available)
       .filter((d) => {
         if (selectedCategory !== "All") {
@@ -497,7 +588,8 @@ export default function MobileHomeScreen() {
         }
         return true;
       });
-  }, [foodItems, searchQuery, selectedCategory]);
+    return rankDishesForPersonalization(filtered, personalizationSignals);
+  }, [foodItems, searchQuery, selectedCategory, personalizationSignals]);
 
   const qrStoreOptions = useMemo(
     () =>
@@ -757,10 +849,16 @@ export default function MobileHomeScreen() {
 
           {/* 5. RESTAURANTS LIST (100% Live Supabase Data) */}
           <View className="mb-4">
-            <View className="px-4 pb-2.5 flex-row items-center justify-between">
+            <View className="px-4 pb-2.5 flex-row items-center justify-between gap-2">
               <Text className="text-base font-black text-gray-900 tracking-tight">
                 Restaurants in Mati City
               </Text>
+              {hasActivePersonalizationMatches && (
+                <View className="flex-row items-center gap-1 bg-orange-50 border border-orange-200 px-2.5 py-0.5 rounded-full">
+                  <Ionicons name="sparkles" size={11} color="#EA5410" />
+                  <Text className="text-[10px] font-bold text-[#EA5410]">For You</Text>
+                </View>
+              )}
             </View>
 
             {!catalogLoaded ? (
@@ -792,7 +890,7 @@ export default function MobileHomeScreen() {
               </View>
             ) : (
               <View className="px-4 flex-row flex-wrap gap-3">
-                {restaurantList.map(({ store: resto, eta }) => {
+                {restaurantList.map(({ store: resto, eta, personalizationReason }) => {
                   const hasRatings = (resto.reviews ?? 0) > 0 && Boolean(resto.rating);
                   const availableTablesCount =
                     typeof resto.availableTables === "number" ? resto.availableTables : 0;
@@ -826,11 +924,18 @@ export default function MobileHomeScreen() {
                           resizeMode="cover"
                         />
 
-                        {/* Subtle Status / Table Availability Badges */}
+                        {/* Subtle Status / Personalization / Table Availability Badges */}
                         <View className="absolute top-2.5 left-2.5 right-2.5 flex-row items-center justify-between gap-2">
                           {!isStoreCurrentlyOpen(resto.isOpen !== false, resto.hours) ? (
                             <View className="bg-gray-900/85 px-2.5 py-1 rounded-full">
                               <Text className="text-[10px] font-bold text-white">Closed</Text>
+                            </View>
+                          ) : personalizationReason ? (
+                            <View className="bg-white/95 px-2.5 py-1 rounded-full flex-row items-center gap-1 border border-orange-200">
+                              <Ionicons name="sparkles" size={10} color="#EA5410" />
+                              <Text className="text-[10px] font-bold text-[#EA5410]">
+                                {personalizationReason}
+                              </Text>
                             </View>
                           ) : (
                             <View />
@@ -1048,17 +1153,32 @@ export default function MobileHomeScreen() {
         onClose={() => setShowNotificationsModal(false)}
         notifications={displayNotifications}
         onMarkAllRead={async () => {
+          setLiveNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
           try {
             await markAllBackendNotificationsRead();
-            await loadNotificationsData();
           } catch (e) {
             console.warn("Could not mark all notifications read:", e);
+            void loadNotificationsData();
           }
         }}
         onSelectNotification={(notif) => {
+          if (!notif.isRead) {
+            setLiveNotifications((prev) =>
+              prev.map((n) => (n.id === notif.id ? { ...n, is_read: true } : n))
+            );
+            void markNotificationRead(notif.id).catch(() => void loadNotificationsData());
+          }
           setShowNotificationsModal(false);
-          if (notif.type === "order" || notif.type === "reservation") {
-            router.push("/(mobile)/(tabs)/orders");
+          if (notif.type === "reservation") {
+            router.push({
+              pathname: "/(mobile)/(tabs)/orders",
+              params: { tab: "reservations", ts: String(Date.now()) },
+            });
+          } else if (notif.type === "order") {
+            router.push({
+              pathname: "/(mobile)/(tabs)/orders",
+              params: { tab: "deliveries", ts: String(Date.now()) },
+            });
           } else if (notif.type === "community") {
             router.push("/(mobile)/(tabs)/community");
           }

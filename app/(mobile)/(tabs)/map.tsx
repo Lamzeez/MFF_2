@@ -16,8 +16,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import * as Location from "expo-location";
 import { useAuth } from "../../../context/AuthContext";
+import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
 import { useCart } from "../../../context/CartContext";
+import { fetchUserVisits } from "../../../services/visits";
 import { RestaurantProfile, FoodItem } from "../../../types/restaurant";
 import { MATI_BARANGAYS } from "../../../mock/barangays";
 import {
@@ -26,7 +28,7 @@ import {
   fetchLiveMenuItems,
   subscribeToCatalogLiveSignals,
 } from "../../../services/catalog";
-import { createOrder } from "../../../services/orders";
+import { createOrder, fetchCustomerOrders } from "../../../services/orders";
 import { createReservation } from "../../../services/reservations";
 import { RestaurantProfileSheet } from "../../../components/restaurant/RestaurantProfileSheet";
 import { CheckoutSheet, CheckoutConfirmedPayload } from "../../../components/checkout/CheckoutSheet";
@@ -88,8 +90,38 @@ interface ExploreSpotItem {
 
 export default function MobileMapScreen() {
   const { isLoggedIn } = useAuth();
+  const { identity } = useSession();
   const { showError, showSuccess } = usePrompt();
   const { addItem, totalCount: cartCount } = useCart();
+
+  const personalizationEnabled = Boolean(
+    isLoggedIn && (identity?.profile?.personalization_consent ?? true)
+  );
+  const [favoriteStoreIds, setFavoriteStoreIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    let active = true;
+    if (!isLoggedIn || !personalizationEnabled) {
+      setFavoriteStoreIds(new Set());
+      return;
+    }
+    Promise.all([fetchUserVisits(), fetchCustomerOrders()])
+      .then(([visits, orders]) => {
+        if (!active) return;
+        const favs = new Set<string>();
+        for (const v of visits) {
+          if (v.store_id) favs.add(v.store_id);
+        }
+        for (const o of orders) {
+          if (o.status !== "cancelled" && o.storeId) favs.add(o.storeId);
+        }
+        setFavoriteStoreIds(favs);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isLoggedIn, personalizationEnabled]);
   const router = useRouter();
   const params = useLocalSearchParams<{ storeId?: string; storeName?: string }>();
   const { width: windowWidth } = useWindowDimensions();
@@ -370,16 +402,28 @@ export default function MobileMapScreen() {
     [spotsWithEvaluation, selectedCategory]
   );
 
-  // Filter & Sort live stores (Category + Near Me <=3km / Open Now / Deliverable)
-  const sortedSpots = useMemo(
-    () =>
-      filterAndSortMapSpots(spotsWithEvaluation, {
-        activeFilter,
-        selectedCategory,
-        nearMeMaxKm: NEAR_ME_MAX_ROAD_KM,
-      }),
-    [spotsWithEvaluation, activeFilter, selectedCategory]
-  );
+  // Filter & Sort live stores (Category + Near Me <=3km / Open Now / Deliverable + Personalization favorites)
+  const sortedSpots = useMemo(() => {
+    const base = filterAndSortMapSpots(spotsWithEvaluation, {
+      activeFilter,
+      selectedCategory,
+      nearMeMaxKm: NEAR_ME_MAX_ROAD_KM,
+    });
+    if (!personalizationEnabled || favoriteStoreIds.size === 0 || activeFilter === "closest") {
+      return base;
+    }
+    return [...base].sort((a, b) => {
+      const aFav = favoriteStoreIds.has(a.storeId) ? 1 : 0;
+      const bFav = favoriteStoreIds.has(b.storeId) ? 1 : 0;
+      return bFav - aFav;
+    });
+  }, [
+    spotsWithEvaluation,
+    activeFilter,
+    selectedCategory,
+    personalizationEnabled,
+    favoriteStoreIds,
+  ]);
 
   const hasActiveFilter = selectedCategory !== "All" || activeFilter !== "all";
 
@@ -1334,20 +1378,28 @@ export default function MobileMapScreen() {
                           <Text className="font-bold text-gray-900 text-xs flex-1" numberOfLines={1}>
                             {spot.name}
                           </Text>
-                          <View
-                            className={`px-2 py-0.5 rounded-full border shrink-0 ${
-                              spot.isOpenNow
-                                ? "bg-emerald-50 border-emerald-200"
-                                : "bg-gray-100 border-gray-200"
-                            }`}
-                          >
-                            <Text
-                              className={`text-[10px] font-bold ${
-                                spot.isOpenNow ? "text-emerald-700" : "text-gray-500"
+                          <View className="flex-row items-center gap-1 shrink-0">
+                            {personalizationEnabled && favoriteStoreIds.has(spot.storeId) && (
+                              <View className="px-1.5 py-0.5 rounded-full bg-orange-50 border border-orange-200 flex-row items-center gap-0.5">
+                                <Ionicons name="sparkles" size={9} color="#EA5410" />
+                                <Text className="text-[9px] font-bold text-[#EA5410]">Favorite</Text>
+                              </View>
+                            )}
+                            <View
+                              className={`px-2 py-0.5 rounded-full border shrink-0 ${
+                                spot.isOpenNow
+                                  ? "bg-emerald-50 border-emerald-200"
+                                  : "bg-gray-100 border-gray-200"
                               }`}
                             >
-                              {spot.isOpenNow ? "Open" : "Closed"}
-                            </Text>
+                              <Text
+                                className={`text-[10px] font-bold ${
+                                  spot.isOpenNow ? "text-emerald-700" : "text-gray-500"
+                                }`}
+                              >
+                                {spot.isOpenNow ? "Open" : "Closed"}
+                              </Text>
+                            </View>
                           </View>
                         </View>
 
