@@ -2,7 +2,18 @@
 
 > Living project memory for Codex/agents. Update after meaningful
 > development sessions. Last repository review used for this snapshot:
-> 2026-11-30.
+> 2026-12-02.
+
+## Phase 89: Community Public Profile Modal Avatar Clipping Fix & Return-to-Viewed-Post Restoration (2026-12-02)
+
+### Completed Work
+- **Fixed Clipped Profile Avatar Over Cover Photo (`components/community/CustomerPublicProfileModal.tsx`)**:
+  - Moved the cover banner inside `<ScrollView>` (keeping the `×` close button pinned top-right above the scroll viewport) so the overlapping `-mt-9` circular avatar renders cleanly over the cover photo without its top half getting clipped by the `ScrollView` viewport.
+  - Decoupled `onViewOwnProfile` and `onSelectPost` from `onClose` so intentional navigation from the profile card does not collide with return-to-post restoration.
+- **Return to Viewed Post on Profile Close (`app/(mobile)/(tabs)/community.tsx`)**:
+  - Added `returnToPostDetailId` state so opening a user's public profile from inside a focused post or its comment section remembers that post ID and restores `PostDetailModal` immediately when the profile modal is closed (while clearing `returnToPostDetailId` if the user explicitly picks another review or opens their own profile).
+- **Verification**:
+  - Added Phase 89 regression test in `tests/foundation/responsive-layout.test.ts` verifying both fixes.
 
 ## Phase 88: Profile Revamp, High-Impact Personalization Engine, Notification Mark-As-Read, Exact Shortcut Routing & Unified System-Wide Privacy/Terms Modal (2026-11-30)
 

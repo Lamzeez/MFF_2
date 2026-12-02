@@ -140,6 +140,7 @@ export default function MobileCommunityScreen() {
   // Modals
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [activePostDetailId, setActivePostDetailId] = useState<string | null>(null);
+  const [returnToPostDetailId, setReturnToPostDetailId] = useState<string | null>(null);
   const [viewingAuthor, setViewingAuthor] = useState<{ id: string; name: string } | null>(null);
   const [showGuestGateModal, setShowGuestGateModal] = useState(false);
   const [guestGateAction, setGuestGateAction] = useState<string>(
@@ -382,11 +383,13 @@ export default function MobileCommunityScreen() {
   };
 
   // Open public customer profile modal (accessible to both Guest & Registered Users)
+  // Remember any currently open post so closing the profile returns to that exact post
   const handlePressAuthor = (authorId: string | undefined, authorName: string) => {
     if (!authorId) {
       showError("Profile Unavailable", "This customer's public profile could not be found.");
       return;
     }
+    setReturnToPostDetailId(activePostDetailId);
     setActivePostDetailId(null);
     setViewingAuthor({ id: authorId, name: authorName });
   };
@@ -1532,14 +1535,26 @@ export default function MobileCommunityScreen() {
         authorName={viewingAuthor?.name || ""}
         isCurrentUser={Boolean(isLoggedIn && user?.id && viewingAuthor?.id === user.id)}
         storeRatingByName={storeRatingByName}
-        onViewOwnProfile={() => router.push("/(mobile)/(tabs)/profile")}
+        onViewOwnProfile={() => {
+          setReturnToPostDetailId(null);
+          setViewingAuthor(null);
+          router.push("/(mobile)/(tabs)/profile");
+        }}
         onSelectPost={(post) => {
+          setReturnToPostDetailId(null);
+          setViewingAuthor(null);
           setSocialPosts((prev) =>
             prev.some((p) => p.id === post.id) ? prev : [post, ...prev]
           );
           setActivePostDetailId(post.id);
         }}
-        onClose={() => setViewingAuthor(null)}
+        onClose={() => {
+          setViewingAuthor(null);
+          if (returnToPostDetailId) {
+            setActivePostDetailId(returnToPostDetailId);
+            setReturnToPostDetailId(null);
+          }
+        }}
       />
 
       {/* 7. GUEST SIGN-IN MODAL */}

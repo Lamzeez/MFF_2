@@ -1834,3 +1834,19 @@ test("Phase 88: Profile revamp, high-impact Personalization, notification mark-a
   assert.equal(ordersSrc.includes("params.ts"), true);
   assert.equal(notifSheetSrc.includes("handleCloseSheet"), true);
 });
+
+test("Phase 89: Community public profile modal renders unclipped avatar over cover and returns to viewed post on close", () => {
+  const profileModalSrc = readSource("components/community/CustomerPublicProfileModal.tsx");
+  const communitySrc = readSource("app/(mobile)/(tabs)/community.tsx");
+
+  // Cover header must live inside ScrollView so the -mt-9 circular avatar overlaps cleanly without clipping
+  const scrollIdx = profileModalSrc.indexOf("<ScrollView");
+  const coverIdx = profileModalSrc.indexOf("Cover Header inside ScrollView");
+  const avatarIdx = profileModalSrc.indexOf("Circular Avatar Overlap");
+  assert.ok(scrollIdx > 0 && coverIdx > scrollIdx && avatarIdx > coverIdx);
+
+  // Closing the profile modal restores the viewed post when opened from a post / comment section
+  assert.equal(communitySrc.includes("returnToPostDetailId"), true);
+  assert.equal(communitySrc.includes("setReturnToPostDetailId(activePostDetailId)"), true);
+  assert.equal(communitySrc.includes("setActivePostDetailId(returnToPostDetailId)"), true);
+});
