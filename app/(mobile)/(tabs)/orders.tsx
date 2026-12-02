@@ -53,6 +53,12 @@ import {
   matchesReservationFilter,
   ReservationFilterKey,
 } from "../../../lib/orders-lifecycle";
+import {
+  MAX_CANCELLATIONS_PER_HOUR,
+  evaluateCancellationRateLimit,
+  loadActorCancellationTimestamps,
+  recordActorCancellationTimestamp,
+} from "../../../lib/merchant-ops";
 import MatiInteractiveMap, { MapMarker } from "../../../components/map/MatiInteractiveMap";
 import { resolveMatiCoordinates } from "../../../lib/mati-routing";
 import { calculateHaversineDistanceKm } from "../../../lib/geo-serviceability";
@@ -361,6 +367,19 @@ export default function MobileOrdersScreen() {
 
   // Customer cancels a pre-prep order (placed anytime; accepted within 5-minute grace window)
   const handleCancelOrder = (order: LiveOrder) => {
+    const actorKey = `customer:${user?.id || "customer"}`;
+    const rateLimit = evaluateCancellationRateLimit(
+      loadActorCancellationTimestamps(actorKey),
+      Date.now()
+    );
+    if (!rateLimit.allowed) {
+      showError(
+        "Cancellation Limit Reached",
+        `You can only cancel up to ${MAX_CANCELLATIONS_PER_HOUR} orders or bookings per hour. Please wait ${rateLimit.retryAfterLabel} before cancelling again.`
+      );
+      return;
+    }
+
     const livePolicy = getCustomerCancelPolicy(order.status, order.updatedAt, Date.now());
     if (!livePolicy.canDirectCancel) {
       if (order.storePhone) {
@@ -413,9 +432,22 @@ export default function MobileOrdersScreen() {
           return;
         }
 
+        const recheckLimit = evaluateCancellationRateLimit(
+          loadActorCancellationTimestamps(actorKey),
+          Date.now()
+        );
+        if (!recheckLimit.allowed) {
+          showError(
+            "Cancellation Limit Reached",
+            `You can only cancel up to ${MAX_CANCELLATIONS_PER_HOUR} orders or bookings per hour. Please wait ${recheckLimit.retryAfterLabel} before cancelling again.`
+          );
+          return;
+        }
+
         setCancellingOrderId(order.id);
         try {
           await updateOrderStatus(order.id, "cancelled", "customer", "Cancelled by customer");
+          recordActorCancellationTimestamp(actorKey, Date.now());
           await loadLiveOrders();
           showSuccess("Order Cancelled", `Order #${order.orderNumber} has been cancelled.`);
         } catch (err: unknown) {
@@ -441,6 +473,19 @@ export default function MobileOrdersScreen() {
 
   // Customer cancels a pending booking anytime, or an approved booking within 5 minutes of approval
   const handleCancelReservation = (res: CustomerReservation, restoName: string) => {
+    const actorKey = `customer:${user?.id || "customer"}`;
+    const rateLimit = evaluateCancellationRateLimit(
+      loadActorCancellationTimestamps(actorKey),
+      Date.now()
+    );
+    if (!rateLimit.allowed) {
+      showError(
+        "Cancellation Limit Reached",
+        `You can only cancel up to ${MAX_CANCELLATIONS_PER_HOUR} orders or bookings per hour. Please wait ${rateLimit.retryAfterLabel} before cancelling again.`
+      );
+      return;
+    }
+
     const livePolicy = getReservationCancelPolicy(res, Date.now());
     if (!livePolicy.canDirectCancel) {
       if (res.storePhone) {
@@ -493,6 +538,18 @@ export default function MobileOrdersScreen() {
           return;
         }
 
+        const recheckLimit = evaluateCancellationRateLimit(
+          loadActorCancellationTimestamps(actorKey),
+          Date.now()
+        );
+        if (!recheckLimit.allowed) {
+          showError(
+            "Cancellation Limit Reached",
+            `You can only cancel up to ${MAX_CANCELLATIONS_PER_HOUR} orders or bookings per hour. Please wait ${recheckLimit.retryAfterLabel} before cancelling again.`
+          );
+          return;
+        }
+
         setCancellingReservationId(res.id);
         try {
           await updateReservationStatus(
@@ -501,6 +558,7 @@ export default function MobileOrdersScreen() {
             "Cancelled by customer",
             "customer"
           );
+          recordActorCancellationTimestamp(actorKey, Date.now());
           await loadLiveReservations();
           showSuccess("Booking Cancelled", `Your table booking at ${restoName} has been cancelled.`);
         } catch (err: unknown) {

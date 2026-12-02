@@ -281,7 +281,6 @@ export default function StoreProfileScreen() {
         discount: payload.discount,
         customerCoordinates: payload.customerCoordinates,
         storeHours: store?.hours,
-        bypassHoursCheck: true,
       });
 
       setShowCheckoutSheet(false);

@@ -17,6 +17,7 @@ export interface SubscriptionTierDefinition {
 
 export const SUBSCRIPTION_TRIAL_MONTHS = 2;
 export const SUBSCRIPTION_GRACE_PERIOD_DAYS = 7;
+export const SUBSCRIPTION_EXPIRY_WARNING_DAYS = 7;
 
 export const SUBSCRIPTION_TIERS: readonly SubscriptionTierDefinition[] = [
   {
@@ -44,10 +45,10 @@ export const SUBSCRIPTION_TIERS: readonly SubscriptionTierDefinition[] = [
     periodLabel: "/month",
     headerBgHex: "#155EEF",
     badgeText: "Popular for active Mati eateries",
-    maxMenuItems: 60,
+    maxMenuItems: 40,
     maxGalleryPhotos: 10,
     features: [
-      "Up to 60 menu items",
+      "Up to 40 menu items",
       "10 gallery photos",
       "Everything in Basic Plan",
       "Delivery toggle + details",
@@ -62,13 +63,13 @@ export const SUBSCRIPTION_TIERS: readonly SubscriptionTierDefinition[] = [
     periodLabel: "/month",
     headerBgHex: "#EA9300",
     badgeText: "Built for multi-branch restaurants",
-    maxMenuItems: null,
-    maxGalleryPhotos: null,
+    maxMenuItems: 100,
+    maxGalleryPhotos: 40,
     features: [
-      "Unlimited menu items",
-      "Unlimited gallery photos",
+      "Up to 100 menu items",
+      "Up to 40 gallery photos",
       "Everything in Standard Plan",
-      "External menu API linking",
+      "Foodie Community Access",
       "Priority placement in search results",
       "Multiple branches + Verified badge",
     ],
@@ -96,9 +97,13 @@ export interface StoreSubscriptionSummary {
   isGracePeriod: boolean;
   isTrialExpired: boolean;
   isTemporarilyOffline: boolean;
+  isExpiringSoon: boolean;
   daysRemaining: number | null;
   graceDaysRemaining: number | null;
+  startDateLabel: string | null;
+  endDateLabel: string | null;
   trialEndDateLabel: string | null;
+  expiryWarningMessage: string | null;
   shortBadgeLabel: string;
   headline: string;
   detailMessage: string;
@@ -122,6 +127,8 @@ export function resolveStoreSubscriptionSummary(
     trialStartedAt?: string | null;
     trialEndsAt?: string | null;
     subscribedAt?: string | null;
+    billingCycleStart?: string | null;
+    billingCycleEnd?: string | null;
   },
   nowMs: number = Date.now()
 ): StoreSubscriptionSummary {
@@ -131,19 +138,36 @@ export function resolveStoreSubscriptionSummary(
     SUBSCRIPTION_TIERS.find((item) => item.id === tier) || SUBSCRIPTION_TIERS[0];
 
   const isActivePaid = status === "active";
-  const endMs = input.trialEndsAt ? Date.parse(input.trialEndsAt) : NaN;
-  const hasValidEnd = Number.isFinite(endMs);
-  const daysRemaining = hasValidEnd
-    ? Math.max(0, Math.ceil((endMs - nowMs) / (24 * 60 * 60 * 1000)))
-    : null;
-  const trialEndDateLabel = formatShortDate(input.trialEndsAt);
-
-  const isTrialExpired =
-    !isActivePaid &&
-    (status === "expired" || (hasValidEnd && endMs <= nowMs));
-  const isTrialActive = !isActivePaid && !isTrialExpired;
 
   if (isActivePaid) {
+    const startIso = input.billingCycleStart || input.subscribedAt || input.trialStartedAt || null;
+    let endIso = input.billingCycleEnd || null;
+    if (!endIso && startIso) {
+      const startMs = Date.parse(startIso);
+      if (Number.isFinite(startMs)) {
+        endIso = new Date(startMs + 30 * 24 * 60 * 60 * 1000).toISOString();
+      }
+    }
+
+    const endMs = endIso ? Date.parse(endIso) : NaN;
+    const hasValidEnd = Number.isFinite(endMs);
+    const daysRemaining = hasValidEnd
+      ? Math.max(0, Math.ceil((endMs - nowMs) / (24 * 60 * 60 * 1000)))
+      : null;
+
+    const startDateLabel = formatShortDate(startIso);
+    const endDateLabel = formatShortDate(endIso);
+    const isExpiringSoon =
+      daysRemaining !== null &&
+      daysRemaining > 0 &&
+      daysRemaining <= SUBSCRIPTION_EXPIRY_WARNING_DAYS;
+
+    const expiryWarningMessage = isExpiringSoon
+      ? `Your ${tierDef.name} Plan ends in ${daysRemaining} day${daysRemaining === 1 ? "" : "s"}${
+          endDateLabel ? ` (${endDateLabel})` : ""
+        }. Renew early to keep your store active without interruption.`
+      : null;
+
     return {
       tier,
       tierDef,
@@ -153,15 +177,32 @@ export function resolveStoreSubscriptionSummary(
       isGracePeriod: false,
       isTrialExpired: false,
       isTemporarilyOffline: false,
-      daysRemaining: null,
+      isExpiringSoon,
+      daysRemaining,
       graceDaysRemaining: null,
-      trialEndDateLabel,
+      startDateLabel,
+      endDateLabel,
+      trialEndDateLabel: endDateLabel,
+      expiryWarningMessage,
       shortBadgeLabel: `${tierDef.name} Plan • ₱${tierDef.pricePhp}/mo`,
       headline: `${tierDef.name} Plan (₱${tierDef.pricePhp}/month)`,
-      detailMessage:
-        "Your store subscription is active with zero commission on orders or reservations.",
+      detailMessage: endDateLabel
+        ? `Active with zero commission. Current cycle runs ${startDateLabel || "today"} to ${endDateLabel}.`
+        : "Your store subscription is active with zero commission on orders or bookings.",
     };
   }
+
+  const endMs = input.trialEndsAt ? Date.parse(input.trialEndsAt) : NaN;
+  const hasValidEnd = Number.isFinite(endMs);
+  const daysRemaining = hasValidEnd
+    ? Math.max(0, Math.ceil((endMs - nowMs) / (24 * 60 * 60 * 1000)))
+    : null;
+  const startDateLabel = formatShortDate(input.trialStartedAt);
+  const trialEndDateLabel = formatShortDate(input.trialEndsAt);
+
+  const isTrialExpired =
+    !isActivePaid &&
+    (status === "expired" || (hasValidEnd && endMs <= nowMs));
 
   if (isTrialExpired) {
     const msSinceEnd = hasValidEnd ? Math.max(0, nowMs - endMs) : 0;
@@ -181,14 +222,18 @@ export function resolveStoreSubscriptionSummary(
         isGracePeriod: true,
         isTrialExpired: true,
         isTemporarilyOffline: false,
+        isExpiringSoon: true,
         daysRemaining: 0,
         graceDaysRemaining,
+        startDateLabel,
+        endDateLabel: trialEndDateLabel,
         trialEndDateLabel,
+        expiryWarningMessage: `Your trial ended${trialEndDateLabel ? ` on ${trialEndDateLabel}` : ""}. ${graceDaysRemaining} grace day${graceDaysRemaining === 1 ? "" : "s"} left before storefront goes offline.`,
         shortBadgeLabel: `Grace Period (${graceDaysRemaining}d left)`,
         headline: `Subscription Expired • 7-Day Grace Period (${graceDaysRemaining} Days Left)`,
         detailMessage: trialEndDateLabel
-          ? `Your 2-month free trial ended on ${trialEndDateLabel}. Your store is currently in a 7-day grace period with ${graceDaysRemaining} day${graceDaysRemaining === 1 ? "" : "s"} remaining. Please choose a plan before your grace period ends to prevent your storefront from going offline.`
-          : `Your trial has ended. You have ${graceDaysRemaining} days remaining in your 7-day grace period to select a plan.`,
+          ? `Your 2-month free trial ended on ${trialEndDateLabel}. ${graceDaysRemaining} grace day${graceDaysRemaining === 1 ? "" : "s"} remaining. Select a plan to keep your storefront online.`
+          : `Your trial has ended. ${graceDaysRemaining} grace days left to select a plan.`,
       };
     }
 
@@ -201,18 +246,31 @@ export function resolveStoreSubscriptionSummary(
       isGracePeriod: false,
       isTrialExpired: true,
       isTemporarilyOffline: true,
+      isExpiringSoon: false,
       daysRemaining: 0,
       graceDaysRemaining: 0,
+      startDateLabel,
+      endDateLabel: trialEndDateLabel,
       trialEndDateLabel,
+      expiryWarningMessage: "Your subscription has expired. Select a plan to bring your store back online.",
       shortBadgeLabel: "Temporarily Offline • Subscribe to Reactivate",
       headline: "Storefront Temporarily Offline",
       detailMessage:
-        "Your 2-month free trial and 7-day grace period have ended. Your store is temporarily offline from customer discovery. All your menu items, photos, and records are safely preserved. Select a plan below (starting at ₱99/mo) to immediately bring your store back online with 1 click.",
+        "Your 2-month free trial and 7-day grace period have ended. All menu items, photos, and records are preserved. Select a plan below to bring your store back online immediately.",
     };
   }
 
   const remainingText =
     daysRemaining !== null ? `${daysRemaining} day${daysRemaining === 1 ? "" : "s"} left` : "2-month free trial";
+  const isExpiringSoon =
+    daysRemaining !== null &&
+    daysRemaining > 0 &&
+    daysRemaining <= SUBSCRIPTION_EXPIRY_WARNING_DAYS;
+  const expiryWarningMessage = isExpiringSoon
+    ? `Your free trial ends in ${daysRemaining} day${daysRemaining === 1 ? "" : "s"}${
+        trialEndDateLabel ? ` (${trialEndDateLabel})` : ""
+      }. Choose a plan before it expires to avoid interruption.`
+    : null;
 
   return {
     tier,
@@ -223,14 +281,18 @@ export function resolveStoreSubscriptionSummary(
     isGracePeriod: false,
     isTrialExpired: false,
     isTemporarilyOffline: false,
+    isExpiringSoon,
     daysRemaining,
     graceDaysRemaining: null,
+    startDateLabel,
+    endDateLabel: trialEndDateLabel,
     trialEndDateLabel,
+    expiryWarningMessage,
     shortBadgeLabel: `${tierDef.name} • Free Trial (${remainingText})`,
     headline: `${tierDef.name} Plan (2-Month Free Trial)`,
     detailMessage: trialEndDateLabel
-      ? `Activated automatically when your store was approved (${remainingText}, ends ${trialEndDateLabel}). Subscribe to Basic, Standard, or Commercial before ${trialEndDateLabel} to prevent your store from going offline.`
-      : "Your store automatically enjoys the Basic plan free for 2 months after approval. Choose any plan before your 2-month trial ends to prevent store suspension.",
+      ? `Free trial active (${remainingText}, ends ${trialEndDateLabel}). Subscribe before ${trialEndDateLabel} to prevent interruption.`
+      : "Your store includes the Basic plan free for 2 months after approval.",
   };
 }
 
@@ -241,4 +303,11 @@ export function resolveStoreSubscriptionSummary(
 export function canStoreViewCustomerReviews(tier?: string | null): boolean {
   const normalized = normalizeSubscriptionTier(tier);
   return normalized === "standard" || normalized === "commercial";
+}
+
+/**
+ * Evaluates whether a store's subscription tier unlocks Foodie Community Access (Commercial plan).
+ */
+export function canStoreAccessCommunity(tier?: string | null): boolean {
+  return normalizeSubscriptionTier(tier) === "commercial";
 }

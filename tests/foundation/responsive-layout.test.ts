@@ -611,7 +611,7 @@ test("Store Merchant login, registration, and verification use light theme, kare
 
   // Verification & Dashboard pending gate + consolidated features (Table QR & COD settlement)
   const dashboardIndexSrc = readSource("app/(web)/dashboard/index.tsx");
-  const dashboardBillingSrc = readSource("app/(web)/dashboard/billing.tsx");
+  const dashboardRevenueSrc = readSource("app/(web)/dashboard/revenue.tsx");
   const legacyMerchantSrc = readSource("app/(mobile)/merchant/index.tsx");
   const legacyMerchantLoginSrc = readSource("app/(mobile)/auth/merchant-login.tsx");
   const legacyMerchantRegSrc = readSource("app/(mobile)/auth/merchant-register.tsx");
@@ -622,8 +622,8 @@ test("Store Merchant login, registration, and verification use light theme, kare
   assert.equal(dashboardLayoutSrc.includes("/(web)/auth/verification"), true);
   assert.equal(dashboardIndexSrc.includes("PrintableTableQrModal"), true);
   assert.equal(dashboardIndexSrc.includes("Print Table QR"), true);
-  assert.equal(dashboardBillingSrc.includes("calculateCodSettlement"), true);
-  assert.equal(dashboardBillingSrc.includes("confirmCodRemittance"), true);
+  assert.equal(dashboardRevenueSrc.includes("calculateCodSettlement"), true);
+  assert.equal(dashboardRevenueSrc.includes("confirmCodRemittance"), true);
   assert.equal(legacyMerchantSrc.includes('href="/(web)/dashboard"'), true);
   assert.equal(legacyMerchantSrc.includes('href="/(web)/auth/store-login"'), true);
   assert.equal(legacyMerchantSrc.includes("useState("), false);

@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 import * as Location from "expo-location";
 import { FoodItem } from "../../types/restaurant";
 import { BottomSheetModal } from "../ui/BottomSheetModal";
@@ -26,6 +27,8 @@ import {
 } from "../../services/vouchers";
 import { checkCustomerCodEligibility } from "../../services/orders";
 import { getSavedAddresses, SavedAddress } from "../../lib/saved-addresses";
+import { getSupabaseClient } from "../../lib/supabase/client";
+import { isStoreCurrentlyOpen } from "../../lib/geo-serviceability";
 
 export interface CheckoutConfirmedPayload {
   dish?: FoodItem;
@@ -64,8 +67,9 @@ export function CheckoutSheet({
   barangays,
   onConfirmOrder,
 }: CheckoutSheetProps) {
+  const router = useRouter();
   const { identity } = useSession();
-  const { showError } = usePrompt();
+  const { showError, showPrompt } = usePrompt();
   const {
     items: cartItems,
     storeName: cartStoreName,
@@ -153,6 +157,10 @@ export function CheckoutSheet({
   // Pillar 2: 1-Tap Saved Addresses
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
   const [activeAddressId, setActiveAddressId] = useState<string | null>(null);
+  const [storeClosedNotice, setStoreClosedNotice] = useState<string | null>(null);
+
+  const profileDeliveryAddress = String((identity?.profile as any)?.delivery_address || "").trim();
+  const hasSavedDeliveryAddress = savedAddresses.length > 0 || profileDeliveryAddress.length > 0;
 
   useEffect(() => {
     if (visible) {
@@ -166,6 +174,49 @@ export function CheckoutSheet({
       }
     }
   }, [visible]);
+
+  useEffect(() => {
+    const targetStoreId = cartStoreId || dish?.storeId;
+    if (!visible || !targetStoreId) {
+      setStoreClosedNotice(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const client = getSupabaseClient("customer");
+        const { data } = await client
+          .from("stores")
+          .select("name, is_open, operating_hours, subscription_status")
+          .eq("id", targetStoreId)
+          .maybeSingle();
+        if (cancelled || !data) return;
+        if (data.subscription_status === "expired") {
+          setStoreClosedNotice(`${data.name || "This store"} is temporarily unavailable for online orders.`);
+          return;
+        }
+        if (data.is_open === false) {
+          setStoreClosedNotice(`${data.name || "This store"} is currently closed and not accepting orders.`);
+          return;
+        }
+        if (data.operating_hours) {
+          const hoursEval = isStoreCurrentlyOpen(data.operating_hours);
+          if (!hoursEval.isOpen) {
+            setStoreClosedNotice(
+              `${data.name || "This store"} is currently closed (${hoursEval.message || "outside operating hours"}).`
+            );
+            return;
+          }
+        }
+        setStoreClosedNotice(null);
+      } catch {
+        if (!cancelled) setStoreClosedNotice(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, cartStoreId, dish?.storeId]);
 
   const handleSelectSavedAddressChip = (addr: SavedAddress) => {
     setActiveAddressId(addr.id);
@@ -301,9 +352,31 @@ export function CheckoutSheet({
     setVoucherError(null);
   };
 
+  const promptRequireProfileAddress = () => {
+    showPrompt({
+      title: "Delivery Address Required",
+      message:
+        "Please add and save at least one delivery address in your Profile before placing a delivery order. Your cart will remain saved.",
+      tone: "error",
+      actionLabel: "Go to Profile",
+      onAction: () => {
+        onClose();
+        router.push("/(mobile)/(tabs)/profile");
+      },
+    });
+  };
+
   const handleNextStep = () => {
     if (effectiveItems.length === 0) {
       showError("Empty Basket", "Please add at least one item to proceed.");
+      return;
+    }
+    if (storeClosedNotice) {
+      showError("Store Closed", storeClosedNotice);
+      return;
+    }
+    if (fulfillment === "delivery" && !hasSavedDeliveryAddress) {
+      promptRequireProfileAddress();
       return;
     }
     setStep(2);
@@ -314,6 +387,14 @@ export function CheckoutSheet({
   };
 
   const handleSubmit = (handleDismiss: () => void) => {
+    if (storeClosedNotice) {
+      showError("Store Closed", storeClosedNotice);
+      return;
+    }
+    if (fulfillment === "delivery" && !hasSavedDeliveryAddress) {
+      promptRequireProfileAddress();
+      return;
+    }
     if (fulfillment === "delivery" && !address.trim()) {
       showError("Address Required", "Please provide a street, landmark, or house description.");
       return;
@@ -746,18 +827,55 @@ export function CheckoutSheet({
                   </View>
                 </View>
 
+                {storeClosedNotice && (
+                  <View className="bg-red-50 border border-red-200 p-3 rounded-xl mb-3 flex-row items-center gap-2.5">
+                    <Ionicons name="time-outline" size={18} color="#DC2626" />
+                    <View className="flex-1">
+                      <Text className="text-xs font-bold text-red-900">Store Currently Closed</Text>
+                      <Text className="text-[11px] text-red-700 leading-4 mt-0.5">
+                        {storeClosedNotice}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+
+                {fulfillment === "delivery" && !hasSavedDeliveryAddress && (
+                  <View className="bg-amber-50 border border-amber-200 p-3 rounded-xl mb-3">
+                    <View className="flex-row items-center gap-2 mb-1">
+                      <Ionicons name="location-outline" size={16} color="#B45309" />
+                      <Text className="text-xs font-bold text-amber-900">
+                        Saved Delivery Address Required
+                      </Text>
+                    </View>
+                    <Text className="text-[11px] text-amber-800 leading-4 mb-2">
+                      Add at least one delivery address in your Profile before checking out. Your cart stays saved.
+                    </Text>
+                    <Pressable
+                      onPress={() => {
+                        onClose();
+                        router.push("/(mobile)/(tabs)/profile");
+                      }}
+                      className="self-start bg-[#EA5410] px-3 py-1.5 rounded-lg active:opacity-90"
+                    >
+                      <Text className="text-[11px] font-bold text-white">Go to Profile</Text>
+                    </Pressable>
+                  </View>
+                )}
+
                 {/* Next Button */}
                 <Pressable
                   onPress={handleNextStep}
-                  disabled={effectiveItems.length === 0}
+                  disabled={effectiveItems.length === 0 || Boolean(storeClosedNotice)}
                   className={`py-3 rounded-xl flex-row items-center justify-center gap-2 shadow-xs mb-5 ${
-                    effectiveItems.length === 0 ? "bg-gray-300" : "bg-[#EA5410] active:opacity-95"
+                    effectiveItems.length === 0 || storeClosedNotice
+                      ? "bg-gray-300"
+                      : "bg-[#EA5410] active:opacity-95"
                   }`}
                 >
                   <Text className="text-white font-black text-xs">
-                    Continue to Delivery Address
+                    {storeClosedNotice ? "Store Currently Closed" : "Continue to Delivery Address"}
                   </Text>
-                  <Ionicons name="arrow-forward" size={14} color="white" />
+                  {!storeClosedNotice && <Ionicons name="arrow-forward" size={14} color="white" />}
                 </Pressable>
               </View>
             ) : (

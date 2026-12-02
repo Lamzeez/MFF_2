@@ -6,7 +6,7 @@ export interface ActionSuccessModalProps {
   visible: boolean;
   title: string;
   message?: string;
-  buttonLabel?: string;
+  buttonLabel?: string | null;
   icon?: keyof typeof Ionicons.glyphMap;
   iconColor?: string;
   iconBgColor?: string;
@@ -35,6 +35,8 @@ export function ActionSuccessModal({
 
   if (!visible) return null;
 
+  const hasButton = typeof buttonLabel === "string" && buttonLabel.trim().length > 0;
+
   return (
     <Modal
       visible={visible}
@@ -44,7 +46,6 @@ export function ActionSuccessModal({
       statusBarTranslucent={true}
     >
       <View style={styles.overlay}>
-        {/* Grayed-out background; click outside to dismiss */}
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={onClose}
@@ -52,26 +53,31 @@ export function ActionSuccessModal({
           accessibilityLabel="Close modal"
         />
 
-        {/* Centered floating card */}
         <View style={styles.card}>
           <View style={[styles.iconWrapper, { backgroundColor: iconBgColor }]}>
-            <Ionicons name={icon} size={32} color={iconColor} />
+            <Ionicons name={icon} size={26} color={iconColor} />
           </View>
 
           <Text style={styles.title}>{title}</Text>
-          {message ? <Text style={styles.message}>{message}</Text> : null}
+          {message ? (
+            <Text style={[styles.message, !hasButton && styles.messageCompact]}>
+              {message}
+            </Text>
+          ) : null}
 
-          <Pressable
-            style={({ pressed }) => [
-              styles.actionButton,
-              pressed && styles.actionButtonPressed,
-            ]}
-            onPress={onClose}
-            accessibilityRole="button"
-            accessibilityLabel={buttonLabel}
-          >
-            <Text style={styles.actionButtonText}>{buttonLabel}</Text>
-          </Pressable>
+          {hasButton ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.actionButton,
+                pressed && styles.actionButtonPressed,
+              ]}
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel={buttonLabel}
+            >
+              <Text style={styles.actionButtonText}>{buttonLabel}</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     </Modal>
@@ -83,7 +89,8 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "rgba(0, 0, 0, 0.55)",
     alignItems: "center",
-    justifyContent: "center",
+    justifyContent: "flex-start",
+    paddingTop: 72,
     paddingHorizontal: 20,
     zIndex: 9999,
   },
@@ -91,9 +98,9 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 320,
     backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    paddingTop: 24,
-    paddingBottom: 20,
+    borderRadius: 18,
+    paddingTop: 20,
+    paddingBottom: 18,
     paddingHorizontal: 20,
     alignItems: "center",
     shadowColor: "#000000",
@@ -104,32 +111,35 @@ const styles = StyleSheet.create({
     zIndex: 10000,
   },
   iconWrapper: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 14,
+    marginBottom: 12,
   },
   title: {
-    fontSize: 17,
+    fontSize: 15,
     fontWeight: "700",
     color: "#111827",
     textAlign: "center",
     letterSpacing: -0.2,
-    marginBottom: 6,
+    marginBottom: 4,
   },
   message: {
-    fontSize: 13,
+    fontSize: 12,
     color: "#6B7280",
     textAlign: "center",
     lineHeight: 18,
-    marginBottom: 20,
-    paddingHorizontal: 6,
+    marginBottom: 16,
+    paddingHorizontal: 4,
+  },
+  messageCompact: {
+    marginBottom: 0,
   },
   actionButton: {
     width: "100%",
-    paddingVertical: 11,
+    paddingVertical: 10,
     backgroundColor: "#EA5410",
     borderRadius: 12,
     alignItems: "center",

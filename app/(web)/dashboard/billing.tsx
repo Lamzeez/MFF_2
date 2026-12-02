@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Platform, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useSession } from "../../../context/SessionContext";
+import { usePrompt } from "../../../context/PromptContext";
 import {
   fetchStoreById,
   fetchUserStoreId,
@@ -10,45 +11,42 @@ import {
   type LiveStoreProfile,
 } from "../../../services/catalog";
 import {
-  calculateCodSettlement,
-  confirmCodRemittance,
-  fetchStoreOrders,
-  type LiveOrder,
-} from "../../../services/orders";
-import {
   createStoreSubscriptionCheckout,
   verifyStoreSubscriptionPayment,
   fetchStoreSubscriptionInvoices,
   type StoreSubscriptionInvoice,
 } from "../../../services/paymongo";
-import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 import { SubscriptionConfirmModal } from "../../../components/ui/SubscriptionConfirmModal";
+import { MerchantCommunityModal } from "../../../components/merchant/MerchantCommunityModal";
 import {
   SUBSCRIPTION_TIERS,
+  canStoreAccessCommunity,
   resolveStoreSubscriptionSummary,
   normalizeSubscriptionTier,
 } from "../../../lib/subscription-tiers";
 import type { StoreSubscriptionTier } from "../../../types/restaurant";
 
+type HistoryFilter = "all" | "paid" | "pending" | "cancelled";
+
 function formatPaymentMethodLabel(method: string | null | undefined, isPaid: boolean): string {
   if (!method) {
-    return isPaid ? "ONLINE GATEWAY" : "ONLINE (PENDING)";
+    return isPaid ? "Online Gateway" : "Online";
   }
   const clean = method.toLowerCase();
-  if (clean === "gcash") return "GCASH";
-  if (clean === "paymaya" || clean === "maya") return "MAYA";
-  if (clean === "grab_pay" || clean === "grabpay") return "GRABPAY";
-  if (clean === "qrph" || clean === "qr_ph") return "QR PH";
-  if (clean === "card") return "CARD";
-  if (clean === "dob" || clean === "online_banking") return "ONLINE BANKING";
+  if (clean === "gcash") return "GCash";
+  if (clean === "paymaya" || clean === "maya") return "Maya";
+  if (clean === "grab_pay" || clean === "grabpay") return "GrabPay";
+  if (clean === "qrph" || clean === "qr_ph") return "QR Ph";
+  if (clean === "card") return "Card";
+  if (clean === "dob" || clean === "online_banking") return "Online Banking";
   return method.toUpperCase();
 }
 
 export default function StoreBilling() {
-  const router = useRouter();
   const searchParams = useLocalSearchParams<{ payment?: string; session_id?: string }>();
   const { identity } = useSession("merchant");
+  const { showError, showSuccess } = usePrompt();
 
   const getPendingPayMongoTier = (): StoreSubscriptionTier | null => {
     if (Platform.OS === "web" && typeof window !== "undefined") {
@@ -64,7 +62,6 @@ export default function StoreBilling() {
     return null;
   };
 
-  // Recover cached or pending optimistic plan tier to eliminate visual jumping/delay from Basic
   const getOptimisticTier = (): StoreSubscriptionTier | null => {
     const pending = getPendingPayMongoTier();
     if (pending) return pending;
@@ -81,7 +78,6 @@ export default function StoreBilling() {
     return null;
   };
 
-  // Recover cached store profile to display real merchant name & status immediately on refresh
   const getInitialStoreProfile = (): LiveStoreProfile | null => {
     if (Platform.OS === "web" && typeof window !== "undefined") {
       try {
@@ -107,18 +103,16 @@ export default function StoreBilling() {
   const [optimisticTier, setOptimisticTier] = useState<StoreSubscriptionTier | null>(getOptimisticTier);
   const [storeId, setStoreId] = useState<string | null>(null);
   const [storeProfile, setStoreProfile] = useState<LiveStoreProfile | null>(getInitialStoreProfile);
-  const [orders, setOrders] = useState<LiveOrder[]>([]);
   const [invoices, setInvoices] = useState<StoreSubscriptionInvoice[]>([]);
   const [loadingBilling, setLoadingBilling] = useState(true);
   const [refreshingBilling, setRefreshingBilling] = useState(false);
   const [updatingTier, setUpdatingTier] = useState<StoreSubscriptionTier | null>(null);
-  const [confirmingTier, setConfirmingTier] = useState<typeof SUBSCRIPTION_TIERS[number] | null>(null);
+  const [confirmingTier, setConfirmingTier] = useState<(typeof SUBSCRIPTION_TIERS)[number] | null>(null);
   const [verifyingPayment, setVerifyingPayment] = useState(false);
   const [showPaymentSuccessModal, setShowPaymentSuccessModal] = useState(false);
   const [paymentSuccessMessage, setPaymentSuccessMessage] = useState("");
-  const [pendingConfirmOrderId, setPendingConfirmOrderId] = useState<string | null>(null);
-  const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
-  const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
+  const [showCommunityModal, setShowCommunityModal] = useState(false);
 
   const processedSessionRef = useRef<string | null>(null);
 
@@ -139,17 +133,16 @@ export default function StoreBilling() {
         const targetStoreId = await fetchUserStoreId(identity.id);
         setStoreId(targetStoreId);
         if (!targetStoreId) {
-          setOrders([]);
           setInvoices([]);
           setStoreProfile(null);
           return;
         }
 
-        const [fetchedStore, storeOrders, storeInvoices] = await Promise.all([
+        const [fetchedStore, storeInvoices] = await Promise.all([
           fetchStoreById(targetStoreId),
-          fetchStoreOrders(targetStoreId),
           fetchStoreSubscriptionInvoices(targetStoreId),
         ]);
+
         if (fetchedStore) {
           const pendingTier = getPendingPayMongoTier();
           const targetTier = pendingTier || normalizeSubscriptionTier(fetchedStore.subscription_tier);
@@ -173,11 +166,9 @@ export default function StoreBilling() {
             } catch {}
           }
         }
-        setOrders(storeOrders || []);
         setInvoices(storeInvoices || []);
 
-        // Background auto-reconciliation: check any recent pending invoices against PayMongo
-        // so payments completed outside direct redirect (or after reconnecting) activate automatically.
+        // Auto-reconcile only still-valid (<15m) pending invoices
         const pendingInvoices = (storeInvoices || []).filter(
           (inv) => inv.status === "pending" && inv.paymongo_checkout_session_id
         );
@@ -197,17 +188,15 @@ export default function StoreBilling() {
             })
             .catch(() => {});
         }
-      } catch (err: any) {
-        setBanner({
-          type: "error",
-          message: `Could not load store billing details: ${err?.message || "Unknown error"}`,
-        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Could not load store billing details.";
+        showError("Billing Error", msg);
       } finally {
         setLoadingBilling(false);
         setRefreshingBilling(false);
       }
     },
-    [identity?.id]
+    [identity?.id, showError]
   );
 
   useEffect(() => {
@@ -237,7 +226,6 @@ export default function StoreBilling() {
       } catch {}
     }
 
-    // Fallback: If return was marked success but sessionId was cleared, resolve from pending invoices
     if (paymentStatus === "success" && !sessionId && invoices.length > 0) {
       const pendingInv = invoices.find(
         (inv) => inv.status === "pending" && inv.paymongo_checkout_session_id
@@ -264,17 +252,13 @@ export default function StoreBilling() {
           window.history.replaceState(null, "", "/dashboard/billing");
         } catch {}
       }
-      setBanner({
-        type: "info",
-        message: "PayMongo checkout was cancelled. No charges were made to your account.",
-      });
+      showError("Checkout Cancelled", "No charges were made to your account.");
       void loadBillingData(true);
     }
   }, [searchParams.payment, searchParams.session_id, invoices]);
 
   const handleVerifyPayment = async (sessionId: string) => {
     setVerifyingPayment(true);
-    setBanner(null);
     try {
       const res = await verifyStoreSubscriptionPayment(sessionId);
       if (res.success && res.status === "paid") {
@@ -301,9 +285,9 @@ export default function StoreBilling() {
             } catch {}
           }
         }
-        const method = (res.paymentMethod || "online").toUpperCase();
+        const method = formatPaymentMethodLabel(res.paymentMethod, true);
         setPaymentSuccessMessage(
-          `Payment of ₱${res.data?.amount || 0} via ${method} confirmed! Your store has been upgraded to the ${confirmedTier.toUpperCase()} Plan.`
+          `₱${res.data?.amount || 0} via ${method} confirmed. Your store is now active on the ${confirmedTier.toUpperCase()} Plan.`
         );
         setShowPaymentSuccessModal(true);
         await loadBillingData(true);
@@ -312,23 +296,21 @@ export default function StoreBilling() {
           window.sessionStorage.removeItem("mff_pending_paymongo_tier");
           window.localStorage.removeItem("mff_pending_paymongo_tier");
         }
-        setBanner({
-          type: "error",
-          message: res.error || "Payment was not completed. Please try again.",
-        });
+        showError("Payment Incomplete", res.error || "Payment was not completed. Please start a new transaction.");
         void loadBillingData(true);
       }
-    } catch (err: any) {
-      setBanner({
-        type: "error",
-        message: err?.message || "Could not verify payment status with gateway.",
-      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Could not verify payment status.";
+      showError("Verification Error", msg);
     } finally {
       setVerifyingPayment(false);
     }
   };
 
-  const settlementData = useMemo(() => calculateCodSettlement(orders), [orders]);
+  const latestPaidInvoice = useMemo(
+    () => invoices.find((inv) => inv.status === "paid") ?? null,
+    [invoices]
+  );
 
   const subscriptionSummary = useMemo(() => {
     const pendingTier = getPendingPayMongoTier();
@@ -344,15 +326,25 @@ export default function StoreBilling() {
       trialStartedAt: storeProfile?.trial_started_at,
       trialEndsAt: storeProfile?.trial_ends_at,
       subscribedAt: storeProfile?.subscribed_at,
+      billingCycleStart: latestPaidInvoice?.billing_cycle_start ?? null,
+      billingCycleEnd: latestPaidInvoice?.billing_cycle_end ?? null,
     });
-  }, [storeProfile, optimisticTier]);
+  }, [storeProfile, optimisticTier, latestPaidInvoice]);
+
+  const filteredInvoices = useMemo(() => {
+    if (historyFilter === "all") return invoices;
+    if (historyFilter === "cancelled") {
+      return invoices.filter(
+        (inv) => inv.status === "cancelled" || inv.status === "expired" || inv.status === "failed"
+      );
+    }
+    return invoices.filter((inv) => inv.status === historyFilter);
+  }, [invoices, historyFilter]);
 
   const executePlanSelection = async (tier: StoreSubscriptionTier) => {
     if (!storeId) return;
     setUpdatingTier(tier);
-    setBanner(null);
 
-    // If within active trial selecting Basic plan, activate directly with 0 PHP
     if (tier === "basic" && subscriptionSummary.isTrialActive) {
       try {
         const res = await selectMerchantSubscriptionPlan(storeId, tier);
@@ -369,29 +361,20 @@ export default function StoreBilling() {
                 }
               : prev
           );
-          setBanner({
-            type: "success",
-            message: "Active on Basic Plan (Free 2-month trial upon approval).",
-          });
           setConfirmingTier(null);
+          showSuccess("Plan Active", "Basic Plan is active under your 2-month free trial.");
         } else {
-          setBanner({
-            type: "error",
-            message: res.error || "Could not update subscription plan.",
-          });
+          showError("Plan Update Failed", res.error || "Could not update subscription plan.");
         }
-      } catch (err: any) {
-        setBanner({
-          type: "error",
-          message: err?.message || "Failed to update subscription plan.",
-        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Failed to update subscription plan.";
+        showError("Plan Update Failed", msg);
       } finally {
         setUpdatingTier(null);
       }
       return;
     }
 
-    // Launch secure PayMongo Checkout Session for paid plans / upgrades
     try {
       if (Platform.OS === "web" && typeof window !== "undefined") {
         window.sessionStorage.setItem("mff_pending_paymongo_tier", tier);
@@ -443,194 +426,240 @@ export default function StoreBilling() {
           window.sessionStorage.removeItem("mff_pending_paymongo_tier");
           window.localStorage.removeItem("mff_pending_paymongo_tier");
         }
-        setBanner({
-          type: "error",
-          message: checkoutRes.error || "Failed to initiate PayMongo checkout. Please try again.",
-        });
+        showError("Checkout Error", checkoutRes.error || "Failed to start PayMongo checkout.");
         setUpdatingTier(null);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (Platform.OS === "web" && typeof window !== "undefined") {
         window.sessionStorage.removeItem("mff_pending_paymongo_tier");
         window.localStorage.removeItem("mff_pending_paymongo_tier");
       }
-      setBanner({
-        type: "error",
-        message: err?.message || "Payment gateway connection error.",
-      });
+      const msg = err instanceof Error ? err.message : "Payment gateway connection error.";
+      showError("Gateway Error", msg);
       setUpdatingTier(null);
     }
   };
 
-  const handleConfirmRemittance = async (orderId: string, foodAmount: number) => {
-    setConfirmingOrderId(orderId);
-    try {
-      const label = storeProfile?.name || "Your Store";
-      await confirmCodRemittance(orderId, label);
-      setPendingConfirmOrderId(null);
-      setBanner({
-        type: "success",
-        message: `₱${foodAmount.toFixed(2)} food cash recorded as remitted to ${label}.`,
-      });
-      await loadBillingData(true);
-    } catch (err: any) {
-      setBanner({
-        type: "error",
-        message: err?.message || "Failed to confirm COD remittance.",
-      });
-    } finally {
-      setConfirmingOrderId(null);
+  const navigateToRevenue = () => {
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("mff:merchant-navigate-tab", { detail: { tab: "revenue" } })
+      );
     }
   };
 
   const storeName = storeProfile?.name || "Your Store";
+  const hasCommunityAccess = canStoreAccessCommunity(subscriptionSummary.tier);
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-5xl self-center">
-      <View className="mb-5">
-        <Text className="text-[10px] font-bold text-[#EA5410] uppercase tracking-wider mb-0.5">
-          Subscription & Billing
-        </Text>
-        <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-          Billing & Plans
-        </Text>
-        <Text className="text-gray-500 text-xs mt-0.5">
-          View your current plan status, compare merchant tiers, and reconcile COD cash handovers.
-        </Text>
-      </View>
+      {/* Page Header */}
+      <View className="flex-row items-center justify-between gap-3 mb-5">
+        <View className="flex-1 min-w-0">
+          <Text className="text-[10px] font-bold text-[#EA5410] uppercase tracking-wider mb-0.5">
+            Subscription
+          </Text>
+          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
+            Billing & Plans
+          </Text>
+          <Text className="text-gray-500 text-xs mt-0.5">
+            Manage your active plan, renewal dates, and payment history.
+          </Text>
+        </View>
 
-      <NotificationBanner banner={banner} onDismiss={() => setBanner(null)} />
+        <Pressable
+          onPress={() => void loadBillingData(true)}
+          disabled={refreshingBilling || loadingBilling}
+          className="h-9 px-3 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1.5 cursor-pointer"
+        >
+          {refreshingBilling ? (
+            <ActivityIndicator size="small" color="#374151" />
+          ) : (
+            <Ionicons name="refresh" size={14} color="#374151" />
+          )}
+          <Text className="text-xs font-semibold text-gray-700">Refresh</Text>
+        </Pressable>
+      </View>
 
       {/* PayMongo Payment Verifying State */}
       {verifyingPayment && (
-        <View className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-5 flex-row items-center gap-3 shadow-xs">
-          <ActivityIndicator size="small" color="#1D4ED8" />
+        <View className="bg-white border border-gray-200 rounded-xl p-4 mb-5 flex-row items-center gap-3">
+          <ActivityIndicator size="small" color="#EA5410" />
           <View className="flex-1">
-            <Text className="text-sm font-bold text-blue-900">Verifying PayMongo Payment...</Text>
-            <Text className="text-xs text-blue-700">Connecting with the payment gateway to confirm your subscription and activate your store tier.</Text>
+            <Text className="text-sm font-bold text-gray-900">Verifying PayMongo Payment...</Text>
+            <Text className="text-xs text-gray-500">
+              Confirming your transaction and activating your store plan.
+            </Text>
           </View>
         </View>
       )}
 
-      {/* Current Availed Plan Status Banner */}
-      <View className="bg-white p-5 rounded-2xl shadow-2xs border border-gray-200/80 mb-5">
-        <View className="flex-col md:flex-row justify-between items-start md:items-center gap-3 pb-3.5 border-b border-gray-100 mb-3.5">
-          <View className="flex-1">
-            <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-0.5">
-              Currently Availed Plan • {storeProfile?.name || (loadingBilling ? "..." : storeName)}
-            </Text>
-            <Text className="text-lg font-bold text-gray-900">
-              {loadingBilling && !storeProfile && !optimisticTier
-                ? "Loading plan..."
-                : subscriptionSummary.headline}
-            </Text>
-          </View>
-          {storeProfile || optimisticTier ? (
-            <View
-              className={`px-3 py-1 rounded-full border flex-row items-center gap-1.5 ${
-                subscriptionSummary.isTemporarilyOffline
-                  ? "bg-rose-50 border-rose-300"
-                  : subscriptionSummary.isGracePeriod
-                    ? "bg-amber-50 border-amber-300"
-                    : subscriptionSummary.isActivePaid
-                      ? "bg-blue-50 border-blue-200"
-                      : "bg-emerald-50 border-emerald-200"
-              }`}
-            >
-              <View
-                className={`w-1.5 h-1.5 rounded-full ${
-                  subscriptionSummary.isTemporarilyOffline
-                    ? "bg-rose-600"
-                    : subscriptionSummary.isGracePeriod
-                      ? "bg-amber-500"
-                      : subscriptionSummary.isActivePaid
-                        ? "bg-blue-500"
-                        : "bg-emerald-500"
-                }`}
-              />
+      {/* 7-Day Expiration / Grace Period Warning */}
+      {(subscriptionSummary.isExpiringSoon ||
+        subscriptionSummary.isGracePeriod ||
+        subscriptionSummary.isTemporarilyOffline) &&
+        subscriptionSummary.expiryWarningMessage && (
+          <View
+            className={`rounded-xl p-4 mb-5 border flex-row items-start gap-3 ${
+              subscriptionSummary.isTemporarilyOffline
+                ? "bg-rose-50 border-rose-200"
+                : "bg-amber-50 border-amber-200"
+            }`}
+          >
+            <Ionicons
+              name={subscriptionSummary.isTemporarilyOffline ? "alert-circle" : "warning"}
+              size={18}
+              color={subscriptionSummary.isTemporarilyOffline ? "#DC2626" : "#D97706"}
+              style={{ marginTop: 1 }}
+            />
+            <View className="flex-1">
               <Text
-                className={`font-bold text-[11px] ${
-                  subscriptionSummary.isTemporarilyOffline
-                    ? "text-rose-800"
-                    : subscriptionSummary.isGracePeriod
-                      ? "text-amber-800"
-                      : subscriptionSummary.isActivePaid
-                        ? "text-blue-800"
-                        : "text-emerald-800"
+                className={`text-xs font-bold ${
+                  subscriptionSummary.isTemporarilyOffline ? "text-rose-900" : "text-amber-900"
                 }`}
               >
                 {subscriptionSummary.isTemporarilyOffline
-                  ? "Temporarily Offline"
+                  ? "Subscription Expired"
                   : subscriptionSummary.isGracePeriod
-                    ? `Grace Period (${subscriptionSummary.graceDaysRemaining}d left)`
-                    : subscriptionSummary.isActivePaid
-                      ? "Active Subscription"
-                      : "Free Trial Active"}
+                    ? "Grace Period Active"
+                    : "Subscription Ending Soon"}
+              </Text>
+              <Text
+                className={`text-xs mt-0.5 leading-5 ${
+                  subscriptionSummary.isTemporarilyOffline ? "text-rose-800" : "text-amber-800"
+                }`}
+              >
+                {subscriptionSummary.expiryWarningMessage}
               </Text>
             </View>
-          ) : (
-            <View className="px-3 py-1 rounded-full border border-gray-200 bg-gray-50 flex-row items-center gap-1.5">
-              <ActivityIndicator size="small" color="#9CA3AF" />
-              <Text className="text-[11px] font-medium text-gray-500">Checking status...</Text>
-            </View>
-          )}
-        </View>
+          </View>
+        )}
 
-        <View
-          className={`p-3.5 rounded-xl border flex-row items-start gap-2.5 ${
-            subscriptionSummary.isTemporarilyOffline
-              ? "bg-rose-50/90 border-rose-300"
-              : subscriptionSummary.isGracePeriod
-                ? "bg-amber-50/90 border-amber-300"
-                : "bg-orange-50/70 border-orange-200/80"
-          }`}
-        >
-          <Ionicons
-            name={
-              subscriptionSummary.isTemporarilyOffline
-                ? "alert-circle"
-                : subscriptionSummary.isGracePeriod
-                  ? "warning"
-                  : "information-circle"
-            }
-            size={18}
-            color={
-              subscriptionSummary.isTemporarilyOffline
-                ? "#e11d48"
-                : subscriptionSummary.isGracePeriod
-                  ? "#D97706"
-                  : "#EA5410"
-            }
-            style={{ marginTop: 1 }}
-          />
+      {/* Emphasized Active Plan & Subscription Status Card */}
+      <View className="bg-white p-5 rounded-2xl border-2 border-[#EA5410]/25 mb-5">
+        <View className="flex-col md:flex-row justify-between items-start md:items-center gap-3 pb-4 border-b border-gray-100">
           <View className="flex-1">
-            <Text className="text-xs text-gray-800 leading-relaxed">
+            <Text className="text-[10px] font-bold text-[#EA5410] uppercase tracking-wider mb-1">
+              Active Plan Status · {storeProfile?.name || (loadingBilling ? "..." : storeName)}
+            </Text>
+            <Text className="text-xl font-bold text-gray-900">
+              {loadingBilling && !storeProfile && !optimisticTier
+                ? "Loading plan..."
+                : `${subscriptionSummary.tierDef.name} Plan`}
+            </Text>
+            <Text className="text-xs text-gray-500 mt-0.5">
               {subscriptionSummary.detailMessage}
             </Text>
-            {subscriptionSummary.isTemporarilyOffline && (
-              <Text className="text-[11px] font-bold text-rose-700 mt-1">
-                ⚡ 1-Click Reactivation: Selecting and confirming any plan below immediately reactivates your store.
-              </Text>
+          </View>
+
+          <View className="flex-row items-center gap-2">
+            {hasCommunityAccess && (
+              <Pressable
+                onPress={() => setShowCommunityModal(true)}
+                className="h-8 px-3 rounded-lg bg-orange-50 border border-orange-200 flex-row items-center gap-1.5 cursor-pointer"
+              >
+                <Ionicons name="chatbubbles-outline" size={13} color="#EA5410" />
+                <Text className="text-[11px] font-bold text-[#EA5410]">Foodie Community</Text>
+              </Pressable>
             )}
+
+            {storeProfile || optimisticTier ? (
+              <View
+                className={`px-3 py-1 rounded-full border flex-row items-center gap-1.5 ${
+                  subscriptionSummary.isTemporarilyOffline
+                    ? "bg-rose-50 border-rose-200"
+                    : subscriptionSummary.isGracePeriod || subscriptionSummary.isExpiringSoon
+                      ? "bg-amber-50 border-amber-200"
+                      : "bg-emerald-50 border-emerald-200"
+                }`}
+              >
+                <View
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    subscriptionSummary.isTemporarilyOffline
+                      ? "bg-rose-600"
+                      : subscriptionSummary.isGracePeriod || subscriptionSummary.isExpiringSoon
+                        ? "bg-amber-500"
+                        : "bg-emerald-500"
+                  }`}
+                />
+                <Text
+                  className={`font-bold text-[11px] ${
+                    subscriptionSummary.isTemporarilyOffline
+                      ? "text-rose-700"
+                      : subscriptionSummary.isGracePeriod || subscriptionSummary.isExpiringSoon
+                        ? "text-amber-700"
+                        : "text-emerald-700"
+                  }`}
+                >
+                  {subscriptionSummary.isTemporarilyOffline
+                    ? "Expired"
+                    : subscriptionSummary.isGracePeriod
+                      ? `Grace Period (${subscriptionSummary.graceDaysRemaining}d left)`
+                      : subscriptionSummary.isActivePaid
+                        ? "Active"
+                        : "Free Trial"}
+                </Text>
+              </View>
+            ) : (
+              <ActivityIndicator size="small" color="#9CA3AF" />
+            )}
+          </View>
+        </View>
+
+        {/* Subscription Dates Grid */}
+        <View className="flex-row flex-wrap gap-3 pt-4">
+          <View className="flex-1 min-w-[160px] bg-gray-50 border border-gray-200 rounded-xl p-3">
+            <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+              Date Started
+            </Text>
+            <Text className="text-sm font-bold text-gray-900 mt-1">
+              {subscriptionSummary.startDateLabel}
+            </Text>
+          </View>
+
+          <View className="flex-1 min-w-[160px] bg-gray-50 border border-gray-200 rounded-xl p-3">
+            <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+              Date Ending
+            </Text>
+            <Text className="text-sm font-bold text-gray-900 mt-1">
+              {subscriptionSummary.endDateLabel}
+            </Text>
+          </View>
+
+          <View className="flex-1 min-w-[160px] bg-gray-50 border border-gray-200 rounded-xl p-3">
+            <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+              Remaining
+            </Text>
+            <Text
+              className={`text-sm font-bold mt-1 ${
+                subscriptionSummary.isExpiringSoon || subscriptionSummary.isTemporarilyOffline
+                  ? "text-amber-700"
+                  : "text-gray-900"
+              }`}
+            >
+              {subscriptionSummary.isTemporarilyOffline
+                ? "Renewal required"
+                : subscriptionSummary.daysRemaining !== null
+                  ? `${subscriptionSummary.daysRemaining} day${subscriptionSummary.daysRemaining === 1 ? "" : "s"}`
+                  : "Active"}
+            </Text>
           </View>
         </View>
       </View>
 
       {/* Subscription Tiers — No Commission, Ever */}
-      <View className="bg-slate-50/90 p-5 rounded-2xl border border-slate-200/90 mb-5">
-        <Text className="text-lg font-extrabold text-slate-900 tracking-tight mb-3">
-          Subscription Tiers — No Commission, Ever
-        </Text>
-
-        {/* Highlight Banner */}
-        <View className="bg-[#F59E0B] rounded-xl px-4 py-2.5 mb-5 flex-row items-center justify-center gap-2">
-          <Ionicons name="sparkles" size={15} color="#111827" />
-          <Text className="text-xs font-bold text-slate-950 text-center">
-            2-Month FREE TRIAL for all new stores — no credit card, no commission, no catch.
-          </Text>
+      <View className="bg-white p-5 rounded-2xl border border-gray-200 mb-5">
+        <View className="flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
+          <View>
+            <Text className="text-base font-bold text-gray-900 tracking-tight">
+              Subscription Tiers — No Commission, Ever
+            </Text>
+            <Text className="text-xs text-gray-500 mt-0.5">
+              2-Month FREE TRIAL for all new stores. Upgrade anytime via PayMongo.
+            </Text>
+          </View>
         </View>
 
-        {/* 3 Tier Cards */}
         <View className="flex-col lg:flex-row gap-4">
           {SUBSCRIPTION_TIERS.map((tier) => {
             const isCurrentTier =
@@ -643,51 +672,55 @@ export default function StoreBilling() {
             return (
               <View
                 key={tier.id}
-                className={`flex-1 bg-white rounded-xl overflow-hidden shadow-xs border-2 flex-col justify-between ${
-                  isCurrentTier ? "border-[#EA5410]" : "border-slate-200/90"
+                className={`flex-1 bg-white rounded-xl overflow-hidden border flex-col justify-between ${
+                  isCurrentTier ? "border-2 border-[#EA5410]" : "border-gray-200"
                 }`}
               >
                 <View>
-                  {/* Colored Header */}
+                  {/* Clean Monotone Header */}
                   <View
-                    style={{ backgroundColor: tier.headerBgHex }}
-                    className="px-4 py-4 items-center"
+                    className={`px-4 py-4 border-b ${
+                      isCurrentTier
+                        ? "bg-orange-50/70 border-orange-100"
+                        : "bg-gray-50 border-gray-100"
+                    }`}
                   >
-                    <View className="flex-row items-center gap-1.5 mb-1">
-                      <Text className="text-sm font-bold text-white">{tier.name}</Text>
+                    <View className="flex-row items-center justify-between gap-2 mb-1">
+                      <Text className="text-sm font-bold text-gray-900">{tier.name}</Text>
                       {isCurrentTier ? (
-                        <View className="bg-white/20 px-2 py-0.5 rounded-full">
+                        <View className="bg-[#EA5410] px-2 py-0.5 rounded-full">
                           <Text className="text-[9px] font-bold text-white uppercase">
-                            {isFreeTrialCurrent ? "Current • Free Trial" : "Current Plan"}
+                            {isFreeTrialCurrent ? "Free Trial" : "Current"}
                           </Text>
                         </View>
                       ) : null}
                     </View>
-                    <View className="flex-row items-baseline justify-center">
-                      <Text className="text-2xl font-extrabold text-white tabular-nums">
+                    <View className="flex-row items-baseline">
+                      <Text className="text-2xl font-extrabold text-gray-900 tabular-nums">
                         ₱{tier.pricePhp}
                       </Text>
-                      <Text className="text-xs font-medium text-white/90 ml-0.5">
+                      <Text className="text-xs font-medium text-gray-500 ml-0.5">
                         {tier.periodLabel}
                       </Text>
                     </View>
                   </View>
 
-                  {/* Feature List */}
-                  <View className="px-5 py-4 gap-2.5">
+                  {/* Features */}
+                  <View className="px-4 py-4 gap-2">
                     {tier.features.map((feature) => (
-                      <View
-                        key={feature}
-                        className="pb-2 border-b border-gray-100 last:border-b-0 flex-row items-center gap-2"
-                      >
-                        <Ionicons name="checkmark" size={13} color={tier.headerBgHex} />
+                      <View key={feature} className="flex-row items-center gap-2">
+                        <Ionicons
+                          name="checkmark"
+                          size={13}
+                          color={isCurrentTier ? "#EA5410" : "#6B7280"}
+                        />
                         <Text className="text-xs text-gray-700 flex-1">{feature}</Text>
                       </View>
                     ))}
                   </View>
                 </View>
 
-                {/* Plan Action Footer */}
+                {/* Action Button */}
                 <View className="px-4 pb-4 pt-1">
                   <Pressable
                     disabled={loadingBilling || Boolean(updatingTier) || isActiveAndCurrent || !storeId}
@@ -700,26 +733,24 @@ export default function StoreBilling() {
                           : "bg-gray-900 hover:bg-black"
                     }`}
                   >
-                    {isSubmittingThis ? (
-                      <ActivityIndicator size="small" color="white" />
-                    ) : null}
+                    {isSubmittingThis ? <ActivityIndicator size="small" color="white" /> : null}
                     <Text
                       className={`text-xs font-bold ${
-                        isActiveAndCurrent ? "text-emerald-800" : "text-white"
+                        isActiveAndCurrent ? "text-emerald-700" : "text-white"
                       }`}
                     >
                       {isSubmittingThis
-                        ? "Connecting to PayMongo..."
+                        ? "Connecting..."
                         : isActiveAndCurrent
-                          ? "Subscribed (Current Plan)"
+                          ? "Current Plan"
                           : isFreeTrialCurrent && tier.id === "basic"
                             ? "Active (Free Trial)"
-                            : `Pay with PayMongo • ₱${tier.pricePhp}`}
+                            : `Pay with PayMongo · ₱${tier.pricePhp}`}
                     </Text>
                   </Pressable>
                   {!isActiveAndCurrent && (
-                    <Text className="text-[10px] text-gray-400 text-center mt-1.5 font-medium">
-                      GCash • Maya • Cards • GrabPay
+                    <Text className="text-[10px] text-gray-400 text-center mt-1.5">
+                      GCash · Maya · QR Ph · Cards
                     </Text>
                   )}
                 </View>
@@ -729,37 +760,64 @@ export default function StoreBilling() {
         </View>
       </View>
 
-      {/* PayMongo Subscription Invoices & Receipts */}
-      <View className="bg-white p-5 rounded-2xl shadow-2xs border border-gray-200/80 mb-6">
+      {/* History (Fixed-Height Scrollable Container with Status Filters) */}
+      <View className="bg-white p-5 rounded-2xl border border-gray-200 mb-5">
         <View className="flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3.5 border-b border-gray-100 mb-4">
           <View>
-            <Text className="text-sm font-bold text-gray-900">Subscription Invoices & Receipts</Text>
-            <Text className="text-[11px] text-gray-400">
-              {storeName} • Verified payment receipts powered by PayMongo
+            <Text className="text-sm font-bold text-gray-900">History</Text>
+            <Text className="text-[11px] text-gray-500 mt-0.5">
+              Unpaid transactions expire and are marked Cancelled after 15 minutes.
             </Text>
           </View>
-          <View className="flex-row items-center gap-1.5 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-full">
-            <Ionicons name="shield-checkmark" size={12} color="#1D4ED8" />
-            <Text className="text-[10px] font-bold text-blue-800">Secure PayMongo Gateway</Text>
+
+          <View className="flex-row items-center gap-1.5 flex-wrap">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "paid", label: "Paid" },
+                { id: "pending", label: "Pending" },
+                { id: "cancelled", label: "Cancelled" },
+              ] as const
+            ).map((tab) => {
+              const active = historyFilter === tab.id;
+              return (
+                <Pressable
+                  key={tab.id}
+                  onPress={() => setHistoryFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg border cursor-pointer ${
+                    active
+                      ? "bg-[#EA5410] border-[#EA5410]"
+                      : "bg-white border-gray-200 hover:bg-gray-50"
+                  }`}
+                >
+                  <Text
+                    className={`text-[11px] font-semibold ${
+                      active ? "text-white" : "text-gray-600"
+                    }`}
+                  >
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         </View>
 
         {loadingBilling ? (
-          <View className="py-6 items-center justify-center">
+          <View className="py-8 items-center justify-center">
             <ActivityIndicator size="small" color="#EA5410" />
-            <Text className="text-[11px] text-gray-400 mt-2">Loading invoice history...</Text>
+            <Text className="text-xs text-gray-400 mt-2">Loading history...</Text>
           </View>
-        ) : invoices.length === 0 ? (
-          <View className="bg-gray-50 border border-gray-200 p-5 rounded-xl items-center">
-            <Ionicons name="receipt-outline" size={24} color="#9CA3AF" />
-            <Text className="text-xs font-bold text-gray-600 mt-2">No subscription receipts yet</Text>
-            <Text className="text-[11px] text-gray-400 text-center mt-0.5 max-w-sm">
-              Invoices will automatically log here whenever you renew or upgrade your store tier via PayMongo.
+        ) : filteredInvoices.length === 0 ? (
+          <View className="bg-gray-50 border border-gray-200 p-6 rounded-xl items-center">
+            <Ionicons name="receipt-outline" size={22} color="#9CA3AF" />
+            <Text className="text-xs font-semibold text-gray-600 mt-2">
+              No subscription records yet
             </Text>
           </View>
         ) : (
-          <View className="gap-2.5">
-            {invoices.map((inv) => {
+          <ScrollView className="max-h-[320px]" contentContainerStyle={{ gap: 10 }}>
+            {filteredInvoices.map((inv) => {
               const dateObj = new Date(inv.created_at);
               const dateStr = dateObj.toLocaleDateString("en-PH", {
                 year: "numeric",
@@ -772,213 +830,94 @@ export default function StoreBilling() {
                 hour12: true,
               });
               const isPaid = inv.status === "paid";
+              const isPending = inv.status === "pending";
+              const isCancelled = !isPaid && !isPending;
               const methodStr = formatPaymentMethodLabel(inv.payment_method, isPaid);
 
               return (
                 <View
                   key={inv.id}
-                  className="bg-gray-50/80 border border-gray-200/90 p-3.5 rounded-xl flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5"
+                  className="bg-gray-50/70 border border-gray-200 p-3.5 rounded-xl flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5"
                 >
-                  <View className="flex-1">
+                  <View className="flex-1 min-w-0">
                     <View className="flex-row items-center gap-2 flex-wrap">
-                      <Text className="text-xs font-black text-gray-900 uppercase">
+                      <Text className="text-xs font-bold text-gray-900 uppercase">
                         {inv.tier} Plan
                       </Text>
                       <View
-                        className={`px-2 py-0.5 rounded-full ${
-                          isPaid ? "bg-emerald-100" : "bg-amber-100"
+                        className={`px-2 py-0.5 rounded-full border ${
+                          isPaid
+                            ? "bg-emerald-50 border-emerald-200"
+                            : isPending
+                              ? "bg-amber-50 border-amber-200"
+                              : "bg-gray-100 border-gray-200"
                         }`}
                       >
                         <Text
                           className={`text-[9px] font-bold uppercase ${
-                            isPaid ? "text-emerald-800" : "text-amber-800"
+                            isPaid
+                              ? "text-emerald-700"
+                              : isPending
+                                ? "text-amber-700"
+                                : "text-gray-600"
                           }`}
                         >
-                          {isPaid ? "Paid & Active" : inv.status}
+                          {isPaid ? "Paid" : isPending ? "Pending" : "Cancelled"}
                         </Text>
                       </View>
-                      {!isPaid && inv.paymongo_checkout_session_id ? (
+                      {isPending && inv.paymongo_checkout_session_id ? (
                         <Pressable
                           disabled={verifyingPayment}
                           onPress={() => void handleVerifyPayment(inv.paymongo_checkout_session_id!)}
-                          className="px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 flex-row items-center gap-1 cursor-pointer"
+                          className="px-2 py-0.5 rounded-md bg-white hover:bg-gray-100 border border-gray-200 flex-row items-center gap-1 cursor-pointer"
                         >
-                          <Ionicons name="refresh" size={10} color="#1D4ED8" />
-                          <Text className="text-[9px] font-bold text-blue-700">Verify Status</Text>
+                          <Ionicons name="refresh" size={10} color="#374151" />
+                          <Text className="text-[10px] font-semibold text-gray-700">
+                            Verify Status
+                          </Text>
                         </Pressable>
                       ) : null}
-                      <Text className="text-[11px] text-gray-500 font-medium">via {methodStr}</Text>
+                      <Text className="text-[11px] text-gray-500">via {methodStr}</Text>
                     </View>
+
                     <Text className="text-[11px] text-gray-500 mt-1">
-                      Billing Cycle: {new Date(inv.billing_cycle_start).toLocaleDateString("en-PH", { month: "short", day: "numeric" })} - {new Date(inv.billing_cycle_end).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })} • Ref: {inv.paymongo_payment_id || inv.paymongo_checkout_session_id?.slice(0, 16) || inv.id.slice(0, 8)}
+                      {isCancelled
+                        ? "Payment not completed within 15 mins. Start a new transaction to subscribe."
+                        : `Cycle: ${new Date(inv.billing_cycle_start).toLocaleDateString("en-PH", { month: "short", day: "numeric" })} - ${new Date(inv.billing_cycle_end).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}`}
                     </Text>
                   </View>
 
                   <View className="items-end shrink-0">
-                    <Text className="text-sm font-extrabold text-gray-900 tabular-nums">
+                    <Text className="text-sm font-bold text-gray-900 tabular-nums">
                       ₱{Number(inv.amount).toFixed(2)}
                     </Text>
                     <Text className="text-[10px] text-gray-400 mt-0.5">
-                      {dateStr} • {timeStr}
+                      {dateStr} · {timeStr}
                     </Text>
                   </View>
                 </View>
               );
             })}
-          </View>
+          </ScrollView>
         )}
       </View>
 
-      {/* COD Settlement & Cash Remittance Reconciliation */}
-      <View className="bg-white p-5 rounded-2xl shadow-2xs border border-gray-200/80 mb-6">
-        <View className="flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3.5 border-b border-gray-100 mb-4">
-          <View>
-            <Text className="text-sm font-bold text-gray-900">COD Courier Cash Settlement</Text>
-            <Text className="text-[11px] text-gray-400">
-              {storeName} • Rolling reconciliation of food cash collected by independent couriers
-            </Text>
-          </View>
-          <Pressable
-            onPress={() => void loadBillingData(true)}
-            disabled={refreshingBilling || loadingBilling}
-            className="h-8 px-3 rounded-lg bg-gray-100 hover:bg-gray-200 flex-row items-center gap-1.5 cursor-pointer"
-          >
-            {refreshingBilling ? (
-              <ActivityIndicator size="small" color="#374151" />
-            ) : (
-              <Ionicons name="refresh" size={13} color="#374151" />
-            )}
-            <Text className="text-[11px] font-semibold text-gray-700">Refresh</Text>
-          </Pressable>
+      {/* Compact Link to Revenue for Rider Cash Settlement */}
+      <View className="bg-white px-4 py-3.5 rounded-xl border border-gray-200 flex-row items-center justify-between gap-3 mb-6">
+        <View className="flex-1 min-w-0">
+          <Text className="text-xs font-bold text-gray-900">Rider Cash Settlement</Text>
+          <Text className="text-[11px] text-gray-500">
+            Track gross sales and reconcile completed COD deliveries in Revenue.
+          </Text>
         </View>
-
-        <View className="flex-row flex-wrap gap-3 mb-4">
-          <View className="flex-1 min-w-[160px] bg-gray-50 border border-gray-200 p-3.5 rounded-xl">
-            <Text className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
-              Delivered COD Food Sales
-            </Text>
-            <Text className="text-lg font-bold text-gray-900 mt-1 tabular-nums">
-              ₱{settlementData.totalFoodSubtotalToRemit.toFixed(2)}
-            </Text>
-            <Text className="text-[11px] text-gray-500 mt-0.5">
-              {settlementData.totalDeliveredOrders} delivered trips
-            </Text>
-          </View>
-
-          <View className="flex-1 min-w-[160px] bg-emerald-50 border border-emerald-200 p-3.5 rounded-xl">
-            <Text className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">
-              Cash Remitted
-            </Text>
-            <Text className="text-lg font-bold text-emerald-900 mt-1 tabular-nums">
-              ₱{settlementData.totalRemitted.toFixed(2)}
-            </Text>
-            <Text className="text-[11px] text-emerald-700 mt-0.5">Confirmed by cashier</Text>
-          </View>
-
-          <View className="flex-1 min-w-[160px] bg-amber-50 border border-amber-200 p-3.5 rounded-xl">
-            <Text className="text-[10px] font-bold text-amber-800 uppercase tracking-wider">
-              Pending Courier Turnover
-            </Text>
-            <Text className="text-lg font-bold text-amber-900 mt-1 tabular-nums">
-              ₱{settlementData.totalPendingRemittance.toFixed(2)}
-            </Text>
-            <Text className="text-[11px] text-amber-700 mt-0.5">Awaiting cash handover</Text>
-          </View>
-        </View>
-
-        {loadingBilling ? (
-          <View className="py-8 items-center justify-center">
-            <ActivityIndicator size="small" color="#EA5410" />
-            <Text className="text-[11px] text-gray-400 mt-2">
-              Loading COD settlement ledger...
-            </Text>
-          </View>
-        ) : settlementData.orders.length === 0 ? (
-          <View className="bg-gray-50 border border-gray-200 p-5 rounded-xl items-center">
-            <Ionicons name="receipt-outline" size={24} color="#9CA3AF" />
-            <Text className="text-xs font-bold text-gray-600 mt-2">No delivered COD orders yet</Text>
-            <Text className="text-[11px] text-gray-400 text-center mt-0.5 max-w-sm">
-              Completed COD deliveries will appear here so your cashier can record courier cash handovers.
-            </Text>
-          </View>
-        ) : (
-          <View className="gap-2.5">
-            {settlementData.orders.map((ord) => {
-              const isPendingConfirm = pendingConfirmOrderId === ord.orderId;
-              const isConfirming = confirmingOrderId === ord.orderId;
-
-              return (
-                <View
-                  key={ord.orderId}
-                  className="bg-gray-50/70 border border-gray-200/90 p-3.5 rounded-xl flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5"
-                >
-                  <View className="flex-1">
-                    <View className="flex-row items-center gap-2 flex-wrap">
-                      <Text className="text-xs font-bold text-gray-900">{ord.orderNumber}</Text>
-                      <Text className="text-xs text-gray-500 font-medium">{ord.customerName}</Text>
-                      <View
-                        className={`px-2 py-0.5 rounded-full ${
-                          ord.isRemitted ? "bg-emerald-100" : "bg-amber-100"
-                        }`}
-                      >
-                        <Text
-                          className={`text-[9px] font-bold uppercase ${
-                            ord.isRemitted ? "text-emerald-800" : "text-amber-800"
-                          }`}
-                        >
-                          {ord.isRemitted ? "Remitted" : "Pending Cash"}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text className="text-[11px] text-gray-500 mt-0.5">
-                      Courier: {ord.riderName || "Independent Rider"} • Collected ₱{ord.total.toFixed(2)} • Food Due:{" "}
-                      <Text className="font-bold text-gray-900">₱{ord.subtotal.toFixed(2)}</Text>
-                    </Text>
-                  </View>
-
-                  {!ord.isRemitted && (
-                    <View className="flex-row items-center gap-1.5 shrink-0">
-                      {isPendingConfirm ? (
-                        <>
-                          <Pressable
-                            onPress={() => setPendingConfirmOrderId(null)}
-                            disabled={isConfirming}
-                            className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 items-center justify-center cursor-pointer"
-                          >
-                            <Text className="text-[11px] font-semibold text-gray-700">Cancel</Text>
-                          </Pressable>
-                          <Pressable
-                            onPress={() => void handleConfirmRemittance(ord.orderId, ord.subtotal)}
-                            disabled={isConfirming}
-                            className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 flex-row items-center gap-1.5 cursor-pointer"
-                          >
-                            {isConfirming && <ActivityIndicator size="small" color="white" />}
-                            <Text className="text-[11px] font-bold text-white">
-                              Confirm ₱{ord.subtotal.toFixed(2)}
-                            </Text>
-                          </Pressable>
-                        </>
-                      ) : (
-                        <Pressable
-                          onPress={() => setPendingConfirmOrderId(ord.orderId)}
-                          className="h-8 px-3 rounded-lg bg-[#111827] hover:bg-black flex-row items-center gap-1.5 cursor-pointer"
-                        >
-                          <Ionicons name="checkmark-done" size={13} color="white" />
-                          <Text className="text-[11px] font-bold text-white">
-                            Confirm Cash Received
-                          </Text>
-                        </Pressable>
-                      )}
-                    </View>
-                  )}
-                </View>
-              );
-            })}
-          </View>
-        )}
+        <Pressable
+          onPress={navigateToRevenue}
+          className="h-8 px-3 rounded-lg bg-gray-900 hover:bg-black items-center justify-center cursor-pointer"
+        >
+          <Text className="text-[11px] font-bold text-white">Open Revenue</Text>
+        </Pressable>
       </View>
 
-      {/* Strict Subscription Upgrade/Switch Confirmation Modal */}
       <SubscriptionConfirmModal
         visible={Boolean(confirmingTier)}
         currentTierName={subscriptionSummary.tierDef.name + " Plan"}
@@ -992,12 +931,11 @@ export default function StoreBilling() {
         }}
       />
 
-      {/* Payment Success Modal */}
       <ActionSuccessModal
         visible={showPaymentSuccessModal}
-        title="Subscription Confirmed! 💳"
+        title="Subscription Confirmed"
         message={paymentSuccessMessage}
-        buttonLabel="Back to Billing"
+        buttonLabel="OK"
         icon="checkmark-circle"
         iconColor="#059669"
         iconBgColor="#ECFDF5"
@@ -1009,6 +947,12 @@ export default function StoreBilling() {
             } catch {}
           }
         }}
+      />
+
+      <MerchantCommunityModal
+        visible={showCommunityModal}
+        storeName={storeName}
+        onClose={() => setShowCommunityModal(false)}
       />
     </View>
   );

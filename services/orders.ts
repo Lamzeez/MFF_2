@@ -212,53 +212,74 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
   const totalCentavos = Math.round(totalPesos * 100);
   const handshakePin = generateHandshakePin();
 
-  // 0. Store Operating Hours Verification (graceful tag so customers can place advance / testing orders anytime)
   let initialNotes = payload.notes || "";
-  if (!payload.bypassHoursCheck && payload.storeHours) {
-    const hoursEval = isStoreCurrentlyOpen(payload.storeHours);
-    if (!hoursEval.isOpen) {
-      initialNotes = `[Advance / Off-Hours Order] ${initialNotes}`.trim();
-    }
-  }
 
-  // Delivery boundary & serviceability guard
-  if (payload.fulfillmentType === "delivery" && payload.storeId) {
+  // 0. Live Store Open Status, Operating Hours & Delivery Serviceability Guard
+  if (payload.storeId) {
     try {
       const { data: storeInfo } = await client
         .from("stores")
-        .select("delivery_enabled, location, barangay, name")
+        .select("is_open, operating_hours, subscription_status, delivery_enabled, location, barangay, name")
         .eq("id", payload.storeId)
         .maybeSingle();
 
       if (storeInfo) {
-        if (storeInfo.delivery_enabled === false) {
-          throw new Error("This store offers counter pickup only. Delivery is currently disabled by the store.");
+        if (storeInfo.subscription_status === "expired") {
+          throw new Error(
+            `[Store Closed] ${storeInfo.name || "This store"} is temporarily unavailable for online orders.`
+          );
         }
 
-        const parsedCoords = parsePostGisPoint(storeInfo.location);
-        const storeCoords = parsedCoords || { latitude: 6.9550, longitude: 126.2165 };
-        const customerCoords =
-          payload.customerCoordinates ||
-          MATI_BARANGAY_CENTROIDS[payload.barangay] ||
-          MATI_BARANGAY_CENTROIDS["Central (Poblacion)"];
+        if (storeInfo.is_open === false) {
+          throw new Error(
+            `[Store Closed] ${storeInfo.name || "This store"} is currently closed and not accepting orders right now.`
+          );
+        }
 
-        const evalResult = evaluateStoreDeliveryServiceability(customerCoords, {
-          latitude: storeCoords.latitude,
-          longitude: storeCoords.longitude,
-          deliveryEnabled: storeInfo.delivery_enabled,
-          barangay: storeInfo.barangay,
-          name: storeInfo.name,
-        });
+        const effectiveHours = storeInfo.operating_hours || payload.storeHours;
+        if (!payload.bypassHoursCheck && effectiveHours) {
+          const hoursEval = isStoreCurrentlyOpen(effectiveHours);
+          if (!hoursEval.isOpen) {
+            throw new Error(
+              `[Store Closed] ${storeInfo.name || "This store"} is currently closed (${hoursEval.message || "outside operating hours"}). Orders can only be placed while the store is open.`
+            );
+          }
+        }
 
-        if (!evalResult.isServiceable) {
-          throw new Error(`[Serviceability Error] ${evalResult.notice}`);
+        if (payload.fulfillmentType === "delivery") {
+          if (storeInfo.delivery_enabled === false) {
+            throw new Error("This store offers counter pickup only. Delivery is currently disabled by the store.");
+          }
+
+          const parsedCoords = parsePostGisPoint(storeInfo.location);
+          const storeCoords = parsedCoords || { latitude: 6.9550, longitude: 126.2165 };
+          const customerCoords =
+            payload.customerCoordinates ||
+            MATI_BARANGAY_CENTROIDS[payload.barangay] ||
+            MATI_BARANGAY_CENTROIDS["Central (Poblacion)"];
+
+          const evalResult = evaluateStoreDeliveryServiceability(customerCoords, {
+            latitude: storeCoords.latitude,
+            longitude: storeCoords.longitude,
+            deliveryEnabled: storeInfo.delivery_enabled,
+            barangay: storeInfo.barangay,
+            name: storeInfo.name,
+          });
+
+          if (!evalResult.isServiceable) {
+            throw new Error(`[Serviceability Error] ${evalResult.notice}`);
+          }
         }
       }
     } catch (checkErr: any) {
-      if (checkErr.message?.startsWith("[Serviceability Error]") || checkErr.message?.includes("counter pickup only")) {
-        throw checkErr;
+      if (
+        checkErr.message?.startsWith("[Store Closed]") ||
+        checkErr.message?.startsWith("[Serviceability Error]") ||
+        checkErr.message?.includes("counter pickup only")
+      ) {
+        throw new Error(checkErr.message.replace(/^\[Store Closed\]\s*/, ""));
       }
-      console.warn("[orders] Non-blocking delivery serviceability check notice:", checkErr);
+      console.warn("[orders] Non-blocking store availability check notice:", checkErr);
     }
   }
 

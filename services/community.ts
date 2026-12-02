@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "../lib/supabase/client";
+import type { AuthPortalScope } from "../types/auth";
 import { Database } from "../types/database";
 import { SocialPost, FeedComment } from "../types/post";
 
@@ -11,6 +12,7 @@ export interface CreatePostInput {
   taggedDish?: string;
   rating?: number;
   imageUrl?: string;
+  authorNameOverride?: string;
 }
 
 export interface PublicCustomerProfile {
@@ -244,9 +246,10 @@ export type FeedSortOption = "trending" | "recent";
 export async function fetchCommunityPosts(
   page: number = 1,
   pageSize: number = 10,
-  sortBy: FeedSortOption = "trending"
+  sortBy: FeedSortOption = "trending",
+  scope: AuthPortalScope = "customer"
 ): Promise<SocialPost[]> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(scope);
   const {
     data: { session },
   } = await supabase.auth.getSession();
@@ -512,8 +515,11 @@ export async function fetchUserReportedPostIds(): Promise<string[]> {
 /**
  * Creates a new community post review with mandatory store tag and exact 1-5 rating.
  */
-export async function createCommunityPost(input: CreatePostInput): Promise<CommunityPostRow> {
-  const supabase = getSupabaseClient();
+export async function createCommunityPost(
+  input: CreatePostInput,
+  scope: AuthPortalScope = "customer"
+): Promise<CommunityPostRow> {
+  const supabase = getSupabaseClient(scope);
   const {
     data: { session },
   } = await supabase.auth.getSession();
@@ -537,6 +543,7 @@ export async function createCommunityPost(input: CreatePostInput): Promise<Commu
   }
 
   const authorName =
+    input.authorNameOverride?.trim() ||
     session.user.user_metadata?.display_name ||
     session.user.email?.split("@")[0] ||
     "Customer";
@@ -566,8 +573,11 @@ export async function createCommunityPost(input: CreatePostInput): Promise<Commu
 /**
  * Toggles a like on a post atomically via RPC.
  */
-export async function togglePostLike(postId: string): Promise<boolean> {
-  const supabase = getSupabaseClient();
+export async function togglePostLike(
+  postId: string,
+  scope: AuthPortalScope = "customer"
+): Promise<boolean> {
+  const supabase = getSupabaseClient(scope);
   const { data, error } = await supabase.rpc("toggle_post_like", {
     p_post_id: postId,
   });
@@ -585,9 +595,11 @@ export async function togglePostLike(postId: string): Promise<boolean> {
  */
 export async function addCommunityComment(
   postId: string,
-  text: string
+  text: string,
+  scope: AuthPortalScope = "customer",
+  authorNameOverride?: string
 ): Promise<FeedComment> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(scope);
   const {
     data: { session },
   } = await supabase.auth.getSession();
@@ -597,6 +609,7 @@ export async function addCommunityComment(
   }
 
   const authorName =
+    authorNameOverride?.trim() ||
     session.user.user_metadata?.display_name ||
     session.user.email?.split("@")[0] ||
     "Foodie";
@@ -634,10 +647,13 @@ export async function addCommunityComment(
 /**
  * Subscribes to real-time changes on community posts and comments.
  */
-export function subscribeToCommunityFeed(onChange: () => void) {
-  const supabase = getSupabaseClient();
+export function subscribeToCommunityFeed(
+  onChange: () => void,
+  scope: AuthPortalScope = "customer"
+) {
+  const supabase = getSupabaseClient(scope);
   const channel = supabase
-    .channel("community_realtime_feed")
+    .channel(`community_realtime_feed_${scope}_${Date.now()}`)
     .on(
       "postgres_changes",
       {

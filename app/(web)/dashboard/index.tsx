@@ -12,11 +12,13 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { Link, useRouter } from "expo-router";
 import { useSession } from "../../../context/SessionContext";
+import { usePrompt } from "../../../context/PromptContext";
 import {
   fetchStoreById,
   fetchStoreMenuItems,
   fetchUserStoreId,
   updateStoreOpenStatus,
+  updateStoreProfile,
   type LiveStoreProfile,
 } from "../../../services/catalog";
 import { fetchMerchantStoreMetrics, type StoreMetrics } from "../../../services/admin";
@@ -36,11 +38,16 @@ import {
   type ReservationRow,
   type ReservationStatus,
 } from "../../../services/reservations";
+import {
+  fetchStoreSubscriptionInvoices,
+  type StoreSubscriptionInvoice,
+} from "../../../services/paymongo";
 import { getOrderStatusTheme, getReservationStatusTheme } from "../../../lib/status-tokens";
 import { formatReservationDate } from "../../../lib/reservation-dates";
 import {
   resolveStoreSubscriptionSummary,
   canStoreViewCustomerReviews,
+  canStoreAccessCommunity,
 } from "../../../lib/subscription-tiers";
 import {
   fetchStoreReviews,
@@ -54,8 +61,25 @@ import {
   filterReservationDeclineNoteInput,
   validateReservationDeclineNote,
 } from "../../../lib/merchant-validation";
-import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
+import {
+  MAX_CANCELLATIONS_PER_HOUR,
+  MAX_TABLE_CAPACITY,
+  MIN_TABLE_CAPACITY,
+  canMerchantMarkNoShow,
+  computeMerchantRevenueSummary,
+  evaluateCancellationRateLimit,
+  filterTableCapacityInput,
+  formatReservationNoteDisplay,
+  loadActorCancellationTimestamps,
+  recordActorCancellationTimestamp,
+  validateTableCapacityInput,
+} from "../../../lib/merchant-ops";
 import { PrintableTableQrModal } from "../../../components/merchant/PrintableTableQrModal";
+import {
+  MerchantNotificationsModal,
+  type MerchantNotificationItem,
+} from "../../../components/merchant/MerchantNotificationsModal";
+import { MerchantCommunityModal } from "../../../components/merchant/MerchantCommunityModal";
 import { playKitchenChimeAudio } from "../../../lib/kitchen-audio";
 import type { FoodItem } from "../../../types/restaurant";
 import type { OrderStatus } from "../../../types/order";
@@ -71,6 +95,7 @@ export const ORDER_DECLINE_REASONS = [
 
 export default function StoreDashboardOverview() {
   const { identity } = useSession("merchant");
+  const { showError, showSuccess } = usePrompt();
   const [storeId, setStoreId] = useState<string | null>(null);
 
   const [isOpen, setIsOpen] = useState(true);
@@ -79,6 +104,7 @@ export default function StoreDashboardOverview() {
   const [metrics, setMetrics] = useState<StoreMetrics | null>(null);
   const [orders, setOrders] = useState<LiveOrder[]>([]);
   const [reservations, setReservations] = useState<ReservationRow[]>([]);
+  const [invoices, setInvoices] = useState<StoreSubscriptionInvoice[]>([]);
   const [menuItems, setMenuItems] = useState<FoodItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [processingOrderId, setProcessingOrderId] = useState<string | null>(null);
@@ -87,12 +113,25 @@ export default function StoreDashboardOverview() {
   const [declineReason, setDeclineReason] = useState("");
   const [declineReasonError, setDeclineReasonError] = useState<string | null>(null);
   const [qrModalVisible, setQrModalVisible] = useState(false);
-  const [banner, setBanner] = useState<BannerMessage | null>(null);
 
-  // Kitchen Chime Sound Alert
+  // Real-time Notifications Pop-up + Audio Chime State
+  const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  const [readNotifIds, setReadNotifIds] = useState<Record<string, boolean>>({});
   const [chimeEnabled, setChimeEnabled] = useState(true);
   const chimeEnabledRef = useRef(true);
   const knownPlacedOrderIdsRef = useRef<Set<string>>(new Set());
+
+  // Commercial Plan Foodie Community Modal
+  const [showCommunityModal, setShowCommunityModal] = useState(false);
+
+  // Live Editable Table Capacity
+  const [tableCapacityInput, setTableCapacityInput] = useState<string>("8");
+  const [tableCapacityError, setTableCapacityError] = useState<string | null>(null);
+  const [savingTableCapacity, setSavingTableCapacity] = useState(false);
+  const tableCapacityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Live 1s clock for the 5-minute No-Show lock countdown
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   // Kitchen Queue Filter & Search
   const [orderFilterTab, setOrderFilterTab] = useState<"active" | "completed" | "remittance" | "cancelled" | "all">("active");
@@ -163,6 +202,7 @@ export default function StoreDashboardOverview() {
           resData,
           reviewsData,
           detailedData,
+          invoicesData,
         ] = await Promise.all([
           fetchStoreById(activeStoreId),
           fetchMerchantStoreMetrics(activeStoreId),
@@ -173,12 +213,15 @@ export default function StoreDashboardOverview() {
           fetchStoreDetailedRatingSummary(activeStoreId).catch(() =>
             computeStoreDetailedRatingSummary([])
           ),
+          fetchStoreSubscriptionInvoices(activeStoreId).catch(() => []),
         ]);
         if (!active) return;
 
         if (storeData) {
           setStore(storeData);
           setIsOpen(storeData.isOpen ?? true);
+          const cap = storeData.tableCapacity ?? storeData.table_capacity ?? 8;
+          setTableCapacityInput(String(cap));
         }
         if (metricsData) setMetrics(metricsData);
         setOrders(ordersData);
@@ -189,6 +232,7 @@ export default function StoreDashboardOverview() {
         setReservations(resData);
         setReviews(reviewsData);
         setDetailedRating(detailedData);
+        setInvoices(invoicesData);
       } catch (err) {
         console.warn("Failed to load store dashboard data:", err);
       } finally {
@@ -383,6 +427,45 @@ export default function StoreDashboardOverview() {
     });
   }, [reviews, reviewFilterTab, reviewSearchQuery]);
 
+  // Load persisted read notification IDs for this store
+  useEffect(() => {
+    if (!storeId || Platform.OS !== "web" || typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem(`mff_merchant_read_notifs_${storeId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          setReadNotifIds(parsed);
+        }
+      }
+    } catch {}
+  }, [storeId]);
+
+  // Live 1s countdown ticker whenever any confirmed booking is within the 5-minute No-Show lock
+  useEffect(() => {
+    const hasLockedConfirmed = reservations.some(
+      (res) => res.status === "confirmed" && !canMerchantMarkNoShow(res, Date.now()).allowed
+    );
+    if (!hasLockedConfirmed) return;
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [reservations]);
+
+  const navigateMerchantTab = (tab: "overview" | "revenue" | "menu" | "profile" | "billing") => {
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("mff:merchant-navigate-tab", { detail: { tab } }));
+    } else {
+      router.push(tab === "overview" ? "/(web)/dashboard" : (`/(web)/dashboard/${tab}` as any));
+    }
+  };
+
+  const revenueSummary = useMemo(() => computeMerchantRevenueSummary(orders), [orders]);
+
+  const latestPaidInvoice = useMemo(
+    () => invoices.find((inv) => inv.status === "paid") ?? null,
+    [invoices]
+  );
+
   const subscriptionSummary = useMemo(
     () =>
       resolveStoreSubscriptionSummary({
@@ -391,6 +474,8 @@ export default function StoreDashboardOverview() {
         trialStartedAt: store?.trial_started_at,
         trialEndsAt: store?.trial_ends_at,
         subscribedAt: store?.subscribed_at,
+        billingCycleStart: latestPaidInvoice?.billing_cycle_start ?? null,
+        billingCycleEnd: latestPaidInvoice?.billing_cycle_end ?? null,
       }),
     [
       store?.subscription_tier,
@@ -398,8 +483,154 @@ export default function StoreDashboardOverview() {
       store?.trial_started_at,
       store?.trial_ends_at,
       store?.subscribed_at,
+      latestPaidInvoice,
     ]
   );
+
+  const hasCommunityAccess = canStoreAccessCommunity(store?.subscription_tier);
+
+  // Build real-time store admin notification feed with accurate wording
+  const merchantNotifications = useMemo<MerchantNotificationItem[]>(() => {
+    const list: MerchantNotificationItem[] = [];
+
+    if (
+      (subscriptionSummary.isExpiringSoon ||
+        subscriptionSummary.isGracePeriod ||
+        subscriptionSummary.isTemporarilyOffline) &&
+      subscriptionSummary.expiryWarningMessage
+    ) {
+      list.push({
+        id: `sub-expiry-${subscriptionSummary.endDateLabel}-${subscriptionSummary.daysRemaining ?? 0}`,
+        category: "billing",
+        title: subscriptionSummary.isTemporarilyOffline
+          ? "Subscription Expired"
+          : "Subscription Ending Soon",
+        body: subscriptionSummary.expiryWarningMessage,
+        timestamp: new Date().toISOString(),
+        priority: "warning",
+        actionTab: "billing",
+        actionLabel: "Open Billing & Plans",
+      });
+    }
+
+    for (const order of orders) {
+      if (order.status === "placed") {
+        list.push({
+          id: `order-placed-${order.id}`,
+          category: "orders",
+          title: `New Order ${order.orderNumber}`,
+          body: `${order.customerName} placed a ${order.fulfillmentType === "pickup" ? "self-pickup" : "delivery"} order (₱${order.total.toFixed(2)}).`,
+          timestamp: order.createdAt,
+        });
+      } else if (order.status === "cancelled") {
+        const isStoreDecline = Boolean(order.notes?.startsWith("[Store Declined:"));
+        list.push({
+          id: `order-cancelled-${order.id}-${order.updatedAt}`,
+          category: "orders",
+          title: isStoreDecline
+            ? `Order ${order.orderNumber} Declined`
+            : `Order ${order.orderNumber} Cancelled by Customer`,
+          body: isStoreDecline
+            ? order.notes.replace("[Store Declined:", "Reason:").replace(/\]$/, "")
+            : `${order.customerName} cancelled this order.`,
+          timestamp: order.updatedAt || order.createdAt,
+        });
+      }
+    }
+
+    if (pendingRemittanceOrders.length > 0) {
+      list.push({
+        id: `rider-cash-${pendingRemittanceOrders.length}-${pendingRemittanceTotal.toFixed(0)}`,
+        category: "billing",
+        title: "Rider Cash Settlement Pending",
+        body: `${pendingRemittanceOrders.length} completed COD ${pendingRemittanceOrders.length === 1 ? "delivery has" : "deliveries have"} ₱${pendingRemittanceTotal.toFixed(2)} awaiting confirmation.`,
+        timestamp: pendingRemittanceOrders[0]?.updatedAt || new Date().toISOString(),
+        actionTab: "revenue",
+        actionLabel: "Open Revenue",
+      });
+    }
+
+    for (const res of reservations) {
+      if (res.status === "pending") {
+        list.push({
+          id: `res-pending-${res.id}`,
+          category: "bookings",
+          title: `Table Booking Request (${res.party_size} guests)`,
+          body: `${res.customer_name || "Guest"} requested ${formatReservationDate(res.reservation_date)} at ${res.reservation_time}.`,
+          timestamp: res.created_at,
+        });
+      } else if (res.status === "cancelled") {
+        const noteDisplay = formatReservationNoteDisplay(res.status, res.store_notes);
+        list.push({
+          id: `res-cancelled-${res.id}-${res.updated_at}`,
+          category: "bookings",
+          title: "Table Booking Cancelled by Customer",
+          body: `${res.customer_name || "Guest"} (${formatReservationDate(res.reservation_date)} at ${res.reservation_time})${noteDisplay ? ` · ${noteDisplay.body}` : ""}`,
+          timestamp: res.updated_at || res.created_at,
+        });
+      }
+    }
+
+    return list.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)).slice(0, 40);
+  }, [orders, reservations, pendingRemittanceOrders, pendingRemittanceTotal, subscriptionSummary]);
+
+  const unreadNotifCount = useMemo(
+    () => merchantNotifications.filter((n) => !readNotifIds[n.id]).length,
+    [merchantNotifications, readNotifIds]
+  );
+
+  const persistReadNotifs = (next: Record<string, boolean>) => {
+    setReadNotifIds(next);
+    if (storeId && Platform.OS === "web" && typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(`mff_merchant_read_notifs_${storeId}`, JSON.stringify(next));
+      } catch {}
+    }
+  };
+
+  const handleMarkNotificationRead = (id: string) => {
+    if (readNotifIds[id]) return;
+    persistReadNotifs({ ...readNotifIds, [id]: true });
+  };
+
+  const handleMarkAllNotificationsRead = () => {
+    const next = { ...readNotifIds };
+    for (const item of merchantNotifications) {
+      next[item.id] = true;
+    }
+    persistReadNotifs(next);
+  };
+
+  const handleTableCapacityInputChange = (raw: string) => {
+    const cleaned = filterTableCapacityInput(raw);
+    setTableCapacityInput(cleaned);
+    const validation = validateTableCapacityInput(cleaned);
+    if (validation.value === null) {
+      setTableCapacityError(validation.error);
+      return;
+    }
+    setTableCapacityError(null);
+    const nextCap = validation.value;
+    setStore((prev) =>
+      prev ? { ...prev, tableCapacity: nextCap, table_capacity: nextCap } : prev
+    );
+
+    if (!storeId) return;
+    if (tableCapacityTimerRef.current) {
+      clearTimeout(tableCapacityTimerRef.current);
+    }
+    tableCapacityTimerRef.current = setTimeout(async () => {
+      setSavingTableCapacity(true);
+      try {
+        const res = await updateStoreProfile(storeId, { table_capacity: nextCap });
+        if (!res.success) {
+          showError("Update Failed", res.error || "Could not update table capacity.");
+        }
+      } finally {
+        setSavingTableCapacity(false);
+      }
+    }, 450);
+  };
 
   const handleToggleOpen = async () => {
     if (!storeId) return;
@@ -410,15 +641,14 @@ export default function StoreDashboardOverview() {
     setTogglingOpen(false);
     if (!res.success) {
       setIsOpen(!nextStatus);
-      setBanner({
-        type: "error",
-        message: `Failed to update store status: ${res.error || "Unknown error"}`,
-      });
+      showError("Status Error", res.error || "Could not update store open status.");
     } else {
-      setBanner({
-        type: "success",
-        message: `Store is now marked as ${nextStatus ? "OPEN" : "CLOSED"}.`,
-      });
+      showSuccess(
+        nextStatus ? "Store Open" : "Store Closed",
+        nextStatus
+          ? "Customers can now place orders."
+          : "New orders are paused while your store is closed."
+      );
     }
   };
 
@@ -428,22 +658,38 @@ export default function StoreDashboardOverview() {
     notes?: string
   ) => {
     if (!storeId) return;
+
+    if (nextStatus === "cancelled") {
+      const rateLimit = evaluateCancellationRateLimit(
+        loadActorCancellationTimestamps(`merchant:${storeId}`),
+        Date.now()
+      );
+      if (!rateLimit.allowed) {
+        showError(
+          "Cancellation Limit Reached",
+          `You can only cancel up to ${MAX_CANCELLATIONS_PER_HOUR} orders or bookings per hour. Please wait ${rateLimit.retryAfterLabel}.`
+        );
+        return;
+      }
+    }
+
     setProcessingOrderId(orderId);
     try {
       await updateOrderStatus(orderId, nextStatus, "merchant", notes);
+      if (nextStatus === "cancelled") {
+        recordActorCancellationTimestamp(`merchant:${storeId}`, Date.now());
+      }
       const updated = await fetchStoreOrders(storeId);
       setOrders(updated);
       if (nextStatus === "cancelled") {
-        setBanner({
-          type: "success",
-          message: "Order declined and customer notified with reason.",
-        });
+        showSuccess("Order Declined", "The customer has been notified.");
+      } else if (nextStatus === "accepted") {
+        showSuccess("Order Accepted", "Order moved to your active kitchen queue.");
+      } else if (nextStatus === "ready_for_pickup") {
+        showSuccess("Order Ready", "Marked ready for pickup or rider handoff.");
       }
     } catch (err: any) {
-      setBanner({
-        type: "error",
-        message: `Could not update order status: ${err?.message || "Unknown error"}`,
-      });
+      showError("Order Update Failed", err?.message || "Could not update order status.");
     } finally {
       setProcessingOrderId(null);
     }
@@ -454,17 +700,11 @@ export default function StoreDashboardOverview() {
     setProcessingOrderId(orderId);
     try {
       await merchantRebroadcastOrder(orderId);
-      setBanner({
-        type: "success",
-        message: "Dispatch re-broadcasted. Nearby couriers can now claim this order.",
-      });
+      showSuccess("Dispatch Re-broadcasted", "Nearby riders can now claim this order.");
       const updated = await fetchStoreOrders(storeId);
       setOrders(updated);
     } catch (err: any) {
-      setBanner({
-        type: "error",
-        message: `Failed to re-broadcast: ${err?.message || "Unknown error"}`,
-      });
+      showError("Re-broadcast Failed", err?.message || "Could not re-broadcast order.");
     } finally {
       setProcessingOrderId(null);
     }
@@ -476,17 +716,14 @@ export default function StoreDashboardOverview() {
     try {
       const label = store?.name || "Merchant";
       await confirmCodRemittance(orderId, label);
-      setBanner({
-        type: "success",
-        message: `₱${foodAmount.toFixed(2)} courier food cash confirmed as remitted to ${label}.`,
-      });
+      showSuccess(
+        "Cash Settlement Recorded",
+        `₱${foodAmount.toFixed(2)} confirmed as received.`
+      );
       const updated = await fetchStoreOrders(storeId);
       setOrders(updated);
     } catch (err: any) {
-      setBanner({
-        type: "error",
-        message: `Failed to confirm COD remittance: ${err?.message || "Unknown error"}`,
-      });
+      showError("Settlement Failed", err?.message || "Could not confirm cash settlement.");
     } finally {
       setConfirmingRemittanceId(null);
     }
@@ -498,25 +735,47 @@ export default function StoreDashboardOverview() {
     storeNotes?: string
   ) => {
     if (!storeId) return;
+
+    if (nextStatus === "declined" || nextStatus === "cancelled") {
+      const rateLimit = evaluateCancellationRateLimit(
+        loadActorCancellationTimestamps(`merchant:${storeId}`),
+        Date.now()
+      );
+      if (!rateLimit.allowed) {
+        showError(
+          "Cancellation Limit Reached",
+          `You can only cancel or decline up to ${MAX_CANCELLATIONS_PER_HOUR} orders or bookings per hour. Please wait ${rateLimit.retryAfterLabel}.`
+        );
+        return;
+      }
+    }
+
     setProcessingResId(resId);
     try {
       await updateReservationStatus(resId, nextStatus, storeNotes, "merchant");
+      if (nextStatus === "declined" || nextStatus === "cancelled") {
+        recordActorCancellationTimestamp(`merchant:${storeId}`, Date.now());
+      }
       const updated = await fetchStoreReservations(storeId);
       setReservations(updated);
-      setBanner({
-        type: "success",
-        message:
-          nextStatus === "confirmed"
-            ? "Table reservation confirmed. The customer has been notified live."
-            : nextStatus === "declined"
-              ? "Reservation declined with your explanation sent to the customer."
-              : "Reservation status updated.",
-      });
+      showSuccess(
+        nextStatus === "confirmed"
+          ? "Booking Approved"
+          : nextStatus === "declined"
+            ? "Booking Declined"
+            : nextStatus === "no_show"
+              ? "Marked as No-Show"
+              : "Booking Updated",
+        nextStatus === "confirmed"
+          ? "Table confirmed and customer notified."
+          : nextStatus === "declined"
+            ? "Decline reason sent to the customer."
+            : nextStatus === "no_show"
+              ? "Table has been released back to available capacity."
+              : "Booking status updated."
+      );
     } catch (err: any) {
-      setBanner({
-        type: "error",
-        message: `Could not update reservation: ${err?.message || "Unknown error"}`,
-      });
+      showError("Booking Update Failed", err?.message || "Could not update booking.");
     } finally {
       setProcessingResId(null);
     }
@@ -657,56 +916,59 @@ export default function StoreDashboardOverview() {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Toggle kitchen alert chime"
-            onPress={() => {
-              const next = !chimeEnabled;
-              setChimeEnabled(next);
-              chimeEnabledRef.current = next;
-              if (next) playKitchenChimeAudio();
-            }}
-            className={`h-9 px-3 rounded-xl flex-row items-center gap-1.5 border transition-colors cursor-pointer ${
-              chimeEnabled
-                ? "bg-amber-50 border-amber-300 hover:bg-amber-100/80"
-                : "bg-gray-100 border-gray-300 hover:bg-gray-200"
-            }`}
+            accessibilityLabel="Open store notifications"
+            onPress={() => setShowNotificationsModal(true)}
+            className="h-9 px-3 rounded-xl flex-row items-center gap-1.5 border border-gray-200 bg-white hover:bg-gray-50 transition-colors cursor-pointer"
           >
-            <Ionicons
-              name={chimeEnabled ? "notifications" : "notifications-off-outline"}
-              size={13}
-              color={chimeEnabled ? "#D97706" : "#6B7280"}
-            />
-            <Text
-              className={`text-[11px] font-bold ${
-                chimeEnabled ? "text-amber-900" : "text-gray-600"
-              }`}
-            >
-              {chimeEnabled ? "Chime ON" : "Chime Muted"}
-            </Text>
+            <Ionicons name="notifications-outline" size={15} color="#374151" />
+            <Text className="text-[11px] font-bold text-gray-800">Notifications</Text>
+            {unreadNotifCount > 0 ? (
+              <View className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#EA5410] items-center justify-center">
+                <Text className="text-[10px] font-bold text-white">
+                  {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
+                </Text>
+              </View>
+            ) : null}
           </Pressable>
 
-          <Link href="/(web)/dashboard/menu" asChild>
-            <Pressable className="h-9 bg-[#EA5410] px-3.5 rounded-xl hover:bg-[#D04508] transition-colors shadow-2xs flex-row items-center gap-1.5 cursor-pointer">
-              <Ionicons name="add" size={14} color="white" />
-              <Text className="text-white font-bold text-[11px]">Manage Menu</Text>
+          {hasCommunityAccess && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Foodie Community"
+              onPress={() => setShowCommunityModal(true)}
+              className="h-9 px-3 rounded-xl flex-row items-center gap-1.5 border border-orange-200 bg-orange-50 hover:bg-orange-100 cursor-pointer"
+            >
+              <Ionicons name="chatbubbles-outline" size={14} color="#EA5410" />
+              <Text className="text-[11px] font-bold text-[#EA5410]">Community</Text>
             </Pressable>
-          </Link>
+          )}
+
+          <Pressable
+            onPress={() => navigateMerchantTab("menu")}
+            className="h-9 bg-[#EA5410] px-3.5 rounded-xl hover:bg-[#D04508] transition-colors flex-row items-center gap-1.5 cursor-pointer"
+          >
+            <Ionicons name="add" size={14} color="white" />
+            <Text className="text-white font-bold text-[11px]">Manage Menu</Text>
+          </Pressable>
         </View>
       </View>
 
-      {/* Subscription Grace Period / Offline Notice Banner */}
-      {(subscriptionSummary.isGracePeriod || subscriptionSummary.isTemporarilyOffline) && (
+      {/* Subscription Expiring / Grace Period / Offline Warning Banner */}
+      {(subscriptionSummary.isExpiringSoon ||
+        subscriptionSummary.isGracePeriod ||
+        subscriptionSummary.isTemporarilyOffline) && (
         <View
           className={`mb-4 p-3.5 rounded-xl border flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
             subscriptionSummary.isTemporarilyOffline
-              ? "bg-rose-50 border-rose-300"
-              : "bg-amber-50 border-amber-300"
+              ? "bg-rose-50 border-rose-200"
+              : "bg-amber-50 border-amber-200"
           }`}
         >
           <View className="flex-row items-start gap-2.5 flex-1">
             <Ionicons
               name={subscriptionSummary.isTemporarilyOffline ? "alert-circle" : "warning"}
               size={18}
-              color={subscriptionSummary.isTemporarilyOffline ? "#E11D48" : "#D97706"}
+              color={subscriptionSummary.isTemporarilyOffline ? "#DC2626" : "#D97706"}
               style={{ marginTop: 1 }}
             />
             <View className="flex-1">
@@ -715,119 +977,104 @@ export default function StoreDashboardOverview() {
                   subscriptionSummary.isTemporarilyOffline ? "text-rose-900" : "text-amber-900"
                 }`}
               >
-                {subscriptionSummary.headline}
+                {subscriptionSummary.isTemporarilyOffline
+                  ? "Subscription Expired"
+                  : subscriptionSummary.isGracePeriod
+                    ? "Grace Period Active"
+                    : "Subscription Ending Soon"}
               </Text>
               <Text
                 className={`text-[11px] mt-0.5 leading-relaxed ${
                   subscriptionSummary.isTemporarilyOffline ? "text-rose-800" : "text-amber-800"
                 }`}
               >
-                {subscriptionSummary.detailMessage}
+                {subscriptionSummary.expiryWarningMessage || subscriptionSummary.detailMessage}
               </Text>
             </View>
           </View>
-          <Link href="/(web)/dashboard/billing" asChild>
-            <Pressable
-              className={`px-3 py-1.5 rounded-lg flex-row items-center gap-1.5 shrink-0 cursor-pointer ${
-                subscriptionSummary.isTemporarilyOffline
-                  ? "bg-rose-600 hover:bg-rose-700"
-                  : "bg-[#EA5410] hover:bg-[#D04508]"
-              }`}
-            >
-              <Ionicons
-                name={subscriptionSummary.isTemporarilyOffline ? "refresh" : "arrow-up-circle-outline"}
-                size={13}
-                color="white"
-              />
-              <Text className="text-white font-bold text-[11px]">
-                {subscriptionSummary.isTemporarilyOffline ? "Reactivate Store Now" : "Choose a Plan"}
-              </Text>
-            </Pressable>
-          </Link>
+          <Pressable
+            onPress={() => navigateMerchantTab("billing")}
+            className={`px-3 py-1.5 rounded-lg flex-row items-center gap-1.5 shrink-0 cursor-pointer ${
+              subscriptionSummary.isTemporarilyOffline
+                ? "bg-rose-600 hover:bg-rose-700"
+                : "bg-[#EA5410] hover:bg-[#D04508]"
+            }`}
+          >
+            <Text className="text-white font-bold text-[11px]">
+              {subscriptionSummary.isTemporarilyOffline ? "Reactivate Plan" : "Renew Plan"}
+            </Text>
+          </Pressable>
         </View>
       )}
 
-      {/* Notification Banner */}
-      <NotificationBanner banner={banner} onDismiss={() => setBanner(null)} />
-
-      {/* Realtime Kitchen & Table Action Needed Banner */}
+      {/* Realtime Action Needed Banner */}
       {totalActionCount > 0 && (
-        <View className="mb-4 p-3.5 rounded-xl border border-amber-300 bg-amber-50 shadow-2xs flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <View className="mb-4 px-4 py-3 rounded-xl border border-orange-200 bg-orange-50/70 flex-row items-center justify-between gap-3">
           <View className="flex-row items-center gap-2.5 flex-1">
-            <View className="w-8 h-8 rounded-lg bg-amber-100 border border-amber-300 items-center justify-center shrink-0">
-              <Ionicons name="notifications" size={16} color="#D97706" />
-            </View>
-            <View className="flex-1">
-              <View className="flex-row items-center gap-2">
-                <Text className="text-xs font-bold text-amber-950">
-                  {totalActionCount} Operational {totalActionCount === 1 ? "Action" : "Actions"} Require Attention
-                </Text>
-                <View className="bg-amber-200/90 px-2 py-0.5 rounded-full">
-                  <Text className="text-[9px] font-bold text-amber-900 uppercase">Live</Text>
-                </View>
-              </View>
-              <Text className="text-[11px] text-amber-800 mt-0.5 leading-snug">
-                {pendingOrdersCount > 0 ? `${pendingOrdersCount} new customer order${pendingOrdersCount === 1 ? "" : "s"} waiting for acceptance` : ""}
-                {pendingOrdersCount > 0 && pendingReservationsCount > 0 ? " • " : ""}
-                {pendingReservationsCount > 0 ? `${pendingReservationsCount} table reservation request${pendingReservationsCount === 1 ? "" : "s"} awaiting approval` : ""}
-              </Text>
-            </View>
+            <Ionicons name="notifications-outline" size={16} color="#EA5410" />
+            <Text className="text-xs font-semibold text-gray-900 flex-1">
+              {pendingOrdersCount > 0
+                ? `${pendingOrdersCount} new order${pendingOrdersCount === 1 ? "" : "s"}`
+                : ""}
+              {pendingOrdersCount > 0 && pendingReservationsCount > 0 ? " · " : ""}
+              {pendingReservationsCount > 0
+                ? `${pendingReservationsCount} pending table booking${pendingReservationsCount === 1 ? "" : "s"}`
+                : ""}{" "}
+              awaiting response.
+            </Text>
           </View>
         </View>
       )}
 
-      {/* KPI Stats Grid */}
+      {/* KPI Stats Grid (Decluttered, Real-Time Completed-Only Gross Sales, Zero Fake Ratings) */}
       <View className="flex-row flex-wrap gap-3.5 mb-5">
-        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl shadow-2xs border border-gray-200/80">
+        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200">
           <View className="flex-row justify-between items-center mb-1.5">
             <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
               Today's Orders
             </Text>
-            <View className="w-7 h-7 rounded-lg bg-orange-50 items-center justify-center">
-              <Ionicons name="receipt-outline" size={14} color="#EA5410" />
-            </View>
+            <Ionicons name="receipt-outline" size={15} color="#6B7280" />
           </View>
           <Text className="text-xl lg:text-2xl font-bold text-gray-900 tabular-nums">
-            {metrics?.orders_today ?? orders.length} Orders
+            {metrics?.orders_today ?? orders.length}
           </Text>
-          <Text className="text-emerald-600 font-semibold text-[11px] mt-1">
+          <Text className="text-gray-500 font-medium text-[11px] mt-1">
             {activeOrders.length} active in kitchen
           </Text>
         </View>
 
-        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl shadow-2xs border border-gray-200/80">
+        <Pressable
+          onPress={() => navigateMerchantTab("revenue")}
+          className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200 hover:border-[#EA5410] cursor-pointer"
+        >
           <View className="flex-row justify-between items-center mb-1.5">
             <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
               Today's Gross Sales
             </Text>
-            <View className="w-7 h-7 rounded-lg bg-emerald-50 items-center justify-center">
-              <Ionicons name="cash-outline" size={14} color="#047857" />
-            </View>
+            <Ionicons name="cash-outline" size={15} color="#EA5410" />
           </View>
           <Text className="text-xl lg:text-2xl font-bold text-gray-900 tabular-nums">
-            ₱{((metrics?.gross_sales_centavos ?? 0) / 100).toLocaleString("en-PH", {
+            ₱{revenueSummary.todayGrossSales.toLocaleString("en-PH", {
               minimumFractionDigits: 2,
             })}
           </Text>
-          <Text className="text-gray-500 font-medium text-[11px] mt-1">
-            100% Cash on Delivery
+          <Text className="text-[#EA5410] font-semibold text-[11px] mt-1">
+            {revenueSummary.todayCompletedOrders} completed · View Revenue
           </Text>
-        </View>
+        </Pressable>
 
-        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl shadow-2xs border border-gray-200/80">
+        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200">
           <View className="flex-row justify-between items-center mb-1.5">
             <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
-              Dine-In Bookings
+              Table Bookings
             </Text>
-            <View className="w-7 h-7 rounded-lg bg-blue-50 items-center justify-center">
-              <Ionicons name="calendar-outline" size={14} color="#2563EB" />
-            </View>
+            <Ionicons name="calendar-outline" size={15} color="#6B7280" />
           </View>
           <Text className="text-xl lg:text-2xl font-bold text-gray-900 tabular-nums">
-            {reservations.length} Bookings
+            {reservations.length}
           </Text>
-          <Text className="text-blue-600 font-semibold text-[11px] mt-1">
-            {occupiedTables} / {totalTables} tables occupied ({availableTables} free)
+          <Text className="text-gray-500 font-medium text-[11px] mt-1">
+            {occupiedTables}/{totalTables} tables occupied ({availableTables} free)
           </Text>
         </View>
 
@@ -838,45 +1085,38 @@ export default function StoreDashboardOverview() {
               if (el) el.scrollIntoView({ behavior: "smooth" });
             }
           }}
-          className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl shadow-2xs border border-gray-200/80 cursor-pointer hover:border-amber-300 transition-colors"
+          className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200 hover:border-gray-300 cursor-pointer"
         >
           <View className="flex-row justify-between items-center mb-1.5">
             <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
               Customer Rating
             </Text>
-            <View className="w-7 h-7 rounded-lg bg-amber-50 items-center justify-center">
-              <Ionicons name="star" size={14} color="#F59E0B" />
-            </View>
+            <Ionicons name="star-outline" size={15} color="#6B7280" />
           </View>
           <View className="flex-row items-baseline gap-1.5">
             <Text className="text-xl lg:text-2xl font-bold text-gray-900 tabular-nums">
-              {(detailedRating.totalReviews > 0
-                ? detailedRating.averageRating
-                : Number(store?.rating || 5.0)
-              ).toFixed(1)}
+              {detailedRating.totalReviews > 0
+                ? detailedRating.averageRating.toFixed(1)
+                : "No ratings"}
             </Text>
-            <Text className="text-amber-500 font-bold text-base">★</Text>
           </View>
           <Text className="text-gray-500 font-medium text-[11px] mt-1">
-            {detailedRating.totalReviews || store?.reviews || 0}{" "}
-            {(detailedRating.totalReviews || store?.reviews || 0) === 1 ? "review" : "reviews"} by Mati diners
+            {detailedRating.totalReviews} {detailedRating.totalReviews === 1 ? "review" : "reviews"}
           </Text>
         </Pressable>
 
-        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl shadow-2xs border border-gray-200/80">
+        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200">
           <View className="flex-row justify-between items-center mb-1.5">
             <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
               Menu Availability
             </Text>
-            <View className="w-7 h-7 rounded-lg bg-purple-50 items-center justify-center">
-              <Ionicons name="fast-food-outline" size={14} color="#7C3AED" />
-            </View>
+            <Ionicons name="restaurant-outline" size={15} color="#6B7280" />
           </View>
           <Text className="text-xl lg:text-2xl font-bold text-gray-900 tabular-nums">
             {menuItems.length} {menuItems.length === 1 ? "Item" : "Items"}
           </Text>
-          <Text className="text-emerald-600 font-semibold text-[11px] mt-1">
-            {availableMenuItemsCount} available • {soldOutMenuItemsCount} sold out
+          <Text className="text-gray-500 font-medium text-[11px] mt-1">
+            {availableMenuItemsCount} available · {soldOutMenuItemsCount} sold out
           </Text>
         </View>
       </View>
@@ -1188,7 +1428,7 @@ export default function StoreDashboardOverview() {
                                 <View className="flex-row items-center gap-1 bg-emerald-100 border border-emerald-300 px-2 py-1 rounded-lg">
                                   <Ionicons name="checkmark-circle" size={12} color="#065F46" />
                                   <Text className="text-[10px] font-bold text-emerald-800">
-                                    Cash Remitted ✓
+                                    Cash Settled
                                   </Text>
                                 </View>
                               ) : (
@@ -1300,46 +1540,38 @@ export default function StoreDashboardOverview() {
         </View>
       </View>
 
-      {/* Table Bookings Section */}
-      <View className="bg-white rounded-2xl shadow-2xs border border-gray-200/80 p-4 sm:p-5 mb-6">
+      {/* Table Bookings Section (Renamed + Live Numerical Capacity + 5-Min No-Show Lock + Clean Note Wording + Scrollable Container) */}
+      <View className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-5 mb-6">
         <View className="pb-3.5 border-b border-gray-100 mb-4">
           <View className="flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5 mb-3">
             <View>
-              <Text className="text-sm font-bold text-gray-900">Dine-in Table Bookings</Text>
-              <Text className="text-[11px] text-gray-400">
-                Manage table requests, guest seatings, and live dining table occupancy
+              <Text className="text-sm font-bold text-gray-900">Table Bookings</Text>
+              <Text className="text-[11px] text-gray-500">
+                Manage requests, seatings, and table capacity.
               </Text>
             </View>
             <View className="flex-row flex-wrap items-center gap-2 shrink-0">
-              {/* Table Occupancy Progress Pill */}
-              <View
-                className={`border px-2.5 py-1 rounded-lg flex-row items-center gap-2 ${
-                  availableTables === 0
-                    ? "bg-rose-50 border-rose-200"
-                    : occupiedTables > 0
-                      ? "bg-blue-50 border-blue-200"
-                      : "bg-emerald-50 border-emerald-200"
-                }`}
-              >
-                <View className="w-16 bg-gray-200 rounded-full h-1.5 overflow-hidden">
-                  <View
-                    className={`h-full rounded-full ${
-                      availableTables === 0 ? "bg-rose-500" : "bg-blue-600"
-                    }`}
-                    style={{ width: `${occupancyPercent}%` }}
-                  />
-                </View>
-                <Text
-                  className={`text-[11px] font-bold ${
-                    availableTables === 0
-                      ? "text-rose-800"
-                      : occupiedTables > 0
-                        ? "text-blue-900"
-                        : "text-emerald-800"
+              {/* Live Editable Numerical Table Capacity */}
+              <View className="bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg flex-row items-center gap-2">
+                <Text className="text-[11px] font-semibold text-gray-600">Tables:</Text>
+                <TextInput
+                  value={tableCapacityInput}
+                  onChangeText={handleTableCapacityInputChange}
+                  keyboardType="number-pad"
+                  maxLength={3}
+                  accessibilityLabel="Set total dining tables"
+                  className={`w-12 h-6 text-center text-xs font-bold rounded border outline-none ${
+                    tableCapacityError
+                      ? "border-rose-400 bg-rose-50 text-rose-700"
+                      : "border-gray-300 bg-white text-gray-900"
                   }`}
-                >
-                  {occupiedTables}/{totalTables} Tables Booked ({availableTables} Free)
+                />
+                <Text className="text-[11px] font-semibold text-gray-500">
+                  ({occupiedTables}/{totalTables} booked)
                 </Text>
+                {savingTableCapacity ? (
+                  <ActivityIndicator size="small" color="#EA5410" />
+                ) : null}
               </View>
 
               <Pressable
@@ -1353,8 +1585,14 @@ export default function StoreDashboardOverview() {
             </View>
           </View>
 
+          {tableCapacityError ? (
+            <Text className="text-[11px] font-semibold text-rose-600 mb-2">
+              {tableCapacityError} ({MIN_TABLE_CAPACITY}–{MAX_TABLE_CAPACITY} tables)
+            </Text>
+          ) : null}
+
           {/* Filter Segment Tabs & Search */}
-          <View className="flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-1 border-t border-gray-100">
+          <View className="flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-2 border-t border-gray-100">
             <View className="flex-row items-center gap-1 flex-wrap">
               {(
                 [
@@ -1367,14 +1605,14 @@ export default function StoreDashboardOverview() {
                 <Pressable
                   key={tab.key}
                   onPress={() => setResFilterTab(tab.key)}
-                  className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                  className={`px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
                     resFilterTab === tab.key
-                      ? "bg-[#EA5410]"
-                      : "bg-gray-100 hover:bg-gray-200"
+                      ? "bg-[#EA5410] border-[#EA5410]"
+                      : "bg-white border-gray-200 hover:bg-gray-50"
                   }`}
                 >
                   <Text
-                    className={`text-[11px] font-bold ${
+                    className={`text-[11px] font-semibold ${
                       resFilterTab === tab.key ? "text-white" : "text-gray-600"
                     }`}
                   >
@@ -1405,39 +1643,26 @@ export default function StoreDashboardOverview() {
 
         {filteredReservations.length === 0 ? (
           <View className="py-10 items-center justify-center">
-            <Ionicons name="calendar-outline" size={28} color="#CBD5E1" />
-            <Text className="text-gray-700 font-bold text-xs mt-2.5">
-              {resSearchQuery
-                ? "No matching table bookings found"
-                : resFilterTab === "pending"
-                  ? "No pending bookings awaiting approval"
-                  : resFilterTab === "confirmed"
-                    ? "No confirmed tables today"
-                    : resFilterTab === "completed"
-                      ? "No completed past bookings"
-                      : "No table bookings yet today"}
-            </Text>
-            <Text className="text-gray-400 text-[11px] mt-0.5">
-              {resSearchQuery
-                ? "Try searching by customer name, phone, or reservation number"
-                : "Guest reservation requests from diners across Mati City will appear here in real time"}
+            <Ionicons name="calendar-outline" size={26} color="#CBD5E1" />
+            <Text className="text-gray-700 font-bold text-xs mt-2">
+              {resSearchQuery ? "No matching table bookings" : "No table bookings yet"}
             </Text>
           </View>
         ) : (
-          <View className="gap-2.5">
+          <ScrollView className="max-h-[400px]" contentContainerStyle={{ gap: 10 }}>
             {filteredReservations.map((res) => {
               const resToken = getReservationStatusTheme(res.status);
               const isPending = res.status === "pending";
               const isConfirmed = res.status === "confirmed";
               const isProcessing = processingResId === res.id;
+              const noteDisplay = formatReservationNoteDisplay(res.status, res.store_notes);
+              const noShowStatus = isConfirmed ? canMerchantMarkNoShow(res, nowTick) : null;
 
               return (
                 <View
                   key={res.id}
-                  className={`p-3.5 rounded-xl border transition-colors flex-col md:flex-row justify-between items-start md:items-center gap-2.5 ${
-                    isPending
-                      ? "border-amber-300 bg-amber-50/30"
-                      : "border-gray-200/90 hover:bg-gray-50/60"
+                  className={`p-3.5 rounded-xl border flex-col md:flex-row justify-between items-start md:items-center gap-2.5 ${
+                    isPending ? "border-amber-200 bg-amber-50/30" : "border-gray-200 bg-white"
                   }`}
                 >
                   <View className="flex-1 min-w-0">
@@ -1446,7 +1671,7 @@ export default function StoreDashboardOverview() {
                         {res.customer_name || "Guest Diner"}
                       </Text>
                       <Text className="text-[11px] text-gray-500 font-semibold">
-                        • Party of {res.party_size}
+                        · Party of {res.party_size}
                       </Text>
                       <View className={`px-2 py-0.5 rounded ${resToken.badgeBg}`}>
                         <Text className={`text-[9px] font-bold uppercase ${resToken.badgeText}`}>
@@ -1455,18 +1680,24 @@ export default function StoreDashboardOverview() {
                       </View>
                     </View>
                     <Text className="text-[11px] text-gray-500">
-                      {formatReservationDate(res.reservation_date)} at {res.reservation_time} •
+                      {formatReservationDate(res.reservation_date)} at {res.reservation_time} ·
                       Seating: {res.seating_preference || "Standard"}
-                      {res.customer_phone ? ` • ${res.customer_phone}` : ""}
+                      {res.customer_phone ? ` · ${res.customer_phone}` : ""}
                     </Text>
                     {res.special_notes ? (
-                      <Text className="text-[11px] text-gray-600 italic mt-1 bg-gray-50 p-2 rounded-lg">
+                      <Text className="text-[11px] text-gray-600 mt-1 bg-gray-50 p-2 rounded-lg">
                         Guest note: "{res.special_notes}"
                       </Text>
                     ) : null}
-                    {res.store_notes ? (
-                      <Text className="text-[11px] text-rose-700 font-medium mt-1 bg-rose-50/80 border border-rose-200/80 p-2 rounded-lg">
-                        Store reply: {res.store_notes}
+                    {noteDisplay ? (
+                      <Text
+                        className={`text-[11px] font-medium mt-1 p-2 rounded-lg border ${
+                          noteDisplay.tone === "danger"
+                            ? "text-rose-700 bg-rose-50/70 border-rose-200"
+                            : "text-gray-700 bg-gray-50 border-gray-200"
+                        }`}
+                      >
+                        {noteDisplay.label}: {noteDisplay.body}
                       </Text>
                     ) : null}
                   </View>
@@ -1478,7 +1709,7 @@ export default function StoreDashboardOverview() {
                         <Pressable
                           disabled={isProcessing}
                           onPress={() => void handleReservationUpdate(res.id, "confirmed")}
-                          className="h-7 bg-emerald-600 hover:bg-emerald-700 px-3 rounded-lg flex-row items-center gap-1 shadow-2xs cursor-pointer"
+                          className="h-7 bg-emerald-600 hover:bg-emerald-700 px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
                         >
                           <Ionicons name="checkmark" size={12} color="white" />
                           <Text className="text-[11px] font-bold text-white">Approve Table</Text>
@@ -1486,7 +1717,7 @@ export default function StoreDashboardOverview() {
                         <Pressable
                           disabled={isProcessing}
                           onPress={() => openDeclineReservationModal(res)}
-                          className="h-7 bg-rose-50 border border-rose-200 hover:bg-rose-100 px-2.5 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                          className="h-7 bg-white border border-gray-200 hover:bg-rose-50 hover:border-rose-200 px-2.5 rounded-lg flex-row items-center gap-1 cursor-pointer"
                         >
                           <Ionicons name="close" size={12} color="#BE123C" />
                           <Text className="text-[11px] font-semibold text-rose-700">Decline</Text>
@@ -1499,18 +1730,43 @@ export default function StoreDashboardOverview() {
                         <Pressable
                           disabled={isProcessing}
                           onPress={() => void handleReservationUpdate(res.id, "completed")}
-                          className="h-7 bg-blue-600 hover:bg-blue-700 px-3 rounded-lg flex-row items-center gap-1 shadow-2xs cursor-pointer"
+                          className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
                         >
-                          <Ionicons name="restaurant" size={12} color="white" />
+                          <Ionicons name="checkmark-done" size={12} color="white" />
                           <Text className="text-[11px] font-bold text-white">Mark as Seated</Text>
                         </Pressable>
                         <Pressable
-                          disabled={isProcessing}
-                          onPress={() => setNoShowConfirmTarget(res)}
-                          className="h-7 bg-rose-50 border border-rose-200 hover:bg-rose-100 px-2.5 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                          disabled={isProcessing || !noShowStatus?.allowed}
+                          onPress={() => {
+                            if (!noShowStatus?.allowed) {
+                              showError(
+                                "5-Minute Lock Active",
+                                `Please ${noShowStatus?.label.toLowerCase() || "wait 5 minutes"} after approval before marking as No-Show.`
+                              );
+                              return;
+                            }
+                            setNoShowConfirmTarget(res);
+                          }}
+                          className={`h-7 px-2.5 rounded-lg flex-row items-center gap-1 border ${
+                            noShowStatus?.allowed
+                              ? "bg-rose-50 border-rose-200 hover:bg-rose-100 cursor-pointer"
+                              : "bg-gray-100 border-gray-200 opacity-70"
+                          }`}
                         >
-                          <Ionicons name="alert-circle" size={12} color="#BE123C" />
-                          <Text className="text-[11px] font-bold text-rose-800">Mark as No-Show</Text>
+                          <Ionicons
+                            name={noShowStatus?.allowed ? "alert-circle" : "time-outline"}
+                            size={12}
+                            color={noShowStatus?.allowed ? "#BE123C" : "#6B7280"}
+                          />
+                          <Text
+                            className={`text-[11px] font-semibold ${
+                              noShowStatus?.allowed ? "text-rose-800" : "text-gray-600"
+                            }`}
+                          >
+                            {noShowStatus?.allowed
+                              ? "Mark as No-Show"
+                              : `No-Show (${noShowStatus?.label})`}
+                          </Text>
                         </Pressable>
                       </>
                     )}
@@ -1518,7 +1774,7 @@ export default function StoreDashboardOverview() {
                 </View>
               );
             })}
-          </View>
+          </ScrollView>
         )}
       </View>
 
@@ -1554,68 +1810,38 @@ export default function StoreDashboardOverview() {
             </Text>
           </View>
 
-          {/* Quick Rating Pill */}
-          <View className="flex-row items-center gap-2 bg-amber-50/70 border border-amber-200/80 px-3 py-1.5 rounded-xl">
-            <Ionicons name="star" size={14} color="#F59E0B" />
-            <Text className="text-sm font-extrabold text-gray-900 tabular-nums">
-              {(detailedRating.totalReviews > 0
-                ? detailedRating.averageRating
-                : Number(store?.rating || 5.0)
-              ).toFixed(1)}
+          {/* Quick Rating Pill (Honest 0-Data Handling) */}
+          <View className="flex-row items-center gap-2 bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-xl">
+            <Ionicons name="star" size={14} color="#EA5410" />
+            <Text className="text-sm font-bold text-gray-900 tabular-nums">
+              {detailedRating.totalReviews > 0 ? detailedRating.averageRating.toFixed(1) : "0.0"}
             </Text>
             <Text className="text-[11px] font-semibold text-gray-500">
-              ({detailedRating.totalReviews || store?.reviews || 0}{" "}
-              {(detailedRating.totalReviews || store?.reviews || 0) === 1 ? "review" : "reviews"})
+              ({detailedRating.totalReviews}{" "}
+              {detailedRating.totalReviews === 1 ? "review" : "reviews"})
             </Text>
           </View>
         </View>
 
         {!canViewReviews ? (
-          /* Gated State for Basic Plan */
-          <View className="p-6 relative">
-            <View className="opacity-25 blur-[1.5px] pointer-events-none select-none">
-              <View className="flex-col md:flex-row gap-4 mb-4">
-                <View className="p-4 bg-gray-50 rounded-xl flex-1 border border-gray-100">
-                  <Text className="text-2xl font-bold text-gray-900">4.9 ★</Text>
-                  <Text className="text-xs text-emerald-600 font-semibold mt-1">
-                    98% Positive Customer Sentiment
-                  </Text>
-                </View>
-                <View className="p-4 bg-gray-50 rounded-xl flex-[2] border border-gray-100">
-                  <Text className="text-xs font-bold text-gray-700 mb-2">Star Rating Breakdown</Text>
-                  <View className="h-2 bg-gray-200 rounded-full w-full mb-1.5" />
-                  <View className="h-2 bg-gray-200 rounded-full w-3/4 mb-1.5" />
-                  <View className="h-2 bg-gray-200 rounded-full w-1/4" />
-                </View>
+          /* Clean Gated State for Basic Plan (Zero Fake Reviews) */
+          <View className="p-6 items-center justify-center">
+            <View className="max-w-md w-full bg-gray-50 border border-gray-200 rounded-2xl p-5 items-center">
+              <View className="w-10 h-10 rounded-xl bg-white border border-gray-200 items-center justify-center mb-3">
+                <Ionicons name="lock-closed-outline" size={20} color="#EA5410" />
               </View>
-              <View className="p-3.5 bg-gray-50 rounded-xl border border-gray-100 mb-2">
-                <Text className="text-xs font-bold text-gray-700">Mati Foodie Diner • 5 ★</Text>
-                <Text className="text-xs text-gray-500 mt-1">
-                  "Lami kaayo ang pagkadeliver, init pa ang pagkaon ug tarong pagkabalot!"
-                </Text>
-              </View>
-            </View>
-
-            {/* Clear Upgrade Callout Card */}
-            <View className="absolute inset-0 items-center justify-center p-6 bg-white/80 backdrop-blur-[1px]">
-              <View className="max-w-md w-full bg-white border border-gray-200 shadow-xl rounded-2xl p-5 items-center text-center">
-                <View className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 items-center justify-center mb-3 shadow-2xs">
-                  <Ionicons name="sparkles" size={24} color="#EA5410" />
-                </View>
-                <Text className="text-base font-bold text-gray-900 text-center">
-                  Detailed Customer Reviews Gated
-                </Text>
-                <Text className="text-xs text-gray-500 text-center leading-relaxed mt-1.5 mb-4">
-                  Your store is currently on the <Text className="font-bold text-gray-800">Basic Plan</Text>. Upgrade to the <Text className="font-bold text-[#EA5410]">Standard Plan (₱299/mo)</Text> or <Text className="font-bold text-[#EA5410]">Commercial Plan</Text> to unlock full customer feedback, dish compliments, rating distributions, and posts shared to the Mati Foodie Feed.
-                </Text>
-                <Pressable
-                  onPress={() => router.push("/dashboard/billing")}
-                  className="bg-[#EA5410] hover:bg-[#c9450a] active:scale-95 px-5 py-2.5 rounded-xl shadow-xs flex-row items-center gap-2 cursor-pointer transition-transform"
-                >
-                  <Ionicons name="arrow-up-circle-outline" size={16} color="white" />
-                  <Text className="text-xs font-bold text-white">Upgrade to Standard Plan (₱299/mo)</Text>
-                </Pressable>
-              </View>
+              <Text className="text-sm font-bold text-gray-900 text-center">
+                Customer Reviews Locked on Basic Plan
+              </Text>
+              <Text className="text-xs text-gray-500 text-center leading-5 mt-1 mb-4">
+                Upgrade to Standard or Commercial to view verified ratings and customer comments.
+              </Text>
+              <Pressable
+                onPress={() => navigateMerchantTab("billing")}
+                className="bg-[#EA5410] hover:bg-[#D04508] px-4 py-2 rounded-lg flex-row items-center gap-1.5 cursor-pointer"
+              >
+                <Text className="text-xs font-bold text-white">Upgrade to Standard Plan (₱299/mo)</Text>
+              </Pressable>
             </View>
           </View>
         ) : (
@@ -1624,42 +1850,22 @@ export default function StoreDashboardOverview() {
             {/* Top Summary Banner: Overall Average + Star Breakdown */}
             <View className="flex-col lg:flex-row gap-4 mb-5 pb-5 border-b border-gray-100">
               {/* Overall Score Box */}
-              <View className="lg:w-64 bg-amber-50/40 border border-amber-200/70 rounded-2xl p-4 items-center justify-center text-center">
-                <Text className="text-[11px] font-bold text-amber-800 uppercase tracking-wider mb-1">
-                  Overall Diner Rating
+              <View className="lg:w-64 bg-gray-50 border border-gray-200 rounded-2xl p-4 items-center justify-center text-center">
+                <Text className="text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
+                  Overall Rating
                 </Text>
                 <View className="flex-row items-baseline gap-1 my-1">
-                  <Text className="text-4xl font-extrabold text-gray-900 tabular-nums">
-                    {(detailedRating.totalReviews > 0
-                      ? detailedRating.averageRating
-                      : Number(store?.rating || 5.0)
-                    ).toFixed(1)}
+                  <Text className="text-3xl font-extrabold text-gray-900 tabular-nums">
+                    {detailedRating.totalReviews > 0
+                      ? detailedRating.averageRating.toFixed(1)
+                      : "No ratings"}
                   </Text>
-                  <Text className="text-amber-500 text-2xl font-bold">★</Text>
                 </View>
 
-                {/* Star visual icons */}
-                <View className="flex-row items-center gap-1 mb-2">
-                  {[1, 2, 3, 4, 5].map((s) => {
-                    const avg = detailedRating.totalReviews > 0
-                      ? detailedRating.averageRating
-                      : Number(store?.rating || 5.0);
-                    return (
-                      <Ionicons
-                        key={s}
-                        name={avg >= s ? "star" : avg >= s - 0.5 ? "star-half" : "star-outline"}
-                        size={16}
-                        color="#F59E0B"
-                      />
-                    );
-                  })}
-                </View>
-
-                <Text className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-full">
-                  {detailedRating.positivePercentage}% Positive Diners (4-5 ★)
-                </Text>
-                <Text className="text-[11px] text-gray-500 mt-1.5">
-                  Based on {detailedRating.totalReviews || store?.reviews || 0} customer reviews
+                <Text className="text-[11px] text-gray-500 mt-1">
+                  {detailedRating.totalReviews > 0
+                    ? `${detailedRating.positivePercentage}% positive · ${detailedRating.totalReviews} ${detailedRating.totalReviews === 1 ? "review" : "reviews"}`
+                    : "No customer reviews yet"}
                 </Text>
               </View>
 
@@ -1776,7 +1982,7 @@ export default function StoreDashboardOverview() {
                 </Text>
               </View>
             ) : (
-              <View className="gap-3">
+              <ScrollView className="max-h-[360px]" contentContainerStyle={{ gap: 12 }}>
                 {filteredReviews.map((rev) => {
                   const initial = (rev.customerName || "M")[0].toUpperCase();
                   const formattedDate = new Date(rev.createdAt).toLocaleDateString("en-US", {
@@ -1843,7 +2049,7 @@ export default function StoreDashboardOverview() {
                     </View>
                   );
                 })}
-              </View>
+              </ScrollView>
             )}
           </View>
         )}
@@ -1883,7 +2089,7 @@ export default function StoreDashboardOverview() {
 
               <View className="bg-rose-50 border border-rose-200 rounded-xl p-2.5 mb-4">
                 <Text className="text-[11px] font-semibold text-rose-900 leading-snug">
-                  ⚠️ This will immediately release their table back to available capacity and record an unfulfilled booking notice.
+                  This will release the table back to available capacity and record a no-show status.
                 </Text>
               </View>
 
@@ -1899,6 +2105,15 @@ export default function StoreDashboardOverview() {
                 <Pressable
                   disabled={Boolean(processingResId)}
                   onPress={async () => {
+                    const check = canMerchantMarkNoShow(noShowConfirmTarget, Date.now());
+                    if (!check.allowed) {
+                      showError(
+                        "5-Minute Lock Active",
+                        `Please ${check.label.toLowerCase()} before marking as No-Show.`
+                      );
+                      setNoShowConfirmTarget(null);
+                      return;
+                    }
                     const targetId = noShowConfirmTarget.id;
                     setNoShowConfirmTarget(null);
                     await handleReservationUpdate(targetId, "no_show");
@@ -2100,8 +2315,59 @@ export default function StoreDashboardOverview() {
                     </View>
                   </View>
 
-                  <View className="grid grid-cols-2 gap-2">
-                    <View>
+                  <View className="flex-row flex-wrap gap-3 mb-2 pb-2 border-b border-gray-200">
+                    <View className="flex-1 min-w-[130px]">
+                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                        Order Type
+                      </Text>
+                      <Text className="text-xs font-bold text-gray-900 mt-0.5">
+                        {viewingTicketOrder.fulfillmentType === "pickup" ? "Self-Pickup" : "Delivery"}
+                      </Text>
+                    </View>
+                    <View className="flex-1 min-w-[130px]">
+                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                        Payment Method
+                      </Text>
+                      <Text className="text-xs font-bold text-gray-900 mt-0.5">
+                        {viewingTicketOrder.paymentMethod === "gcash"
+                          ? "GCash"
+                          : "Cash on Delivery (COD)"}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View className="flex-row flex-wrap gap-3 mb-2 pb-2 border-b border-gray-200">
+                    <View className="flex-1 min-w-[130px]">
+                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                        Order Date & Time
+                      </Text>
+                      <Text className="text-xs font-semibold text-gray-800 mt-0.5">
+                        {new Date(viewingTicketOrder.createdAt).toLocaleString("en-PH", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                          hour: "numeric",
+                          minute: "2-digit",
+                          hour12: true,
+                        })}
+                      </Text>
+                    </View>
+                    <View className="flex-1 min-w-[130px]">
+                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                        Assigned Rider
+                      </Text>
+                      <Text className="text-xs font-semibold text-gray-800 mt-0.5">
+                        {viewingTicketOrder.fulfillmentType === "pickup"
+                          ? "Counter Pickup (No rider)"
+                          : viewingTicketOrder.riderName
+                            ? `${viewingTicketOrder.riderName}${viewingTicketOrder.riderPhone ? ` (${viewingTicketOrder.riderPhone})` : ""}`
+                            : "Awaiting rider acceptance"}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View className="flex-row flex-wrap gap-3">
+                    <View className="flex-1 min-w-[130px]">
                       <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
                         Customer
                       </Text>
@@ -2110,18 +2376,24 @@ export default function StoreDashboardOverview() {
                       </Text>
                       {viewingTicketOrder.customerPhone ? (
                         <Text className="text-[11px] text-gray-600 mt-0.5">
-                          📞 {viewingTicketOrder.customerPhone}
+                          Phone: {viewingTicketOrder.customerPhone}
                         </Text>
                       ) : null}
                     </View>
-                    <View>
+                    <View className="flex-1 min-w-[130px]">
                       <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                        Delivery Destination
+                        {viewingTicketOrder.fulfillmentType === "pickup"
+                          ? "Pickup Location"
+                          : "Delivery Address"}
                       </Text>
                       <Text className="text-xs font-semibold text-gray-800 mt-0.5">
-                        {viewingTicketOrder.deliveryAddress || `Barangay ${viewingTicketOrder.barangay}`}
+                        {viewingTicketOrder.fulfillmentType === "pickup"
+                          ? store?.address || store?.barangay || "Store Counter"
+                          : viewingTicketOrder.deliveryAddress || `Barangay ${viewingTicketOrder.barangay}`}
                       </Text>
-                      <Text className="text-[11px] text-gray-500">Mati City</Text>
+                      <Text className="text-[11px] text-gray-500">
+                        {viewingTicketOrder.barangay ? `Brgy. ${viewingTicketOrder.barangay}, ` : ""}Mati City
+                      </Text>
                     </View>
                   </View>
 
@@ -2394,6 +2666,29 @@ export default function StoreDashboardOverview() {
           storeName={store?.name || "Partner Store"}
         />
       ) : null}
+
+      <MerchantNotificationsModal
+        visible={showNotificationsModal}
+        notifications={merchantNotifications}
+        readIds={readNotifIds}
+        soundEnabled={chimeEnabled}
+        onToggleSound={() => {
+          const next = !chimeEnabled;
+          setChimeEnabled(next);
+          chimeEnabledRef.current = next;
+          if (next) playKitchenChimeAudio();
+        }}
+        onMarkRead={handleMarkNotificationRead}
+        onMarkAllRead={handleMarkAllNotificationsRead}
+        onNavigateTab={(tab) => navigateMerchantTab(tab)}
+        onClose={() => setShowNotificationsModal(false)}
+      />
+
+      <MerchantCommunityModal
+        visible={showCommunityModal}
+        storeName={store?.name || "Partner Store"}
+        onClose={() => setShowCommunityModal(false)}
+      />
     </View>
   );
 }

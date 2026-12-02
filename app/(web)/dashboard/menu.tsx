@@ -23,7 +23,8 @@ import {
 } from "../../../services/catalog";
 import { uploadMenuItemPhoto } from "../../../services/storage";
 import { useSession } from "../../../context/SessionContext";
-import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
+import { usePrompt } from "../../../context/PromptContext";
+import { SUBSCRIPTION_TIERS } from "../../../lib/subscription-tiers";
 import {
   ImageUploadDropzone,
   type SelectedMerchantImageAsset,
@@ -49,6 +50,7 @@ const ITEM_CATEGORY_OPTIONS = [...MENU_ITEM_CATEGORIES];
 
 export default function MenuManager() {
   const { identity } = useSession("merchant");
+  const { showError, showSuccess } = usePrompt();
   const [storeId, setStoreId] = useState<string | null>(null);
   const [subscriptionTier, setSubscriptionTier] = useState<StoreSubscriptionTier>("basic");
   const [isTemporarilyOffline, setIsTemporarilyOffline] = useState(false);
@@ -77,7 +79,6 @@ export default function MenuManager() {
   const [deletingItem, setDeletingItem] = useState<FoodItem | null>(null);
   const [deletingInProgress, setDeletingInProgress] = useState(false);
 
-  const [banner, setBanner] = useState<BannerMessage | null>(null);
   const activeObjectUrlRef = useRef<string | null>(null);
 
   const revokeObjectUrl = useCallback(() => {
@@ -165,7 +166,7 @@ export default function MenuManager() {
       options: [
         { id: "mild", name: "Mild", priceAdjustment: 0 },
         { id: "medium", name: "Medium", priceAdjustment: 0 },
-        { id: "extra_spicy", name: "Extra Spicy 🔥", priceAdjustment: 15 },
+        { id: "extra_spicy", name: "Extra Spicy", priceAdjustment: 15 },
       ],
     },
     {
@@ -289,29 +290,31 @@ export default function MenuManager() {
     setModalError(null);
   }, [revokeObjectUrl]);
 
+  const tierDef = useMemo(
+    () => SUBSCRIPTION_TIERS.find((t) => t.id === subscriptionTier) ?? SUBSCRIPTION_TIERS[0],
+    [subscriptionTier]
+  );
+  const maxMenuItems = tierDef.maxMenuItems ?? 100;
+
   const openAddModal = () => {
     if (isTemporarilyOffline) {
-      setBanner({
-        type: "error",
-        message:
-          "Your storefront is temporarily offline because your subscription has ended. Choose a plan on the Billing & Plans page to reactivate your store.",
-      });
+      showError(
+        "Subscription Expired",
+        "Your store is temporarily offline. Choose a plan in Billing & Plans to reactivate."
+      );
       return;
     }
-    if (subscriptionTier === "basic" && menuItems.length >= 15) {
-      setBanner({
-        type: "error",
-        message:
-          "Menu Item Limit Reached (15/15 items on Basic Plan). Upgrade to Standard (₱299/mo) on the Billing & Plans page to list up to 60 items.",
-      });
-      return;
-    }
-    if (subscriptionTier === "standard" && menuItems.length >= 60) {
-      setBanner({
-        type: "error",
-        message:
-          "Menu Item Limit Reached (60/60 items on Standard Plan). Upgrade to Commercial (₱699/mo) on the Billing & Plans page for unlimited items.",
-      });
+    if (menuItems.length >= maxMenuItems) {
+      const nextHint =
+        subscriptionTier === "basic"
+          ? "Upgrade to Standard (₱299/mo) for up to 40 items."
+          : subscriptionTier === "standard"
+            ? "Upgrade to Commercial (₱699/mo) for up to 100 items."
+            : "You have reached the 100-item Commercial plan limit.";
+      showError(
+        "Menu Limit Reached",
+        `Limit reached (${menuItems.length}/${maxMenuItems} on ${tierDef.name} Plan). ${nextHint}`
+      );
       return;
     }
     resetItemModal();
@@ -372,11 +375,10 @@ export default function MenuManager() {
     if (!target) return;
 
     if (subscriptionTier === "basic") {
-      setBanner({
-        type: "error",
-        message:
-          "Item-level sold-out toggle is available on Standard (₱299/mo) and Commercial plans. On Basic, availability follows your store's live Open/Closed switch. Go to Billing & Plans to upgrade.",
-      });
+      showError(
+        "Upgrade Required",
+        "Item-level sold-out toggle is available on Standard (₱299/mo) and Commercial plans."
+      );
       return;
     }
 
@@ -393,10 +395,7 @@ export default function MenuManager() {
         setMenuItems((prev) =>
           prev.map((item) => (item.id === id ? { ...item, available: !newStatus } : item))
         );
-        setBanner({
-          type: "error",
-          message: `Failed to update "${target.name}" availability.`,
-        });
+        showError("Update Failed", `Could not update "${target.name}" availability.`);
       }
     }
   };
@@ -467,12 +466,12 @@ export default function MenuManager() {
           );
           setShowItemModal(false);
           resetItemModal();
-          setBanner({
-            type: "success",
-            message: res.addedStoreCategory
-              ? `Updated "${res.data.name}" successfully. "${res.addedStoreCategory}" has also been added to your store profile's categories.`
-              : `Updated "${res.data.name}" successfully.`,
-          });
+          showSuccess(
+            "Item Updated",
+            res.addedStoreCategory
+              ? `Updated "${res.data.name}". "${res.addedStoreCategory}" has also been added to your store profile's categories.`
+              : `"${res.data.name}" has been updated.`
+          );
         } else {
           setModalError("Failed to update item: " + (res.error || "Unknown error"));
         }
@@ -491,12 +490,12 @@ export default function MenuManager() {
           setMenuItems((prev) => [res.data!, ...prev]);
           setShowItemModal(false);
           resetItemModal();
-          setBanner({
-            type: "success",
-            message: res.addedStoreCategory
-              ? `Item "${res.data.name}" added to your menu. "${res.addedStoreCategory}" has also been added to your store profile's categories.`
-              : `Item "${res.data.name}" added to your menu.`,
-          });
+          showSuccess(
+            "Item Added",
+            res.addedStoreCategory
+              ? `Added "${res.data.name}" to your menu. "${res.addedStoreCategory}" has also been added to your store profile's categories.`
+              : `"${res.data.name}" is now live on your menu.`
+          );
         } else {
           setModalError("Failed to add item: " + (res.error || "Unknown error"));
         }
@@ -518,21 +517,12 @@ export default function MenuManager() {
         setMenuItems((prev) => prev.filter((m) => m.id !== deletingItem.id));
         if (viewingItem?.id === deletingItem.id) setViewingItem(null);
         setDeletingItem(null);
-        setBanner({
-          type: "success",
-          message: `Removed "${removedName}" from your live menu.`,
-        });
+        showSuccess("Item Removed", `"${removedName}" was removed from your menu.`);
       } else {
-        setBanner({
-          type: "error",
-          message: `Could not delete item: ${res.error || "Unknown error"}`,
-        });
+        showError("Delete Failed", res.error || "Could not delete item.");
       }
     } catch (err: any) {
-      setBanner({
-        type: "error",
-        message: err?.message || "Could not delete menu item.",
-      });
+      showError("Delete Failed", err?.message || "Could not delete menu item.");
     } finally {
       setDeletingInProgress(false);
     }
@@ -575,41 +565,22 @@ export default function MenuManager() {
         </View>
 
         <View className="flex-row items-center gap-2">
-          <View
-            className={`px-2.5 py-1 rounded-lg border ${
-              subscriptionTier === "basic"
-                ? "bg-slate-50 border-slate-200"
-                : subscriptionTier === "standard"
-                  ? "bg-blue-50 border-blue-200"
-                  : "bg-amber-50 border-amber-200"
-            }`}
-          >
-            <Text
-              className={`text-[11px] font-bold ${
-                subscriptionTier === "basic"
-                  ? "text-slate-700"
-                  : subscriptionTier === "standard"
-                    ? "text-blue-700"
-                    : "text-amber-800"
-              }`}
-            >
-              {menuItems.length}/{subscriptionTier === "basic" ? "15" : subscriptionTier === "standard" ? "60" : "∞"} Items ({subscriptionTier === "basic" ? "Basic" : subscriptionTier === "standard" ? "Standard" : "Commercial"})
+          <View className="px-2.5 py-1 rounded-lg border bg-white border-gray-200">
+            <Text className="text-[11px] font-bold text-gray-700">
+              {menuItems.length}/{maxMenuItems} Items ({tierDef.name})
             </Text>
           </View>
 
           <Pressable
             disabled={!storeId}
             onPress={openAddModal}
-            className="h-8 bg-[#EA5410] px-3.5 rounded-lg hover:bg-[#D04508] transition-colors shadow-2xs flex-row items-center gap-1.5 cursor-pointer"
+            className="h-8 bg-[#EA5410] px-3.5 rounded-lg hover:bg-[#D04508] transition-colors flex-row items-center gap-1.5 cursor-pointer"
           >
             <Ionicons name="add" size={14} color="white" />
             <Text className="text-white font-bold text-[11px]">Add New Item</Text>
           </Pressable>
         </View>
       </View>
-
-      {/* Notification Banner */}
-      <NotificationBanner banner={banner} onDismiss={() => setBanner(null)} />
 
       {/* Search (Left) & Filters (Right) */}
       <View className="flex-col lg:flex-row justify-between items-start lg:items-center gap-3 mb-4">
@@ -722,7 +693,7 @@ export default function MenuManager() {
             </Text>
           </View>
         ) : (
-          <View>
+          <ScrollView className="max-h-[520px]">
             {filteredItems.map((item, idx) => {
               const isLast = idx === filteredItems.length - 1;
               return (
@@ -838,7 +809,7 @@ export default function MenuManager() {
                 </View>
               );
             })}
-          </View>
+          </ScrollView>
         )}
       </View>
 

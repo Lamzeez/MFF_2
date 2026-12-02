@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "../lib/supabase/client";
+import { normalizeSubscriptionInvoices } from "../lib/merchant-ops";
 import type { StoreSubscriptionTier } from "../types/restaurant";
 import type { Database } from "../types/database";
 
@@ -132,7 +133,7 @@ export async function fetchStoreSubscriptionInvoices(
     });
 
     if (error) throw error;
-    return (data || []) as StoreSubscriptionInvoice[];
+    return normalizeSubscriptionInvoices((data || []) as StoreSubscriptionInvoice[]);
   } catch (err) {
     console.warn("Could not load subscription invoices:", err);
     return [];

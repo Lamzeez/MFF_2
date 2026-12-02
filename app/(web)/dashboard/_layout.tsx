@@ -7,6 +7,7 @@ import { useSession } from "../../../context/SessionContext";
 import { fetchMerchantMembershipStatus } from "../../../services/merchant-registration";
 import { isAdminNavItemActive } from "../../../lib/admin-report";
 import StoreDashboardOverview from "./index";
+import StoreRevenue from "./revenue";
 import MenuManager from "./menu";
 import StoreProfile from "./profile";
 import BillingView from "./billing";
@@ -15,12 +16,20 @@ import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 
 const mffLogo = require("../../../assets/logo.jpg");
 
+type MerchantTab = "overview" | "revenue" | "menu" | "profile" | "billing";
+
 const MERCHANT_NAV_ITEMS = [
   {
     label: "Overview",
     href: "/(web)/dashboard",
     icon: "grid-outline" as const,
     activeIcon: "grid" as const,
+  },
+  {
+    label: "Revenue",
+    href: "/(web)/dashboard/revenue",
+    icon: "cash-outline" as const,
+    activeIcon: "cash" as const,
   },
   {
     label: "Menu Manager",
@@ -42,14 +51,15 @@ const MERCHANT_NAV_ITEMS = [
   },
 ] as const;
 
-const resolveActiveMerchantTab = (
-  path: string
-): "overview" | "menu" | "profile" | "billing" => {
+const resolveActiveMerchantTab = (path: string): MerchantTab => {
   // 1. High priority: explicit payment query params or billing URL
   if (path.includes("payment=") || path.includes("/billing")) {
     return "billing";
   }
-  // 2. High priority: explicit menu or profile path in URL
+  // 2. High priority: explicit tab path in URL
+  if (path.includes("/revenue")) {
+    return "revenue";
+  }
   if (path.includes("/menu")) {
     return "menu";
   }
@@ -64,6 +74,7 @@ const resolveActiveMerchantTab = (
         window.sessionStorage.getItem("mff_merchant_active_tab") ||
         window.localStorage.getItem("mff_merchant_active_tab");
       if (
+        saved === "revenue" ||
         saved === "menu" ||
         saved === "profile" ||
         saved === "billing" ||
@@ -106,6 +117,7 @@ export default function StoreAdminLayout() {
   };
 
   const overviewScrollRef = useRef<ScrollView>(null);
+  const revenueScrollRef = useRef<ScrollView>(null);
   const menuScrollRef = useRef<ScrollView>(null);
   const profileScrollRef = useRef<ScrollView>(null);
   const billingScrollRef = useRef<ScrollView>(null);
@@ -115,7 +127,7 @@ export default function StoreAdminLayout() {
       ? window.location.pathname + window.location.search
       : pathname;
 
-  const [activeTab, setActiveTab] = useState<"overview" | "menu" | "profile" | "billing">(() =>
+  const [activeTab, setActiveTab] = useState<MerchantTab>(() =>
     resolveActiveMerchantTab(currentPath)
   );
 
@@ -123,6 +135,28 @@ export default function StoreAdminLayout() {
     const resolved = resolveActiveMerchantTab(currentPath);
     setActiveTab(resolved);
   }, [currentPath]);
+
+  // Allow child merchant views (e.g. Overview notifications / links) to switch persistent tabs cleanly
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const onSwitchTab = (event: Event) => {
+      const custom = event as CustomEvent<{ tab?: MerchantTab }>;
+      const target = custom.detail?.tab;
+      if (
+        target === "overview" ||
+        target === "revenue" ||
+        target === "menu" ||
+        target === "profile" ||
+        target === "billing"
+      ) {
+        handleSelectTab(target);
+      }
+    };
+    window.addEventListener("mff:merchant-navigate-tab", onSwitchTab as EventListener);
+    return () => {
+      window.removeEventListener("mff:merchant-navigate-tab", onSwitchTab as EventListener);
+    };
+  }, []);
 
   // Synchronize browser address bar with the authoritative active tab
   useEffect(() => {
@@ -142,7 +176,7 @@ export default function StoreAdminLayout() {
     }
   }, [activeTab, pathname]);
 
-  const handleSelectTab = (tab: "overview" | "menu" | "profile" | "billing") => {
+  const handleSelectTab = (tab: MerchantTab) => {
     setActiveTab(tab);
     if (Platform.OS === "web" && typeof window !== "undefined") {
       try {
@@ -157,15 +191,17 @@ export default function StoreAdminLayout() {
     scrollToTabTop(tab);
   };
 
-  const scrollToTabTop = (tab: "overview" | "menu" | "profile" | "billing") => {
+  const scrollToTabTop = (tab: MerchantTab) => {
     const scrollRef =
       tab === "overview"
         ? overviewScrollRef
-        : tab === "menu"
-          ? menuScrollRef
-          : tab === "profile"
-            ? profileScrollRef
-            : billingScrollRef;
+        : tab === "revenue"
+          ? revenueScrollRef
+          : tab === "menu"
+            ? menuScrollRef
+            : tab === "profile"
+              ? profileScrollRef
+              : billingScrollRef;
 
     try {
       scrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
@@ -291,13 +327,15 @@ export default function StoreAdminLayout() {
           <ScrollView className="px-3 py-4">
             <View className="gap-1">
               {MERCHANT_NAV_ITEMS.map((item) => {
-                const targetTab: "overview" | "menu" | "profile" | "billing" = item.href.includes("/dashboard/menu")
-                  ? "menu"
-                  : item.href.includes("/dashboard/profile")
-                    ? "profile"
-                    : item.href.includes("/dashboard/billing")
-                      ? "billing"
-                      : "overview";
+                const targetTab: MerchantTab = item.href.includes("/dashboard/revenue")
+                  ? "revenue"
+                  : item.href.includes("/dashboard/menu")
+                    ? "menu"
+                    : item.href.includes("/dashboard/profile")
+                      ? "profile"
+                      : item.href.includes("/dashboard/billing")
+                        ? "billing"
+                        : "overview";
                 // Single authoritative active tab check to prevent dual highlights on reload
                 const isActive = targetTab === activeTab;
                 void isAdminNavItemActive;
@@ -388,13 +426,15 @@ export default function StoreAdminLayout() {
             contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 10, gap: 6 }}
           >
             {MERCHANT_NAV_ITEMS.map((item) => {
-              const targetTab: "overview" | "menu" | "profile" | "billing" = item.href.includes("/dashboard/menu")
-                ? "menu"
-                : item.href.includes("/dashboard/profile")
-                  ? "profile"
-                  : item.href.includes("/dashboard/billing")
-                    ? "billing"
-                    : "overview";
+              const targetTab: MerchantTab = item.href.includes("/dashboard/revenue")
+                ? "revenue"
+                : item.href.includes("/dashboard/menu")
+                  ? "menu"
+                  : item.href.includes("/dashboard/profile")
+                    ? "profile"
+                    : item.href.includes("/dashboard/billing")
+                      ? "billing"
+                      : "overview";
               // Single authoritative active tab check to prevent dual highlights on reload
               const isActive = targetTab === activeTab;
               void isAdminNavItemActive;
@@ -428,7 +468,7 @@ export default function StoreAdminLayout() {
           </ScrollView>
         </View>
 
-        {/* Persistent 4-Tab Container — All 4 tabs load once on login and remain in memory without reloading */}
+        {/* Persistent 5-Tab Container — All 5 tabs load once on login and remain in memory without reloading */}
         <View className="flex-1 relative">
           <View style={{ display: activeTab === "overview" ? "flex" : "none", flex: 1 }}>
             <ScrollView
@@ -438,6 +478,18 @@ export default function StoreAdminLayout() {
             >
               <SafeAreaView className="flex-1" edges={["top"]}>
                 <StoreDashboardOverview />
+              </SafeAreaView>
+            </ScrollView>
+          </View>
+
+          <View style={{ display: activeTab === "revenue" ? "flex" : "none", flex: 1 }}>
+            <ScrollView
+              ref={revenueScrollRef}
+              contentContainerStyle={{ flexGrow: 1 }}
+              className="flex-1"
+            >
+              <SafeAreaView className="flex-1" edges={["top"]}>
+                <StoreRevenue />
               </SafeAreaView>
             </ScrollView>
           </View>

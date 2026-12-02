@@ -14,12 +14,18 @@ import { Ionicons } from "@expo/vector-icons";
 import { Link } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { useSession } from "../../../context/SessionContext";
+import { usePrompt } from "../../../context/PromptContext";
 import { fetchStoreById, fetchUserStoreId, updateStoreProfile } from "../../../services/catalog";
 import { uploadStoreCoverPhoto, uploadStoreProfilePhoto } from "../../../services/storage";
-import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
 import type { SelectedMerchantImageAsset } from "../../../components/merchant/ImageUploadDropzone";
 import { filterPhoneInput, sanitizePhoneNumber } from "../../../lib/phone";
 import { BarangayAutofillInput } from "../../../components/ui/BarangayAutofillInput";
+import {
+  MAX_TABLE_CAPACITY,
+  MIN_TABLE_CAPACITY,
+  filterTableCapacityInput,
+  validateTableCapacityInput,
+} from "../../../lib/merchant-ops";
 import {
   DEFAULT_CLOSE_TIME,
   DEFAULT_OPEN_TIME,
@@ -48,6 +54,7 @@ function normalizeStoredTimeSlot(raw: string): string {
 
 export default function StoreProfile() {
   const { identity } = useSession("merchant");
+  const { showError, showSuccess } = usePrompt();
   const [storeId, setStoreId] = useState<string | null>(null);
 
   const [storeName, setStoreName] = useState("");
@@ -56,6 +63,9 @@ export default function StoreProfile() {
   const [addressText, setAddressText] = useState("");
   const [deliveryEnabled, setDeliveryEnabled] = useState(false);
   const [tableCapacity, setTableCapacity] = useState<number>(8);
+  const [tableCapacityInput, setTableCapacityInput] = useState<string>("8");
+  const [tableCapacityError, setTableCapacityError] = useState<string | null>(null);
+  const [savingCapacity, setSavingCapacity] = useState(false);
   const [reservationsEnabled, setReservationsEnabled] = useState<boolean>(true);
   const [subscriptionTier, setSubscriptionTier] = useState<StoreSubscriptionTier>("basic");
   const [isStoreOpen, setIsStoreOpen] = useState(true);
@@ -74,7 +84,7 @@ export default function StoreProfile() {
   const [fieldErrors, setFieldErrors] = useState<StoreProfileFieldErrors & { addressText?: string }>({});
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const capacitySaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -131,8 +141,10 @@ export default function StoreProfile() {
           setDeliveryEnabled(Boolean(store.deliveryEnabled));
           if (typeof (store as any).table_capacity === "number") {
             setTableCapacity((store as any).table_capacity);
+            setTableCapacityInput(String((store as any).table_capacity));
           } else if (typeof store.tableCapacity === "number") {
             setTableCapacity(store.tableCapacity);
+            setTableCapacityInput(String(store.tableCapacity));
           }
           if (typeof (store as any).reservations_enabled === "boolean") {
             setReservationsEnabled((store as any).reservations_enabled);
@@ -192,21 +204,19 @@ export default function StoreProfile() {
       if (res.publicUrl) {
         if (isLogo) setLogoUrl(res.publicUrl);
         else setCoverImageUrl(res.publicUrl);
-        setBanner({
-          type: "success",
-          message: isLogo
-            ? "Store profile photo uploaded. Click Save Store Changes to apply."
-            : "Store cover photo uploaded. Click Save Store Changes to apply.",
-        });
+        showSuccess(
+          isLogo ? "Logo Uploaded" : "Cover Uploaded",
+          "Click Save Store Changes to publish your updated photo."
+        );
       } else {
         const msg = `Failed to upload ${isLogo ? "profile" : "cover"} photo: ${res.error || "Unknown error"}`;
         setFieldErrors((prev) => ({ ...prev, [target]: msg }));
-        setBanner({ type: "error", message: msg });
+        showError("Upload Failed", msg);
       }
     } catch (err: any) {
       const msg = `Failed to upload ${isLogo ? "profile" : "cover"} photo: ${err?.message || "Unknown error"}`;
       setFieldErrors((prev) => ({ ...prev, [target]: msg }));
-      setBanner({ type: "error", message: msg });
+      showError("Upload Failed", msg);
     } finally {
       if (isLogo) setUploadingLogo(false);
       else setUploadingCover(false);
@@ -248,7 +258,7 @@ export default function StoreProfile() {
         );
         if (validationError) {
           setFieldErrors((prev) => ({ ...prev, [target]: validationError }));
-          setBanner({ type: "error", message: validationError });
+          showError("Invalid Image", validationError);
           return;
         }
         const previewUri = typeof URL !== "undefined" ? URL.createObjectURL(file) : "";
@@ -268,10 +278,7 @@ export default function StoreProfile() {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        setBanner({
-          type: "error",
-          message: "Allow photo library access to select an image.",
-        });
+        showError("Permission Required", "Allow photo library access to select an image.");
         return;
       }
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -294,7 +301,7 @@ export default function StoreProfile() {
       );
       if (validationError) {
         setFieldErrors((prev) => ({ ...prev, [target]: validationError }));
-        setBanner({ type: "error", message: validationError });
+        showError("Invalid Image", validationError);
         return;
       }
       void handleUploadAsset(target, {
@@ -305,10 +312,7 @@ export default function StoreProfile() {
         sizeBytes: typeof picked.fileSize === "number" ? picked.fileSize : undefined,
       });
     } catch (err: any) {
-      setBanner({
-        type: "error",
-        message: err?.message || "Failed to pick image.",
-      });
+      showError("Image Error", err?.message || "Failed to pick image.");
     }
   };
 
@@ -353,7 +357,7 @@ export default function StoreProfile() {
         );
         if (err) {
           setFieldErrors((prev) => ({ ...prev, [target]: err }));
-          setBanner({ type: "error", message: err });
+          showError("Invalid Image", err);
           return;
         }
         const previewUri = typeof URL !== "undefined" ? URL.createObjectURL(file) : "";
@@ -387,9 +391,51 @@ export default function StoreProfile() {
     };
   }, [storeId, uploadingCover, uploadingLogo]);
 
+  const persistTableCapacityLive = (nextValue: number) => {
+    if (!storeId) return;
+    if (capacitySaveTimerRef.current) {
+      clearTimeout(capacitySaveTimerRef.current);
+    }
+    capacitySaveTimerRef.current = setTimeout(async () => {
+      setSavingCapacity(true);
+      try {
+        await updateStoreProfile(storeId, { table_capacity: nextValue });
+      } finally {
+        setSavingCapacity(false);
+      }
+    }, 450);
+  };
+
+  const handleTableCapacityTextChange = (raw: string) => {
+    const cleaned = filterTableCapacityInput(raw);
+    setTableCapacityInput(cleaned);
+    const validation = validateTableCapacityInput(cleaned);
+    if (validation.value === null) {
+      setTableCapacityError(validation.error);
+      return;
+    }
+    setTableCapacityError(null);
+    setTableCapacity(validation.value);
+    persistTableCapacityLive(validation.value);
+  };
+
+  const handleStepTableCapacity = (delta: number) => {
+    const next = Math.min(MAX_TABLE_CAPACITY, Math.max(MIN_TABLE_CAPACITY, tableCapacity + delta));
+    setTableCapacity(next);
+    setTableCapacityInput(String(next));
+    setTableCapacityError(null);
+    persistTableCapacityLive(next);
+  };
+
   const handleSave = async () => {
     if (!storeId) return;
-    setBanner(null);
+
+    const capacityValidation = validateTableCapacityInput(tableCapacityInput);
+    if (capacityValidation.value === null) {
+      setTableCapacityError(capacityValidation.error);
+      showError("Invalid Table Capacity", capacityValidation.error || "Enter a valid number of tables.");
+      return;
+    }
 
     const errors = validateStoreProfileForm({
       storeName,
@@ -402,14 +448,12 @@ export default function StoreProfile() {
 
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
-      setBanner({
-        type: "error",
-        message: "Please fix the highlighted store profile fields before saving.",
-      });
+      showError("Review Form", "Please fix the highlighted store profile fields before saving.");
       return;
     }
 
     setFieldErrors({});
+    setTableCapacityError(null);
     setSaving(true);
     const cleanPhone = sanitizePhoneNumber(phone);
     const operating_hours = buildOperatingHoursString({
@@ -428,21 +472,15 @@ export default function StoreProfile() {
       operating_hours,
       logo_url: logoUrl || undefined,
       cover_image_url: coverImageUrl || undefined,
-      table_capacity: tableCapacity,
+      table_capacity: capacityValidation.value,
       reservations_enabled: reservationsEnabled,
     });
     setSaving(false);
 
     if (res.success) {
-      setBanner({
-        type: "success",
-        message: "Store profile, table capacity, and operating hours saved.",
-      });
+      showSuccess("Profile Saved", "Your store details and operating hours are updated.");
     } else {
-      setBanner({
-        type: "error",
-        message: `Failed to save: ${res.error || "Unknown error"}`,
-      });
+      showError("Save Failed", res.error || "Could not save store changes.");
     }
   };
 
@@ -457,21 +495,19 @@ export default function StoreProfile() {
           Store Profile & Operating Hours
         </Text>
         <Text className="text-gray-500 text-xs mt-0.5">
-          Update how your restaurant appears to customers across Mati City.
+          Update how your restaurant appears to customers in Mati City.
         </Text>
       </View>
 
-      {/* Notification Banner */}
-      <NotificationBanner banner={banner} onDismiss={() => setBanner(null)} />
-
-      <View className="bg-white rounded-2xl shadow-2xs border border-gray-200/80 overflow-hidden mb-6">
+      <View className="bg-white rounded-2xl border border-gray-200 overflow-hidden mb-6">
         <View className="p-5">
-          {/* Live Customer Storefront Preview Card (with Interactive Banner & Avatar Upload/Edit/Remove) */}
-          <View className="mb-6 rounded-2xl overflow-hidden border border-gray-200/90 shadow-2xs bg-white">
+          {/* Live Storefront Preview Card (Fixed cover clipping + solid white info area) */}
+          <View className="mb-6 rounded-2xl overflow-hidden border border-gray-200 bg-white">
             {/* Cover Photo Banner */}
             <View
               ref={coverDropRef}
-              className={`relative w-full h-36 sm:h-44 bg-gray-100 ${
+              style={{ height: 176, overflow: "hidden" }}
+              className={`relative w-full bg-gray-100 ${
                 isDraggingCover ? "border-2 border-dashed border-[#EA5410]" : ""
               }`}
             >
@@ -481,22 +517,22 @@ export default function StoreProfile() {
                     ? { uri: coverImageUrl }
                     : require("../../../assets/merchant-bg.jpg")
                 }
-                className="w-full h-full"
+                style={{ width: "100%", height: "100%" }}
                 resizeMode="cover"
               />
-              <View className="absolute inset-0 bg-black/30" />
+              <View className="absolute inset-0 bg-black/25" />
 
-              {/* Status and verified badges at top-right */}
+              {/* Status badge at top-right */}
               <View className="absolute top-3 right-3 flex-row items-center gap-1.5">
                 <View
-                  className={`px-2.5 py-1 rounded-full border shadow-2xs flex-row items-center gap-1 ${
+                  className={`px-2.5 py-1 rounded-full border flex-row items-center gap-1 ${
                     isTemporarilyOffline
-                      ? "bg-rose-500/90 border-rose-400"
+                      ? "bg-rose-600/95 border-rose-500"
                       : isGracePeriod
-                        ? "bg-amber-500/90 border-amber-400"
+                        ? "bg-amber-600/95 border-amber-500"
                         : isStoreOpen
-                          ? "bg-emerald-500/90 border-emerald-400"
-                          : "bg-gray-800/90 border-gray-700"
+                          ? "bg-emerald-600/95 border-emerald-500"
+                          : "bg-gray-800/95 border-gray-700"
                   }`}
                 >
                   <View
@@ -506,34 +542,29 @@ export default function StoreProfile() {
                   />
                   <Text className="text-[10px] font-bold text-white">
                     {isTemporarilyOffline
-                      ? "Temporarily Offline"
+                      ? "Offline"
                       : isGracePeriod
                         ? "Grace Period"
-                        : isStoreOpen ? "Store is Open" : "Store is Closed"}
+                        : isStoreOpen
+                          ? "Store is Open"
+                          : "Store is Closed"}
                   </Text>
                 </View>
-                {subscriptionTier === "commercial" && (
-                  <View className="bg-amber-500/90 border border-amber-400 px-2 py-1 rounded-full flex-row items-center gap-1">
-                    <Ionicons name="shield-checkmark" size={11} color="white" />
-                    <Text className="text-[10px] font-bold text-white">Verified</Text>
-                  </View>
-                )}
               </View>
 
-              {/* Drag indicator overlay on banner */}
               {isDraggingCover && (
                 <View className="absolute inset-0 bg-black/60 items-center justify-center">
                   <Ionicons name="cloud-upload" size={24} color="#EA5410" />
-                  <Text className="text-white text-xs font-bold mt-1">Drop image to update cover photo</Text>
+                  <Text className="text-white text-xs font-bold mt-1">Drop cover photo</Text>
                 </View>
               )}
 
-              {/* Cover Photo Action Buttons: Edit / Change Cover & Remove */}
+              {/* Cover Photo Action Buttons */}
               <View className="absolute bottom-3 right-3 flex-row items-center gap-2">
                 <Pressable
                   onPress={() => pickImageForTarget("cover")}
                   disabled={uploadingCover || loading || !storeId}
-                  className="bg-black/65 hover:bg-black/85 backdrop-blur-md px-3 py-1.5 rounded-lg border border-white/25 flex-row items-center gap-1.5 shadow-sm active:scale-95 transition-all"
+                  className="bg-black/70 hover:bg-black/85 px-3 py-1.5 rounded-lg border border-white/25 flex-row items-center gap-1.5 cursor-pointer"
                   accessibilityLabel="Store Cover Photo (Banner)"
                 >
                   {uploadingCover ? (
@@ -550,7 +581,7 @@ export default function StoreProfile() {
                   <Pressable
                     onPress={() => setCoverImageUrl(null)}
                     disabled={loading || !storeId}
-                    className="bg-black/65 hover:bg-rose-600/90 backdrop-blur-md px-2.5 py-1.5 rounded-lg border border-white/25 flex-row items-center gap-1 shadow-sm active:scale-95 transition-all"
+                    className="bg-black/70 hover:bg-rose-600 px-2.5 py-1.5 rounded-lg border border-white/25 flex-row items-center gap-1 cursor-pointer"
                   >
                     <Ionicons name="trash-outline" size={13} color="#fca5a5" />
                     <Text className="text-xs font-semibold text-rose-200">Remove</Text>
@@ -559,24 +590,25 @@ export default function StoreProfile() {
               </View>
             </View>
 
-            {/* Profile Info Header on solid white card */}
-            <View className="px-5 pt-0 pb-5">
-              <View className="flex-row items-start gap-4">
-                {/* Profile Photo (Avatar) */}
-                <View className="-mt-10 sm:-mt-12 shrink-0 items-center">
+            {/* Solid White Profile Info Header */}
+            <View className="bg-white px-5 py-4 border-t border-gray-100">
+              <View className="flex-row items-center gap-4">
+                {/* Profile Photo (Logo) */}
+                <View className="shrink-0 items-center">
                   <View
                     ref={logoDropRef}
-                    className="relative w-20 h-20 sm:w-22 sm:h-22 rounded-2xl bg-white p-1 border-2 border-white shadow-md overflow-hidden bg-gray-100"
+                    style={{ width: 72, height: 72, overflow: "hidden" }}
+                    className="relative rounded-2xl bg-gray-100 border border-gray-200 items-center justify-center"
                   >
-                    <Image
-                      source={
-                        logoUrl
-                          ? { uri: logoUrl }
-                          : require("../../../assets/logo.jpg")
-                      }
-                      className="w-full h-full rounded-xl bg-gray-100"
-                      resizeMode="cover"
-                    />
+                    {logoUrl ? (
+                      <Image
+                        source={{ uri: logoUrl }}
+                        style={{ width: "100%", height: "100%" }}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <Ionicons name="storefront-outline" size={28} color="#9CA3AF" />
+                    )}
 
                     {uploadingLogo ? (
                       <View className="absolute inset-0 bg-black/60 items-center justify-center">
@@ -586,20 +618,19 @@ export default function StoreProfile() {
                       <Pressable
                         onPress={() => pickImageForTarget("logo")}
                         disabled={uploadingLogo || loading || !storeId}
-                        className="absolute bottom-1 right-1 bg-[#EA5410] hover:bg-[#c9450a] w-6 h-6 rounded-full border-2 border-white shadow items-center justify-center active:scale-90 transition-transform"
+                        className="absolute bottom-1 right-1 bg-[#EA5410] hover:bg-[#c9450a] w-6 h-6 rounded-full border-2 border-white items-center justify-center cursor-pointer"
                         accessibilityLabel="Store Profile Photo (Logo)"
                       >
-                        <Ionicons name="camera" size={12} color="white" />
+                        <Ionicons name="camera" size={11} color="white" />
                       </Pressable>
                     )}
                   </View>
 
-                  {/* Profile Photo Action Buttons: Edit / Remove */}
                   <View className="flex-row items-center gap-1.5 mt-2">
                     <Pressable
                       onPress={() => pickImageForTarget("logo")}
                       disabled={uploadingLogo || loading || !storeId}
-                      className="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 border border-gray-200 flex-row items-center gap-1 active:scale-95"
+                      className="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 border border-gray-200 flex-row items-center gap-1 cursor-pointer"
                     >
                       <Ionicons name="camera-outline" size={10} color="#374151" />
                       <Text className="text-[10px] font-semibold text-gray-700">
@@ -610,7 +641,7 @@ export default function StoreProfile() {
                       <Pressable
                         onPress={() => setLogoUrl(null)}
                         disabled={loading || !storeId}
-                        className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 flex-row items-center gap-1 active:scale-95"
+                        className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 flex-row items-center gap-1 cursor-pointer"
                       >
                         <Ionicons name="trash-outline" size={10} color="#e11d48" />
                         <Text className="text-[10px] font-semibold text-rose-600">Remove</Text>
@@ -619,13 +650,13 @@ export default function StoreProfile() {
                   </View>
                 </View>
 
-                {/* Store Name & Location (CRISP, HIGH CONTRAST ON SOLID WHITE BACKGROUND) */}
-                <View className="flex-1 min-w-0 pt-2 sm:pt-3">
+                {/* Store Name & Location on Clean White Surface */}
+                <View className="flex-1 min-w-0">
                   <Text
-                    className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight"
+                    className="text-lg font-bold text-gray-900 tracking-tight"
                     numberOfLines={1}
                   >
-                    {storeName || "Your Storefront Name"}
+                    {storeName || "Your Store Name"}
                   </Text>
                   <View className="flex-row items-center flex-wrap gap-1.5 mt-1">
                     <View className="flex-row items-center gap-1">
@@ -636,15 +667,15 @@ export default function StoreProfile() {
                     </View>
                     {addressText ? (
                       <View className="flex-row items-center gap-1.5">
-                        <Text className="text-gray-300">•</Text>
-                        <Text className="text-gray-500 text-xs truncate" numberOfLines={1}>
+                        <Text className="text-gray-300">·</Text>
+                        <Text className="text-gray-500 text-xs" numberOfLines={1}>
                           {addressText}
                         </Text>
                       </View>
                     ) : null}
                   </View>
-                  <Text className="text-[11px] text-gray-400 italic mt-2">
-                    Live Storefront Preview — This is how your store branding and location appear to diners in Mati City.
+                  <Text className="text-[11px] text-gray-400 mt-1.5">
+                    Storefront preview shown to customers.
                   </Text>
                 </View>
               </View>
@@ -888,29 +919,29 @@ export default function StoreProfile() {
                 </Text>
               </View>
 
-              {/* Dine-In Table Reservations & Seating Capacity Card */}
+              {/* Table Bookings & Numerical Seating Capacity Card */}
               <View className="p-3.5 rounded-xl border border-gray-200 bg-gray-50 flex-col gap-3">
                 <View className="flex-row items-center justify-between">
                   <View className="flex-row items-center gap-2">
-                    <View className="w-7 h-7 rounded-lg bg-blue-100 border border-blue-200 items-center justify-center">
-                      <Ionicons name="calendar" size={14} color="#2563EB" />
+                    <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 items-center justify-center">
+                      <Ionicons name="calendar-outline" size={14} color="#374151" />
                     </View>
                     <View>
                       <Text className="text-xs font-bold text-gray-900">
-                        Dine-In Table Bookings
+                        Table Bookings
                       </Text>
                       <Text className="text-[10px] text-gray-500">
-                        {reservationsEnabled ? "Accepting customer table reservations" : "Table bookings paused (walk-ins only)"}
+                        {reservationsEnabled ? "Accepting customer table bookings" : "Paused (walk-ins only)"}
                       </Text>
                     </View>
                   </View>
                   <Pressable
                     onPress={() => setReservationsEnabled((prev) => !prev)}
                     accessibilityRole="switch"
-                    accessibilityLabel="Toggle table reservations"
+                    accessibilityLabel="Toggle table bookings"
                     accessibilityState={{ checked: reservationsEnabled }}
                     className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer ${
-                      reservationsEnabled ? "bg-blue-600" : "bg-gray-300"
+                      reservationsEnabled ? "bg-[#EA5410]" : "bg-gray-300"
                     }`}
                   >
                     <View
@@ -921,34 +952,53 @@ export default function StoreProfile() {
                   </Pressable>
                 </View>
 
-                {/* Table Capacity Stepper */}
+                {/* Numerical Table Capacity Input (Real-Time Auto-Save + Validation) */}
                 <View className="pt-2.5 border-t border-gray-200/80 flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <View className="flex-1 pr-2">
-                    <Text className="text-xs font-semibold text-gray-800">
-                      Dining Table Capacity
-                    </Text>
+                    <View className="flex-row items-center gap-2">
+                      <Text className="text-xs font-semibold text-gray-800">
+                        Table Capacity
+                      </Text>
+                      {savingCapacity ? (
+                        <Text className="text-[10px] font-semibold text-[#EA5410]">Saving...</Text>
+                      ) : null}
+                    </View>
                     <Text className="text-[11px] text-gray-500 leading-snug">
-                      Total physical customer dining tables in your restaurant. Used to compute live table occupancy and prevent diner overbooking.
+                      Enter total dining tables ({MIN_TABLE_CAPACITY}–{MAX_TABLE_CAPACITY}). Updates automatically.
                     </Text>
+                    {tableCapacityError ? (
+                      <Text className="text-[11px] font-semibold text-rose-600 mt-1">
+                        {tableCapacityError}
+                      </Text>
+                    ) : null}
                   </View>
 
-                  <View className="flex-row items-center gap-2 bg-white border border-gray-200 rounded-lg p-1 self-start sm:self-auto shadow-2xs">
+                  <View className="flex-row items-center gap-1.5 bg-white border border-gray-200 rounded-lg p-1 self-start sm:self-auto">
                     <Pressable
-                      onPress={() => setTableCapacity((prev) => Math.max(1, prev - 1))}
-                      disabled={tableCapacity <= 1}
-                      className="w-7 h-7 rounded bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40"
+                      onPress={() => handleStepTableCapacity(-1)}
+                      disabled={tableCapacity <= MIN_TABLE_CAPACITY}
+                      className="w-7 h-7 rounded bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer disabled:opacity-40"
                     >
                       <Ionicons name="remove" size={13} color="#374151" />
                     </Pressable>
 
-                    <Text className="text-xs font-bold text-gray-900 w-16 text-center tabular-nums">
-                      {tableCapacity} {tableCapacity === 1 ? "Table" : "Tables"}
-                    </Text>
+                    <TextInput
+                      value={tableCapacityInput}
+                      onChangeText={handleTableCapacityTextChange}
+                      keyboardType="number-pad"
+                      maxLength={3}
+                      accessibilityLabel="Dining table capacity"
+                      className={`w-14 h-7 text-center text-xs font-bold rounded border outline-none ${
+                        tableCapacityError
+                          ? "border-rose-400 bg-rose-50 text-rose-700"
+                          : "border-gray-200 bg-gray-50 text-gray-900"
+                      }`}
+                    />
 
                     <Pressable
-                      onPress={() => setTableCapacity((prev) => Math.min(50, prev + 1))}
-                      disabled={tableCapacity >= 50}
-                      className="w-7 h-7 rounded bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40"
+                      onPress={() => handleStepTableCapacity(1)}
+                      disabled={tableCapacity >= MAX_TABLE_CAPACITY}
+                      className="w-7 h-7 rounded bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer disabled:opacity-40"
                     >
                       <Ionicons name="add" size={13} color="#374151" />
                     </Pressable>

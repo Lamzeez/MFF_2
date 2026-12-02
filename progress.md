@@ -4,6 +4,31 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-03.
 
+## Phase 91: Merchant Portal Phases A, B & C — Operations Integrity, Dedicated Revenue Page, Billing Lifecycle & Clean UI Revamp (2026-12-03)
+
+### Completed Work
+- **Phase A — Overview, Real-Time Notifications, Anti-Spam Countermeasures, Checkout Guards & Revenue Page (`lib/merchant-ops.ts`, `components/merchant/MerchantNotificationsModal.tsx`, `app/(web)/dashboard/revenue.tsx`, `app/(web)/dashboard/_layout.tsx`, `app/(web)/dashboard/index.tsx`, `services/orders.ts`, `components/checkout/CheckoutSheet.tsx`, `app/(mobile)/(tabs)/orders.tsx`, `supabase/migrations/20261203000100_merchant_ops_gross_sales_and_billing_expiry.sql`)**:
+  - Replaced the top-right chime toggle in `/dashboard` with a real-time **Notifications** button & pop-up (`MerchantNotificationsModal`) with unread counter, click-to-mark-read persistence, category filters, sound mute control, and accurate wording (`formatReservationNoteDisplay` eliminates `"Store reply: Cancelled by customer"`).
+  - Enforced the **5-minute post-approval No-Show lock** (`canMerchantMarkNoShow` with live 1-second countdown) and **3 cancellations/hour rolling anti-spam rate limit** (`evaluateCancellationRateLimit`) for both Customers (`orders.tsx`) and Store Admins (`dashboard/index.tsx`).
+  - Expanded Live Kitchen Queue Receipts (`viewingTicketOrder`) with full Order Type (`Delivery` / `Self-Pickup`), full Order Date & Time, Payment Method, Assigned Rider (name & phone or awaiting/counter pickup), customer info, destination, PIN, and full pricing breakdown.
+  - Enforced **closed-store order blocking** server/service-side in `services/orders.ts` (`is_open === false`, outside `operating_hours`, or expired subscription) and in `CheckoutSheet.tsx` (removed `bypassHoursCheck: true` from `discover.tsx`, `map.tsx`, `store/[id].tsx`).
+  - Enforced **saved delivery address requirement** in `CheckoutSheet.tsx` before delivery checkout, prompting customers to add & save an address in Profile first (`Go to Profile`) while keeping their cart intact.
+  - Fixed **Today's Gross Sales** to sum ONLY completed (`status = 'delivered'`) orders both in SQL (`merchant_get_store_metrics`) and frontend (`computeMerchantRevenueSummary`).
+  - Added dedicated **Revenue** page (`app/(web)/dashboard/revenue.tsx`) wired into the Merchant Portal sidebar/mobile nav (`_layout.tsx`), housing live completed-only Gross Sales metrics, **Rider Cash Settlement** (standardized replacement for `"COD Courier Cash Settlement"`), and fixed-height scrollable Completed Orders history.
+  - Renamed `"Dine-in Table Bookings"` / `"Dine-In Table Bookings"` to **`Table Bookings`** and added validated live numerical table capacity inputs (`1–200` tables) with auto-save in both Overview and Store Profile.
+- **Phase B — Store Admin Billing & Plan Updates (`lib/subscription-tiers.ts`, `services/paymongo.ts`, `app/(web)/dashboard/billing.tsx`, `components/merchant/MerchantCommunityModal.tsx`, `services/community.ts`)**:
+  - Emphasized the **Active Plan Status** card with clear **Date Started**, **Date Ending**, and remaining days, plus a **7-day expiration warning** banner on Billing, Overview, and Notifications.
+  - Updated **Standard Plan** (`40` menu items) and **Commercial Plan** (`100` menu items, `40` gallery photos, and live **Foodie Community Access** via `MerchantCommunityModal` backed by `"merchant"`-scoped `services/community.ts`).
+  - Renamed `"Subscription Invoices & Receipts"` to **`History`** inside a fixed-height scrollable container (`max-h-[320px]`) with status filters.
+  - Enforced **15-minute pending payment auto-cancellation** in SQL (`get_store_subscription_invoices` in `20261203000100_merchant_ops_gross_sales_and_billing_expiry.sql`, pushed to hosted Supabase) and client-side (`normalizeSubscriptionInvoices`), marking stale pending transactions as `Cancelled`.
+- **Phase C — Merchant Portal Clean UI, Zero Mock Data, Fixed-Height Scrollables & Upper-Centered Floating Prompts (`app/(web)/dashboard/*`, `components/ui/FloatingErrorModal.tsx`, `components/ui/ActionSuccessModal.tsx`)**:
+  - Fixed the Store Profile preview bug (`profile.tsx`) by clipping cover image height (`overflow: "hidden"`) above a solid white storefront header and rendering a clean storefront icon fallback when no logo is uploaded.
+  - Removed fake `5.0` default ratings and fake blurred Basic-plan review quotes (showing honest `0` / `No ratings` states), stripped emojis and excessive color mixtures across Merchant Portal pages, enforced updated menu tier caps (`15 / 40 / 100`) in `menu.tsx`, and wrapped long lists in fixed-height scrollable containers.
+  - Updated `FloatingErrorModal.tsx` and `ActionSuccessModal.tsx` to compact upper-centered floating containers (`justifyContent: "flex-start"`, `paddingTop: 72`) without unnecessary buttons.
+- **Verification**:
+  - Applied `20261203000100_merchant_ops_gross_sales_and_billing_expiry.sql` directly to hosted Supabase (`npx supabase db push --linked --yes`).
+  - Added `tests/foundation/merchant-ops.test.ts` and ran `npm run check` (`tsc --noEmit` + 182 unit tests, 100% pass).
+
 ## Phase 90: Offline Banner Retry Loading Indicator & Live Probe Feedback (2026-12-03)
 
 ### Completed Work

@@ -53,7 +53,7 @@ test("Store billing dashboard integrates PayMongo checkout, payment verification
   assert.equal(source.includes("ActionSuccessModal"), true);
   assert.equal(source.includes("SubscriptionConfirmModal"), true);
   assert.equal(source.includes("Pay with PayMongo"), true);
-  assert.equal(source.includes("Subscription Invoices & Receipts"), true);
+  assert.equal(source.includes(">History<"), true);
   assert.equal(source.includes("Verifying PayMongo Payment..."), true);
   assert.equal(source.includes("formatPaymentMethodLabel"), true);
   assert.equal(source.includes("mff_pending_paymongo_session"), true);

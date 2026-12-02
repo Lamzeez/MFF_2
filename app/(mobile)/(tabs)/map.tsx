@@ -590,7 +590,6 @@ export default function MobileMapScreen() {
         voucherId: orderPayload.voucherId,
         discount: orderPayload.discount,
         customerCoordinates: orderPayload.customerCoordinates,
-        bypassHoursCheck: true,
       });
 
       setShowCheckoutModal(false);

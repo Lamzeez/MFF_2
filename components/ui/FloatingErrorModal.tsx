@@ -13,8 +13,8 @@ interface FloatingErrorModalProps {
 }
 
 /**
- * Centered floating prompt card over a dimmed backdrop.
- * Clicking or tapping anywhere outside the card dismisses it immediately.
+ * Compact floating prompt card positioned centered in the upper portion of the screen.
+ * Tapping outside dismisses immediately; only renders a button when explicitly required.
  */
 export function FloatingErrorModal({
   visible,
@@ -47,17 +47,17 @@ export function FloatingErrorModal({
 
         <View
           style={styles.card}
-          className="bg-white rounded-2xl p-5 border border-gray-100"
+          className="bg-white rounded-2xl px-5 py-4 border border-gray-200"
         >
           <View className="items-center">
             <View
-              className={`w-11 h-11 rounded-full items-center justify-center mb-3 ${
+              className={`w-10 h-10 rounded-full items-center justify-center mb-2.5 ${
                 isSuccess ? "bg-emerald-50" : "bg-red-50"
               }`}
             >
               <Ionicons
                 name={isSuccess ? "checkmark-circle" : "alert-circle"}
-                size={24}
+                size={22}
                 color={isSuccess ? "#059669" : "#DC2626"}
               />
             </View>
@@ -65,7 +65,7 @@ export function FloatingErrorModal({
             <Text className="text-sm font-bold text-gray-900 text-center">
               {title}
             </Text>
-            <Text className="text-xs text-gray-600 text-center leading-5 mt-1.5">
+            <Text className="text-xs text-gray-600 text-center leading-5 mt-1">
               {message}
             </Text>
 
@@ -73,7 +73,7 @@ export function FloatingErrorModal({
               <Pressable
                 onPress={onAction}
                 accessibilityRole="button"
-                className="w-full mt-4 py-2.5 px-4 rounded-xl bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
+                className="w-full mt-3.5 py-2.5 px-4 rounded-xl bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
               >
                 <Text className="text-xs font-bold text-white">{actionLabel}</Text>
               </Pressable>
@@ -88,19 +88,20 @@ export function FloatingErrorModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.55)",
-    justifyContent: "center",
+    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    justifyContent: "flex-start",
     alignItems: "center",
-    padding: 20,
+    paddingTop: 72,
+    paddingHorizontal: 20,
     zIndex: 9999,
   },
   card: {
     width: "100%",
     maxWidth: 340,
     shadowColor: "#000",
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.25,
-    shadowRadius: 24,
-    elevation: 16,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.2,
+    shadowRadius: 20,
+    elevation: 14,
   },
 });
