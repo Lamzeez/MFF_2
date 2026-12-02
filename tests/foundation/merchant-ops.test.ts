@@ -284,4 +284,10 @@ test("Phase 92: Merchant Portal enforces true fixed-height containers, dropdown 
   const revenueIdx = layoutSrc.indexOf('label: "Revenue"');
   const billingIdx = layoutSrc.indexOf('label: "Billing & Plans"');
   assert.ok(profileIdx > -1 && revenueIdx > profileIdx && billingIdx > revenueIdx);
+
+  // Overview orders & table bookings use subtle orange-tinted card outlines and clickable Booking Details modal
+  assert.equal(overviewSrc.includes("border-orange-200/90"), true);
+  assert.equal(overviewSrc.includes("Table Booking Details"), true);
+  assert.equal(overviewSrc.includes("setViewingReservation(res)"), true);
+  assert.equal(dropdownSrc.includes("fitsLeftAligned"), true);
 });

@@ -89,7 +89,9 @@ export function MerchantFilterDropdown<T extends string = string>({
     const spaceBelow = viewport.height - (anchor.y + anchor.height + 6);
     const openAbove = spaceBelow < estimatedHeight && anchor.y > estimatedHeight + 12;
 
-    const rawLeft = anchor.x + anchor.width - menuWidth;
+    // Align left-to-left when it fits in viewport; otherwise align right-to-right with trigger
+    const fitsLeftAligned = anchor.x + menuWidth <= viewport.width - 12;
+    const rawLeft = fitsLeftAligned ? anchor.x : anchor.x + anchor.width - menuWidth;
     const clampedLeft = Math.max(12, Math.min(rawLeft, viewport.width - menuWidth - 12));
     const top = openAbove
       ? Math.max(12, anchor.y - estimatedHeight - 4)

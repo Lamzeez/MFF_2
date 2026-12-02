@@ -150,6 +150,7 @@ export default function StoreDashboardOverview() {
   // Table Capacity & Reservation Filter States
   const [resFilterTab, setResFilterTab] = useState<"all" | "pending" | "confirmed" | "completed">("all");
   const [resSearchQuery, setResSearchQuery] = useState("");
+  const [viewingReservation, setViewingReservation] = useState<ReservationRow | null>(null);
   const [noShowConfirmTarget, setNoShowConfirmTarget] = useState<ReservationRow | null>(null);
 
   const router = useRouter();
@@ -829,36 +830,29 @@ export default function StoreDashboardOverview() {
       {/* Header */}
       <View className="mb-5 flex-col md:flex-row justify-between items-start md:items-center gap-3">
         <View>
-          <View className="flex-row items-center gap-2 mb-0.5 flex-wrap">
-            <Text className="text-[10px] font-bold text-[#EA5410] uppercase tracking-wider">
-              Store Overview
+          <View className="flex-row items-center gap-2 flex-wrap">
+            <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
+              {store?.name || "Store Dashboard"}
             </Text>
-            <View className="bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-              <Text className="text-[9px] font-bold text-emerald-700">Live Kitchen</Text>
-            </View>
-            <Link href="/(web)/dashboard/billing" asChild>
-              <Pressable
-                className={`px-2 py-0.5 rounded-full border cursor-pointer ${
-                  subscriptionSummary.isTrialExpired
-                    ? "bg-rose-50 border-rose-200"
-                    : "bg-orange-50 border-orange-200"
+            <Pressable
+              onPress={() => navigateMerchantTab("billing")}
+              className={`px-2 py-0.5 rounded-md border cursor-pointer ${
+                subscriptionSummary.isTrialExpired
+                  ? "bg-rose-50 border-rose-200"
+                  : "bg-gray-100 border-gray-200"
+              }`}
+            >
+              <Text
+                className={`text-[10px] font-semibold uppercase tracking-wider ${
+                  subscriptionSummary.isTrialExpired ? "text-rose-700" : "text-gray-700"
                 }`}
               >
-                <Text
-                  className={`text-[9px] font-bold ${
-                    subscriptionSummary.isTrialExpired ? "text-rose-700" : "text-[#EA5410]"
-                  }`}
-                >
-                  {subscriptionSummary.shortBadgeLabel}
-                </Text>
-              </Pressable>
-            </Link>
+                {subscriptionSummary.shortBadgeLabel}
+              </Text>
+            </Pressable>
           </View>
-          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-            {store?.name || "Store Dashboard"}
-          </Text>
           <Text className="text-gray-500 text-xs mt-0.5">
-            {store?.barangay ? `${store.barangay}, Mati City` : "Mati City"} • Operating hours:{" "}
+            {store?.barangay ? `${store.barangay}, Mati City` : "Mati City"} ·{" "}
             {store?.operating_hours || store?.hours || "07:00 AM – 08:00 PM"}
           </Text>
         </View>
@@ -870,49 +864,36 @@ export default function StoreDashboardOverview() {
             accessibilityState={{ checked: isOpen }}
             onPress={handleToggleOpen}
             disabled={togglingOpen || !storeId || subscriptionSummary.isTemporarilyOffline}
-            className={`h-9 pl-2.5 pr-3 rounded-xl flex-row items-center gap-2.5 border transition-colors cursor-pointer ${
+            className={`h-9 pl-2.5 pr-3 rounded-lg flex-row items-center gap-2 border transition-colors cursor-pointer ${
               subscriptionSummary.isTemporarilyOffline
-                ? "bg-gray-100 border-gray-300 opacity-60"
+                ? "bg-gray-100 border-gray-200 opacity-60"
                 : isOpen
-                  ? "bg-emerald-50 border-emerald-300 hover:bg-emerald-100/80"
-                  : "bg-rose-50 border-rose-300 hover:bg-rose-100/80"
+                  ? "bg-white border-emerald-300 hover:bg-emerald-50/40"
+                  : "bg-white border-rose-300 hover:bg-rose-50/40"
             }`}
           >
             <View
-              className={`w-9 h-5 rounded-full p-0.5 flex-row items-center ${
+              className={`w-8 h-4 rounded-full p-0.5 flex-row items-center ${
                 subscriptionSummary.isTemporarilyOffline
                   ? "bg-gray-400 justify-start"
                   : isOpen ? "bg-emerald-600 justify-end" : "bg-rose-400 justify-start"
               }`}
             >
-              <View className="w-4 h-4 rounded-full bg-white shadow-2xs" />
+              <View className="w-3 h-3 rounded-full bg-white" />
             </View>
-            <View>
-              <Text
-                className={`text-[11px] font-bold leading-tight ${
-                  subscriptionSummary.isTemporarilyOffline
-                    ? "text-gray-700"
-                    : isOpen ? "text-emerald-900" : "text-rose-800"
-                }`}
-              >
-                {togglingOpen
-                  ? "Updating..."
-                  : subscriptionSummary.isTemporarilyOffline
-                    ? "Temporarily Offline"
-                    : isOpen ? "Store Open" : "Store Closed"}
-              </Text>
-              <Text
-                className={`text-[9px] font-medium leading-tight ${
-                  subscriptionSummary.isTemporarilyOffline
-                    ? "text-gray-500"
-                    : isOpen ? "text-emerald-700" : "text-rose-600"
-                }`}
-              >
-                {subscriptionSummary.isTemporarilyOffline
-                  ? "Subscription Expired"
-                  : isOpen ? "Tap to pause" : "Tap to open"}
-              </Text>
-            </View>
+            <Text
+              className={`text-xs font-semibold ${
+                subscriptionSummary.isTemporarilyOffline
+                  ? "text-gray-600"
+                  : isOpen ? "text-emerald-700" : "text-rose-700"
+              }`}
+            >
+              {togglingOpen
+                ? "Updating..."
+                : subscriptionSummary.isTemporarilyOffline
+                  ? "Offline"
+                  : isOpen ? "Open" : "Closed"}
+            </Text>
           </Pressable>
 
           <Pressable
@@ -1198,7 +1179,11 @@ export default function StoreDashboardOverview() {
                 </Text>
               </View>
             ) : (
-              <ScrollView className="flex-1" showsVerticalScrollIndicator>
+              <ScrollView
+                className="flex-1"
+                contentContainerStyle={{ padding: 14, gap: 10 }}
+                showsVerticalScrollIndicator
+              >
                 {filteredOrders.map((order) => {
                 const token = getOrderStatusTheme(order.status);
                 const itemsSummary =
@@ -1209,7 +1194,7 @@ export default function StoreDashboardOverview() {
                 return (
                   <View
                     key={order.id}
-                    className="px-5 py-3.5 border-b border-gray-100 hover:bg-gray-50/70 transition-colors"
+                    className="p-3.5 rounded-xl bg-white border border-orange-200/90 hover:border-[#EA5410] transition-colors"
                   >
                     <Pressable
                       onPress={() => setViewingTicketOrder(order)}
@@ -1493,12 +1478,7 @@ export default function StoreDashboardOverview() {
       <View className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-5 mb-6">
         <View className="pb-3.5 border-b border-gray-100 mb-4">
           <View className="flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5 mb-3">
-            <View>
-              <Text className="text-sm font-bold text-gray-900">Table Bookings</Text>
-              <Text className="text-[11px] text-gray-500">
-                Manage requests, seatings, and table capacity.
-              </Text>
-            </View>
+            <Text className="text-sm font-bold text-gray-900">Table Bookings</Text>
             <View className="flex-row flex-wrap items-center gap-2 shrink-0">
               {/* Live Editable Numerical Table Capacity */}
               <View className="bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg flex-row items-center gap-2">
@@ -1592,17 +1572,20 @@ export default function StoreDashboardOverview() {
               const isPending = res.status === "pending";
               const isConfirmed = res.status === "confirmed";
               const isProcessing = processingResId === res.id;
-              const noteDisplay = formatReservationNoteDisplay(res.status, res.store_notes);
               const noShowStatus = isConfirmed ? canMerchantMarkNoShow(res, nowTick) : null;
 
               return (
                 <View
                   key={res.id}
-                  className={`p-3.5 rounded-xl border flex-col md:flex-row justify-between items-start md:items-center gap-2.5 ${
-                    isPending ? "border-amber-200 bg-amber-50/30" : "border-gray-200 bg-white"
-                  }`}
+                  className="p-3.5 rounded-xl bg-white border border-orange-200/90 hover:border-[#EA5410] flex-col md:flex-row justify-between items-start md:items-center gap-2.5 transition-colors"
                 >
-                  <View className="flex-1 min-w-0">
+                  {/* Clickable Booking Summary (Opens Full Booking Details Modal) */}
+                  <Pressable
+                    onPress={() => setViewingReservation(res)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`View booking details for ${res.customer_name || "Guest Diner"}`}
+                    className="flex-1 min-w-0 cursor-pointer w-full"
+                  >
                     <View className="flex-row items-center gap-2 mb-0.5 flex-wrap">
                       <Text className="font-bold text-gray-900 text-xs">
                         {res.customer_name || "Guest Diner"}
@@ -1617,45 +1600,26 @@ export default function StoreDashboardOverview() {
                       </View>
                     </View>
                     <Text className="text-[11px] text-gray-500">
-                      {formatReservationDate(res.reservation_date)} at {res.reservation_time} ·
-                      Seating: {res.seating_preference || "Standard"}
-                      {res.customer_phone ? ` · ${res.customer_phone}` : ""}
+                      {formatReservationDate(res.reservation_date)} at {res.reservation_time}
                     </Text>
-                    {res.special_notes ? (
-                      <Text className="text-[11px] text-gray-600 mt-1 bg-gray-50 p-2 rounded-lg">
-                        Guest note: "{res.special_notes}"
-                      </Text>
-                    ) : null}
-                    {noteDisplay ? (
-                      <Text
-                        className={`text-[11px] font-medium mt-1 p-2 rounded-lg border ${
-                          noteDisplay.tone === "danger"
-                            ? "text-rose-700 bg-rose-50/70 border-rose-200"
-                            : "text-gray-700 bg-gray-50 border-gray-200"
-                        }`}
-                      >
-                        {noteDisplay.label}: {noteDisplay.body}
-                      </Text>
-                    ) : null}
-                  </View>
+                  </Pressable>
 
-                  {/* Actions */}
-                  <View className="flex-row flex-wrap gap-1.5">
+                  {/* Compact Actions + View Details */}
+                  <View className="flex-row flex-wrap items-center gap-1.5 shrink-0">
                     {isPending && (
                       <>
-                      <Pressable
-                        disabled={isProcessing}
-                        onPress={() => void handleReservationUpdate(res.id, "confirmed")}
-                        className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
-                      >
-                        <Text className="text-[11px] font-bold text-white">Approve</Text>
-                      </Pressable>
+                        <Pressable
+                          disabled={isProcessing}
+                          onPress={() => void handleReservationUpdate(res.id, "confirmed")}
+                          className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                        >
+                          <Text className="text-[11px] font-bold text-white">Approve</Text>
+                        </Pressable>
                         <Pressable
                           disabled={isProcessing}
                           onPress={() => openDeclineReservationModal(res)}
                           className="h-7 bg-white border border-gray-200 hover:bg-rose-50 hover:border-rose-200 px-2.5 rounded-lg flex-row items-center gap-1 cursor-pointer"
                         >
-                          <Ionicons name="close" size={12} color="#BE123C" />
                           <Text className="text-[11px] font-semibold text-rose-700">Decline</Text>
                         </Pressable>
                       </>
@@ -1668,7 +1632,6 @@ export default function StoreDashboardOverview() {
                           onPress={() => void handleReservationUpdate(res.id, "completed")}
                           className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
                         >
-                          <Ionicons name="checkmark-done" size={12} color="white" />
                           <Text className="text-[11px] font-bold text-white">Mark as Seated</Text>
                         </Pressable>
                         <Pressable
@@ -1689,23 +1652,25 @@ export default function StoreDashboardOverview() {
                               : "bg-gray-100 border-gray-200 opacity-70"
                           }`}
                         >
-                          <Ionicons
-                            name={noShowStatus?.allowed ? "alert-circle" : "time-outline"}
-                            size={12}
-                            color={noShowStatus?.allowed ? "#BE123C" : "#6B7280"}
-                          />
                           <Text
                             className={`text-[11px] font-semibold ${
                               noShowStatus?.allowed ? "text-rose-800" : "text-gray-600"
                             }`}
                           >
                             {noShowStatus?.allowed
-                              ? "Mark as No-Show"
+                              ? "No-Show"
                               : `No-Show (${noShowStatus?.label})`}
                           </Text>
                         </Pressable>
                       </>
                     )}
+
+                    <Pressable
+                      onPress={() => setViewingReservation(res)}
+                      className="h-7 px-2.5 bg-white hover:bg-gray-50 border border-gray-200 rounded-lg items-center justify-center cursor-pointer"
+                    >
+                      <Text className="text-[11px] font-semibold text-gray-700">Details</Text>
+                    </Pressable>
                   </View>
                 </View>
               );
@@ -1721,39 +1686,16 @@ export default function StoreDashboardOverview() {
         className="bg-white rounded-2xl shadow-2xs border border-gray-200/80 overflow-hidden mb-6"
       >
         <View className="px-5 py-3.5 border-b border-gray-100 flex-row flex-wrap justify-between items-center gap-2">
-          <View>
-            <View className="flex-row items-center gap-2">
-              <Text className="text-sm font-bold text-gray-900">
-                Customer Reviews & Reputation
-              </Text>
-              {!canViewReviews ? (
-                <View className="bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full flex-row items-center gap-1">
-                  <Ionicons name="lock-closed" size={10} color="#D97706" />
-                  <Text className="text-[10px] font-bold text-amber-700">
-                    Standard & Commercial Feature
-                  </Text>
-                </View>
-              ) : (
-                <View className="bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full flex-row items-center gap-1">
-                  <Ionicons name="shield-checkmark" size={10} color="#059669" />
-                  <Text className="text-[10px] font-bold text-emerald-700">
-                    Verified Mati Diners
-                  </Text>
-                </View>
-              )}
-            </View>
-            <Text className="text-[11px] text-gray-400 mt-0.5">
-              Food quality ratings, customer reviews, and feedback from delivery orders
-            </Text>
-          </View>
+          <Text className="text-sm font-bold text-gray-900">
+            Customer Reviews & Reputation
+          </Text>
 
-          {/* Quick Rating Pill (Honest 0-Data Handling) */}
-          <View className="flex-row items-center gap-2 bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-xl">
-            <Ionicons name="star" size={14} color="#EA5410" />
-            <Text className="text-sm font-bold text-gray-900 tabular-nums">
+          <View className="flex-row items-center gap-2 bg-gray-50 border border-gray-200 px-3 py-1 rounded-lg">
+            <Ionicons name="star" size={13} color="#EA5410" />
+            <Text className="text-xs font-bold text-gray-900 tabular-nums">
               {detailedRating.totalReviews > 0 ? detailedRating.averageRating.toFixed(1) : "0.0"}
             </Text>
-            <Text className="text-[11px] font-semibold text-gray-500">
+            <Text className="text-[11px] text-gray-500">
               ({detailedRating.totalReviews}{" "}
               {detailedRating.totalReviews === 1 ? "review" : "reviews"})
             </Text>
@@ -2575,6 +2517,241 @@ export default function StoreDashboardOverview() {
               </View>
             </View>
           ) : null}
+        </View>
+      </Modal>
+
+      {/* Table Booking Details Modal (Matches Kitchen Queue Ticket Viewing Behavior) */}
+      <Modal
+        visible={viewingReservation !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setViewingReservation(null)}
+      >
+        <View className="flex-1 bg-black/50 justify-center items-center p-4">
+          <Pressable
+            onPress={() => setViewingReservation(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Close booking details"
+            className="absolute inset-0"
+          />
+
+          {viewingReservation ? (() => {
+            const res = viewingReservation;
+            const resToken = getReservationStatusTheme(res.status);
+            const noteDisplay = formatReservationNoteDisplay(res.status, res.store_notes);
+            const isPending = res.status === "pending";
+            const isConfirmed = res.status === "confirmed";
+            const noShowStatus = isConfirmed ? canMerchantMarkNoShow(res, nowTick) : null;
+
+            return (
+              <View className="bg-white rounded-2xl w-full max-w-md border border-gray-200 shadow-2xl overflow-hidden">
+                {/* Header */}
+                <View className="bg-gray-900 px-5 py-4 flex-row items-center justify-between">
+                  <View>
+                    <Text className="text-gray-400 text-[10px] font-bold uppercase tracking-wider">
+                      Table Booking Details
+                    </Text>
+                    <Text className="text-white text-base font-bold mt-0.5">
+                      {res.reservation_number || `Booking #${res.id.slice(0, 8)}`}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => setViewingReservation(null)}
+                    className="w-8 h-8 rounded-lg bg-gray-800 hover:bg-gray-700 items-center justify-center cursor-pointer"
+                  >
+                    <Ionicons name="close" size={16} color="white" />
+                  </Pressable>
+                </View>
+
+                <ScrollView className="max-h-[70vh]" contentContainerStyle={{ padding: 20, gap: 14 }}>
+                  <View className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 gap-3">
+                    <View className="flex-row justify-between items-center pb-2.5 border-b border-gray-200">
+                      <View>
+                        <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                          Guest
+                        </Text>
+                        <Text className="text-sm font-bold text-gray-900 mt-0.5">
+                          {res.customer_name || "Guest Diner"}
+                        </Text>
+                      </View>
+                      <View className={`px-2.5 py-1 rounded-md ${resToken.badgeBg}`}>
+                        <Text className={`text-[10px] font-bold uppercase ${resToken.badgeText}`}>
+                          {resToken.label}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View className="flex-row flex-wrap gap-3">
+                      <View className="flex-1 min-w-[130px]">
+                        <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                          Date & Time
+                        </Text>
+                        <Text className="text-xs font-semibold text-gray-900 mt-0.5">
+                          {formatReservationDate(res.reservation_date)} at {res.reservation_time}
+                        </Text>
+                      </View>
+                      <View className="flex-1 min-w-[130px]">
+                        <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                          Party Size
+                        </Text>
+                        <Text className="text-xs font-semibold text-gray-900 mt-0.5">
+                          {res.party_size} {res.party_size === 1 ? "Guest" : "Guests"}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View className="flex-row flex-wrap gap-3">
+                      <View className="flex-1 min-w-[130px]">
+                        <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                          Seating Preference
+                        </Text>
+                        <Text className="text-xs font-semibold text-gray-900 mt-0.5">
+                          {res.seating_preference || "Standard"}
+                        </Text>
+                      </View>
+                      <View className="flex-1 min-w-[130px]">
+                        <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                          Contact Phone
+                        </Text>
+                        <Text className="text-xs font-semibold text-gray-900 mt-0.5">
+                          {res.customer_phone || "Not provided"}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View className="pt-2 border-t border-gray-200">
+                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                        Requested On
+                      </Text>
+                      <Text className="text-xs text-gray-600 mt-0.5">
+                        {new Date(res.created_at).toLocaleString("en-PH", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                          hour: "numeric",
+                          minute: "2-digit",
+                          hour12: true,
+                        })}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {res.special_notes ? (
+                    <View className="bg-gray-50 border border-gray-200 rounded-xl p-3">
+                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                        Guest Note
+                      </Text>
+                      <Text className="text-xs text-gray-800 mt-1 leading-5">
+                        "{res.special_notes}"
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {noteDisplay ? (
+                    <View
+                      className={`rounded-xl p-3 border ${
+                        noteDisplay.tone === "danger"
+                          ? "bg-rose-50 border-rose-200"
+                          : "bg-gray-50 border-gray-200"
+                      }`}
+                    >
+                      <Text
+                        className={`text-[10px] font-bold uppercase tracking-wider ${
+                          noteDisplay.tone === "danger" ? "text-rose-700" : "text-gray-500"
+                        }`}
+                      >
+                        {noteDisplay.label}
+                      </Text>
+                      <Text
+                        className={`text-xs mt-1 leading-5 ${
+                          noteDisplay.tone === "danger" ? "text-rose-800" : "text-gray-800"
+                        }`}
+                      >
+                        {noteDisplay.body}
+                      </Text>
+                    </View>
+                  ) : null}
+                </ScrollView>
+
+                <View className="px-5 py-3.5 bg-gray-50 border-t border-gray-200 flex-row justify-between items-center gap-2">
+                  <View className="flex-row items-center gap-1.5">
+                    {isPending && (
+                      <>
+                        <Pressable
+                          disabled={processingResId === res.id}
+                          onPress={async () => {
+                            await handleReservationUpdate(res.id, "confirmed");
+                            setViewingReservation(null);
+                          }}
+                          className="h-8 px-3 rounded-lg bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
+                        >
+                          <Text className="text-xs font-bold text-white">Approve</Text>
+                        </Pressable>
+                        <Pressable
+                          disabled={processingResId === res.id}
+                          onPress={() => {
+                            setViewingReservation(null);
+                            openDeclineReservationModal(res);
+                          }}
+                          className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:bg-rose-50 items-center justify-center cursor-pointer"
+                        >
+                          <Text className="text-xs font-semibold text-rose-700">Decline</Text>
+                        </Pressable>
+                      </>
+                    )}
+                    {isConfirmed && (
+                      <>
+                        <Pressable
+                          disabled={processingResId === res.id}
+                          onPress={async () => {
+                            await handleReservationUpdate(res.id, "completed");
+                            setViewingReservation(null);
+                          }}
+                          className="h-8 px-3 rounded-lg bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
+                        >
+                          <Text className="text-xs font-bold text-white">Mark as Seated</Text>
+                        </Pressable>
+                        <Pressable
+                          disabled={processingResId === res.id || !noShowStatus?.allowed}
+                          onPress={() => {
+                            if (!noShowStatus?.allowed) {
+                              showError(
+                                "5-Minute Lock Active",
+                                `Please ${noShowStatus?.label.toLowerCase() || "wait 5 minutes"} after approval before marking as No-Show.`
+                              );
+                              return;
+                            }
+                            setViewingReservation(null);
+                            setNoShowConfirmTarget(res);
+                          }}
+                          className={`h-8 px-3 rounded-lg border items-center justify-center ${
+                            noShowStatus?.allowed
+                              ? "bg-rose-50 border-rose-200 cursor-pointer"
+                              : "bg-gray-100 border-gray-200 opacity-70"
+                          }`}
+                        >
+                          <Text
+                            className={`text-xs font-semibold ${
+                              noShowStatus?.allowed ? "text-rose-800" : "text-gray-500"
+                            }`}
+                          >
+                            {noShowStatus?.allowed ? "No-Show" : noShowStatus?.label}
+                          </Text>
+                        </Pressable>
+                      </>
+                    )}
+                  </View>
+
+                  <Pressable
+                    onPress={() => setViewingReservation(null)}
+                    className="h-8 px-3.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 items-center justify-center cursor-pointer"
+                  >
+                    <Text className="text-xs font-semibold text-gray-700">Close</Text>
+                  </Pressable>
+                </View>
+              </View>
+            );
+          })() : null}
         </View>
       </Modal>
 
