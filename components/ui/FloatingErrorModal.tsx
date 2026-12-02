@@ -28,6 +28,10 @@ export function FloatingErrorModal({
   if (!visible) return null;
 
   const isSuccess = tone === "success";
+  const hasAction = Boolean(actionLabel && onAction);
+  // Pure buttonless success prompts float cleanly near the upper-center;
+  // error dialogs and interactive confirmation/action dialogs sit centered vertically & horizontally.
+  const isUpperFloatingSuccess = isSuccess && !hasAction;
 
   return (
     <Modal
@@ -37,7 +41,7 @@ export function FloatingErrorModal({
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, isUpperFloatingSuccess && styles.backdropUpper]}>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={onClose}
@@ -69,7 +73,7 @@ export function FloatingErrorModal({
               {message}
             </Text>
 
-            {actionLabel && onAction ? (
+            {hasAction ? (
               <Pressable
                 onPress={onAction}
                 accessibilityRole="button"
@@ -89,11 +93,14 @@ const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: "rgba(15, 23, 42, 0.45)",
-    justifyContent: "flex-start",
+    justifyContent: "center",
     alignItems: "center",
-    paddingTop: 72,
     paddingHorizontal: 20,
     zIndex: 9999,
+  },
+  backdropUpper: {
+    justifyContent: "flex-start",
+    paddingTop: 68,
   },
   card: {
     width: "100%",

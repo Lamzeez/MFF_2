@@ -251,12 +251,34 @@ test("Phase 92: Merchant Portal enforces true fixed-height containers, dropdown 
   assert.equal(billingSrc.includes("w-1.5 h-1.5 rounded-full"), false);
 
   // True fixed-height containers across all filtered lists
+  const reviewsSectionSrc = fs.readFileSync(
+    path.join(root, "components/merchant/StoreReviewsSection.tsx"),
+    "utf-8"
+  );
+  const floatingModalSrc = fs.readFileSync(
+    path.join(root, "components/ui/FloatingErrorModal.tsx"),
+    "utf-8"
+  );
+  const paymongoSvcSrc = fs.readFileSync(path.join(root, "services/paymongo.ts"), "utf-8");
+
   assert.equal(billingSrc.includes("style={{ height: 300 }}"), true);
   assert.equal(revenueSrc.includes("style={{ height: 320 }}"), true);
   assert.equal(overviewSrc.includes("style={{ height: 420 }}"), true);
   assert.equal(overviewSrc.includes("style={{ height: 380 }}"), true);
-  assert.equal(overviewSrc.includes("style={{ height: 340 }}"), true);
+  assert.equal(reviewsSectionSrc.includes("style={{ height: 340 }}"), true);
   assert.equal(menuSrc.includes("style={{ height: 460 }}"), true);
+
+  // Reviews live in Store Profile page, not Overview
+  assert.equal(profileSrc.includes("StoreReviewsSection"), true);
+  assert.equal(overviewSrc.includes("Customer Reviews & Reputation"), false);
+
+  // Dialog boxes with errors/actions center vertically & horizontally while pure success prompts stay upper-center
+  assert.equal(floatingModalSrc.includes("backdropUpper"), true);
+  assert.equal(floatingModalSrc.includes("justifyContent: \"center\""), true);
+
+  // PayMongo checkout formats 401/key error clearly and uses merchant session bearer
+  assert.equal(paymongoSvcSrc.includes("PAYMONGO_SECRET_KEY"), true);
+  assert.equal(paymongoSvcSrc.includes("buildGatewayHeaders"), true);
 
   // Reusable dropdown filter wired across all Merchant Portal views
   assert.equal(dropdownSrc.includes("export function MerchantFilterDropdown"), true);

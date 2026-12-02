@@ -45,7 +45,7 @@ export function ActionSuccessModal({
       onRequestClose={onClose}
       statusBarTranslucent={true}
     >
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, !hasButton && styles.overlayUpper]}>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={onClose}
@@ -89,10 +89,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "rgba(0, 0, 0, 0.55)",
     alignItems: "center",
-    justifyContent: "flex-start",
-    paddingTop: 72,
+    justifyContent: "center",
     paddingHorizontal: 20,
     zIndex: 9999,
+  },
+  overlayUpper: {
+    justifyContent: "flex-start",
+    paddingTop: 68,
   },
   card: {
     width: "100%",

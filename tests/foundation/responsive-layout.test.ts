@@ -357,8 +357,10 @@ test("Merchant web dashboard layout includes mobile horizontal sub-navigation, l
   assert.equal(validateReservationDeclineNote("Fully booked at 5:00 PM."), null);
   assert.equal(customerOrdersSrc.includes("Booking Unavailable"), true);
   assert.equal(customerOrdersSrc.includes("res.store_notes"), true);
-  assert.equal(dashboardIndex.includes("Customer Reviews & Reputation"), true);
-  assert.equal(dashboardIndex.includes("Upgrade to Standard Plan (₱299/mo)"), true);
+  const storeReviewsSectionSrc = readSource("components/merchant/StoreReviewsSection.tsx");
+  assert.equal(dashboardProfile.includes("StoreReviewsSection"), true);
+  assert.equal(storeReviewsSectionSrc.includes("Customer Reviews & Reputation"), true);
+  assert.equal(storeReviewsSectionSrc.includes("Upgrade to Standard Plan (₱299/mo)"), true);
 
   // Billing: Subscription Tiers ("Basic ₱99", "Standard ₱299", "Commercial ₱699") + 2-Month Free Trial state
   assert.equal(dashboardBilling.includes("Subscription Tiers — No Commission, Ever"), true);

@@ -377,24 +377,6 @@ export default function StoreBilling() {
     }
 
     try {
-      if (Platform.OS === "web" && typeof window !== "undefined") {
-        window.sessionStorage.setItem("mff_pending_paymongo_tier", tier);
-        window.localStorage.setItem("mff_pending_paymongo_tier", tier);
-        window.sessionStorage.setItem("mff_store_active_plan", tier);
-        window.localStorage.setItem("mff_store_active_plan", tier);
-        const existingRaw =
-          window.sessionStorage.getItem("mff_cached_store_profile") ||
-          window.localStorage.getItem("mff_cached_store_profile");
-        if (existingRaw) {
-          try {
-            const parsed = JSON.parse(existingRaw);
-            parsed.subscription_tier = tier;
-            parsed.subscription_status = "active";
-            window.sessionStorage.setItem("mff_cached_store_profile", JSON.stringify(parsed));
-            window.localStorage.setItem("mff_cached_store_profile", JSON.stringify(parsed));
-          } catch {}
-        }
-      }
       const successUrl =
         Platform.OS === "web" && typeof window !== "undefined"
           ? `${window.location.origin}/dashboard/billing?payment=success`
@@ -414,6 +396,8 @@ export default function StoreBilling() {
 
       if (checkoutRes.success && checkoutRes.checkoutUrl) {
         if (Platform.OS === "web" && typeof window !== "undefined") {
+          window.sessionStorage.setItem("mff_pending_paymongo_tier", tier);
+          window.localStorage.setItem("mff_pending_paymongo_tier", tier);
           if (checkoutRes.sessionId) {
             window.sessionStorage.setItem("mff_pending_paymongo_session", checkoutRes.sessionId);
             window.localStorage.setItem("mff_pending_paymongo_session", checkoutRes.sessionId);
@@ -423,21 +407,15 @@ export default function StoreBilling() {
           await Linking.openURL(checkoutRes.checkoutUrl);
         }
       } else {
-        if (Platform.OS === "web" && typeof window !== "undefined") {
-          window.sessionStorage.removeItem("mff_pending_paymongo_tier");
-          window.localStorage.removeItem("mff_pending_paymongo_tier");
-        }
-        showError("Checkout Error", checkoutRes.error || "Failed to start PayMongo checkout.");
+        setConfirmingTier(null);
         setUpdatingTier(null);
+        showError("Checkout Error", checkoutRes.error || "Failed to start PayMongo checkout.");
       }
     } catch (err: unknown) {
-      if (Platform.OS === "web" && typeof window !== "undefined") {
-        window.sessionStorage.removeItem("mff_pending_paymongo_tier");
-        window.localStorage.removeItem("mff_pending_paymongo_tier");
-      }
+      setConfirmingTier(null);
+      setUpdatingTier(null);
       const msg = err instanceof Error ? err.message : "Payment gateway connection error.";
       showError("Gateway Error", msg);
-      setUpdatingTier(null);
     }
   };
 

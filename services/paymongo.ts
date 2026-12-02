@@ -27,11 +27,33 @@ const SUPABASE_ANON_KEY =
   "sb_publishable_pwbQw_DdIm4q5jjBMSpCSA_5aRUw7cj";
 const PAYMONGO_FUNCTION_URL = `${SUPABASE_URL}/functions/v1/paymongo-checkout`;
 
-const GATEWAY_HEADERS = {
-  "Content-Type": "application/json",
-  apikey: SUPABASE_ANON_KEY,
-  Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-};
+async function buildGatewayHeaders(): Promise<Record<string, string>> {
+  let bearer = SUPABASE_ANON_KEY;
+  try {
+    const client = getSupabaseClient("merchant");
+    const {
+      data: { session },
+    } = await client.auth.getSession();
+    if (session?.access_token) {
+      bearer = session.access_token;
+    }
+  } catch {
+    // Fallback to anon key when no merchant session is present
+  }
+  return {
+    "Content-Type": "application/json",
+    apikey: SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${bearer}`,
+  };
+}
+
+function formatPayMongoGatewayError(status: number, rawError?: string): string {
+  const detail = (rawError || "").trim();
+  if (status === 401 || /non-200 response:\s*404/i.test(detail)) {
+    return "PayMongo rejected the configured payment gateway secret key (HTTP 401). Please update PAYMONGO_SECRET_KEY in Supabase Secrets with a valid PayMongo API key.";
+  }
+  return detail || "Failed to connect to PayMongo checkout gateway.";
+}
 
 /**
  * Initiates a PayMongo Checkout Session for a Store Subscription (Basic, Standard, Commercial).
@@ -51,9 +73,10 @@ export async function createStoreSubscriptionCheckout({
   cancelUrl?: string;
 }): Promise<PayMongoCheckoutResponse> {
   try {
+    const headers = await buildGatewayHeaders();
     const response = await fetch(PAYMONGO_FUNCTION_URL, {
       method: "POST",
-      headers: GATEWAY_HEADERS,
+      headers,
       body: JSON.stringify({
         action: "create",
         storeId,
@@ -64,11 +87,11 @@ export async function createStoreSubscriptionCheckout({
       }),
     });
 
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.success) {
       return {
         success: false,
-        error: data.error || "Failed to create checkout session with PayMongo.",
+        error: formatPayMongoGatewayError(response.status, data?.error),
       };
     }
 
@@ -92,21 +115,22 @@ export async function verifyStoreSubscriptionPayment(
   sessionId: string
 ): Promise<PayMongoVerifyResponse> {
   try {
+    const headers = await buildGatewayHeaders();
     const response = await fetch(PAYMONGO_FUNCTION_URL, {
       method: "POST",
-      headers: GATEWAY_HEADERS,
+      headers,
       body: JSON.stringify({
         action: "verify",
         sessionId,
       }),
     });
 
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       return {
         success: false,
         status: "error",
-        error: data.error || "Failed to verify payment with PayMongo.",
+        error: formatPayMongoGatewayError(response.status, data?.error),
       };
     }
 

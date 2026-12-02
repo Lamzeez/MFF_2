@@ -27,6 +27,14 @@ import {
   validateTableCapacityInput,
 } from "../../../lib/merchant-ops";
 import {
+  computeStoreDetailedRatingSummary,
+  fetchStoreDetailedRatingSummary,
+  fetchStoreReviews,
+  type StoreDetailedRatingSummary,
+  type StoreReviewItem,
+} from "../../../services/reviews";
+import { StoreReviewsSection } from "../../../components/merchant/StoreReviewsSection";
+import {
   DEFAULT_CLOSE_TIME,
   DEFAULT_OPEN_TIME,
   STORE_BARANGAY_OPTIONS,
@@ -84,6 +92,10 @@ export default function StoreProfile() {
   const [fieldErrors, setFieldErrors] = useState<StoreProfileFieldErrors & { addressText?: string }>({});
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [reviews, setReviews] = useState<StoreReviewItem[]>([]);
+  const [detailedRating, setDetailedRating] = useState<StoreDetailedRatingSummary>(() =>
+    computeStoreDetailedRatingSummary([])
+  );
   const capacitySaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -116,9 +128,17 @@ export default function StoreProfile() {
     let active = true;
     setLoading(true);
 
-    fetchStoreById(storeId)
-      .then((store) => {
+    Promise.all([
+      fetchStoreById(storeId),
+      fetchStoreReviews(storeId).catch(() => []),
+      fetchStoreDetailedRatingSummary(storeId).catch(() =>
+        computeStoreDetailedRatingSummary([])
+      ),
+    ])
+      .then(([store, reviewsData, ratingSummary]) => {
         if (!active) return;
+        setReviews(reviewsData);
+        setDetailedRating(ratingSummary);
         if (store) {
           setStoreName(filterStoreNameInput(store.name));
           setDescription(filterDescriptionInput(store.description));
@@ -1011,6 +1031,20 @@ export default function StoreProfile() {
           </View>
         </View>
       </View>
+
+      {/* Customer Reviews & Reputation */}
+      <StoreReviewsSection
+        subscriptionTier={subscriptionTier}
+        reviews={reviews}
+        detailedRating={detailedRating}
+        onUpgradePress={() => {
+          if (Platform.OS === "web" && typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("mff:merchant-navigate-tab", { detail: { tab: "billing" } })
+            );
+          }
+        }}
+      />
 
       {/* Mati City Barangay Picker Modal */}
       <Modal

@@ -18,6 +18,10 @@
   - Removed the green dot before `Merchant Portal` and positioned `Revenue` between `Store Profile` and `Billing & Plans` in `_layout.tsx`.
   - Removed redundant date-range repetition and the bottom `"Rider Cash Settlement & Sales Reports"` card in `billing.tsx`, styled the rectangular `ACTIVE` badge in solid success emerald (`bg-emerald-600`), and replaced Store Profile's dotted open pill with a crisp non-dot tag.
   - Unified action buttons and card borders around clean white/gray surfaces + `#EA5410` primary accent, shortened verbose headings/subtitles, and stripped the last remaining emoji (`🖨️` in `PrintableTableQrModal.tsx`).
+- **Reviews Moved to Store Profile, Centered Dialog Modals & PayMongo 401 Diagnostics (`components/merchant/StoreReviewsSection.tsx`, `app/(web)/dashboard/profile.tsx`, `app/(web)/dashboard/index.tsx`, `components/ui/FloatingErrorModal.tsx`, `components/ui/ActionSuccessModal.tsx`, `services/paymongo.ts`, `app/(web)/dashboard/billing.tsx`)**:
+  - Extracted `StoreReviewsSection` and moved the Customer Reviews container from Overview (`index.tsx`) into the Store Profile page (`profile.tsx`), with Overview's `Customer Rating` KPI navigating directly to Store Profile.
+  - Centered error dialogs, confirmation dialogs, and action-button modals vertically & horizontally (`justifyContent: "center"`) while keeping lightweight buttonless floating success prompts near upper-center (`paddingTop: 68`).
+  - Improved `services/paymongo.ts` to attach the merchant session JWT when present and translate PayMongo HTTP 401 (`Received non-200 response: 404`) into an actionable secret-key message, and fixed `billing.tsx` to close `confirmingTier` before displaying errors and only cache pending PayMongo session state after checkout session creation succeeds.
 - **Verification**:
   - Added Phase 92 tests in `tests/foundation/merchant-ops.test.ts` and ran `npm run check` (`tsc --noEmit` + 183 unit tests, 100% pass).
 
