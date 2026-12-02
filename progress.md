@@ -4,16 +4,16 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-03.
 
-## Phase 92: Merchant Portal Fixed-Height Containers, Dropdown Filters, Clean Status Tags & Visual Declutter (2026-12-03)
+## Phase 92: Merchant Portal Fixed-Height Containers, Anchored Dropdown Filters, Clean Status Tags & Sidebar Order (2026-12-03)
 
 ### Completed Work
 - **True Fixed-Height List Containers (`billing.tsx`, `revenue.tsx`, `index.tsx`, `menu.tsx`, `MerchantNotificationsModal.tsx`, `MerchantCommunityModal.tsx`)**:
   - Replaced variable `max-h-[...]` containers with fixed-height wrappers (`height: 300/320/340/360/380/420/460`) containing loading, empty, and scrollable list states so switching filters never shrinks or resizes page layout.
-- **Dropdown Filters (`components/merchant/MerchantFilterDropdown.tsx`)**:
-  - Built a reusable `MerchantFilterDropdown` control and replaced multi-pill filter rows across Billing (`History`), Revenue (`Rider Cash Settlement`, `Completed Orders`), Overview (`Live Kitchen Queue`, `Table Bookings`, `Customer Reviews`), Menu Manager (`Status` + `Category`), Notifications, and Community.
+- **Anchored Dropdown Filters (`components/merchant/MerchantFilterDropdown.tsx`)**:
+  - Built a reusable `MerchantFilterDropdown` anchored directly to the trigger button (`getBoundingClientRect` / `measureInWindow`, flipping cleanly above when near the viewport bottom) and replaced multi-pill filter rows across Billing (`History`), Revenue (`Rider Cash Settlement`, `Completed Orders`), Overview (`Live Kitchen Queue`, `Table Bookings`, `Customer Reviews`), Menu Manager (`Status` + `Category`), Notifications, and Community.
 - **Billing, Sidebar & Portal Visual Declutter (`_layout.tsx`, `billing.tsx`, `profile.tsx`, `index.tsx`, `menu.tsx`, `PrintableTableQrModal.tsx`)**:
-  - Removed the green dot before `Merchant Portal` in `_layout.tsx`.
-  - Removed redundant date-range repetition in Billing's Active Plan card (keeping only the dedicated `Date Started`, `Date Ending`, and `Remaining` boxes) and replaced the dotted oval `• Active` badge (and Store Profile's dotted open pill) with crisp non-dot status badges.
+  - Removed the green dot before `Merchant Portal` and positioned `Revenue` between `Store Profile` and `Billing & Plans` in `_layout.tsx`.
+  - Removed redundant date-range repetition and the bottom `"Rider Cash Settlement & Sales Reports"` card in `billing.tsx`, styled the rectangular `ACTIVE` badge in solid success emerald (`bg-emerald-600`), and replaced Store Profile's dotted open pill with a crisp non-dot tag.
   - Unified action buttons and card borders around clean white/gray surfaces + `#EA5410` primary accent, shortened verbose headings/subtitles, and stripped the last remaining emoji (`🖨️` in `PrintableTableQrModal.tsx`).
 - **Verification**:
   - Added Phase 92 tests in `tests/foundation/merchant-ops.test.ts` and ran `npm run check` (`tsc --noEmit` + 183 unit tests, 100% pass).

@@ -26,12 +26,6 @@ const MERCHANT_NAV_ITEMS = [
     activeIcon: "grid" as const,
   },
   {
-    label: "Revenue",
-    href: "/(web)/dashboard/revenue",
-    icon: "cash-outline" as const,
-    activeIcon: "cash" as const,
-  },
-  {
     label: "Menu Manager",
     href: "/(web)/dashboard/menu",
     icon: "restaurant-outline" as const,
@@ -42,6 +36,12 @@ const MERCHANT_NAV_ITEMS = [
     href: "/(web)/dashboard/profile",
     icon: "storefront-outline" as const,
     activeIcon: "storefront" as const,
+  },
+  {
+    label: "Revenue",
+    href: "/(web)/dashboard/revenue",
+    icon: "cash-outline" as const,
+    activeIcon: "cash" as const,
   },
   {
     label: "Billing & Plans",

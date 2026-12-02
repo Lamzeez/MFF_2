@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import React, { useMemo, useRef, useState } from "react";
+import { Dimensions, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 export interface MerchantFilterOption<T extends string = string> {
@@ -15,9 +15,16 @@ interface MerchantFilterDropdownProps<T extends string = string> {
   minWidth?: number;
 }
 
+interface AnchorRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 /**
- * Clean, single-control dropdown filter for Merchant Portal tables and lists.
- * Uses a compact modal overlay so menus never clip inside fixed-height containers.
+ * Anchored dropdown filter for Merchant Portal tables and lists.
+ * Measures the trigger button so the menu opens directly below (or flips above if near viewport bottom).
  */
 export function MerchantFilterDropdown<T extends string = string>({
   label,
@@ -26,19 +33,84 @@ export function MerchantFilterDropdown<T extends string = string>({
   onChange,
   minWidth = 148,
 }: MerchantFilterDropdownProps<T>) {
+  const triggerRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<AnchorRect | null>(null);
 
   const selectedOption = useMemo(
     () => options.find((opt) => opt.value === value) ?? options[0],
     [options, value]
   );
 
+  const openAnchoredMenu = () => {
+    const node = triggerRef.current as any;
+    if (Platform.OS === "web" && node && typeof node.getBoundingClientRect === "function") {
+      const rect = node.getBoundingClientRect();
+      setAnchor({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+      });
+      setOpen(true);
+      return;
+    }
+
+    if (node && typeof node.measureInWindow === "function") {
+      node.measureInWindow((x: number, y: number, width: number, height: number) => {
+        setAnchor({ x, y, width, height });
+        setOpen(true);
+      });
+      return;
+    }
+
+    setAnchor(null);
+    setOpen(true);
+  };
+
+  const menuStyle = useMemo(() => {
+    const viewport =
+      Platform.OS === "web" && typeof window !== "undefined"
+        ? { width: window.innerWidth, height: window.innerHeight }
+        : Dimensions.get("window");
+
+    const menuWidth = Math.max(minWidth, anchor?.width ?? minWidth, 180);
+    const estimatedHeight = Math.min(260, options.length * 36 + 12);
+
+    if (!anchor) {
+      return {
+        position: "absolute" as const,
+        top: 80,
+        right: 20,
+        width: menuWidth,
+      };
+    }
+
+    const spaceBelow = viewport.height - (anchor.y + anchor.height + 6);
+    const openAbove = spaceBelow < estimatedHeight && anchor.y > estimatedHeight + 12;
+
+    const rawLeft = anchor.x + anchor.width - menuWidth;
+    const clampedLeft = Math.max(12, Math.min(rawLeft, viewport.width - menuWidth - 12));
+    const top = openAbove
+      ? Math.max(12, anchor.y - estimatedHeight - 4)
+      : Math.min(anchor.y + anchor.height + 4, viewport.height - estimatedHeight - 12);
+
+    return {
+      position: "absolute" as const,
+      top,
+      left: clampedLeft,
+      width: menuWidth,
+    };
+  }, [anchor, minWidth, options.length]);
+
   return (
-    <View>
+    <View ref={triggerRef} collapsable={false}>
       <Pressable
-        onPress={() => setOpen(true)}
+        onPress={openAnchoredMenu}
         accessibilityRole="button"
-        accessibilityLabel={label ? `${label}: ${selectedOption?.label || value}` : selectedOption?.label || value}
+        accessibilityLabel={
+          label ? `${label}: ${selectedOption?.label || value}` : selectedOption?.label || value
+        }
         style={{ minWidth }}
         className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:border-gray-300 flex-row items-center justify-between gap-2 cursor-pointer"
       >
@@ -50,17 +122,17 @@ export function MerchantFilterDropdown<T extends string = string>({
             {selectedOption?.label ?? value}
           </Text>
         </View>
-        <Ionicons name="chevron-down" size={13} color="#6B7280" />
+        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={13} color="#6B7280" />
       </Pressable>
 
       <Modal
         visible={open}
         transparent
-        animationType="fade"
+        animationType="none"
         onRequestClose={() => setOpen(false)}
         statusBarTranslucent
       >
-        <View className="flex-1 bg-black/30 items-center justify-start pt-20 px-4">
+        <View className="flex-1">
           <Pressable
             onPress={() => setOpen(false)}
             accessibilityRole="button"
@@ -68,20 +140,20 @@ export function MerchantFilterDropdown<T extends string = string>({
             className="absolute inset-0"
           />
 
-          <View className="w-full max-w-xs bg-white rounded-xl border border-gray-200 shadow-lg overflow-hidden">
-            <View className="px-3.5 py-2.5 border-b border-gray-100 flex-row items-center justify-between">
-              <Text className="text-xs font-bold text-gray-900">
-                {label ? `Filter by ${label}` : "Filter"}
-              </Text>
-              <Pressable
-                onPress={() => setOpen(false)}
-                className="w-6 h-6 rounded-md bg-gray-100 items-center justify-center cursor-pointer"
-              >
-                <Ionicons name="close" size={13} color="#4B5563" />
-              </Pressable>
-            </View>
-
-            <ScrollView className="max-h-[280px]" contentContainerStyle={{ padding: 6 }}>
+          <View
+            style={[
+              menuStyle,
+              {
+                shadowColor: "#0F172A",
+                shadowOffset: { width: 0, height: 8 },
+                shadowOpacity: 0.12,
+                shadowRadius: 16,
+                elevation: 10,
+              },
+            ]}
+            className="bg-white rounded-xl border border-gray-200 overflow-hidden"
+          >
+            <ScrollView className="max-h-[250px]" contentContainerStyle={{ padding: 5 }}>
               {options.map((opt) => {
                 const isSelected = opt.value === value;
                 return (

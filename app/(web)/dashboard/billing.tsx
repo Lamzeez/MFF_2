@@ -441,14 +441,6 @@ export default function StoreBilling() {
     }
   };
 
-  const navigateToRevenue = () => {
-    if (Platform.OS === "web" && typeof window !== "undefined") {
-      window.dispatchEvent(
-        new CustomEvent("mff:merchant-navigate-tab", { detail: { tab: "revenue" } })
-      );
-    }
-  };
-
   const storeName = storeProfile?.name || "Your Store";
   const hasCommunityAccess = canStoreAccessCommunity(subscriptionSummary.tier);
 
@@ -573,7 +565,7 @@ export default function StoreBilling() {
                     ? "bg-rose-50 border-rose-200"
                     : subscriptionSummary.isGracePeriod || subscriptionSummary.isExpiringSoon
                       ? "bg-amber-50 border-amber-200"
-                      : "bg-gray-900 border-gray-900"
+                      : "bg-emerald-600 border-emerald-600"
                 }`}
               >
                 <Text
@@ -834,19 +826,6 @@ export default function StoreBilling() {
             </ScrollView>
           )}
         </View>
-      </View>
-
-      {/* Link to Revenue */}
-      <View className="bg-white px-4 py-3 rounded-xl border border-gray-200 flex-row items-center justify-between gap-3 mb-6">
-        <Text className="text-xs font-semibold text-gray-700 flex-1">
-          Rider Cash Settlement & Sales Reports
-        </Text>
-        <Pressable
-          onPress={navigateToRevenue}
-          className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 items-center justify-center cursor-pointer"
-        >
-          <Text className="text-xs font-semibold text-gray-800">Open Revenue</Text>
-        </Pressable>
       </View>
 
       <SubscriptionConfirmModal

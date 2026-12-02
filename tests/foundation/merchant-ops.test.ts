@@ -270,4 +270,18 @@ test("Phase 92: Merchant Portal enforces true fixed-height containers, dropdown 
   for (const src of [layoutSrc, billingSrc, revenueSrc, overviewSrc, menuSrc, profileSrc, dropdownSrc]) {
     assert.equal(emojiRegex.test(src), false);
   }
+
+  // Dropdown anchors directly to its trigger button (not a centered top modal)
+  assert.equal(dropdownSrc.includes("getBoundingClientRect"), true);
+  assert.equal(dropdownSrc.includes("measureInWindow"), true);
+
+  // Billing removes bottom "Rider Cash Settlement & Sales Reports" box and uses success emerald ACTIVE badge
+  assert.equal(billingSrc.includes("Rider Cash Settlement & Sales Reports"), false);
+  assert.equal(billingSrc.includes("bg-emerald-600 border-emerald-600"), true);
+
+  // Sidebar places Revenue between Store Profile and Billing & Plans
+  const profileIdx = layoutSrc.indexOf('label: "Store Profile"');
+  const revenueIdx = layoutSrc.indexOf('label: "Revenue"');
+  const billingIdx = layoutSrc.indexOf('label: "Billing & Plans"');
+  assert.ok(profileIdx > -1 && revenueIdx > profileIdx && billingIdx > revenueIdx);
 });
