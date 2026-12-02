@@ -160,6 +160,47 @@ export async function submitOrderReview(payload: SubmitReviewPayload): Promise<O
 }
 
 /**
+ * Fetches reviews for multiple orders in a single batched query (eliminates N+1 loops).
+ */
+export async function fetchOrderReviewsBatch(
+  orderIds: string[]
+): Promise<Record<string, OrderReview>> {
+  const uniqueIds = Array.from(new Set(orderIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return {};
+
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from("order_reviews")
+    .select("*")
+    .in("order_id", uniqueIds);
+
+  if (error || !data) {
+    if (error) {
+      console.error("[services/reviews] fetchOrderReviewsBatch error:", error);
+    }
+    return {};
+  }
+
+  const mapped: Record<string, OrderReview> = {};
+  for (const row of data) {
+    mapped[row.order_id] = {
+      id: row.id,
+      orderId: row.order_id,
+      customerId: row.customer_id,
+      storeId: row.store_id,
+      riderId: row.rider_id,
+      foodRating: row.food_rating,
+      riderRating: row.rider_rating,
+      reviewText: row.review_text,
+      riderCompliments: row.rider_compliments || [],
+      postedToCommunity: row.posted_to_community,
+      createdAt: row.created_at,
+    };
+  }
+  return mapped;
+}
+
+/**
  * Checks if a specific order has already been reviewed.
  */
 export async function fetchOrderReview(orderId: string): Promise<OrderReview | null> {

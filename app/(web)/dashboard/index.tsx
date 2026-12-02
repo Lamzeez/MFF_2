@@ -44,6 +44,7 @@ import {
 } from "../../../services/paymongo";
 import { getOrderStatusTheme, getReservationStatusTheme } from "../../../lib/status-tokens";
 import { formatReservationDate } from "../../../lib/reservation-dates";
+import { evaluateReservationLifecycle } from "../../../lib/orders-lifecycle";
 import {
   resolveStoreSubscriptionSummary,
   canStoreViewCustomerReviews,
@@ -207,7 +208,7 @@ export default function StoreDashboardOverview() {
           fetchMerchantStoreMetrics(activeStoreId),
           fetchStoreOrders(activeStoreId),
           fetchStoreMenuItems(activeStoreId, "merchant"),
-          fetchStoreReservations(activeStoreId).catch(() => []),
+          fetchStoreReservations(activeStoreId),
           fetchStoreReviews(activeStoreId).catch(() => []),
           fetchStoreDetailedRatingSummary(activeStoreId).catch(() =>
             computeStoreDetailedRatingSummary([])
@@ -232,8 +233,11 @@ export default function StoreDashboardOverview() {
         setReviews(reviewsData);
         setDetailedRating(detailedData);
         setInvoices(invoicesData);
-      } catch (err) {
+      } catch (err: unknown) {
         console.warn("Failed to load store dashboard data:", err);
+        const message =
+          err instanceof Error ? err.message : "Could not load live store orders and bookings.";
+        if (active) showError("Dashboard Load Error", message);
       } finally {
         if (active) setLoading(false);
       }
@@ -317,6 +321,7 @@ export default function StoreDashboardOverview() {
       orders.filter(
         (o) =>
           o.status === "delivered" &&
+          o.fulfillmentType !== "pickup" &&
           (o.paymentMethod === "cod" || !o.paymentMethod) &&
           !o.isRemitted
       ),
@@ -363,17 +368,24 @@ export default function StoreDashboardOverview() {
   }, [orders, orderFilterTab, orderSearchQuery, activeOrders, completedOrders, pendingRemittanceOrders, cancelledOrders]);
 
   const pendingReservationsCount = reservations.filter(
-    (r) => r.status === "pending"
+    (r) => r.status === "pending" && evaluateReservationLifecycle(r, new Date(nowTick)).isActiveBooking
   ).length;
-  const confirmedReservationsCount = reservations.filter(
-    (r) => r.status === "confirmed"
-  ).length;
+  const activeConfirmedReservations = useMemo(
+    () =>
+      reservations.filter(
+        (r) =>
+          r.status === "confirmed" &&
+          evaluateReservationLifecycle(r, new Date(nowTick)).isActiveBooking
+      ),
+    [reservations, nowTick]
+  );
+  const confirmedReservationsCount = activeConfirmedReservations.length;
 
-  // Table Capacity & Occupancy
+  // Table Capacity & Occupancy (counts active, non-expired confirmed bookings only)
   const totalTables = store?.tableCapacity ?? store?.table_capacity ?? 8;
-  const occupiedTables = confirmedReservationsCount;
+  const occupiedTables = activeConfirmedReservations.length;
   const availableTables = Math.max(0, totalTables - occupiedTables);
-  const occupancyPercent = Math.min(100, Math.round((occupiedTables / totalTables) * 100));
+  const occupancyPercent = Math.min(100, Math.round((occupiedTables / Math.max(1, totalTables)) * 100));
 
   const pastReservationsCount = useMemo(
     () =>
@@ -711,8 +723,14 @@ export default function StoreDashboardOverview() {
         showSuccess("Order Declined", "The customer has been notified.");
       } else if (nextStatus === "accepted") {
         showSuccess("Order Accepted", "Order moved to your active kitchen queue.");
+      } else if (nextStatus === "preparing") {
+        showSuccess("Cooking Started", "Customer has been notified that their meal is being prepared.");
       } else if (nextStatus === "ready_for_pickup") {
-        showSuccess("Order Ready", "Marked ready for pickup or rider handoff.");
+        showSuccess("Order Ready", "Marked ready for customer counter pickup or rider handoff.");
+      } else if (nextStatus === "out_for_delivery") {
+        showSuccess("Order Dispatched", "Order marked out for delivery.");
+      } else if (nextStatus === "delivered") {
+        showSuccess("Pickup Completed", "Order marked completed and counted toward today's gross sales.");
       }
     } catch (err: any) {
       showError("Order Update Failed", err?.message || "Could not update order status.");
@@ -741,7 +759,7 @@ export default function StoreDashboardOverview() {
     setConfirmingRemittanceId(orderId);
     try {
       const label = store?.name || "Merchant";
-      await confirmCodRemittance(orderId, label);
+      await confirmCodRemittance(orderId, label, identity?.id ?? null);
       showSuccess(
         "Cash Settlement Recorded",
         `₱${foodAmount.toFixed(2)} confirmed as received.`
@@ -761,6 +779,22 @@ export default function StoreDashboardOverview() {
     storeNotes?: string
   ) => {
     if (!storeId) return;
+
+    if (nextStatus === "confirmed") {
+      const targetRes = reservations.find((r) => r.id === resId);
+      if (targetRes) {
+        const sameDateActiveConfirmed = activeConfirmedReservations.filter(
+          (r) => r.id !== resId && r.reservation_date === targetRes.reservation_date
+        ).length;
+        if (sameDateActiveConfirmed >= totalTables) {
+          showError(
+            "No Tables Available",
+            `All ${totalTables} dining tables are already confirmed for ${formatReservationDate(targetRes.reservation_date)}. Increase table capacity or complete an existing booking first.`
+          );
+          return;
+        }
+      }
+    }
 
     if (nextStatus === "declined" || nextStatus === "cancelled") {
       const rateLimit = evaluateCancellationRateLimit(
@@ -789,16 +823,20 @@ export default function StoreDashboardOverview() {
           ? "Booking Approved"
           : nextStatus === "declined"
             ? "Booking Declined"
-            : nextStatus === "no_show"
-              ? "Marked as No-Show"
-              : "Booking Updated",
+            : nextStatus === "completed"
+              ? "Guest Marked as Seated"
+              : nextStatus === "no_show"
+                ? "Marked as No-Show"
+                : "Booking Updated",
         nextStatus === "confirmed"
           ? "Table confirmed and customer notified."
           : nextStatus === "declined"
             ? "Decline reason sent to the customer."
-            : nextStatus === "no_show"
-              ? "Table has been released back to available capacity."
-              : "Booking status updated."
+            : nextStatus === "completed"
+              ? "Guest seated and table released back to capacity."
+              : nextStatus === "no_show"
+                ? "Table has been released back to available capacity."
+                : "Booking status updated."
       );
     } catch (err: any) {
       showError("Booking Update Failed", err?.message || "Could not update booking.");
@@ -1343,32 +1381,54 @@ export default function StoreDashboardOverview() {
                           </Pressable>
                         )}
 
-                        {order.status === "ready_for_pickup" && (
-                          <>
+                        {order.status === "ready_for_pickup" &&
+                          (order.fulfillmentType === "pickup" ? (
                             <Pressable
                               disabled={isProcessing}
-                              onPress={() => handleOrderStatusUpdate(order.id, "out_for_delivery")}
-                              className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                              onPress={() => handleOrderStatusUpdate(order.id, "delivered")}
+                              className="h-7 bg-emerald-600 hover:bg-emerald-700 px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
                             >
-                              <Text className="text-[11px] font-bold text-white">Hand to Rider</Text>
+                              <Ionicons name="checkmark-done" size={12} color="white" />
+                              <Text className="text-[11px] font-bold text-white">Mark as Picked Up</Text>
                             </Pressable>
-                            <Pressable
-                              disabled={isProcessing}
-                              onPress={() => handleRebroadcast(order.id)}
-                              className="h-7 bg-white hover:bg-gray-50 px-2.5 rounded-lg flex-row items-center gap-1 border border-gray-200 cursor-pointer"
-                            >
-                              <Text className="text-[11px] font-semibold text-gray-700">
-                                Re-broadcast
-                              </Text>
-                            </Pressable>
-                          </>
-                        )}
+                          ) : (
+                            <>
+                              <View className="h-7 bg-amber-50 border border-amber-200 px-2.5 rounded-lg flex-row items-center gap-1">
+                                <Ionicons name="bicycle-outline" size={12} color="#B45309" />
+                                <Text className="text-[11px] font-semibold text-amber-800">
+                                  Waiting for Rider
+                                </Text>
+                              </View>
+                              <Pressable
+                                disabled={isProcessing}
+                                onPress={() => handleRebroadcast(order.id)}
+                                className="h-7 bg-white hover:bg-gray-50 px-2.5 rounded-lg flex-row items-center gap-1 border border-gray-200 cursor-pointer"
+                              >
+                                <Text className="text-[11px] font-semibold text-gray-700">
+                                  Re-broadcast
+                                </Text>
+                              </Pressable>
+                            </>
+                          ))}
 
                         {order.status === "out_for_delivery" && (
-                          <View className="flex-row items-center gap-1.5 bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg">
-                            <Text className="text-[11px] font-semibold text-gray-700">
-                              With {order.riderName || "rider"}
-                            </Text>
+                          <View className="flex-row items-center gap-1.5 flex-wrap">
+                            <View className="flex-row items-center gap-1.5 bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg">
+                              <Text className="text-[11px] font-semibold text-gray-700">
+                                With {order.riderName || "rider"}
+                              </Text>
+                            </View>
+                            {order.fulfillmentType !== "pickup" && (
+                              <Pressable
+                                disabled={isProcessing}
+                                onPress={() => handleRebroadcast(order.id)}
+                                className="h-7 bg-white hover:bg-gray-50 px-2.5 rounded-lg flex-row items-center gap-1 border border-gray-200 cursor-pointer"
+                              >
+                                <Text className="text-[11px] font-semibold text-gray-700">
+                                  Re-broadcast
+                                </Text>
+                              </Pressable>
+                            )}
                           </View>
                         )}
 
@@ -1376,10 +1436,11 @@ export default function StoreDashboardOverview() {
                           <View className="flex-row items-center gap-1.5 flex-wrap">
                             <View className="bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg">
                               <Text className="text-[11px] font-semibold text-gray-700">
-                                Completed
+                                {order.fulfillmentType === "pickup" ? "Picked Up" : "Completed"}
                               </Text>
                             </View>
-                            {order.paymentMethod === "cod" || !order.paymentMethod ? (
+                            {order.fulfillmentType !== "pickup" &&
+                            (order.paymentMethod === "cod" || !order.paymentMethod) ? (
                               order.isRemitted ? (
                                 <View className="bg-gray-50 border border-gray-200 px-2 py-1 rounded-lg">
                                   <Text className="text-[10px] font-semibold text-emerald-700">

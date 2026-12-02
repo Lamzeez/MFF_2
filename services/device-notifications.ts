@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "../lib/supabase/client";
+import type { AuthPortalScope } from "../types/auth";
 import type { OrderStatus } from "../types/order";
 import { createNotification } from "./notifications";
 
@@ -267,6 +268,7 @@ export async function notifyCustomerOrderLifecycle(params: {
   orderNumber?: string;
   orderId: string;
   customerId?: string;
+  scope?: AuthPortalScope;
 }): Promise<void> {
   const copy = getOrderStatusNotificationCopy(
     params.status,
@@ -277,6 +279,8 @@ export async function notifyCustomerOrderLifecycle(params: {
 
   if (!copy) return;
 
+  const callerScope: AuthPortalScope = params.scope ?? "customer";
+
   // 1. In-System OS Notification (Heads-up banner, sound, vibration on lock-screen)
   await sendSystemNotification(copy.title, copy.body, {
     orderId: params.orderId,
@@ -284,25 +288,34 @@ export async function notifyCustomerOrderLifecycle(params: {
     status: params.status,
   });
 
-  // 2. In-App Notification Record (Bell badge & history sheet)
+  // 2. In-App Notification Record (Bell badge & history sheet) using caller's authenticated scope
   if (params.customerId) {
     try {
-      await createNotification({
-        userId: params.customerId,
-        title: copy.title,
-        message: copy.body,
-        type: "order",
-      });
+      await createNotification(
+        {
+          userId: params.customerId,
+          title: copy.title,
+          message: copy.body,
+          type: "order",
+        },
+        callerScope
+      );
     } catch (notifErr) {
       console.warn("[device-notifications] In-app notification logging note:", notifErr);
     }
 
     // 3. Remote In-System Push Notification (Delivers to phone even when app is locked/at home)
-    dispatchRemotePushToRecipient(params.customerId, copy.title, copy.body, {
-      orderId: params.orderId,
-      screen: "orders",
-      status: params.status,
-    }).catch((pushErr) => console.warn("[device-notifications] Remote push dispatch notice:", pushErr));
+    dispatchRemotePushToRecipient(
+      params.customerId,
+      copy.title,
+      copy.body,
+      {
+        orderId: params.orderId,
+        screen: "orders",
+        status: params.status,
+      },
+      callerScope
+    ).catch((pushErr) => console.warn("[device-notifications] Remote push dispatch notice:", pushErr));
   }
 }
 
@@ -361,9 +374,10 @@ export async function dispatchRemotePushToRecipient(
   recipientId: string,
   title: string,
   body: string,
-  data: Record<string, any> = {}
+  data: Record<string, any> = {},
+  scope: AuthPortalScope = "customer"
 ): Promise<{ success: boolean; token?: string; error?: string }> {
-  const client = getSupabaseClient();
+  const client = getSupabaseClient(scope);
   try {
     const { data: profile } = await client
       .from("profiles")

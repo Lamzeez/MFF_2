@@ -40,6 +40,53 @@ export async function createReservation(input: CreateReservationInput): Promise<
     throw new Error("You must be signed in to book a table.");
   }
 
+  // Live store reservation availability & capacity guard
+  try {
+    const { data: storeInfo } = await supabase
+      .from("stores")
+      .select("name, reservations_enabled, subscription_status, table_capacity")
+      .eq("id", input.storeId)
+      .maybeSingle();
+
+    if (storeInfo) {
+      if (storeInfo.subscription_status === "expired") {
+        throw new Error(
+          `[Booking Guard] ${storeInfo.name || "This restaurant"} is temporarily unavailable for table reservations.`
+        );
+      }
+      if (storeInfo.reservations_enabled === false) {
+        throw new Error(
+          `[Booking Guard] ${storeInfo.name || "This restaurant"} is not currently accepting table reservations.`
+        );
+      }
+      const capacity = typeof storeInfo.table_capacity === "number" ? storeInfo.table_capacity : 8;
+      if (capacity <= 0) {
+        throw new Error(
+          `[Booking Guard] ${storeInfo.name || "This restaurant"} currently has no tables available for online booking.`
+        );
+      }
+      const { data: existingConfirmed } = await supabase
+        .from("table_reservations")
+        .select("id, status, reservation_date, reservation_time, created_at, store_notes")
+        .eq("store_id", input.storeId)
+        .eq("reservation_date", input.reservationDate)
+        .eq("status", "confirmed");
+
+      const activeForDate = (existingConfirmed || []).filter(
+        (r) => evaluateReservationLifecycle(r).isActiveBooking
+      ).length;
+      if (activeForDate >= capacity) {
+        throw new Error(
+          `[Booking Guard] All ${capacity} dining tables at ${storeInfo.name || "this restaurant"} are already booked for ${input.reservationDate}. Please select another date.`
+        );
+      }
+    }
+  } catch (guardErr: unknown) {
+    if (guardErr instanceof Error && guardErr.message.startsWith("[Booking Guard]")) {
+      throw new Error(guardErr.message.replace(/^\[Booking Guard\]\s*/, ""));
+    }
+  }
+
   const rawName =
     input.customerName ||
     session.user.user_metadata?.display_name ||
@@ -286,12 +333,15 @@ export async function updateReservationStatus(
         : isDeclined
         ? `Your reservation for ${data.reservation_date} was declined by the merchant.${storeNotes ? ` Note: ${storeNotes}` : ""}`
         : `Your reservation status has been updated to ${status}.`;
-      await createNotification({
-        userId: data.customer_id,
-        title,
-        message: msg,
-        type: "reservation",
-      });
+      await createNotification(
+        {
+          userId: data.customer_id,
+          title,
+          message: msg,
+          type: "reservation",
+        },
+        scope
+      );
     }
   } catch (nErr) {
     console.warn("[services/reservations] Status notification notice:", nErr);
@@ -316,6 +366,7 @@ export function subscribeToCustomerReservations(
         event: "*",
         schema: "public",
         table: "table_reservations",
+        filter: `customer_id=eq.${customerId}`,
       },
       () => {
         onChange();
@@ -344,6 +395,7 @@ export function subscribeToStoreReservations(
         event: "*",
         schema: "public",
         table: "table_reservations",
+        filter: `store_id=eq.${storeId}`,
       },
       () => {
         onChange();

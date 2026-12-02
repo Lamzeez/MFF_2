@@ -6,7 +6,6 @@ import {
   Pressable,
   Switch,
   Modal,
-  Alert,
   TextInput,
   Platform,
   useWindowDimensions,
@@ -32,9 +31,12 @@ import {
   MatiRouteResult,
 } from "../../../lib/mati-routing";
 import {
+  calculateHaversineDistanceKm,
+  estimateRoadRouteMinutes,
+} from "../../../lib/geo-serviceability";
+import {
   fetchAvailableRiderJobs,
   fetchRiderDeliveries,
-  claimRiderJob,
   acceptDeliveryJob,
   completeDeliveryWithPin,
   uploadProofOfDeliveryPhoto,
@@ -47,10 +49,13 @@ import {
   LiveOrder,
 } from "../../../services/orders";
 import { useSession } from "../../../context/SessionContext";
+import { usePrompt } from "../../../context/PromptContext";
 import { fetchRiderRatingSummary, RiderRatingSummary } from "../../../services/reviews";
 import {
   sendQuickDispatchMessage,
+  subscribeToQuickDispatch,
   BISAYA_RIDER_DISPATCH_CHIPS,
+  type QuickDispatchMessage,
 } from "../../../services/quick-dispatch";
 import { LogoutConfirmModal } from "../../../components/ui/LogoutConfirmModal";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
@@ -85,6 +90,7 @@ export default function MobileRiderMode() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { identity, status, logoutToGuest } = useSession("rider");
+  const { showError, showSuccess, showPrompt } = usePrompt();
   const isLoading = status === "loading";
 
   const [activeTab, setActiveTab] = useState<"deliveries" | "earnings" | "profile">("deliveries");
@@ -95,7 +101,10 @@ export default function MobileRiderMode() {
   const [handshakePin, setHandshakePin] = useState("");
   const [cashCollectedConfirmed, setCashCollectedConfirmed] = useState(false);
   const [todayEarnings, setTodayEarnings] = useState(0.0);
+  const [todayCompletedTrips, setTodayCompletedTrips] = useState(0);
   const [completedTrips, setCompletedTrips] = useState(0);
+  const [latestCustomerMessage, setLatestCustomerMessage] = useState<QuickDispatchMessage | null>(null);
+  const [loadJobsError, setLoadJobsError] = useState<string | null>(null);
   const [profileModalVisible, setProfileModalVisible] = useState(false);
   const [riderRatingSummary, setRiderRatingSummary] = useState<RiderRatingSummary | null>(null);
   const [loadingRatings, setLoadingRatings] = useState(false);
@@ -190,8 +199,8 @@ export default function MobileRiderMode() {
           setPodImageUri(res.assets[0].uri);
         }
       } catch (pickerErr) {
-        Alert.alert(
-          "Photo Notice",
+        showError(
+          "Photo Unavailable",
           "Could not open camera or gallery on this device. You can still complete delivery with PIN verification."
         );
       }
@@ -233,51 +242,73 @@ export default function MobileRiderMode() {
     setRefreshing(false);
   };
 
+  const mapOrderToRiderJob = (o: LiveOrder): RiderJob => {
+    const sCoords =
+      typeof o.storeLatitude === "number" && typeof o.storeLongitude === "number"
+        ? { latitude: o.storeLatitude, longitude: o.storeLongitude }
+        : resolveMatiCoordinates(o.storeAddress || o.storeName);
+    const cCoords =
+      typeof o.customerLatitude === "number" && typeof o.customerLongitude === "number"
+        ? { latitude: o.customerLatitude, longitude: o.customerLongitude }
+        : resolveMatiCoordinates(o.barangay || o.deliveryAddress);
+    const straightKm = calculateHaversineDistanceKm(
+      sCoords.latitude,
+      sCoords.longitude,
+      cCoords.latitude,
+      cCoords.longitude
+    );
+    const safeKm = Number.isFinite(straightKm) && straightKm > 0 ? straightKm : 1.0;
+    const estMins = estimateRoadRouteMinutes(safeKm);
+    const feeNum = typeof o.deliveryFee === "number" && o.deliveryFee > 0 ? o.deliveryFee : 35;
+
+    return {
+      id: o.orderNumber.replace("MFF-", "") || o.id.slice(0, 5),
+      rawOrderId: o.id,
+      orderNumber: o.orderNumber,
+      customerId: o.customerId,
+      restaurant: o.storeName,
+      storePhone: o.storePhone,
+      pickupArea: o.storeAddress || "Mati City",
+      dropoffArea: `${o.deliveryAddress}, Brgy. ${o.barangay}`,
+      distance: `${safeKm.toFixed(1)} km`,
+      estTime: `~${estMins} min`,
+      deliveryFee: `₱${feeNum}.00`,
+      deliveryFeeNum: feeNum,
+      codAmount: `₱${o.total.toFixed(2)}`,
+      customerName: o.customerName || "Customer",
+      customerPhone: o.customerPhone || "Mati City",
+      items: o.items.map((i) => `${i.quantity}x ${i.name}`).join(", "),
+      completionPin: "",
+      isRebroadcast: o.isRebroadcast,
+      storeLat: sCoords.latitude,
+      storeLng: sCoords.longitude,
+      customerLat: cCoords.latitude,
+      customerLng: cCoords.longitude,
+    };
+  };
+
   const loadRiderJobs = async () => {
     try {
+      setLoadJobsError(null);
       const [jobs, myDeliveries] = await Promise.all([
         fetchAvailableRiderJobs(),
         fetchRiderDeliveries(),
       ]);
 
-      const mappedJobs: RiderJob[] = jobs.map((o) => {
-        const sCoords =
-          typeof o.storeLatitude === "number" && typeof o.storeLongitude === "number"
-            ? { latitude: o.storeLatitude, longitude: o.storeLongitude }
-            : resolveMatiCoordinates(o.storeAddress || o.storeName);
-        const cCoords =
-          typeof o.customerLatitude === "number" && typeof o.customerLongitude === "number"
-            ? { latitude: o.customerLatitude, longitude: o.customerLongitude }
-            : resolveMatiCoordinates(o.barangay || o.deliveryAddress);
-        return {
-          id: o.orderNumber.replace("MFF-", "") || o.id.slice(0, 5),
-          rawOrderId: o.id,
-          orderNumber: o.orderNumber,
-          customerId: o.customerId,
-          restaurant: o.storeName,
-          storePhone: o.storePhone,
-          pickupArea: o.storeAddress || "Mati City",
-          dropoffArea: `${o.deliveryAddress}, Brgy. ${o.barangay}`,
-          distance: "2.1 km",
-          estTime: "15 min",
-          deliveryFee: `₱${o.deliveryFee}.00`,
-          deliveryFeeNum: o.deliveryFee || 35,
-          codAmount: `₱${o.total.toFixed(2)}`,
-          customerName: o.customerName || "Customer",
-          customerPhone: o.customerPhone || "Mati City",
-          items: o.items.map((i) => `${i.quantity}x ${i.name}`).join(", "),
-          completionPin: o.handshakePin,
-          isRebroadcast: o.isRebroadcast,
-          storeLat: sCoords.latitude,
-          storeLng: sCoords.longitude,
-          customerLat: cCoords.latitude,
-          customerLng: cCoords.longitude,
-        };
-      });
-      setAvailableJobs(mappedJobs);
+      const mappedJobs: RiderJob[] = jobs.map(mapOrderToRiderJob);
 
-      const earned = myDeliveries.completed.reduce((acc, c) => acc + (c.deliveryFee || 35), 0);
-      setTodayEarnings(earned);
+      const now = new Date();
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const todaysCompleted = myDeliveries.completed.filter((c) => {
+        const ts = new Date(c.updatedAt || c.createdAt).getTime();
+        return !Number.isNaN(ts) && ts >= startOfToday;
+      });
+      const earnedToday = todaysCompleted.reduce(
+        (acc, c) => acc + (typeof c.deliveryFee === "number" && c.deliveryFee > 0 ? c.deliveryFee : 35),
+        0
+      );
+      setTodayEarnings(earnedToday);
+      setTodayCompletedTrips(todaysCompleted.length);
       setCompletedTrips(myDeliveries.completed.length);
       setCompletedOrders(myDeliveries.completed);
 
@@ -285,60 +316,44 @@ export default function MobileRiderMode() {
       setSettlementData(settlement);
 
       if (myDeliveries.active.length > 0) {
-        const activeO = myDeliveries.active[0];
-        const sCoords =
-          typeof activeO.storeLatitude === "number" && typeof activeO.storeLongitude === "number"
-            ? { latitude: activeO.storeLatitude, longitude: activeO.storeLongitude }
-            : resolveMatiCoordinates(activeO.storeAddress || activeO.storeName);
-        const cCoords =
-          typeof activeO.customerLatitude === "number" && typeof activeO.customerLongitude === "number"
-            ? { latitude: activeO.customerLatitude, longitude: activeO.customerLongitude }
-            : resolveMatiCoordinates(activeO.barangay || activeO.deliveryAddress);
-        const activeMapped: RiderJob = {
-          id: activeO.orderNumber.replace("MFF-", "") || activeO.id.slice(0, 5),
-          rawOrderId: activeO.id,
-          orderNumber: activeO.orderNumber,
-          customerId: activeO.customerId,
-          restaurant: activeO.storeName,
-          storePhone: activeO.storePhone,
-          pickupArea: activeO.storeAddress || "Mati City",
-          dropoffArea: `${activeO.deliveryAddress}, Brgy. ${activeO.barangay}`,
-          distance: "2.1 km",
-          estTime: "15 min",
-          deliveryFee: `₱${activeO.deliveryFee}.00`,
-          deliveryFeeNum: activeO.deliveryFee || 35,
-          codAmount: `₱${activeO.total.toFixed(2)}`,
-          customerName: activeO.customerName || "Customer",
-          customerPhone: activeO.customerPhone || "Mati City",
-          items: activeO.items.map((i) => `${i.quantity}x ${i.name}`).join(", "),
-          completionPin: activeO.handshakePin,
-          isRebroadcast: activeO.isRebroadcast,
-          storeLat: sCoords.latitude,
-          storeLng: sCoords.longitude,
-          customerLat: cCoords.latitude,
-          customerLng: cCoords.longitude,
-        };
+        const activeMapped = mapOrderToRiderJob(myDeliveries.active[0]);
         setActiveJobId(activeMapped.id);
-        // Ensure active job is in availableJobs so find() works
-        setAvailableJobs((prev) => {
-          if (!prev.some((j) => j.id === activeMapped.id)) {
-            return [activeMapped, ...prev];
+        setAvailableJobs(
+          mappedJobs.some((j) => j.id === activeMapped.id)
+            ? mappedJobs
+            : [activeMapped, ...mappedJobs]
+        );
+      } else {
+        setAvailableJobs(mappedJobs);
+        // Clear active job if it was externally cancelled or re-broadcasted by the store
+        setActiveJobId((prevId) => {
+          if (prevId !== null) {
+            setJobStage("heading_to_store");
+            setArrivedAtTimestamp(null);
+            setWaitRemainingSeconds(0);
+            setHasAttemptedContact(false);
+            setLatestCustomerMessage(null);
           }
-          return prev;
+          return null;
         });
       }
-    } catch (err) {
-      console.error("Error loading rider jobs:", err);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Could not load delivery jobs right now.";
+      setLoadJobsError(msg);
     }
   };
 
   useEffect(() => {
-    loadRiderJobs();
-    const unsubscribe = subscribeToOrders(null, loadRiderJobs, "rider");
+    void loadRiderJobs();
+    const unsubscribe = subscribeToOrders(null, () => void loadRiderJobs(), "rider");
     return () => unsubscribe();
   }, []);
 
   const acceptJob = async (id: number | string) => {
+    if (!isOnline) {
+      showError("Courier Offline", "Switch your status to ONLINE before accepting delivery jobs.");
+      return;
+    }
     const currentJob = availableJobs.find((j) => j.id === id);
     if (!currentJob) return;
 
@@ -351,13 +366,13 @@ export default function MobileRiderMode() {
           errorMsg.toLowerCase().includes("already been claimed") ||
           errorMsg.includes("40001");
 
-        Alert.alert(
-          isConflict ? "Job Claimed by Another Courier ⚡" : "Claim Job Notice",
+        showError(
+          isConflict ? "Job Already Claimed" : "Cannot Claim Job",
           isConflict
-            ? "Another active Mati courier just claimed this delivery job! Refreshing available deliveries..."
+            ? "Another active Mati courier just claimed this delivery job. Refreshing available deliveries."
             : errorMsg || "This delivery job is no longer available."
         );
-        loadRiderJobs();
+        void loadRiderJobs();
         return;
       }
     }
@@ -366,25 +381,28 @@ export default function MobileRiderMode() {
     setJobStage("heading_to_store");
     setCashCollectedConfirmed(false);
     setHandshakePin("");
-    Alert.alert("Job Accepted! 🛵", `Accepted Delivery #${currentJob.orderNumber || id}! Navigate to restaurant for pickup.`);
+    setLatestCustomerMessage(null);
+    showSuccess(
+      "Job Accepted",
+      `Accepted Delivery #${currentJob.orderNumber || id}. Navigate to ${currentJob.restaurant} for pickup.`
+    );
   };
 
   const handleVerifyHandshakeAndComplete = async () => {
     if (!cashCollectedConfirmed) {
-      Alert.alert(
+      showError(
         "Cash Collection Required",
-        "Please check the confirmation box indicating you have collected the Cash on Delivery amount from the customer."
+        "Confirm that you have collected the Cash on Delivery amount from the customer before completing."
       );
       return;
     }
 
     const currentJob = availableJobs.find((j) => j.id === activeJobId);
-    const expectedPin = currentJob?.completionPin || "4821";
-
-    if (handshakePin.trim() && handshakePin.trim() !== expectedPin) {
-      Alert.alert(
-        "Invalid Delivery PIN",
-        `The PIN you entered (${handshakePin}) does not match the customer's PIN. Ask ${currentJob?.customerName} for the 4-digit code shown in their app.`
+    const cleanedPin = handshakePin.trim();
+    if (!/^\d{4}$/.test(cleanedPin)) {
+      showError(
+        "4-Digit PIN Required",
+        `Ask ${currentJob?.customerName || "the customer"} for their 4-digit Delivery Handshake PIN and enter all 4 digits.`
       );
       return;
     }
@@ -396,12 +414,9 @@ export default function MobileRiderMode() {
         const uploadRes = await uploadProofOfDeliveryPhoto(currentJob.rawOrderId, podImageUri);
         if (uploadRes.success && uploadRes.url) {
           podUrlToSave = uploadRes.url;
-        } else {
-          podUrlToSave = podImageUri;
         }
       } catch (uploadErr) {
         console.warn("POD photo upload warning fallback:", uploadErr);
-        podUrlToSave = podImageUri;
       } finally {
         setUploadingPod(false);
       }
@@ -409,64 +424,64 @@ export default function MobileRiderMode() {
 
     if (currentJob?.rawOrderId) {
       try {
-        await completeDeliveryWithPin(
-          currentJob.rawOrderId,
-          handshakePin.trim() || expectedPin,
-          podUrlToSave
-        );
+        await completeDeliveryWithPin(currentJob.rawOrderId, cleanedPin, podUrlToSave);
       } catch (err: any) {
-        Alert.alert("Delivery Completion Error", err?.message || "Failed to complete delivery in Supabase.");
+        showError(
+          "PIN Verification Failed",
+          err?.message || "The 4-digit PIN did not match or delivery completion failed."
+        );
         return;
       }
     }
 
-    const fee = currentJob?.deliveryFeeNum || 65;
+    const fee = currentJob?.deliveryFeeNum || 35;
     setTodayEarnings((prev) => prev + fee);
+    setTodayCompletedTrips((prev) => prev + 1);
     setCompletedTrips((prev) => prev + 1);
     setShowHandshakeModal(false);
     setPodImageUri(null);
+    setHandshakePin("");
+    setCashCollectedConfirmed(false);
+    setLatestCustomerMessage(null);
     setAvailableJobs((prev) => prev.filter((j) => j.id !== activeJobId));
     setActiveJobId(null);
 
-    Alert.alert(
-      "Delivery Completed! 🎉",
-      `Cash on Delivery collected successfully! ₱${fee}.00 delivery fee has been credited to your Rider Wallet.`
+    showSuccess(
+      "Delivery Completed",
+      `COD handoff verified! ₱${fee}.00 delivery fee has been credited to your earnings.`
     );
-    loadRiderJobs();
+    void loadRiderJobs();
   };
 
   const handleReleaseJob = () => {
     const currentJob = availableJobs.find((j) => j.id === activeJobId);
     if (!currentJob?.rawOrderId) return;
 
-    Alert.alert(
-      "Emergency Drop / Release Job? ⚠️",
-      "Are you experiencing vehicle trouble, flat tire, or emergency? This will immediately return the order back to the Mati courier pool with an urgent re-broadcast tag.",
-      [
-        { text: "Keep Job", style: "cancel" },
-        {
-          text: "Release to Courier Pool",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              await releaseDeliveryJob(
-                currentJob.rawOrderId!,
-                "Courier requested emergency release (flat tire / vehicle issue)"
-              );
-              setActiveJobId(null);
-              setJobStage("heading_to_store");
-              Alert.alert(
-                "Job Released",
-                "The delivery has been returned to the available courier pool for other active riders in Mati City."
-              );
-              await loadRiderJobs();
-            } catch (err: any) {
-              Alert.alert("Release Error", err?.message || "Failed to release delivery job.");
-            }
-          },
-        },
-      ]
-    );
+    showPrompt({
+      title: "Release Delivery Job?",
+      message:
+        "Experiencing vehicle trouble or an emergency? This immediately returns the order to the Mati courier pool with an urgent re-broadcast tag.",
+      tone: "error",
+      actionLabel: "Release Job",
+      onAction: async () => {
+        try {
+          await releaseDeliveryJob(
+            currentJob.rawOrderId!,
+            "Courier requested emergency release (flat tire / vehicle issue)"
+          );
+          setActiveJobId(null);
+          setJobStage("heading_to_store");
+          setLatestCustomerMessage(null);
+          showSuccess(
+            "Job Released",
+            "The delivery has been returned to the available courier pool in Mati City."
+          );
+          await loadRiderJobs();
+        } catch (err: any) {
+          showError("Release Error", err?.message || "Failed to release delivery job.");
+        }
+      },
+    });
   };
 
   const handleReportCustomerNoShow = async () => {
@@ -474,74 +489,70 @@ export default function MobileRiderMode() {
     if (!currentJob?.rawOrderId) return;
 
     if (waitRemainingSeconds > 0) {
-      Alert.alert(
-        "Drop-off Grace Period Active ⏱️",
+      showError(
+        "Drop-off Grace Period Active",
         `Mati FoodFinder policy requires waiting 5 minutes at the drop-off location before declaring a no-show. Please wait ${formatTimer(waitRemainingSeconds)} more.`
       );
       return;
     }
 
     if (!hasAttemptedContact) {
-      Alert.alert(
-        "Contact Verification Required 📞",
+      showError(
+        "Contact Verification Required",
         "Please call or send a quick message to the customer before reporting a no-show."
       );
       return;
     }
 
-    Alert.alert(
-      "Report Customer No-Show? 📍⚠️",
-      `Are you currently at the customer's delivery address (${currentJob.dropoffArea}) and unable to reach ${currentJob.customerName}? Your real-time GPS coordinates will be verified and permanently logged.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Verify GPS & Report No-Show",
-          style: "destructive",
-          onPress: async () => {
-            setReportingNoShow(true);
-            try {
-              let coords = { latitude: 6.9549, longitude: 126.2165 }; // Default Mati center fallback
-              try {
-                const { status } = await Location.requestForegroundPermissionsAsync();
-                if (status === "granted") {
-                  const loc = await Location.getCurrentPositionAsync({
-                    accuracy: Location.Accuracy.Balanced,
-                  });
-                  coords = {
-                    latitude: loc.coords.latitude,
-                    longitude: loc.coords.longitude,
-                  };
-                }
-              } catch (locErr) {
-                console.warn("GPS location check fallback:", locErr);
-              }
-
-              await reportCustomerNoShow(
-                currentJob.rawOrderId!,
-                coords,
-                `Courier verified at dropoff (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}), customer unresponsive after waiting 5+ mins and attempting contact.`,
-                currentJob.customerId
-              );
-
-              setActiveJobId(null);
-              setJobStage("heading_to_store");
-              setHasAttemptedContact(false);
-              setArrivedAtTimestamp(null);
-              setWaitRemainingSeconds(0);
-              Alert.alert(
-                "Order Cancelled (Customer No-Show)",
-                `GPS coordinates verified (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}). Order has been cancelled and logged for merchant and platform review.`
-              );
-              await loadRiderJobs();
-            } catch (err: any) {
-              Alert.alert("Report Error", err?.message || "Failed to record customer no-show.");
-            } finally {
-              setReportingNoShow(false);
+    showPrompt({
+      title: "Report Customer No-Show?",
+      message: `Are you at ${currentJob.dropoffArea} and unable to reach ${currentJob.customerName}? Your GPS coordinates will be verified and logged.`,
+      tone: "error",
+      actionLabel: "Confirm No-Show",
+      onAction: async () => {
+        setReportingNoShow(true);
+        try {
+          let coords = { latitude: 6.9549, longitude: 126.2165 };
+          try {
+            const { status } = await Location.requestForegroundPermissionsAsync();
+            if (status === "granted") {
+              const loc = await Location.getCurrentPositionAsync({
+                accuracy: Location.Accuracy.Balanced,
+              });
+              coords = {
+                latitude: loc.coords.latitude,
+                longitude: loc.coords.longitude,
+              };
             }
-          },
-        },
-      ]
-    );
+          } catch (locErr) {
+            console.warn("GPS location check fallback:", locErr);
+          }
+
+          await reportCustomerNoShow(
+            currentJob.rawOrderId!,
+            coords,
+            `Courier verified at dropoff (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}), customer unresponsive after waiting 5+ mins and attempting contact.`,
+            currentJob.customerId
+          );
+
+          setActiveJobId(null);
+          setJobStage("heading_to_store");
+          setHasAttemptedContact(false);
+          setArrivedAtTimestamp(null);
+          setWaitRemainingSeconds(0);
+          setLatestCustomerMessage(null);
+          showSuccess(
+            "Customer No-Show Recorded",
+            `GPS verified (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}). Order has been cancelled and logged.`
+          );
+          await loadRiderJobs();
+        } catch (err: any) {
+          showError("Report Error", err?.message || "Failed to record customer no-show.");
+        } finally {
+          setReportingNoShow(false);
+        }
+      },
+    });
   };
 
   const performSignOut = () => {
@@ -569,6 +580,23 @@ export default function MobileRiderMode() {
   };
 
   const activeJob = availableJobs.find((j) => j.id === activeJobId);
+
+  // Subscribe rider to incoming Customer 1-tap Quick Dispatch updates on the active delivery
+  useEffect(() => {
+    if (!activeJob?.rawOrderId) {
+      setLatestCustomerMessage(null);
+      return;
+    }
+    return subscribeToQuickDispatch(
+      activeJob.rawOrderId,
+      (msg) => {
+        if (msg.senderRole === "customer") {
+          setLatestCustomerMessage(msg);
+        }
+      },
+      "rider"
+    );
+  }, [activeJob?.rawOrderId]);
 
   const [activeRoute, setActiveRoute] = useState<MatiRouteResult | null>(null);
   const [riderGps, setRiderGps] = useState<{ latitude: number; longitude: number; heading?: number } | null>(null);
@@ -775,7 +803,7 @@ export default function MobileRiderMode() {
 
       {activeTab === "deliveries" && (
       <FlatList<RiderJob>
-        data={availableJobs}
+        data={isOnline ? availableJobs.filter((j) => j.id !== activeJobId) : []}
         keyExtractor={(item) => String(item.id)}
         contentContainerStyle={{ padding: 16, paddingBottom: 60, width: "100%", maxWidth: 768, alignSelf: "center" }}
         refreshControl={
@@ -792,6 +820,18 @@ export default function MobileRiderMode() {
         removeClippedSubviews={Platform.OS !== "web"}
         ListHeaderComponent={
           <View>
+            {loadJobsError ? (
+              <View className="bg-rose-50 border border-rose-200 rounded-xl p-3 mb-4 flex-row items-center justify-between gap-2">
+                <Text className="text-xs font-semibold text-rose-800 flex-1">{loadJobsError}</Text>
+                <Pressable
+                  onPress={() => void loadRiderJobs()}
+                  className="px-2.5 py-1 bg-white border border-rose-200 rounded-lg cursor-pointer"
+                >
+                  <Text className="text-[11px] font-bold text-rose-700">Retry</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
             {/* Today's Earnings Card */}
             <View className="bg-gray-900 rounded-2xl p-5 shadow-sm mb-6 text-white border border-gray-800">
               <Text className="text-orange-400 text-xs font-bold uppercase tracking-wider mb-1">
@@ -799,7 +839,9 @@ export default function MobileRiderMode() {
               </Text>
               <View className="flex-row justify-between items-baseline mb-3">
                 <Text className="text-3xl font-black text-white">₱{todayEarnings.toFixed(2)}</Text>
-                <Text className="text-xs text-gray-300 font-bold">{completedTrips} completed trips</Text>
+                <Text className="text-xs text-gray-300 font-bold">
+                  {todayCompletedTrips} {todayCompletedTrips === 1 ? "trip" : "trips"} today
+                </Text>
               </View>
               <View className="pt-3 border-t border-gray-800 flex-row justify-between items-center mb-3">
                 <Text className="text-xs text-gray-400 font-medium">Payment Protocol:</Text>
@@ -988,9 +1030,9 @@ export default function MobileRiderMode() {
                       <Pressable
                         onPress={() => {
                           setJobStage("picked_up");
-                          Alert.alert(
-                            "Food Picked Up! 🥡",
-                            `You have collected order #MFF-${activeJob.id} from ${activeJob.restaurant}. Head towards ${activeJob.customerName} at ${activeJob.dropoffArea}.`
+                          showSuccess(
+                            "Food Picked Up",
+                            `Collected order #MFF-${activeJob.id} from ${activeJob.restaurant}. Head towards ${activeJob.customerName} at ${activeJob.dropoffArea}.`
                           );
                         }}
                         className="w-full py-3.5 bg-orange-500 rounded-xl items-center flex-row justify-center gap-1.5 shadow-sm active:bg-orange-600"
@@ -1004,7 +1046,7 @@ export default function MobileRiderMode() {
                         className="w-full py-2.5 bg-amber-50 rounded-xl items-center flex-row justify-center gap-1.5 border border-amber-300"
                       >
                         <Ionicons name="warning-outline" size={15} color="#b45309" />
-                        <Text className="text-xs font-bold text-amber-800">Emergency Drop / Release Job ⚠️</Text>
+                        <Text className="text-xs font-bold text-amber-800">Emergency Drop / Release Job</Text>
                       </Pressable>
                     </>
                   )}
@@ -1016,8 +1058,8 @@ export default function MobileRiderMode() {
                         const now = Date.now();
                         setArrivedAtTimestamp(now);
                         setWaitRemainingSeconds(300);
-                        Alert.alert(
-                          "Arrived at Customer! 📍",
+                        showSuccess(
+                          "Arrived at Customer",
                           `You've arrived at ${activeJob.dropoffArea}. Call ${activeJob.customerName}, collect ${activeJob.codAmount} COD cash, and enter their 4-digit PIN.`
                         );
                       }}
@@ -1099,6 +1141,28 @@ export default function MobileRiderMode() {
                     </>
                   )}
 
+                  {/* Incoming Customer Quick Dispatch Message Banner */}
+                  {latestCustomerMessage ? (
+                    <View className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl flex-row items-start gap-2.5">
+                      <View className="w-7 h-7 rounded-full bg-emerald-100 items-center justify-center shrink-0">
+                        <Ionicons name="chatbubble-ellipses-outline" size={14} color="#059669" />
+                      </View>
+                      <View className="flex-1 min-w-0">
+                        <View className="flex-row justify-between items-center gap-2 mb-0.5">
+                          <Text className="text-[11px] font-bold text-emerald-800" numberOfLines={1}>
+                            Customer ({latestCustomerMessage.senderName})
+                          </Text>
+                          <Text className="text-[10px] text-emerald-600 shrink-0">
+                            {latestCustomerMessage.timestamp}
+                          </Text>
+                        </View>
+                        <Text className="text-xs font-semibold text-emerald-950">
+                          "{latestCustomerMessage.message}"
+                        </Text>
+                      </View>
+                    </View>
+                  ) : null}
+
                   {/* Bisaya Quick Updates to Customer (1-Tap Data-Only) */}
                   <View className="bg-orange-50/70 p-3 rounded-2xl border border-orange-200/90 mb-1">
                     <View className="flex-row items-center justify-between mb-2">
@@ -1128,9 +1192,9 @@ export default function MobileRiderMode() {
                                 message: chip,
                               });
                               setHasAttemptedContact(true);
-                              Alert.alert("Padala sa Customer 💬", `"${chip}"`);
+                              showSuccess("Update Sent to Customer", `"${chip}"`);
                             } catch (e: any) {
-                              Alert.alert("Dispatch Notice", e?.message || "Could not send quick update.");
+                              showError("Dispatch Error", e?.message || "Could not send quick update.");
                             }
                           }}
                           className="bg-white border border-orange-200 px-2.5 py-1.5 rounded-xl active:bg-orange-100 shadow-2xs"
@@ -1160,7 +1224,7 @@ export default function MobileRiderMode() {
             {/* Live Delivery Requests Pool Header */}
             <View className="flex-row justify-between items-center mb-3">
               <Text className="text-sm font-black text-gray-900 uppercase tracking-wider">
-                Available Delivery Requests ({availableJobs.length})
+                Available Delivery Requests ({isOnline ? availableJobs.filter((j) => j.id !== activeJobId).length : 0})
               </Text>
               <Text className="text-xs font-bold text-orange-600">Mati City Area</Text>
             </View>
@@ -1231,12 +1295,14 @@ export default function MobileRiderMode() {
         )}
         ListEmptyComponent={
           <View className="bg-white p-6 rounded-2xl border border-gray-200 items-center justify-center">
-            <Ionicons name="bicycle-outline" size={32} color="#9ca3af" />
-            <Text className="text-sm font-bold text-gray-500 mt-2">
-              No pending delivery requests right now.
+            <Ionicons name={isOnline ? "bicycle-outline" : "moon-outline"} size={32} color="#9ca3af" />
+            <Text className="text-sm font-bold text-gray-600 mt-2">
+              {isOnline ? "No pending delivery requests right now." : "You are currently Offline"}
             </Text>
-            <Text className="text-xs text-gray-400 mt-1">
-              Pull down to refresh or wait for customer orders.
+            <Text className="text-xs text-gray-400 mt-1 text-center">
+              {isOnline
+                ? "Pull down to refresh or wait for ready store orders."
+                : "Toggle ONLINE at the top right to see and claim nearby Mati delivery jobs."}
             </Text>
           </View>
         }
@@ -1873,11 +1939,11 @@ export default function MobileRiderMode() {
               {/* PIN Input */}
               <View className="mb-4">
                 <Text className="text-[11px] font-bold text-gray-500 uppercase mb-1.5 text-center">
-                  Customer 4-Digit PIN (Demo: {activeJob?.completionPin || "4821"})
+                  Enter Customer's 4-Digit Handshake PIN *
                 </Text>
                 <TextInput
                   value={handshakePin}
-                  onChangeText={setHandshakePin}
+                  onChangeText={(val) => setHandshakePin(val.replace(/[^0-9]/g, "").slice(0, 4))}
                   placeholder="••••"
                   keyboardType="number-pad"
                   maxLength={4}

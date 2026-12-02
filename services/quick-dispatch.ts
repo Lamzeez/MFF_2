@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "../lib/supabase/client";
+import type { AuthPortalScope } from "../types/auth";
 import { createNotification } from "./notifications";
 
 export const COURIER_QUICK_MESSAGES = [
@@ -56,7 +57,8 @@ export interface SendQuickDispatchInput {
 export async function sendQuickDispatchMessage(
   input: SendQuickDispatchInput
 ): Promise<QuickDispatchMessage> {
-  const client = getSupabaseClient();
+  const scope: AuthPortalScope = input.senderRole === "rider" ? "rider" : "customer";
+  const client = getSupabaseClient(scope);
   const timestamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   
   const messagePayload: QuickDispatchMessage = {
@@ -72,9 +74,18 @@ export async function sendQuickDispatchMessage(
     createdAtMs: Date.now(),
   };
 
-  // 1. Broadcast over Supabase Realtime channel for instant sub-50ms peer delivery
+  // 1. Broadcast over Supabase Realtime channel for instant peer delivery & clean up channel
+  const channel = client.channel(`order-dispatch-${input.orderId}`);
   try {
-    const channel = client.channel(`order-dispatch-${input.orderId}`);
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => resolve(), 1200);
+      channel.subscribe((status) => {
+        if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+    });
     await channel.send({
       type: "broadcast",
       event: "quick_dispatch_message",
@@ -82,19 +93,28 @@ export async function sendQuickDispatchMessage(
     });
   } catch (err) {
     console.warn("[services/quick-dispatch] Realtime broadcast error:", err);
+  } finally {
+    try {
+      client.removeChannel(channel);
+    } catch {
+      // Ignore cleanup errors
+    }
   }
 
-  // 2. Persist in-app notification if recipient ID is available
+  // 2. Persist in-app notification using the sender's authenticated portal scope
   if (input.recipientId) {
     try {
       const orderRef = input.orderNumber ? ` #${input.orderNumber}` : "";
       const senderTag = input.senderRole === "rider" ? "Courier" : "Customer";
-      await createNotification({
-        userId: input.recipientId,
-        title: `Order${orderRef} Update (${senderTag})`,
-        message: `${input.senderName}: "${input.message}"`,
-        type: "order",
-      });
+      await createNotification(
+        {
+          userId: input.recipientId,
+          title: `Order${orderRef} Update (${senderTag})`,
+          message: `${input.senderName}: "${input.message}"`,
+          type: "order",
+        },
+        scope
+      );
     } catch (notifErr) {
       console.warn("[services/quick-dispatch] Failed to save in-app notification:", notifErr);
     }
@@ -108,9 +128,10 @@ export async function sendQuickDispatchMessage(
  */
 export function subscribeToQuickDispatch(
   orderId: string,
-  onMessage: (msg: QuickDispatchMessage) => void
+  onMessage: (msg: QuickDispatchMessage) => void,
+  scope: AuthPortalScope = "customer"
 ): () => void {
-  const client = getSupabaseClient();
+  const client = getSupabaseClient(scope);
   const channel = client.channel(`order-dispatch-${orderId}`);
 
   channel

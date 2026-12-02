@@ -114,7 +114,7 @@ export default function StoreRevenue() {
     setConfirmingOrderId(orderId);
     try {
       const label = storeProfile?.name || "Store Cashier";
-      await confirmCodRemittance(orderId, label);
+      await confirmCodRemittance(orderId, label, identity?.id ?? null);
       setPendingConfirmOrderId(null);
       await loadRevenueData(true);
       showSuccess(

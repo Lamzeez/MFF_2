@@ -39,7 +39,7 @@ import {
   sendSystemNotification,
 } from "../../../services/device-notifications";
 import { PostDeliveryRatingModal } from "../../../components/orders/PostDeliveryRatingModal";
-import { fetchOrderReview, OrderReview } from "../../../services/reviews";
+import { fetchOrderReviewsBatch, OrderReview } from "../../../services/reviews";
 import { getOrderStatusTheme, getReservationStatusTheme } from "../../../lib/status-tokens";
 import {
   evaluateReservationLifecycle,
@@ -147,17 +147,21 @@ export default function MobileOrdersScreen() {
       });
       setLiveOrders(data);
 
-      // Fetch reviews for delivered orders and prompt for unrated delivered orders once
+      // Fetch reviews for delivered orders in a single batched query (zero N+1)
       const deliveredOrders = data.filter((o) => o.status === "delivered");
-      for (const d of deliveredOrders) {
-        fetchOrderReview(d.id)
-          .then((rev) => {
-            if (rev) {
-              setOrderReviews((prev) => ({ ...prev, [d.id]: rev }));
-            } else if (!autoPromptedOrdersRef.current.has(d.id)) {
-              autoPromptedOrdersRef.current.add(d.id);
-              setSelectedRatingOrder(d);
-              setShowRatingModal(true);
+      if (deliveredOrders.length > 0) {
+        fetchOrderReviewsBatch(deliveredOrders.map((d) => d.id))
+          .then((batchedReviews) => {
+            if (Object.keys(batchedReviews).length > 0) {
+              setOrderReviews((prev) => ({ ...prev, ...batchedReviews }));
+            }
+            for (const d of deliveredOrders) {
+              if (!batchedReviews[d.id] && !autoPromptedOrdersRef.current.has(d.id)) {
+                autoPromptedOrdersRef.current.add(d.id);
+                setSelectedRatingOrder(d);
+                setShowRatingModal(true);
+                break;
+              }
             }
           })
           .catch(() => {});

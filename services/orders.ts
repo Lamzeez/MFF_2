@@ -288,6 +288,11 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
       ? payload.customerCoordinates
       : null;
 
+  const safeDeliveryAddress =
+    (payload.deliveryAddress || "").trim() ||
+    (payload.fulfillmentType === "pickup" ? "Store Counter Pickup" : "Mati City");
+  const safeBarangay = (payload.barangay || "").trim() || "Central (Poblacion)";
+
   // 1. Insert Order (persists exact customer_latitude / customer_longitude when available)
   const orderInsertPayload: any = {
     customer_id: user.id,
@@ -299,8 +304,8 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
     delivery_fee_centavos: deliveryFeeCentavos,
     discount_centavos: discountCentavos,
     total_centavos: totalCentavos,
-    delivery_address: payload.deliveryAddress,
-    barangay: payload.barangay,
+    delivery_address: safeDeliveryAddress,
+    barangay: safeBarangay,
     customer_phone: payload.customerPhone || null,
     notes: initialNotes,
     handshake_pin: handshakePin,
@@ -351,8 +356,8 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
         subtotal_centavos: subtotalCentavos,
         delivery_fee_centavos: deliveryFeeCentavos,
         total_centavos: totalCentavos,
-        delivery_address: payload.deliveryAddress,
-        barangay: payload.barangay,
+        delivery_address: safeDeliveryAddress,
+        barangay: safeBarangay,
         customer_phone: payload.customerPhone || null,
         notes: fallbackNotes,
         handshake_pin: handshakePin,
@@ -408,7 +413,20 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
     .select("*");
 
   if (itemsError) {
-    console.error("Error creating order items:", itemsError);
+    // Cancel the orphaned header order so the kitchen never receives a 0-item ticket
+    try {
+      await client
+        .from("orders")
+        .update({
+          status: "cancelled",
+          notes: "[System: Cancelled because order line items failed to save]",
+        })
+        .eq("id", orderData.id)
+        .eq("status", "placed");
+    } catch {
+      // Best-effort cleanup
+    }
+    throw new Error(`Failed to save order items: ${itemsError.message}`);
   }
 
   const liveOrder = mapDatabaseOrderToLiveOrder({
@@ -423,6 +441,7 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
     orderNumber: liveOrder.orderNumber,
     orderId: liveOrder.id,
     customerId: liveOrder.customerId,
+    scope: "customer",
   }).catch((err) => console.warn("[orders] createOrder notification note:", err));
 
   return liveOrder;
@@ -480,24 +499,21 @@ export async function reconcileAbandonedPlacedOrders(
  * any abandoned unaccepted orders (>12h).
  */
 export async function fetchCustomerOrders(): Promise<LiveOrder[]> {
-  try {
-    const client = getSupabaseClient();
-    const user = (await client.auth.getUser()).data.user;
-    if (!user) return [];
+  const client = getSupabaseClient();
+  const user = (await client.auth.getUser()).data.user;
+  if (!user) return [];
 
-    const { data, error } = await client
-      .from("orders")
-      .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
-      .eq("customer_id", user.id)
-      .order("created_at", { ascending: false });
+  const { data, error } = await client
+    .from("orders")
+    .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+    .eq("customer_id", user.id)
+    .order("created_at", { ascending: false });
 
-    if (error || !data) return [];
-    const mapped = data.map(mapDatabaseOrderToLiveOrder);
-    return reconcileAbandonedPlacedOrders(mapped, "customer");
-  } catch (err) {
-    console.error("fetchCustomerOrders error:", err);
-    return [];
+  if (error) {
+    throw new Error(`Could not load your orders: ${error.message}`);
   }
+  const mapped = (data || []).map(mapDatabaseOrderToLiveOrder);
+  return reconcileAbandonedPlacedOrders(mapped, "customer");
 }
 
 /**
@@ -505,21 +521,18 @@ export async function fetchCustomerOrders(): Promise<LiveOrder[]> {
  * automatically closes any abandoned unaccepted orders (>12h).
  */
 export async function fetchStoreOrders(storeId: string): Promise<LiveOrder[]> {
-  try {
-    const client = getSupabaseClient("merchant");
-    const { data, error } = await client
-      .from("orders")
-      .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
-      .eq("store_id", storeId)
-      .order("created_at", { ascending: false });
+  const client = getSupabaseClient("merchant");
+  const { data, error } = await client
+    .from("orders")
+    .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+    .eq("store_id", storeId)
+    .order("created_at", { ascending: false });
 
-    if (error || !data) return [];
-    const mapped = data.map(mapDatabaseOrderToLiveOrder);
-    return reconcileAbandonedPlacedOrders(mapped, "merchant");
-  } catch (err) {
-    console.error("fetchStoreOrders error:", err);
-    return [];
+  if (error) {
+    throw new Error(`Could not load store orders: ${error.message}`);
   }
+  const mapped = (data || []).map(mapDatabaseOrderToLiveOrder);
+  return reconcileAbandonedPlacedOrders(mapped, "merchant");
 }
 
 /**
@@ -567,38 +580,35 @@ export async function reassignStaleDeliveryJob(orderId: string): Promise<boolean
  * Also scans and automatically releases any stale deliveries (>15 min courier inactivity).
  */
 export async function fetchAvailableRiderJobs(): Promise<LiveOrder[]> {
-  try {
-    const client = getSupabaseClient("rider");
+  const client = getSupabaseClient("rider");
 
-    // Auto-reassign any deliveries stuck in out_for_delivery for > 15 minutes
-    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
-    const { data: staleOrders } = await client
-      .from("orders")
-      .select("id, updated_at")
-      .eq("status", "out_for_delivery")
-      .eq("fulfillment_type", "delivery")
-      .lt("updated_at", fifteenMinutesAgo);
+  // Auto-reassign any deliveries stuck in out_for_delivery for > 15 minutes
+  const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+  const { data: staleOrders } = await client
+    .from("orders")
+    .select("id, updated_at")
+    .eq("status", "out_for_delivery")
+    .eq("fulfillment_type", "delivery")
+    .lt("updated_at", fifteenMinutesAgo);
 
-    if (staleOrders && staleOrders.length > 0) {
-      for (const stale of staleOrders) {
-        await reassignStaleDeliveryJob(stale.id);
-      }
+  if (staleOrders && staleOrders.length > 0) {
+    for (const stale of staleOrders) {
+      await reassignStaleDeliveryJob(stale.id);
     }
-
-    const { data, error } = await client
-      .from("orders")
-      .select("*, order_items(*), stores(name, address_text, public_phone, barangay, location), customer:customer_id(display_name, contact_phone)")
-      .eq("status", "ready_for_pickup")
-      .is("rider_id", null)
-      .eq("fulfillment_type", "delivery")
-      .order("created_at", { ascending: false });
-
-    if (error || !data) return [];
-    return data.map(mapDatabaseOrderToLiveOrder);
-  } catch (err) {
-    console.error("fetchAvailableRiderJobs error:", err);
-    return [];
   }
+
+  const { data, error } = await client
+    .from("orders")
+    .select("*, order_items(*), stores(name, address_text, public_phone, barangay, location), customer:customer_id(display_name, contact_phone)")
+    .eq("status", "ready_for_pickup")
+    .is("rider_id", null)
+    .eq("fulfillment_type", "delivery")
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    throw new Error(`Could not load available delivery jobs: ${error.message}`);
+  }
+  return (data || []).map(mapDatabaseOrderToLiveOrder);
 }
 
 /**
@@ -608,28 +618,25 @@ export async function fetchRiderDeliveries(): Promise<{
   active: LiveOrder[];
   completed: LiveOrder[];
 }> {
-  try {
-    const client = getSupabaseClient("rider");
-    const user = (await client.auth.getUser()).data.user;
-    if (!user) return { active: [], completed: [] };
+  const client = getSupabaseClient("rider");
+  const user = (await client.auth.getUser()).data.user;
+  if (!user) return { active: [], completed: [] };
 
-    const { data, error } = await client
-      .from("orders")
-      .select("*, order_items(*), stores(name, address_text, public_phone, barangay, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
-      .eq("rider_id", user.id)
-      .order("updated_at", { ascending: false });
+  const { data, error } = await client
+    .from("orders")
+    .select("*, order_items(*), stores(name, address_text, public_phone, barangay, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+    .eq("rider_id", user.id)
+    .order("updated_at", { ascending: false });
 
-    if (error || !data) return { active: [], completed: [] };
-
-    const orders = data.map(mapDatabaseOrderToLiveOrder);
-    return {
-      active: orders.filter((o) => o.status === "out_for_delivery"),
-      completed: orders.filter((o) => o.status === "delivered"),
-    };
-  } catch (err) {
-    console.error("fetchRiderDeliveries error:", err);
-    return { active: [], completed: [] };
+  if (error) {
+    throw new Error(`Could not load your deliveries: ${error.message}`);
   }
+
+  const orders = (data || []).map(mapDatabaseOrderToLiveOrder);
+  return {
+    active: orders.filter((o) => o.status === "out_for_delivery"),
+    completed: orders.filter((o) => o.status === "delivered"),
+  };
 }
 
 /**
@@ -665,9 +672,10 @@ export async function updateOrderStatus(
       status,
       storeName: (updatedData.stores as any)?.name || "Restaurant",
       handshakePin: updatedData.handshake_pin,
-      orderNumber: updatedData.id?.slice(0, 8),
+      orderNumber: updatedData.order_number || updatedData.id?.slice(0, 8),
       orderId: updatedData.id,
       customerId: updatedData.customer_id,
+      scope,
     }).catch((err) => console.warn("[orders] updateOrderStatus notification note:", err));
   }
 }
@@ -709,6 +717,7 @@ export async function acceptDeliveryJob(orderId: string): Promise<LiveOrder> {
     orderNumber: liveOrder.orderNumber,
     orderId: liveOrder.id,
     customerId: liveOrder.customerId,
+    scope: "rider",
   }).catch((err) => console.warn("[orders] acceptDeliveryJob notification note:", err));
 
   return liveOrder;
@@ -786,9 +795,10 @@ export async function completeDeliveryWithPin(
       status: "delivered",
       storeName: (orderData.stores as any)?.name || "Restaurant",
       handshakePin: orderData.handshake_pin,
-      orderNumber: orderData.id?.slice(0, 8),
+      orderNumber: orderData.order_number || orderData.id?.slice(0, 8),
       orderId: orderData.id,
       customerId: orderData.customer_id,
+      scope: "rider",
     }).catch((err) => console.warn("[orders] completeDelivery notification note:", err));
   }
 }
@@ -976,7 +986,15 @@ export function subscribeToOrders(
   const resolvedScope: AuthPortalScope =
     scope ?? (filter?.storeId ? "merchant" : filter?.riderId ? "rider" : "customer");
   const client = getSupabaseClient(resolvedScope);
-  const channelName = `orders-realtime-${Date.now()}-${Math.random()}`;
+  const channelName = `orders-realtime-${resolvedScope}-${Date.now()}-${Math.random()}`;
+
+  const serverFilter = filter?.storeId
+    ? `store_id=eq.${filter.storeId}`
+    : filter?.customerId
+      ? `customer_id=eq.${filter.customerId}`
+      : filter?.riderId
+        ? `rider_id=eq.${filter.riderId}`
+        : undefined;
 
   const channel = client
     .channel(channelName)
@@ -986,6 +1004,7 @@ export function subscribeToOrders(
         event: "*",
         schema: "public",
         table: "orders",
+        ...(serverFilter ? { filter: serverFilter } : {}),
       },
       () => {
         onUpdate();
@@ -1040,7 +1059,10 @@ export interface CodSettlementSummary {
  */
 export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummary {
   const codDelivered = orders.filter(
-    (o) => o.status === "delivered" && (o.paymentMethod === "cod" || !o.paymentMethod)
+    (o) =>
+      o.status === "delivered" &&
+      o.fulfillmentType !== "pickup" &&
+      (o.paymentMethod === "cod" || !o.paymentMethod)
   );
 
   let totalCashCollected = 0;
@@ -1062,8 +1084,8 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
   > = {};
 
   const settlementOrders: CodSettlementOrder[] = codDelivered.map((o) => {
-    const subtotal = o.subtotal || Math.max(0, o.total - (o.deliveryFee || 35));
-    const fee = o.deliveryFee || 35;
+    const fee = typeof o.deliveryFee === "number" ? o.deliveryFee : 35;
+    const subtotal = o.subtotal || Math.max(0, o.total - fee);
     const total = o.total || subtotal + fee;
     const isRemitted = Boolean(o.isRemitted);
 
@@ -1130,18 +1152,35 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
   };
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Confirms remittance of physical COD food cash between courier and merchant.
- * Updates cod_remitted flag and appends audit verification note to order in Supabase.
+ * Updates cod_remitted flag, stores the authenticated merchant's UUID in cod_remitted_by,
+ * and appends an audit verification note to the order in Supabase.
  */
 export async function confirmCodRemittance(
   orderId: string,
-  confirmedBy: string = "Merchant"
+  confirmedByLabel: string = "Merchant",
+  confirmedByUserId?: string | null
 ): Promise<void> {
   const client = getSupabaseClient("merchant");
   const timestamp = new Date().toLocaleTimeString();
   const now = new Date().toISOString();
-  const noteTag = `[COD Remitted: Food cash confirmed by ${confirmedBy} at ${timestamp}]`;
+  const noteTag = `[COD Remitted: Food cash confirmed by ${confirmedByLabel} at ${timestamp}]`;
+
+  let resolvedUserId: string | null =
+    confirmedByUserId && UUID_PATTERN.test(confirmedByUserId) ? confirmedByUserId : null;
+  if (!resolvedUserId) {
+    try {
+      const { data: userData } = await client.auth.getUser();
+      if (userData?.user?.id && UUID_PATTERN.test(userData.user.id)) {
+        resolvedUserId = userData.user.id;
+      }
+    } catch {
+      // Fallback to null if session user cannot be resolved
+    }
+  }
 
   const { data: existing } = await client
     .from("orders")
@@ -1158,7 +1197,7 @@ export async function confirmCodRemittance(
       notes: updatedNotes,
       cod_remitted: true,
       cod_remitted_at: now,
-      cod_remitted_by: confirmedBy,
+      cod_remitted_by: resolvedUserId,
     } as any)
     .eq("id", orderId);
 

@@ -4,6 +4,26 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-03.
 
+## Phase 94: Customer ↔ Store Admin ↔ Rider QA Relationship Fixes (Ordering & Table Reservations) (2026-12-03)
+
+### Completed Work
+- **Point 1 — DB Column Grants & Remittance UUID (`supabase/migrations/20261203000200_fix_orders_column_grants_and_remittance.sql`, `services/orders.ts`, `app/(web)/dashboard/index.tsx`, `app/(web)/dashboard/revenue.tsx`)**:
+  - Pushed SQL migration granting `UPDATE` on `public.orders` telemetry (`courier_latitude`, `courier_longitude`, `courier_heading`, `courier_updated_at`), POD (`pod_image_url`, `pod_timestamp`), and COD remittance (`cod_remitted`, `cod_remitted_at`, `cod_remitted_by`) columns to `authenticated`.
+  - Fixed `confirmCodRemittance` to store the authenticated merchant's UUID in `cod_remitted_by` (instead of a text store name) while keeping the store label in the audit note.
+- **Point 2 — Ordering Flow Integrity & Strict 4-Digit PIN (`app/(web)/dashboard/index.tsx`, `services/orders.ts`, `app/(mobile)/store/[id].tsx`, `app/(mobile)/(tabs)/map.tsx`, `components/checkout/CheckoutSheet.tsx`, `app/(mobile)/rider/index.tsx`)**:
+  - Added **"Mark as Picked Up"** (`delivered`) for Self-Pickup orders and removed the unassigned manual **"Hand to Rider"** action (keeping `"Waiting for Rider"` + `"Re-broadcast"` so riders claim atomically via `accept_delivery_job`).
+  - Added safe `"Store Counter Pickup"` address fallback across Store/Map/Discover/orders service, disabled COD Delivery in `CheckoutSheet` when `delivery_enabled === false`, filtered Self-Pickup orders out of `calculateCodSettlement` & pending rider cash, rolled back orphan 0-item orders on `order_items` insert failure, and removed the Rider blank-PIN bypass & demo PIN leak.
+- **Point 3 — Rider Portal Web Compatibility & Real-Time (`app/(mobile)/rider/index.tsx`, `components/orders/QuickDispatchModal.tsx`, `services/quick-dispatch.ts`)**:
+  - Replaced every `Alert.alert` call in `rider/index.tsx` and `QuickDispatchModal.tsx` with `usePrompt()` so confirmations, errors, and success prompts work on web and mobile.
+  - Wired the `isOnline` toggle, cleared `activeJobId` on external cancel/re-broadcast, replaced hardcoded `"2.1 km"` / `"15 min"` with real Haversine + Mati road estimates, scoped Today's Earnings strictly to today, cleaned up broadcast channels, and subscribed riders to incoming Customer Quick Dispatch messages.
+- **Point 4 — Cross-Role Notifications & Error Accuracy (`services/notifications.ts`, `services/device-notifications.ts`, `services/orders.ts`, `services/reservations.ts`, `components/checkout/CheckoutSheet.tsx`, `components/reservation/ReservationSheet.tsx`, `app/(web)/dashboard/index.tsx`)**:
+  - Threaded caller `scope` (`"merchant"` / `"rider"` / `"customer"`) through `createNotification`, `notifyCustomerOrderLifecycle`, `dispatchRemotePushToRecipient`, `sendQuickDispatchMessage`, and `updateReservationStatus` so cross-role customer bell notifications succeed on web.
+  - Stopped swallowing fetch errors as `[]` in order fetchers, awaited checkout/reservation submission before clearing cart or closing sheets, and added missing Store Admin success prompts (`Cooking Started`, `Pickup Completed`, `Order Dispatched`, `Guest Marked as Seated`).
+- **Point 5 — Reservation Integrity & Realtime Efficiency (`services/reservations.ts`, `components/reservation/ReservationSheet.tsx`, `app/(web)/dashboard/index.tsx`, `services/orders.ts`, `services/reviews.ts`, `app/(mobile)/(tabs)/orders.tsx`)**:
+  - Enforced `reservations_enabled`, expired subscription, and `table_capacity` guards on booking creation & approval, scoped `occupiedTables` to active non-past confirmed bookings, added server-side `filter:` to orders & reservations Realtime subscriptions, and replaced the Customer Orders N+1 review loop with a single batched `fetchOrderReviewsBatch` query.
+- **Verification**:
+  - Added `tests/foundation/qa-relationship-fixes.test.ts` covering all 5 points and ran `npm run check` (`tsc --noEmit` + 189 unit tests, 100% pass).
+
 ## Phase 92: Merchant Portal Fixed-Height Containers, Anchored Dropdown Filters, Clean Status Tags & Sidebar Order (2026-12-03)
 
 ### Completed Work

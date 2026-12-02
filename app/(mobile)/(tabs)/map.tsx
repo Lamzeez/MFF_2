@@ -583,7 +583,9 @@ export default function MobileMapScreen() {
         items: itemsToOrder,
         fulfillmentType: orderPayload.fulfillment,
         paymentMethod: "cod",
-        deliveryAddress: orderPayload.address,
+        deliveryAddress:
+          orderPayload.address.trim() ||
+          (orderPayload.fulfillment === "pickup" ? "Store Counter Pickup" : "Mati City"),
         barangay: orderPayload.barangay,
         notes: orderPayload.notes,
         voucherCode: orderPayload.voucherCode,
@@ -602,10 +604,12 @@ export default function MobileMapScreen() {
           () => router.push("/(mobile)/(tabs)/orders")
         );
       }, 180);
+      return true;
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : "Could not place order. Please try again.";
       showError("Order Failed", message);
+      return false;
     }
   };
 
@@ -1496,7 +1500,7 @@ export default function MobileMapScreen() {
           const storeId = storeEntry?.id && isUuid(storeEntry.id) ? storeEntry.id : null;
           if (!storeId) {
             showError("Reservation Error", "Selected restaurant is currently unavailable.");
-            return;
+            return false;
           }
           try {
             await createReservation({
@@ -1521,10 +1525,12 @@ export default function MobileMapScreen() {
                   })
               );
             }, 180);
+            return true;
           } catch (err: unknown) {
             const message =
               err instanceof Error ? err.message : "Failed to submit reservation.";
             showError("Reservation Error", message);
+            return false;
           }
         }}
       />

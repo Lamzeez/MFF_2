@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "../lib/supabase/client";
+import type { AuthPortalScope } from "../types/auth";
 import { Database } from "../types/database";
 
 export type NotificationRow = Database["public"]["Tables"]["notifications"]["Row"];
@@ -96,8 +97,11 @@ export async function markAllNotificationsRead(): Promise<void> {
 /**
  * Creates a notification (e.g. on order placed, status changed, QR check-in).
  */
-export async function createNotification(input: CreateNotificationInput): Promise<NotificationRow> {
-  const supabase = getSupabaseClient();
+export async function createNotification(
+  input: CreateNotificationInput,
+  scope: AuthPortalScope = "customer"
+): Promise<NotificationRow> {
+  const supabase = getSupabaseClient(scope);
   const {
     data: { session },
   } = await supabase.auth.getSession();

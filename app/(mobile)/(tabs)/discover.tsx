@@ -365,9 +365,11 @@ export default function MobileHomeScreen() {
             })
         );
       }, 180);
+      return true;
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Failed to submit reservation";
       showError("Reservation Error", message);
+      return false;
     }
   };
 
@@ -417,7 +419,9 @@ export default function MobileHomeScreen() {
         items: itemsToOrder,
         fulfillmentType: orderPayload.fulfillment,
         paymentMethod: "cod",
-        deliveryAddress: orderPayload.address || "Mati City",
+        deliveryAddress:
+          orderPayload.address.trim() ||
+          (orderPayload.fulfillment === "pickup" ? "Store Counter Pickup" : "Mati City"),
         barangay: orderPayload.barangay,
         notes: orderPayload.notes,
         voucherCode: orderPayload.voucherCode,
@@ -436,10 +440,12 @@ export default function MobileHomeScreen() {
           () => router.push("/(mobile)/(tabs)/orders")
         );
       }, 180);
+      return true;
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : "Could not place order. Please try again.";
       showError("Order Failed", message);
+      return false;
     }
   };
 

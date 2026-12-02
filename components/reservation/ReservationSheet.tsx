@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import {
+  ActivityIndicator,
   View,
   Text,
   ScrollView,
@@ -35,7 +36,7 @@ interface ReservationSheetProps {
     time: string;
     seatingPreference: string;
     specialNotes: string;
-  }) => void;
+  }) => Promise<boolean | void> | boolean | void;
 }
 
 export function ReservationSheet({
@@ -59,6 +60,7 @@ export function ReservationSheet({
   // Dropdown expansion states
   const [showDateDropdown, setShowDateDropdown] = useState(false);
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (visible) {
@@ -135,13 +137,46 @@ export function ReservationSheet({
   }, [selectedDateOption]);
 
   const hasAvailableTimes = availableTimeSlots.length > 0;
-  const storeError = !activeResto ? "Please select a registered restaurant." : undefined;
+  const reservationsDisabled = activeResto?.reservationsEnabled === false;
+  const noTablesAvailable =
+    typeof activeResto?.availableTables === "number" && activeResto.availableTables <= 0;
+  const storeError = !activeResto
+    ? "Please select a registered restaurant."
+    : reservationsDisabled
+      ? "This restaurant is not currently accepting table reservations."
+      : noTablesAvailable
+        ? "All tables are currently booked at this restaurant."
+        : undefined;
   const timeError = !hasAvailableTimes || !time ? "Please pick an available dining time." : undefined;
-  const isFormValid = Boolean(activeResto && partySize >= 1 && partySize <= 25 && selectedDateOption && hasAvailableTimes && time);
+  const isFormValid = Boolean(
+    activeResto &&
+      !reservationsDisabled &&
+      !noTablesAvailable &&
+      partySize >= 1 &&
+      partySize <= 25 &&
+      selectedDateOption &&
+      hasAvailableTimes &&
+      time
+  );
 
-  const handleSubmit = (handleDismiss: () => void) => {
+  const handleSubmit = async (handleDismiss: () => void) => {
+    if (isSubmitting) return;
     if (!activeResto) {
       showError("Restaurant Required", "Please select a registered restaurant to reserve a table.");
+      return;
+    }
+    if (reservationsDisabled) {
+      showError(
+        "Reservations Unavailable",
+        `${activeResto.name} is not currently accepting online table bookings.`
+      );
+      return;
+    }
+    if (noTablesAvailable) {
+      showError(
+        "No Tables Available",
+        `All dining tables at ${activeResto.name} are currently booked.`
+      );
       return;
     }
     if (!hasAvailableTimes || !time) {
@@ -149,15 +184,22 @@ export function ReservationSheet({
       return;
     }
 
-    onConfirmReservation({
-      restaurantName: activeResto.name,
-      partySize,
-      date: selectedDateOption.iso,
-      time,
-      seatingPreference: "Standard Dining",
-      specialNotes: notes.trim(),
-    });
-    handleDismiss();
+    setIsSubmitting(true);
+    try {
+      const outcome = await onConfirmReservation({
+        restaurantName: activeResto.name,
+        partySize,
+        date: selectedDateOption.iso,
+        time,
+        seatingPreference: "Standard Dining",
+        specialNotes: notes.trim(),
+      });
+      if (outcome !== false) {
+        handleDismiss();
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -586,22 +628,35 @@ export function ReservationSheet({
 
             {/* 7. Submit Reservation Request CTA (grayed out unless valid) */}
             <Pressable
-              onPress={() => handleSubmit(handleDismiss)}
+              onPress={() => void handleSubmit(handleDismiss)}
+              disabled={isSubmitting}
               accessibilityRole="button"
-              accessibilityState={{ disabled: !isFormValid }}
+              accessibilityState={{ disabled: !isFormValid || isSubmitting }}
               className={`py-3 rounded-xl flex-row items-center justify-center gap-2 mb-2 ${
-                isFormValid
+                isFormValid && !isSubmitting
                   ? "bg-[#EA5410] hover:bg-[#D04508] active:opacity-95 cursor-pointer"
                   : "bg-gray-300 cursor-pointer"
               }`}
-              style={{ opacity: isFormValid ? 1 : 0.7 }}
+              style={{ opacity: isFormValid && !isSubmitting ? 1 : 0.7 }}
             >
-              <Ionicons name="calendar-outline" size={16} color="white" />
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color="white" />
+              ) : (
+                <Ionicons name="calendar-outline" size={16} color="white" />
+              )}
               <View className="items-center">
                 <Text className="text-white font-bold text-xs">
-                  {isFormValid ? "Request Table Reservation" : timeError ? "Select Another Date" : "Complete Required Details"}
+                  {isSubmitting
+                    ? "Submitting Request..."
+                    : isFormValid
+                      ? "Request Table Reservation"
+                      : storeError
+                        ? "Booking Unavailable"
+                        : timeError
+                          ? "Select Another Date"
+                          : "Complete Required Details"}
                 </Text>
-                {isFormValid && (
+                {isFormValid && !isSubmitting && (
                   <Text className="text-white/85 text-[10px] font-medium">
                     {partySize} {partySize === 1 ? "Guest" : "Guests"} · {displayDate} at {time}
                   </Text>

@@ -6,10 +6,10 @@ import {
   Pressable,
   ScrollView,
   ActivityIndicator,
-  Alert,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { callPhoneNumber } from "../../lib/phone";
+import { usePrompt } from "../../context/PromptContext";
 import {
   COURIER_QUICK_MESSAGES,
   CUSTOMER_QUICK_MESSAGES,
@@ -44,6 +44,7 @@ export function QuickDispatchModal({
   currentUserName,
   onMessageSent,
 }: QuickDispatchModalProps) {
+  const { showSuccess, showError } = usePrompt();
   const [sendingMessage, setSendingMessage] = useState<string | null>(null);
 
   const messagesList =
@@ -66,14 +67,14 @@ export function QuickDispatchModal({
         onMessageSent(sentMsg);
       }
 
-      Alert.alert(
-        "Update Sent! 🚀",
-        `Sent to ${recipientName}:\n\n"${messageText}"`
-      );
       onClose();
+      showSuccess("Update Sent", `Sent to ${recipientName}: "${messageText}"`);
     } catch (err: any) {
       console.warn("[QuickDispatchModal] Send error:", err);
-      Alert.alert("Dispatch Error", "Could not send quick update at this moment.");
+      showError(
+        "Dispatch Error",
+        err?.message || "Could not send quick update at this moment."
+      );
     } finally {
       setSendingMessage(null);
     }

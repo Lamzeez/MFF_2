@@ -57,7 +57,7 @@ interface CheckoutSheetProps {
   onClose: () => void;
   dish?: FoodItem | null;
   barangays: readonly string[];
-  onConfirmOrder: (orderPayload: CheckoutConfirmedPayload) => void;
+  onConfirmOrder: (orderPayload: CheckoutConfirmedPayload) => Promise<boolean | void> | boolean | void;
 }
 
 export function CheckoutSheet({
@@ -158,6 +158,8 @@ export function CheckoutSheet({
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
   const [activeAddressId, setActiveAddressId] = useState<string | null>(null);
   const [storeClosedNotice, setStoreClosedNotice] = useState<string | null>(null);
+  const [storeDeliveryEnabled, setStoreDeliveryEnabled] = useState<boolean>(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const profileDeliveryAddress = String((identity?.profile as any)?.delivery_address || "").trim();
   const hasSavedDeliveryAddress = savedAddresses.length > 0 || profileDeliveryAddress.length > 0;
@@ -179,6 +181,7 @@ export function CheckoutSheet({
     const targetStoreId = cartStoreId || dish?.storeId;
     if (!visible || !targetStoreId) {
       setStoreClosedNotice(null);
+      setStoreDeliveryEnabled(true);
       return;
     }
     let cancelled = false;
@@ -187,10 +190,15 @@ export function CheckoutSheet({
         const client = getSupabaseClient("customer");
         const { data } = await client
           .from("stores")
-          .select("name, is_open, operating_hours, subscription_status")
+          .select("name, is_open, operating_hours, subscription_status, delivery_enabled")
           .eq("id", targetStoreId)
           .maybeSingle();
         if (cancelled || !data) return;
+        const deliveryAllowed = data.delivery_enabled !== false;
+        setStoreDeliveryEnabled(deliveryAllowed);
+        if (!deliveryAllowed) {
+          setFulfillment("pickup");
+        }
         if (data.subscription_status === "expired") {
           setStoreClosedNotice(`${data.name || "This store"} is temporarily unavailable for online orders.`);
           return;
@@ -386,9 +394,17 @@ export function CheckoutSheet({
     setStep(1);
   };
 
-  const handleSubmit = (handleDismiss: () => void) => {
+  const handleSubmit = async (handleDismiss: () => void) => {
+    if (isSubmitting) return;
     if (storeClosedNotice) {
       showError("Store Closed", storeClosedNotice);
+      return;
+    }
+    if (fulfillment === "delivery" && !storeDeliveryEnabled) {
+      showError(
+        "Pickup Only",
+        "This store offers counter pickup only. Please switch fulfillment to Self-Pickup."
+      );
       return;
     }
     if (fulfillment === "delivery" && !hasSavedDeliveryAddress) {
@@ -427,18 +443,26 @@ export function CheckoutSheet({
       customerCoordinates: fulfillment === "delivery" && dropoffCoords ? dropoffCoords : undefined,
     };
 
-    onConfirmOrder(payload);
+    setIsSubmitting(true);
+    try {
+      const outcome = await onConfirmOrder(payload);
+      if (outcome === false) {
+        return;
+      }
 
-    if (cartItems.length > 0) {
-      clearCart();
+      if (cartItems.length > 0) {
+        clearCart();
+      }
+
+      setStep(1);
+      setAppliedVoucher(null);
+      setPromoCodeInput("");
+      setVoucherSuccess(null);
+      setVoucherError(null);
+      handleDismiss();
+    } finally {
+      setIsSubmitting(false);
     }
-
-    setStep(1);
-    setAppliedVoucher(null);
-    setPromoCodeInput("");
-    setVoucherSuccess(null);
-    setVoucherError(null);
-    handleDismiss();
   };
 
   const handleClose = () => {
@@ -608,6 +632,13 @@ export function CheckoutSheet({
                 <View className="flex-row gap-2 mb-3">
                   <Pressable
                     onPress={() => {
+                      if (!storeDeliveryEnabled) {
+                        showError(
+                          "Counter Pickup Only",
+                          "This store currently offers counter self-pickup only."
+                        );
+                        return;
+                      }
                       if (!codEligibility.eligible) {
                         showError(
                           "COD Delivery Suspended",
@@ -618,7 +649,7 @@ export function CheckoutSheet({
                       setFulfillment("delivery");
                     }}
                     className={`flex-1 p-2.5 rounded-xl border flex-row items-center gap-2 ${
-                      !codEligibility.eligible
+                      !codEligibility.eligible || !storeDeliveryEnabled
                         ? "bg-gray-100 border-gray-200 opacity-60"
                         : fulfillment === "delivery"
                         ? "bg-orange-50/80 border-[#EA5410]"
@@ -627,24 +658,26 @@ export function CheckoutSheet({
                   >
                     <View
                       className={`w-7 h-7 rounded-lg items-center justify-center ${
-                        fulfillment === "delivery" ? "bg-orange-100" : "bg-gray-100"
+                        fulfillment === "delivery" && storeDeliveryEnabled ? "bg-orange-100" : "bg-gray-100"
                       }`}
                     >
                       <Ionicons
                         name="bicycle"
                         size={16}
-                        color={fulfillment === "delivery" ? "#EA5410" : "#6B7280"}
+                        color={fulfillment === "delivery" && storeDeliveryEnabled ? "#EA5410" : "#6B7280"}
                       />
                     </View>
                     <View className="flex-1">
                       <Text
                         className={`text-xs font-black ${
-                          fulfillment === "delivery" ? "text-gray-900" : "text-gray-700"
+                          fulfillment === "delivery" && storeDeliveryEnabled ? "text-gray-900" : "text-gray-700"
                         }`}
                       >
                         COD Delivery
                       </Text>
-                      <Text className="text-[9px] text-gray-500">Mati Rider (₱35)</Text>
+                      <Text className="text-[9px] text-gray-500">
+                        {!storeDeliveryEnabled ? "Pickup only" : "Mati Rider (₱35)"}
+                      </Text>
                     </View>
                   </Pressable>
 
@@ -1043,19 +1076,25 @@ export function CheckoutSheet({
                   </Pressable>
 
                   <Pressable
-                    onPress={() => handleSubmit(handleDismiss)}
-                    disabled={!codEligibility.eligible && fulfillment === "delivery"}
+                    onPress={() => void handleSubmit(handleDismiss)}
+                    disabled={isSubmitting || (!codEligibility.eligible && fulfillment === "delivery")}
                     className={`flex-[2] py-3 rounded-xl flex-row items-center justify-center gap-1.5 shadow-xs ${
-                      !codEligibility.eligible && fulfillment === "delivery"
+                      isSubmitting || (!codEligibility.eligible && fulfillment === "delivery")
                         ? "bg-gray-300 opacity-60"
                         : "bg-[#EA5410] active:opacity-95"
                     }`}
                   >
-                    <Ionicons name="checkmark-circle" size={15} color="white" />
+                    {isSubmitting ? (
+                      <ActivityIndicator size="small" color="white" />
+                    ) : (
+                      <Ionicons name="checkmark-circle" size={15} color="white" />
+                    )}
                     <Text className="text-white font-black text-xs">
-                      {fulfillment === "pickup"
-                        ? `Place Pickup Order (₱${total}) 🛍️`
-                        : `Place COD Order (₱${total}) 🚀`}
+                      {isSubmitting
+                        ? "Placing Order..."
+                        : fulfillment === "pickup"
+                          ? `Place Pickup Order (₱${total})`
+                          : `Place COD Order (₱${total})`}
                     </Text>
                   </Pressable>
                 </View>
