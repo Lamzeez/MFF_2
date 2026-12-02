@@ -21,14 +21,26 @@ export function OfflineBanner() {
           </View>
 
           <Pressable
-            onPress={() => retryConnection()}
+            onPress={() => {
+              void retryConnection();
+            }}
             disabled={isReconnecting}
             accessibilityRole="button"
-            accessibilityLabel="Retry connection"
-            className="bg-amber-700/80 active:bg-amber-800 px-2.5 py-1 rounded-lg flex-row items-center gap-1.5 shrink-0"
+            accessibilityLabel={isReconnecting ? "Retrying connection" : "Retry connection"}
+            accessibilityState={{ busy: isReconnecting, disabled: isReconnecting }}
+            className={`bg-amber-700/80 active:bg-amber-800 px-3 py-1.5 rounded-lg flex-row items-center justify-center gap-1.5 shrink-0 min-w-[88px] ${
+              isReconnecting ? "opacity-85 cursor-wait" : "cursor-pointer"
+            }`}
           >
             {isReconnecting ? (
-              <ActivityIndicator size="small" color="white" />
+              <>
+                <ActivityIndicator
+                  size="small"
+                  color="#FFFFFF"
+                  style={{ width: 14, height: 14, transform: [{ scale: 0.78 }] }}
+                />
+                <Text className="text-white text-xs font-extrabold">Retrying...</Text>
+              </>
             ) : (
               <>
                 <Ionicons name="refresh" size={12} color="white" />

@@ -23,9 +23,10 @@ export function useNetworkStatus(): NetworkStatus {
   const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
   const [wasOffline, setWasOffline] = useState<boolean>(false);
   const wasOfflineRef = useRef<boolean>(false);
+  const retryingRef = useRef<boolean>(false);
 
-  const checkConnectivity = useCallback(async (): Promise<boolean> => {
-    if (Platform.OS === "web" && typeof navigator !== "undefined") {
+  const checkConnectivity = useCallback(async (forceProbe: boolean = false): Promise<boolean> => {
+    if (!forceProbe && Platform.OS === "web" && typeof navigator !== "undefined") {
       const online = navigator.onLine;
       if (!online) {
         setIsOffline(true);
@@ -45,6 +46,7 @@ export function useNetworkStatus(): NetworkStatus {
 
       const res = await fetch(probeUrl, {
         method: "HEAD",
+        cache: "no-store",
         signal: controller.signal,
       }).catch(() => null);
 
@@ -78,11 +80,20 @@ export function useNetworkStatus(): NetworkStatus {
   }, []);
 
   const retryConnection = useCallback(async (): Promise<boolean> => {
+    if (retryingRef.current) return false;
+    retryingRef.current = true;
     setIsReconnecting(true);
+    const startedAt = Date.now();
     try {
-      const ok = await checkConnectivity();
+      const ok = await checkConnectivity(true);
+      const elapsed = Date.now() - startedAt;
+      const minSpinnerMs = 600;
+      if (elapsed < minSpinnerMs) {
+        await new Promise<void>((resolve) => setTimeout(resolve, minSpinnerMs - elapsed));
+      }
       return ok;
     } finally {
+      retryingRef.current = false;
       setIsReconnecting(false);
     }
   }, [checkConnectivity]);

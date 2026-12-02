@@ -1850,3 +1850,15 @@ test("Phase 89: Community public profile modal renders unclipped avatar over cov
   assert.equal(communitySrc.includes("setReturnToPostDetailId(activePostDetailId)"), true);
   assert.equal(communitySrc.includes("setActivePostDetailId(returnToPostDetailId)"), true);
 });
+
+test("Phase 90: OfflineBanner Retry button renders a compact loading spinner with Retrying state and minimum feedback duration", () => {
+  const bannerSrc = readSource("components/ui/OfflineBanner.tsx");
+  const networkHookSrc = readSource("hooks/useNetworkStatus.ts");
+
+  assert.equal(bannerSrc.includes("ActivityIndicator"), true);
+  assert.equal(bannerSrc.includes("Retrying..."), true);
+  assert.equal(bannerSrc.includes("accessibilityState={{ busy: isReconnecting, disabled: isReconnecting }}"), true);
+  assert.equal(networkHookSrc.includes("minSpinnerMs"), true);
+  assert.equal(networkHookSrc.includes("checkConnectivity(true)"), true);
+  assert.equal(networkHookSrc.includes("retryingRef.current"), true);
+});

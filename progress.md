@@ -2,7 +2,16 @@
 
 > Living project memory for Codex/agents. Update after meaningful
 > development sessions. Last repository review used for this snapshot:
-> 2026-12-02.
+> 2026-12-03.
+
+## Phase 90: Offline Banner Retry Loading Indicator & Live Probe Feedback (2026-12-03)
+
+### Completed Work
+- **Visible Retry Loading State (`hooks/useNetworkStatus.ts`, `components/ui/OfflineBanner.tsx`)**:
+  - Updated `retryConnection()` in `hooks/useNetworkStatus.ts` to guard against overlapping taps (`retryingRef`), force a fresh `no-store` HEAD probe (`checkConnectivity(true)`), and guarantee a minimum `600ms` visible loading duration so fast offline failures on web never clear the spinner before the browser paints a frame.
+  - Updated `OfflineBanner.tsx` Retry button to render a compact inline `ActivityIndicator` next to `Retrying...` with stable width (`min-w-[88px]`) and `accessibilityState={{ busy: isReconnecting, disabled: isReconnecting }}`.
+- **Verification**:
+  - Added Phase 90 test in `tests/foundation/responsive-layout.test.ts` verifying the compact spinner, `Retrying...` state, forced probe, and minimum visible spinner duration.
 
 ## Phase 89: Community Public Profile Modal Avatar Clipping Fix & Return-to-Viewed-Post Restoration (2026-12-02)
 
