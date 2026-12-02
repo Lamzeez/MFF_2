@@ -316,10 +316,9 @@ export default function StoreAdminLayout() {
               <Text className="text-gray-900 text-sm font-bold tracking-tight leading-tight">
                 Mati FoodFinder
               </Text>
-              <View className="flex-row items-center gap-1.5 mt-0.5">
-                <View className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                <Text className="text-gray-400 text-[11px] font-medium">Merchant Portal</Text>
-              </View>
+              <Text className="text-gray-400 text-[11px] font-medium mt-0.5">
+                Merchant Portal
+              </Text>
             </View>
           </View>
 

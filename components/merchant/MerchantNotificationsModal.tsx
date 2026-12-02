@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { MerchantFilterDropdown } from "./MerchantFilterDropdown";
 
 export interface MerchantNotificationItem {
   id: string;
@@ -128,78 +129,60 @@ export function MerchantNotificationsModal({
             </View>
           </View>
 
-          {/* Clean Filter Pills */}
-          <View className="px-4 py-2.5 border-b border-gray-100 flex-row items-center gap-1.5 bg-gray-50/60">
-            {(
-              [
-                { id: "all", label: "All" },
-                { id: "orders", label: "Orders" },
-                { id: "bookings", label: "Bookings" },
-                { id: "billing", label: "Billing" },
-              ] as const
-            ).map((tab) => {
-              const active = filter === tab.id;
-              return (
-                <Pressable
-                  key={tab.id}
-                  onPress={() => setFilter(tab.id)}
-                  className={`px-2.5 py-1 rounded-lg border cursor-pointer ${
-                    active
-                      ? "bg-[#EA5410] border-[#EA5410]"
-                      : "bg-white border-gray-200 hover:bg-gray-50"
-                  }`}
-                >
-                  <Text
-                    className={`text-[11px] font-semibold ${
-                      active ? "text-white" : "text-gray-600"
-                    }`}
-                  >
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          {/* Dropdown Filter Bar */}
+          <View className="px-4 py-2.5 border-b border-gray-100 flex-row items-center justify-between bg-gray-50/60">
+            <MerchantFilterDropdown
+              label="Category"
+              value={filter}
+              options={[
+                { value: "all", label: "All" },
+                { value: "orders", label: "Orders" },
+                { value: "bookings", label: "Bookings" },
+                { value: "billing", label: "Billing" },
+              ]}
+              onChange={setFilter}
+              minWidth={150}
+            />
+            <Text className="text-[11px] text-gray-400">{filtered.length} items</Text>
           </View>
 
-          {/* Fixed-Height Scrollable Notification Feed */}
-          <ScrollView className="max-h-[380px]" contentContainerStyle={{ padding: 12, gap: 8 }}>
+          {/* True Fixed-Height Scrollable Notification Feed */}
+          <View style={{ height: 360 }}>
             {filtered.length === 0 ? (
-              <View className="py-10 items-center justify-center">
+              <View className="flex-1 items-center justify-center px-4">
                 <Ionicons name="notifications-off-outline" size={24} color="#9CA3AF" />
                 <Text className="text-xs font-semibold text-gray-600 mt-2">
-                  No notifications yet
-                </Text>
-                <Text className="text-[11px] text-gray-400 text-center mt-0.5">
-                  Real-time order, booking, and billing alerts will appear here.
+                  No notifications
                 </Text>
               </View>
             ) : (
-              filtered.map((item) => {
-                const isUnread = !readIds[item.id];
-                const isWarning = item.priority === "warning";
-                return (
-                  <Pressable
-                    key={item.id}
-                    onPress={() => {
-                      onMarkRead(item.id);
-                      if (item.actionTab && onNavigateTab) {
-                        onNavigateTab(item.actionTab);
-                        onClose();
-                      }
-                    }}
-                    className={`p-3 rounded-xl border cursor-pointer ${
-                      isWarning
-                        ? "bg-amber-50/70 border-amber-200"
-                        : isUnread
-                          ? "bg-orange-50/40 border-orange-200/80"
-                          : "bg-white border-gray-200/80"
-                    }`}
-                  >
-                    <View className="flex-row items-start justify-between gap-2">
-                      <View className="flex-row items-center gap-1.5 flex-1">
-                        {isUnread && (
-                          <View className="w-1.5 h-1.5 rounded-full bg-[#EA5410] shrink-0" />
-                        )}
+              <ScrollView
+                className="flex-1"
+                contentContainerStyle={{ padding: 12, gap: 8 }}
+                showsVerticalScrollIndicator
+              >
+                {filtered.map((item) => {
+                  const isUnread = !readIds[item.id];
+                  const isWarning = item.priority === "warning";
+                  return (
+                    <Pressable
+                      key={item.id}
+                      onPress={() => {
+                        onMarkRead(item.id);
+                        if (item.actionTab && onNavigateTab) {
+                          onNavigateTab(item.actionTab);
+                          onClose();
+                        }
+                      }}
+                      className={`p-3 rounded-xl border cursor-pointer ${
+                        isWarning
+                          ? "bg-amber-50/70 border-amber-200"
+                          : isUnread
+                            ? "bg-orange-50/40 border-orange-200/80"
+                            : "bg-white border-gray-200"
+                      }`}
+                    >
+                      <View className="flex-row items-start justify-between gap-2">
                         <Text
                           className={`text-xs flex-1 ${
                             isUnread ? "font-bold text-gray-900" : "font-semibold text-gray-700"
@@ -208,26 +191,26 @@ export function MerchantNotificationsModal({
                         >
                           {item.title}
                         </Text>
-                      </View>
-                      <Text className="text-[10px] text-gray-400 shrink-0">
-                        {formatShortTime(item.timestamp)}
-                      </Text>
-                    </View>
-
-                    <Text className="text-[11px] text-gray-600 leading-4 mt-1">{item.body}</Text>
-
-                    {item.actionLabel && item.actionTab && onNavigateTab ? (
-                      <View className="mt-2 self-start">
-                        <Text className="text-[11px] font-bold text-[#EA5410]">
-                          {item.actionLabel}
+                        <Text className="text-[10px] text-gray-400 shrink-0">
+                          {formatShortTime(item.timestamp)}
                         </Text>
                       </View>
-                    ) : null}
-                  </Pressable>
-                );
-              })
+
+                      <Text className="text-[11px] text-gray-600 leading-4 mt-1">{item.body}</Text>
+
+                      {item.actionLabel && item.actionTab && onNavigateTab ? (
+                        <View className="mt-2 self-start">
+                          <Text className="text-[11px] font-bold text-[#EA5410]">
+                            {item.actionLabel}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             )}
-          </ScrollView>
+          </View>
         </View>
       </View>
     </Modal>

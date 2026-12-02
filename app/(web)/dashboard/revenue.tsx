@@ -16,6 +16,7 @@ import {
   type LiveOrder,
 } from "../../../services/orders";
 import { computeMerchantRevenueSummary } from "../../../lib/merchant-ops";
+import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
 
 type SettlementFilter = "all" | "pending" | "remitted";
 type HistoryFilter = "all" | "delivery" | "pickup";
@@ -128,31 +129,47 @@ export default function StoreRevenue() {
     }
   };
 
+  const settlementOptions = useMemo(
+    () => [
+      { value: "all" as const, label: `All (${settlementData.orders.length})` },
+      {
+        value: "pending" as const,
+        label: `Pending (${settlementData.orders.filter((o) => !o.isRemitted).length})`,
+      },
+      {
+        value: "remitted" as const,
+        label: `Settled (${settlementData.orders.filter((o) => o.isRemitted).length})`,
+      },
+    ],
+    [settlementData.orders]
+  );
+
+  const historyOptions = useMemo(
+    () => [
+      { value: "all" as const, label: "All" },
+      { value: "delivery" as const, label: "Delivery" },
+      { value: "pickup" as const, label: "Pickup" },
+    ],
+    []
+  );
+
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-5xl self-center">
       {/* Header */}
       <View className="flex-row items-center justify-between gap-3 mb-5">
-        <View className="flex-1 min-w-0">
-          <Text className="text-[10px] font-bold text-[#EA5410] uppercase tracking-wider mb-0.5">
-            Financials
-          </Text>
-          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-            Revenue
-          </Text>
-          <Text className="text-gray-500 text-xs mt-0.5">
-            Completed order sales and rider cash settlements.
-          </Text>
-        </View>
+        <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
+          Revenue
+        </Text>
 
         <Pressable
           onPress={() => void loadRevenueData(true)}
           disabled={refreshing || loading}
-          className="h-9 px-3 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1.5 cursor-pointer"
+          className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1.5 cursor-pointer"
         >
           {refreshing ? (
             <ActivityIndicator size="small" color="#374151" />
           ) : (
-            <Ionicons name="refresh" size={14} color="#374151" />
+            <Ionicons name="refresh" size={13} color="#374151" />
           )}
           <Text className="text-xs font-semibold text-gray-700">Refresh</Text>
         </Pressable>
@@ -161,32 +178,32 @@ export default function StoreRevenue() {
       {/* Revenue KPI Row (Completed Orders Only) */}
       <View className="flex-row flex-wrap gap-3 mb-5">
         <View className="flex-1 min-w-[180px] bg-white border border-gray-200 rounded-xl p-4">
-          <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+          <Text className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
             Today's Gross Sales
           </Text>
           <Text className="text-2xl font-bold text-gray-900 mt-1 tabular-nums">
             ₱{revenueSummary.todayGrossSales.toFixed(2)}
           </Text>
           <Text className="text-[11px] text-gray-500 mt-1">
-            {revenueSummary.todayCompletedOrders} completed today
+            {revenueSummary.todayCompletedOrders} completed
           </Text>
         </View>
 
         <View className="flex-1 min-w-[180px] bg-white border border-gray-200 rounded-xl p-4">
-          <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+          <Text className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
             Total Completed Sales
           </Text>
           <Text className="text-2xl font-bold text-gray-900 mt-1 tabular-nums">
             ₱{revenueSummary.allTimeGrossSales.toFixed(2)}
           </Text>
           <Text className="text-[11px] text-gray-500 mt-1">
-            {revenueSummary.allTimeCompletedOrders} completed orders
+            {revenueSummary.allTimeCompletedOrders} orders
           </Text>
         </View>
 
         <View className="flex-1 min-w-[180px] bg-white border border-gray-200 rounded-xl p-4">
-          <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-            Average Order Value
+          <Text className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
+            Average Order
           </Text>
           <Text className="text-2xl font-bold text-gray-900 mt-1 tabular-nums">
             ₱{revenueSummary.averageOrderValue.toFixed(2)}
@@ -197,99 +214,62 @@ export default function StoreRevenue() {
         </View>
 
         <View className="flex-1 min-w-[180px] bg-white border border-gray-200 rounded-xl p-4">
-          <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+          <Text className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
             Pending Rider Cash
           </Text>
           <Text className="text-2xl font-bold text-[#EA5410] mt-1 tabular-nums">
             ₱{settlementData.totalPendingRemittance.toFixed(2)}
           </Text>
           <Text className="text-[11px] text-gray-500 mt-1">
-            Remitted: ₱{settlementData.totalRemitted.toFixed(2)}
+            Settled: ₱{settlementData.totalRemitted.toFixed(2)}
           </Text>
         </View>
       </View>
 
-      {/* Rider Cash Settlement (Standardized Replacement for COD Courier Cash Settlement) */}
+      {/* Rider Cash Settlement (Fixed-Height Container + Dropdown Filter) */}
       <View className="bg-white rounded-2xl border border-gray-200 p-5 mb-5">
-        <View className="flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3.5 border-b border-gray-100 mb-4">
-          <View>
-            <Text className="text-sm font-bold text-gray-900">Rider Cash Settlement</Text>
-            <Text className="text-[11px] text-gray-500 mt-0.5">
-              Completed COD deliveries reconciled with independent riders.
-            </Text>
-          </View>
+        <View className="flex-row justify-between items-center gap-3 pb-3.5 border-b border-gray-100 mb-3.5">
+          <Text className="text-sm font-bold text-gray-900">Rider Cash Settlement</Text>
 
-          <View className="flex-row items-center gap-1.5">
-            {(
-              [
-                { id: "all", label: `All (${settlementData.orders.length})` },
-                {
-                  id: "pending",
-                  label: `Pending (${settlementData.orders.filter((o) => !o.isRemitted).length})`,
-                },
-                {
-                  id: "remitted",
-                  label: `Settled (${settlementData.orders.filter((o) => o.isRemitted).length})`,
-                },
-              ] as const
-            ).map((tab) => {
-              const active = settlementFilter === tab.id;
-              return (
-                <Pressable
-                  key={tab.id}
-                  onPress={() => setSettlementFilter(tab.id)}
-                  className={`px-2.5 py-1 rounded-lg border cursor-pointer ${
-                    active
-                      ? "bg-[#EA5410] border-[#EA5410]"
-                      : "bg-white border-gray-200 hover:bg-gray-50"
-                  }`}
-                >
-                  <Text
-                    className={`text-[11px] font-semibold ${
-                      active ? "text-white" : "text-gray-600"
-                    }`}
-                  >
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <MerchantFilterDropdown
+            label="Status"
+            value={settlementFilter}
+            options={settlementOptions}
+            onChange={setSettlementFilter}
+            minWidth={150}
+          />
         </View>
 
-        {loading ? (
-          <View className="py-8 items-center justify-center">
-            <ActivityIndicator size="small" color="#EA5410" />
-            <Text className="text-xs text-gray-400 mt-2">Loading cash settlements...</Text>
-          </View>
-        ) : filteredSettlementOrders.length === 0 ? (
-          <View className="bg-gray-50 border border-gray-200 p-6 rounded-xl items-center">
-            <Ionicons name="cash-outline" size={22} color="#9CA3AF" />
-            <Text className="text-xs font-semibold text-gray-600 mt-2">No settlement records yet</Text>
-            <Text className="text-[11px] text-gray-400 text-center mt-0.5">
-              Completed COD deliveries will appear here once delivered.
-            </Text>
-          </View>
-        ) : (
-          <ScrollView className="max-h-[340px]" contentContainerStyle={{ gap: 10 }}>
-            {filteredSettlementOrders.map((ord) => {
-              const isPendingConfirm = pendingConfirmOrderId === ord.orderId;
-              const isConfirming = confirmingOrderId === ord.orderId;
+        <View style={{ height: 320 }}>
+          {loading ? (
+            <View className="flex-1 items-center justify-center">
+              <ActivityIndicator size="small" color="#EA5410" />
+              <Text className="text-xs text-gray-400 mt-2">Loading settlements...</Text>
+            </View>
+          ) : filteredSettlementOrders.length === 0 ? (
+            <View className="flex-1 bg-gray-50 border border-gray-200 rounded-xl items-center justify-center px-4">
+              <Ionicons name="cash-outline" size={22} color="#9CA3AF" />
+              <Text className="text-xs font-semibold text-gray-600 mt-2">No settlement records</Text>
+            </View>
+          ) : (
+            <ScrollView
+              className="flex-1"
+              contentContainerStyle={{ gap: 10, paddingRight: 2 }}
+              showsVerticalScrollIndicator
+            >
+              {filteredSettlementOrders.map((ord) => {
+                const isPendingConfirm = pendingConfirmOrderId === ord.orderId;
+                const isConfirming = confirmingOrderId === ord.orderId;
 
-              return (
-                <View
-                  key={ord.orderId}
-                  className="bg-gray-50/70 border border-gray-200 p-3.5 rounded-xl flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5"
-                >
-                  <View className="flex-1 min-w-0">
-                    <View className="flex-row items-center gap-2 flex-wrap">
-                      <Text className="text-xs font-bold text-gray-900">{ord.orderNumber}</Text>
-                      <Text className="text-xs text-gray-500">{ord.customerName}</Text>
-                      <View
-                        className={`px-2 py-0.5 rounded-full ${
-                          ord.isRemitted ? "bg-emerald-50 border border-emerald-200" : "bg-amber-50 border border-amber-200"
-                        }`}
-                      >
+                return (
+                  <View
+                    key={ord.orderId}
+                    className="bg-gray-50/70 border border-gray-200 p-3.5 rounded-xl flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5"
+                  >
+                    <View className="flex-1 min-w-0">
+                      <View className="flex-row items-center gap-2 flex-wrap">
+                        <Text className="text-xs font-bold text-gray-900">{ord.orderNumber}</Text>
+                        <Text className="text-xs text-gray-500">{ord.customerName}</Text>
                         <Text
                           className={`text-[10px] font-bold uppercase ${
                             ord.isRemitted ? "text-emerald-700" : "text-amber-700"
@@ -298,151 +278,126 @@ export default function StoreRevenue() {
                           {ord.isRemitted ? "Settled" : "Pending"}
                         </Text>
                       </View>
+                      <Text className="text-[11px] text-gray-500 mt-1">
+                        Rider: {ord.riderName || "Independent Rider"} · Food Amount:{" "}
+                        <Text className="font-bold text-gray-900">₱{ord.subtotal.toFixed(2)}</Text>
+                      </Text>
                     </View>
-                    <Text className="text-[11px] text-gray-500 mt-1">
-                      Rider: {ord.riderName || "Independent Rider"} · Food Amount:{" "}
-                      <Text className="font-bold text-gray-900">₱{ord.subtotal.toFixed(2)}</Text>
-                    </Text>
-                  </View>
 
-                  {!ord.isRemitted && (
-                    <View className="flex-row items-center gap-1.5 shrink-0">
-                      {isPendingConfirm ? (
-                        <>
+                    {!ord.isRemitted && (
+                      <View className="flex-row items-center gap-1.5 shrink-0">
+                        {isPendingConfirm ? (
+                          <>
+                            <Pressable
+                              onPress={() => setPendingConfirmOrderId(null)}
+                              disabled={isConfirming}
+                              className="h-8 px-3 rounded-lg bg-white border border-gray-200 items-center justify-center cursor-pointer"
+                            >
+                              <Text className="text-[11px] font-semibold text-gray-600">Cancel</Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => void handleConfirmRemittance(ord.orderId, ord.subtotal)}
+                              disabled={isConfirming}
+                              className="h-8 px-3 rounded-lg bg-[#EA5410] hover:bg-[#D04508] flex-row items-center gap-1.5 cursor-pointer"
+                            >
+                              {isConfirming && <ActivityIndicator size="small" color="white" />}
+                              <Text className="text-[11px] font-bold text-white">
+                                Confirm ₱{ord.subtotal.toFixed(2)}
+                              </Text>
+                            </Pressable>
+                          </>
+                        ) : (
                           <Pressable
-                            onPress={() => setPendingConfirmOrderId(null)}
-                            disabled={isConfirming}
-                            className="h-8 px-3 rounded-lg bg-white border border-gray-200 items-center justify-center cursor-pointer"
+                            onPress={() => setPendingConfirmOrderId(ord.orderId)}
+                            className="h-8 px-3 rounded-lg bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
                           >
-                            <Text className="text-[11px] font-semibold text-gray-600">Cancel</Text>
+                            <Text className="text-[11px] font-bold text-white">Confirm Cash</Text>
                           </Pressable>
-                          <Pressable
-                            onPress={() => void handleConfirmRemittance(ord.orderId, ord.subtotal)}
-                            disabled={isConfirming}
-                            className="h-8 px-3 rounded-lg bg-[#EA5410] hover:bg-[#D04508] flex-row items-center gap-1.5 cursor-pointer"
-                          >
-                            {isConfirming && <ActivityIndicator size="small" color="white" />}
-                            <Text className="text-[11px] font-bold text-white">
-                              Confirm ₱{ord.subtotal.toFixed(2)}
-                            </Text>
-                          </Pressable>
-                        </>
-                      ) : (
-                        <Pressable
-                          onPress={() => setPendingConfirmOrderId(ord.orderId)}
-                          className="h-8 px-3 rounded-lg bg-gray-900 hover:bg-black flex-row items-center gap-1.5 cursor-pointer"
-                        >
-                          <Ionicons name="checkmark-done" size={13} color="white" />
-                          <Text className="text-[11px] font-bold text-white">Confirm Cash</Text>
-                        </Pressable>
-                      )}
-                    </View>
-                  )}
-                </View>
-              );
-            })}
-          </ScrollView>
-        )}
+                        )}
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
+            </ScrollView>
+          )}
+        </View>
       </View>
 
-      {/* Completed Sales History (Fixed-Height Scrollable Container) */}
+      {/* Completed Orders (Fixed-Height Container + Dropdown Filter) */}
       <View className="bg-white rounded-2xl border border-gray-200 p-5 mb-6">
-        <View className="flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3.5 border-b border-gray-100 mb-4">
-          <View>
-            <Text className="text-sm font-bold text-gray-900">Completed Orders</Text>
-            <Text className="text-[11px] text-gray-500 mt-0.5">
-              Only delivered or picked-up orders count toward gross sales.
-            </Text>
-          </View>
+        <View className="flex-row justify-between items-center gap-3 pb-3.5 border-b border-gray-100 mb-3.5">
+          <Text className="text-sm font-bold text-gray-900">Completed Orders</Text>
 
-          <View className="flex-row items-center gap-1.5">
-            {(
-              [
-                { id: "all", label: "All" },
-                { id: "delivery", label: "Delivery" },
-                { id: "pickup", label: "Pickup" },
-              ] as const
-            ).map((tab) => {
-              const active = historyFilter === tab.id;
-              return (
-                <Pressable
-                  key={tab.id}
-                  onPress={() => setHistoryFilter(tab.id)}
-                  className={`px-2.5 py-1 rounded-lg border cursor-pointer ${
-                    active
-                      ? "bg-[#EA5410] border-[#EA5410]"
-                      : "bg-white border-gray-200 hover:bg-gray-50"
-                  }`}
-                >
-                  <Text
-                    className={`text-[11px] font-semibold ${
-                      active ? "text-white" : "text-gray-600"
-                    }`}
-                  >
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <MerchantFilterDropdown
+            label="Type"
+            value={historyFilter}
+            options={historyOptions}
+            onChange={setHistoryFilter}
+            minWidth={135}
+          />
         </View>
 
-        {loading ? (
-          <View className="py-8 items-center justify-center">
-            <ActivityIndicator size="small" color="#EA5410" />
-          </View>
-        ) : completedHistory.length === 0 ? (
-          <View className="bg-gray-50 border border-gray-200 p-6 rounded-xl items-center">
-            <Ionicons name="receipt-outline" size={22} color="#9CA3AF" />
-            <Text className="text-xs font-semibold text-gray-600 mt-2">
-              No completed orders yet
-            </Text>
-          </View>
-        ) : (
-          <ScrollView className="max-h-[320px]" contentContainerStyle={{ gap: 8 }}>
-            {completedHistory.map((order) => {
-              const completedDate = new Date(order.updatedAt || order.createdAt);
-              const dateLabel = Number.isNaN(completedDate.getTime())
-                ? "Completed"
-                : completedDate.toLocaleString("en-PH", {
-                    month: "short",
-                    day: "numeric",
-                    hour: "numeric",
-                    minute: "2-digit",
-                    hour12: true,
-                  });
+        <View style={{ height: 320 }}>
+          {loading ? (
+            <View className="flex-1 items-center justify-center">
+              <ActivityIndicator size="small" color="#EA5410" />
+            </View>
+          ) : completedHistory.length === 0 ? (
+            <View className="flex-1 bg-gray-50 border border-gray-200 rounded-xl items-center justify-center px-4">
+              <Ionicons name="receipt-outline" size={22} color="#9CA3AF" />
+              <Text className="text-xs font-semibold text-gray-600 mt-2">
+                No completed orders
+              </Text>
+            </View>
+          ) : (
+            <ScrollView
+              className="flex-1"
+              contentContainerStyle={{ gap: 8, paddingRight: 2 }}
+              showsVerticalScrollIndicator
+            >
+              {completedHistory.map((order) => {
+                const completedDate = new Date(order.updatedAt || order.createdAt);
+                const dateLabel = Number.isNaN(completedDate.getTime())
+                  ? "Completed"
+                  : completedDate.toLocaleString("en-PH", {
+                      month: "short",
+                      day: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                      hour12: true,
+                    });
 
-              return (
-                <View
-                  key={order.id}
-                  className="bg-gray-50/70 border border-gray-200 rounded-xl px-3.5 py-3 flex-row items-center justify-between gap-3"
-                >
-                  <View className="flex-1 min-w-0">
-                    <View className="flex-row items-center gap-2 flex-wrap">
-                      <Text className="text-xs font-bold text-gray-900">{order.orderNumber}</Text>
-                      <Text className="text-xs text-gray-600">{order.customerName}</Text>
-                      <View className="px-2 py-0.5 rounded-md bg-white border border-gray-200">
-                        <Text className="text-[10px] font-semibold text-gray-600 capitalize">
+                return (
+                  <View
+                    key={order.id}
+                    className="bg-gray-50/70 border border-gray-200 rounded-xl px-3.5 py-3 flex-row items-center justify-between gap-3"
+                  >
+                    <View className="flex-1 min-w-0">
+                      <View className="flex-row items-center gap-2 flex-wrap">
+                        <Text className="text-xs font-bold text-gray-900">{order.orderNumber}</Text>
+                        <Text className="text-xs text-gray-600">{order.customerName}</Text>
+                        <Text className="text-[10px] font-semibold text-gray-500 uppercase">
                           {order.fulfillmentType}
                         </Text>
                       </View>
+                      <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                        {dateLabel}
+                        {order.fulfillmentType === "delivery" && order.riderName
+                          ? ` · Rider: ${order.riderName}`
+                          : ""}
+                      </Text>
                     </View>
-                    <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
-                      {dateLabel}
-                      {order.fulfillmentType === "delivery" && order.riderName
-                        ? ` · Rider: ${order.riderName}`
-                        : ""}
+
+                    <Text className="text-sm font-bold text-gray-900 tabular-nums shrink-0">
+                      ₱{Number(order.total || 0).toFixed(2)}
                     </Text>
                   </View>
-
-                  <Text className="text-sm font-bold text-gray-900 tabular-nums shrink-0">
-                    ₱{Number(order.total || 0).toFixed(2)}
-                  </Text>
-                </View>
-              );
-            })}
-          </ScrollView>
-        )}
+                );
+              })}
+            </ScrollView>
+          )}
+        </View>
       </View>
     </View>
   );

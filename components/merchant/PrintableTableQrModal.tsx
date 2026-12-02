@@ -176,7 +176,7 @@ export function PrintableTableQrModal({
       }
     } else {
       Alert.alert(
-        "Table Stand Ready! 🖨️",
+        "Table Stand Ready",
         `High-resolution QR Stand generated for ${storeName} - ${selectedTable}.\n\nPayload: ${checkInPayload}\n\nOn computer web, click 'Print Stand' to open the instant A6 print template.`
       );
     }

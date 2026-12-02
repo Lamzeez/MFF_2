@@ -29,6 +29,7 @@ import {
   ImageUploadDropzone,
   type SelectedMerchantImageAsset,
 } from "../../../components/merchant/ImageUploadDropzone";
+import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
 import {
   MAX_MENU_ITEM_IMAGE_BYTES,
   type MenuItemFieldErrors,
@@ -552,21 +553,13 @@ export default function MenuManager() {
     <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
       {/* Page Header */}
       <View className="mb-5 flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-        <View>
-          <Text className="text-[10px] font-bold text-[#EA5410] uppercase tracking-wider mb-0.5">
-            Catalog Management
-          </Text>
-          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-            Store Menu Manager
-          </Text>
-          <Text className="text-gray-500 text-xs mt-0.5">
-            Configure item prices, descriptions, photos, and availability toggles for your store.
-          </Text>
-        </View>
+        <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
+          Menu Manager
+        </Text>
 
         <View className="flex-row items-center gap-2">
           <View className="px-2.5 py-1 rounded-lg border bg-white border-gray-200">
-            <Text className="text-[11px] font-bold text-gray-700">
+            <Text className="text-[11px] font-semibold text-gray-600">
               {menuItems.length}/{maxMenuItems} Items ({tierDef.name})
             </Text>
           </View>
@@ -577,18 +570,18 @@ export default function MenuManager() {
             className="h-8 bg-[#EA5410] px-3.5 rounded-lg hover:bg-[#D04508] transition-colors flex-row items-center gap-1.5 cursor-pointer"
           >
             <Ionicons name="add" size={14} color="white" />
-            <Text className="text-white font-bold text-[11px]">Add New Item</Text>
+            <Text className="text-white font-bold text-xs">Add New Item</Text>
           </Pressable>
         </View>
       </View>
 
-      {/* Search (Left) & Filters (Right) */}
-      <View className="flex-col lg:flex-row justify-between items-start lg:items-center gap-3 mb-4">
-        <View className="flex-row items-center gap-3 w-full lg:w-auto">
-          <View className="flex-1 lg:flex-none lg:w-80 h-9 bg-white border border-gray-200/90 rounded-xl px-3 shadow-2xs flex-row items-center gap-2">
-            <Ionicons name="search" size={14} color="#9CA3AF" />
+      {/* Search & Dropdown Filters */}
+      <View className="flex-col lg:flex-row justify-between items-stretch lg:items-center gap-2.5 mb-4">
+        <View className="flex-row items-center gap-3 flex-1">
+          <View className="flex-1 lg:max-w-xs h-8 bg-white border border-gray-200 rounded-lg px-2.5 flex-row items-center gap-2">
+            <Ionicons name="search-outline" size={13} color="#9CA3AF" />
             <TextInput
-              placeholder="Search item name, category, or description..."
+              placeholder="Search menu items..."
               value={search}
               onChangeText={(text) => setSearch(filterMenuSearchInput(text))}
               maxLength={100}
@@ -597,104 +590,76 @@ export default function MenuManager() {
             />
             {search ? (
               <Pressable onPress={() => setSearch("")}>
-                <Ionicons name="close-circle" size={14} color="#9CA3AF" />
+                <Ionicons name="close-circle" size={13} color="#9CA3AF" />
               </Pressable>
             ) : null}
           </View>
           {!loading && (
             <Text className="text-[11px] font-medium text-gray-400 hidden sm:flex tabular-nums">
-              Showing {filteredItems.length} of {menuItems.length}
+              {filteredItems.length} of {menuItems.length}
             </Text>
           )}
         </View>
 
-        <View className="flex-row flex-wrap items-center gap-1 bg-gray-100 p-1 rounded-xl min-h-[36px] self-start lg:self-auto">
-          {["All", "Available", "Sold Out"].map((f) => (
-            <Pressable
-              key={f}
-              onPress={() => setSelectedFilter(f)}
-              className={`h-7 px-3 rounded-lg items-center justify-center transition-colors cursor-pointer ${
-                selectedFilter === f ? "bg-white shadow-2xs" : "bg-transparent"
-              }`}
-            >
-              <Text
-                className={`text-[11px] font-semibold ${
-                  selectedFilter === f ? "text-[#EA5410]" : "text-gray-500"
-                }`}
-              >
-                {f}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        <View className="flex-row flex-wrap items-center gap-2">
+          <MerchantFilterDropdown
+            label="Status"
+            value={selectedFilter}
+            options={[
+              { value: "All", label: "All" },
+              { value: "Available", label: "Available" },
+              { value: "Sold Out", label: "Sold Out" },
+            ]}
+            onChange={setSelectedFilter}
+            minWidth={145}
+          />
 
-        {/* Dynamic Category Filter Pills */}
-        <View className="flex-row flex-wrap items-center gap-1.5 w-full pt-1">
-          <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mr-1">
-            Category:
-          </Text>
-          {["All", ...availableCategories].map((cat) => (
-            <Pressable
-              key={cat}
-              onPress={() => setSelectedCategoryFilter(cat)}
-              className={`h-6 px-2.5 rounded-lg border items-center justify-center cursor-pointer ${
-                selectedCategoryFilter === cat
-                  ? "bg-orange-50 border-[#EA5410]"
-                  : "bg-white border-gray-200 hover:bg-gray-50"
-              }`}
-            >
-              <Text
-                className={`text-[10px] font-semibold ${
-                  selectedCategoryFilter === cat ? "text-[#EA5410]" : "text-gray-600"
-                }`}
-              >
-                {cat}
-              </Text>
-            </Pressable>
-          ))}
+          <MerchantFilterDropdown
+            label="Category"
+            value={selectedCategoryFilter}
+            options={[
+              { value: "All", label: "All Categories" },
+              ...availableCategories.map((cat) => ({ value: cat, label: cat })),
+            ]}
+            onChange={setSelectedCategoryFilter}
+            minWidth={165}
+          />
         </View>
       </View>
 
-      {/* Menu Table Card */}
-      <View className="bg-white rounded-2xl shadow-2xs border border-gray-200/80 overflow-hidden mb-6">
-        {/* Table Header */}
-        <View className="hidden lg:flex flex-row bg-gray-50/90 px-5 py-3 border-b border-gray-200 gap-4">
-          <Text className="flex-1 min-w-[200px] font-bold text-[11px] text-gray-400 uppercase tracking-wider">
+      {/* Menu Table Card (True Fixed-Height Container) */}
+      <View className="bg-white rounded-2xl border border-gray-200 overflow-hidden mb-6">
+        <View className="hidden lg:flex flex-row bg-gray-50 px-5 py-3 border-b border-gray-200 gap-4">
+          <Text className="flex-1 min-w-[200px] font-semibold text-[11px] text-gray-400 uppercase tracking-wider">
             Item
           </Text>
-          <Text className="w-[100px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
+          <Text className="w-[100px] shrink-0 font-semibold text-[11px] text-gray-400 uppercase tracking-wider">
             Price (PHP)
           </Text>
-          <Text className="w-[155px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
+          <Text className="w-[155px] shrink-0 font-semibold text-[11px] text-gray-400 uppercase tracking-wider">
             Sold Out Toggle
           </Text>
-          <Text className="w-[100px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider text-right">
+          <Text className="w-[100px] shrink-0 font-semibold text-[11px] text-gray-400 uppercase tracking-wider text-right">
             Actions
           </Text>
         </View>
 
-        {loading ? (
-          <View className="py-14 items-center justify-center">
-            <ActivityIndicator size="small" color="#EA5410" />
-            <Text className="text-gray-400 mt-2 text-[11px] font-medium">
-              Loading store menu...
-            </Text>
-          </View>
-        ) : filteredItems.length === 0 ? (
-          <View className="py-12 items-center justify-center px-4">
-            <Ionicons name="restaurant-outline" size={28} color="#CBD5E1" />
-            <Text className="text-gray-700 font-bold text-xs mt-2.5">
-              {menuItems.length === 0 ? "No menu items added yet" : "No menu items match your filter"}
-            </Text>
-            <Text className="text-gray-400 text-[11px] mt-0.5 text-center">
-              {menuItems.length === 0
-                ? 'Click "Add New Item" to publish your first food or beverage listing.'
-                : "Try adjusting your search or availability filter."}
-            </Text>
-          </View>
-        ) : (
-          <ScrollView className="max-h-[520px]">
-            {filteredItems.map((item, idx) => {
+        <View style={{ height: 460 }}>
+          {loading ? (
+            <View className="flex-1 items-center justify-center">
+              <ActivityIndicator size="small" color="#EA5410" />
+              <Text className="text-gray-400 mt-2 text-xs">Loading menu...</Text>
+            </View>
+          ) : filteredItems.length === 0 ? (
+            <View className="flex-1 items-center justify-center px-4">
+              <Ionicons name="restaurant-outline" size={26} color="#CBD5E1" />
+              <Text className="text-gray-600 font-semibold text-xs mt-2">
+                {menuItems.length === 0 ? "No menu items yet" : "No matching menu items"}
+              </Text>
+            </View>
+          ) : (
+            <ScrollView className="flex-1" showsVerticalScrollIndicator>
+              {filteredItems.map((item, idx) => {
               const isLast = idx === filteredItems.length - 1;
               return (
                 <View
@@ -809,8 +774,9 @@ export default function MenuManager() {
                 </View>
               );
             })}
-          </ScrollView>
-        )}
+            </ScrollView>
+          )}
+        </View>
       </View>
 
       {/* Add / Edit Item Interactive Modal */}

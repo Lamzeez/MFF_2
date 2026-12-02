@@ -229,3 +229,45 @@ test("Phase 91: Static contracts verify Revenue tab, closed-store & saved-addres
   assert.equal(sqlSrc.includes("status = 'delivered'"), true);
   assert.equal(sqlSrc.includes("interval '15 minutes'"), true);
 });
+
+test("Phase 92: Merchant Portal enforces true fixed-height containers, dropdown filters, clean status badges, zero green sidebar dot, and zero emojis", () => {
+  const root = process.cwd();
+  const layoutSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/_layout.tsx"), "utf-8");
+  const billingSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/billing.tsx"), "utf-8");
+  const revenueSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/revenue.tsx"), "utf-8");
+  const overviewSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/index.tsx"), "utf-8");
+  const menuSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/menu.tsx"), "utf-8");
+  const profileSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/profile.tsx"), "utf-8");
+  const dropdownSrc = fs.readFileSync(
+    path.join(root, "components/merchant/MerchantFilterDropdown.tsx"),
+    "utf-8"
+  );
+
+  // Sidebar green dot removed before "Merchant Portal"
+  assert.equal(layoutSrc.includes("bg-emerald-500"), false);
+
+  // Billing removes redundant detailMessage date repetition and dot-pill Active badge
+  assert.equal(billingSrc.includes("subscriptionSummary.detailMessage"), false);
+  assert.equal(billingSrc.includes("w-1.5 h-1.5 rounded-full"), false);
+
+  // True fixed-height containers across all filtered lists
+  assert.equal(billingSrc.includes("style={{ height: 300 }}"), true);
+  assert.equal(revenueSrc.includes("style={{ height: 320 }}"), true);
+  assert.equal(overviewSrc.includes("style={{ height: 420 }}"), true);
+  assert.equal(overviewSrc.includes("style={{ height: 380 }}"), true);
+  assert.equal(overviewSrc.includes("style={{ height: 340 }}"), true);
+  assert.equal(menuSrc.includes("style={{ height: 460 }}"), true);
+
+  // Reusable dropdown filter wired across all Merchant Portal views
+  assert.equal(dropdownSrc.includes("export function MerchantFilterDropdown"), true);
+  assert.equal(billingSrc.includes("MerchantFilterDropdown"), true);
+  assert.equal(revenueSrc.includes("MerchantFilterDropdown"), true);
+  assert.equal(overviewSrc.includes("MerchantFilterDropdown"), true);
+  assert.equal(menuSrc.includes("MerchantFilterDropdown"), true);
+
+  // Zero emojis across all Merchant Portal pages & merchant components
+  const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  for (const src of [layoutSrc, billingSrc, revenueSrc, overviewSrc, menuSrc, profileSrc, dropdownSrc]) {
+    assert.equal(emojiRegex.test(src), false);
+  }
+});

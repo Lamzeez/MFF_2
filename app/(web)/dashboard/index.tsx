@@ -80,6 +80,7 @@ import {
   type MerchantNotificationItem,
 } from "../../../components/merchant/MerchantNotificationsModal";
 import { MerchantCommunityModal } from "../../../components/merchant/MerchantCommunityModal";
+import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
 import { playKitchenChimeAudio } from "../../../lib/kitchen-audio";
 import type { FoodItem } from "../../../types/restaurant";
 import type { OrderStatus } from "../../../types/order";
@@ -1123,60 +1124,34 @@ export default function StoreDashboardOverview() {
 
       {/* Main Grid: Live Orders + Menu Highlights */}
       <View className="flex-col xl:flex-row gap-4 w-full mb-5">
-        {/* Recent Orders / Kitchen Queue Widget */}
-        <View className="flex-[2] bg-white rounded-2xl shadow-2xs border border-gray-200/80 overflow-hidden">
+        {/* Live Kitchen Queue Widget (Fixed-Height Container + Dropdown Filter) */}
+        <View className="flex-[2] bg-white rounded-2xl border border-gray-200 overflow-hidden">
           <View className="px-5 py-3.5 border-b border-gray-100">
-            <View className="flex-row flex-wrap justify-between items-center gap-2 mb-2.5">
-              <View>
-                <Text className="text-sm font-bold text-gray-900">Live Kitchen Queue</Text>
-                <Text className="text-[11px] text-gray-400">
-                  Incoming Cash on Delivery orders in Mati City
-                </Text>
-              </View>
-              <View className="bg-orange-50 border border-orange-200 px-2.5 py-0.5 rounded-full">
-                <Text className="text-[10px] font-bold text-[#EA5410] uppercase">
-                  {activeOrders.length} Active
-                </Text>
-              </View>
+            <View className="flex-row flex-wrap justify-between items-center gap-2 mb-3">
+              <Text className="text-sm font-bold text-gray-900">Live Kitchen Queue</Text>
+              <Text className="text-xs font-semibold text-[#EA5410]">
+                {activeOrders.length} Active
+              </Text>
             </View>
 
-            {/* Filter Pills & Quick Search */}
-            <View className="flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-1">
-              <View className="flex-row items-center gap-1 flex-wrap">
-                {(
-                  [
-                    { key: "active", label: `Active (${activeOrders.length})` },
-                    { key: "completed", label: `Completed (${completedOrders.length})` },
-                    { key: "remittance", label: `Pending Cash (${pendingRemittanceOrders.length})` },
-                    { key: "cancelled", label: `Cancelled (${cancelledOrders.length})` },
-                    { key: "all", label: `All (${orders.length})` },
-                  ] as const
-                ).map((tab) => (
-                  <Pressable
-                    key={tab.key}
-                    onPress={() => setOrderFilterTab(tab.key)}
-                    className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
-                      orderFilterTab === tab.key
-                        ? tab.key === "remittance"
-                          ? "bg-amber-600"
-                          : "bg-[#EA5410]"
-                        : "bg-gray-100 hover:bg-gray-200"
-                    }`}
-                  >
-                    <Text
-                      className={`text-[11px] font-bold ${
-                        orderFilterTab === tab.key ? "text-white" : "text-gray-600"
-                      }`}
-                    >
-                      {tab.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
+            {/* Dropdown Filter & Search */}
+            <View className="flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+              <MerchantFilterDropdown
+                label="Status"
+                value={orderFilterTab}
+                options={[
+                  { value: "active", label: `Active (${activeOrders.length})` },
+                  { value: "completed", label: `Completed (${completedOrders.length})` },
+                  { value: "remittance", label: `Pending Cash (${pendingRemittanceOrders.length})` },
+                  { value: "cancelled", label: `Cancelled (${cancelledOrders.length})` },
+                  { value: "all", label: `All (${orders.length})` },
+                ]}
+                onChange={setOrderFilterTab}
+                minWidth={175}
+              />
 
-              {/* Quick Search Input */}
-              <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1 sm:w-48">
-                <Ionicons name="search-outline" size={12} color="#9CA3AF" />
+              <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-lg px-2.5 h-8 sm:w-52">
+                <Ionicons name="search-outline" size={13} color="#9CA3AF" />
                 <TextInput
                   value={orderSearchQuery}
                   onChangeText={setOrderSearchQuery}
@@ -1192,55 +1167,39 @@ export default function StoreDashboardOverview() {
               </View>
             </View>
 
-            {/* Courier Cash Remittance Notice Banner */}
             {pendingRemittanceOrders.length > 0 && orderFilterTab !== "remittance" && (
-              <View className="mt-2.5 p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex-row items-center justify-between gap-2">
-                <View className="flex-row items-center gap-2 flex-1">
-                  <Ionicons name="cash" size={16} color="#D97706" />
-                  <Text className="text-xs font-bold text-amber-900 flex-1">
-                    {pendingRemittanceOrders.length} COD {pendingRemittanceOrders.length === 1 ? "delivery has" : "deliveries have"} ₱{pendingRemittanceTotal.toFixed(2)} courier cash awaiting cashier confirmation
-                  </Text>
-                </View>
+              <View className="mt-2.5 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg flex-row items-center justify-between gap-2">
+                <Text className="text-xs text-gray-700 flex-1">
+                  {pendingRemittanceOrders.length} COD{" "}
+                  {pendingRemittanceOrders.length === 1 ? "delivery" : "deliveries"} awaiting ₱
+                  {pendingRemittanceTotal.toFixed(2)} settlement.
+                </Text>
                 <Pressable
                   onPress={() => setOrderFilterTab("remittance")}
-                  className="bg-amber-600 hover:bg-amber-700 px-2.5 py-1 rounded-lg cursor-pointer transition-colors shrink-0"
+                  className="px-2.5 py-1 rounded-md bg-white border border-gray-200 hover:bg-gray-100 cursor-pointer shrink-0"
                 >
-                  <Text className="text-[10px] font-bold text-white">Review & Settle</Text>
+                  <Text className="text-[11px] font-semibold text-gray-800">Review</Text>
                 </Pressable>
               </View>
             )}
           </View>
 
-          {loading ? (
-            <View className="py-12 items-center justify-center">
-              <ActivityIndicator size="small" color="#EA5410" />
-              <Text className="text-[11px] text-gray-400 mt-2">Loading live kitchen orders...</Text>
-            </View>
-          ) : filteredOrders.length === 0 ? (
-            <View className="py-12 items-center justify-center">
-              <Ionicons name="receipt-outline" size={28} color="#CBD5E1" />
-              <Text className="text-gray-700 font-bold text-xs mt-2.5">
-                {orderSearchQuery
-                  ? "No matching orders found"
-                  : orderFilterTab === "active"
-                    ? "No active orders in the kitchen"
-                    : orderFilterTab === "remittance"
-                      ? "No pending courier cash remittances to settle"
-                    : orderFilterTab === "completed"
-                      ? "No completed orders yet today"
-                      : orderFilterTab === "cancelled"
-                        ? "No cancelled orders"
-                        : "No orders received yet today"}
-              </Text>
-              <Text className="text-gray-400 text-[11px] mt-0.5">
-                {orderSearchQuery
-                  ? "Try searching by order #, customer, barangay, or dish name"
-                  : "New customer orders will appear here automatically in real time"}
-              </Text>
-            </View>
-          ) : (
-            <ScrollView className="max-h-[460px]">
-              {filteredOrders.map((order) => {
+          <View style={{ height: 420 }}>
+            {loading ? (
+              <View className="flex-1 items-center justify-center">
+                <ActivityIndicator size="small" color="#EA5410" />
+                <Text className="text-xs text-gray-400 mt-2">Loading orders...</Text>
+              </View>
+            ) : filteredOrders.length === 0 ? (
+              <View className="flex-1 items-center justify-center px-4">
+                <Ionicons name="receipt-outline" size={26} color="#CBD5E1" />
+                <Text className="text-gray-600 font-semibold text-xs mt-2">
+                  {orderSearchQuery ? "No matching orders" : "No orders in this filter"}
+                </Text>
+              </View>
+            ) : (
+              <ScrollView className="flex-1" showsVerticalScrollIndicator>
+                {filteredOrders.map((order) => {
                 const token = getOrderStatusTheme(order.status);
                 const itemsSummary =
                   order.items?.map((i: LiveOrderItem) => `${i.quantity}x ${i.name}`).join(", ") ||
@@ -1365,9 +1324,8 @@ export default function StoreDashboardOverview() {
                           <Pressable
                             disabled={isProcessing}
                             onPress={() => handleOrderStatusUpdate(order.id, "preparing")}
-                            className="h-7 bg-orange-500 hover:bg-orange-600 px-3 rounded-lg flex-row items-center gap-1 shadow-2xs cursor-pointer"
+                            className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
                           >
-                            <Ionicons name="restaurant" size={12} color="white" />
                             <Text className="text-[11px] font-bold text-white">Start Cooking</Text>
                           </Pressable>
                         )}
@@ -1376,10 +1334,9 @@ export default function StoreDashboardOverview() {
                           <Pressable
                             disabled={isProcessing}
                             onPress={() => handleOrderStatusUpdate(order.id, "ready_for_pickup")}
-                            className="h-7 bg-purple-600 hover:bg-purple-700 px-3 rounded-lg flex-row items-center gap-1 shadow-2xs cursor-pointer"
+                            className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
                           >
-                            <Ionicons name="cube" size={12} color="white" />
-                            <Text className="text-[11px] font-bold text-white">Mark Ready for Pickup</Text>
+                            <Text className="text-[11px] font-bold text-white">Mark Ready</Text>
                           </Pressable>
                         )}
 
@@ -1388,46 +1345,41 @@ export default function StoreDashboardOverview() {
                             <Pressable
                               disabled={isProcessing}
                               onPress={() => handleOrderStatusUpdate(order.id, "out_for_delivery")}
-                              className="h-7 bg-indigo-600 hover:bg-indigo-700 px-3 rounded-lg flex-row items-center gap-1 shadow-2xs cursor-pointer"
+                              className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
                             >
-                              <Ionicons name="bicycle" size={12} color="white" />
                               <Text className="text-[11px] font-bold text-white">Hand to Rider</Text>
                             </Pressable>
                             <Pressable
                               disabled={isProcessing}
                               onPress={() => handleRebroadcast(order.id)}
-                              className="h-7 bg-amber-50 hover:bg-amber-100 px-2.5 rounded-lg flex-row items-center gap-1 border border-amber-200 cursor-pointer"
+                              className="h-7 bg-white hover:bg-gray-50 px-2.5 rounded-lg flex-row items-center gap-1 border border-gray-200 cursor-pointer"
                             >
-                              <Ionicons name="megaphone" size={12} color="#B45309" />
-                              <Text className="text-[11px] font-semibold text-amber-900">
-                                Re-broadcast Courier
+                              <Text className="text-[11px] font-semibold text-gray-700">
+                                Re-broadcast
                               </Text>
                             </Pressable>
                           </>
                         )}
 
                         {order.status === "out_for_delivery" && (
-                          <View className="flex-row items-center gap-1.5 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg">
-                            <Ionicons name="navigate" size={12} color="#4338CA" />
-                            <Text className="text-[11px] font-semibold text-indigo-900">
-                              Dispatched with {order.riderName || "courier"}
+                          <View className="flex-row items-center gap-1.5 bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg">
+                            <Text className="text-[11px] font-semibold text-gray-700">
+                              With {order.riderName || "rider"}
                             </Text>
                           </View>
                         )}
 
                         {order.status === "delivered" && (
                           <View className="flex-row items-center gap-1.5 flex-wrap">
-                            <View className="flex-row items-center gap-1.5 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                              <Ionicons name="checkmark-done" size={12} color="#047857" />
-                              <Text className="text-[11px] font-semibold text-emerald-800">
-                                Delivered
+                            <View className="bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg">
+                              <Text className="text-[11px] font-semibold text-gray-700">
+                                Completed
                               </Text>
                             </View>
                             {order.paymentMethod === "cod" || !order.paymentMethod ? (
                               order.isRemitted ? (
-                                <View className="flex-row items-center gap-1 bg-emerald-100 border border-emerald-300 px-2 py-1 rounded-lg">
-                                  <Ionicons name="checkmark-circle" size={12} color="#065F46" />
-                                  <Text className="text-[10px] font-bold text-emerald-800">
+                                <View className="bg-gray-50 border border-gray-200 px-2 py-1 rounded-lg">
+                                  <Text className="text-[10px] font-semibold text-emerald-700">
                                     Cash Settled
                                   </Text>
                                 </View>
@@ -1440,15 +1392,13 @@ export default function StoreDashboardOverview() {
                                       order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))
                                     )
                                   }
-                                  className="h-7 bg-amber-500 hover:bg-amber-600 px-2.5 rounded-lg flex-row items-center gap-1 shadow-2xs cursor-pointer active:scale-95 transition-all"
+                                  className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-2.5 rounded-lg flex-row items-center gap-1 cursor-pointer"
                                 >
                                   {confirmingRemittanceId === order.id ? (
                                     <ActivityIndicator size="small" color="white" />
-                                  ) : (
-                                    <Ionicons name="cash" size={12} color="white" />
-                                  )}
+                                  ) : null}
                                   <Text className="text-[11px] font-bold text-white">
-                                    Confirm Cash Received (₱{(order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))).toFixed(2)})
+                                    Confirm Cash (₱{(order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))).toFixed(2)})
                                   </Text>
                                 </Pressable>
                               )
@@ -1457,20 +1407,19 @@ export default function StoreDashboardOverview() {
                         )}
                       </View>
 
-                      {/* View Chit Ticket Button */}
                       <Pressable
                         onPress={() => setViewingTicketOrder(order)}
-                        className="h-7 px-2.5 bg-gray-50 hover:bg-gray-100 border border-gray-200 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                        className="h-7 px-2.5 bg-white hover:bg-gray-50 border border-gray-200 rounded-lg flex-row items-center gap-1 cursor-pointer"
                       >
-                        <Ionicons name="receipt-outline" size={11} color="#4B5563" />
-                        <Text className="text-[10px] font-bold text-gray-700">View Chit</Text>
+                        <Text className="text-[11px] font-semibold text-gray-700">Receipt</Text>
                       </Pressable>
                     </View>
                   </View>
                 );
               })}
-            </ScrollView>
-          )}
+              </ScrollView>
+            )}
+          </View>
         </View>
 
         {/* Menu Highlights Widget */}
@@ -1591,40 +1540,23 @@ export default function StoreDashboardOverview() {
             </Text>
           ) : null}
 
-          {/* Filter Segment Tabs & Search */}
+          {/* Dropdown Filter & Search */}
           <View className="flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-2 border-t border-gray-100">
-            <View className="flex-row items-center gap-1 flex-wrap">
-              {(
-                [
-                  { key: "all", label: `All (${reservations.length})` },
-                  { key: "pending", label: `Pending (${pendingReservationsCount})` },
-                  { key: "confirmed", label: `Confirmed (${confirmedReservationsCount})` },
-                  { key: "completed", label: `Past (${pastReservationsCount})` },
-                ] as const
-              ).map((tab) => (
-                <Pressable
-                  key={tab.key}
-                  onPress={() => setResFilterTab(tab.key)}
-                  className={`px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
-                    resFilterTab === tab.key
-                      ? "bg-[#EA5410] border-[#EA5410]"
-                      : "bg-white border-gray-200 hover:bg-gray-50"
-                  }`}
-                >
-                  <Text
-                    className={`text-[11px] font-semibold ${
-                      resFilterTab === tab.key ? "text-white" : "text-gray-600"
-                    }`}
-                  >
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
+            <MerchantFilterDropdown
+              label="Status"
+              value={resFilterTab}
+              options={[
+                { value: "all", label: `All (${reservations.length})` },
+                { value: "pending", label: `Pending (${pendingReservationsCount})` },
+                { value: "confirmed", label: `Confirmed (${confirmedReservationsCount})` },
+                { value: "completed", label: `Past (${pastReservationsCount})` },
+              ]}
+              onChange={setResFilterTab}
+              minWidth={165}
+            />
 
-            {/* Quick Search for Diners */}
-            <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1 sm:w-48">
-              <Ionicons name="search-outline" size={12} color="#9CA3AF" />
+            <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-lg px-2.5 h-8 sm:w-52">
+              <Ionicons name="search-outline" size={13} color="#9CA3AF" />
               <TextInput
                 value={resSearchQuery}
                 onChangeText={setResSearchQuery}
@@ -1641,16 +1573,21 @@ export default function StoreDashboardOverview() {
           </View>
         </View>
 
-        {filteredReservations.length === 0 ? (
-          <View className="py-10 items-center justify-center">
-            <Ionicons name="calendar-outline" size={26} color="#CBD5E1" />
-            <Text className="text-gray-700 font-bold text-xs mt-2">
-              {resSearchQuery ? "No matching table bookings" : "No table bookings yet"}
-            </Text>
-          </View>
-        ) : (
-          <ScrollView className="max-h-[400px]" contentContainerStyle={{ gap: 10 }}>
-            {filteredReservations.map((res) => {
+        <View style={{ height: 380 }}>
+          {filteredReservations.length === 0 ? (
+            <View className="flex-1 bg-gray-50 border border-gray-200 rounded-xl items-center justify-center px-4">
+              <Ionicons name="calendar-outline" size={24} color="#CBD5E1" />
+              <Text className="text-gray-600 font-semibold text-xs mt-2">
+                {resSearchQuery ? "No matching bookings" : "No bookings in this filter"}
+              </Text>
+            </View>
+          ) : (
+            <ScrollView
+              className="flex-1"
+              contentContainerStyle={{ gap: 10, paddingRight: 2 }}
+              showsVerticalScrollIndicator
+            >
+              {filteredReservations.map((res) => {
               const resToken = getReservationStatusTheme(res.status);
               const isPending = res.status === "pending";
               const isConfirmed = res.status === "confirmed";
@@ -1706,14 +1643,13 @@ export default function StoreDashboardOverview() {
                   <View className="flex-row flex-wrap gap-1.5">
                     {isPending && (
                       <>
-                        <Pressable
-                          disabled={isProcessing}
-                          onPress={() => void handleReservationUpdate(res.id, "confirmed")}
-                          className="h-7 bg-emerald-600 hover:bg-emerald-700 px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
-                        >
-                          <Ionicons name="checkmark" size={12} color="white" />
-                          <Text className="text-[11px] font-bold text-white">Approve Table</Text>
-                        </Pressable>
+                      <Pressable
+                        disabled={isProcessing}
+                        onPress={() => void handleReservationUpdate(res.id, "confirmed")}
+                        className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                      >
+                        <Text className="text-[11px] font-bold text-white">Approve</Text>
+                      </Pressable>
                         <Pressable
                           disabled={isProcessing}
                           onPress={() => openDeclineReservationModal(res)}
@@ -1774,8 +1710,9 @@ export default function StoreDashboardOverview() {
                 </View>
               );
             })}
-          </ScrollView>
-        )}
+            </ScrollView>
+          )}
+        </View>
       </View>
 
       {/* Customer Reviews & Reputation Section */}
@@ -1911,79 +1848,61 @@ export default function StoreDashboardOverview() {
               </View>
             </View>
 
-            {/* Filter Pills + Search Input Bar */}
+            {/* Dropdown Filter + Search */}
             <View className="flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2 mb-4">
-              <View className="flex-row flex-wrap gap-1.5">
-                {[
-                  { id: "all", label: `All (${reviews.length})` },
-                  { id: "5", label: `5 ★ (${detailedRating.starCounts[5] || 0})` },
-                  { id: "4", label: `4 ★ (${detailedRating.starCounts[4] || 0})` },
+              <MerchantFilterDropdown
+                label="Rating"
+                value={reviewFilterTab}
+                options={[
+                  { value: "all", label: `All (${reviews.length})` },
+                  { value: "5", label: `5 Stars (${detailedRating.starCounts[5] || 0})` },
+                  { value: "4", label: `4 Stars (${detailedRating.starCounts[4] || 0})` },
                   {
-                    id: "critical",
-                    label: `3 ★ & Below (${
+                    value: "critical",
+                    label: `3 Stars & Below (${
                       (detailedRating.starCounts[3] || 0) +
                       (detailedRating.starCounts[2] || 0) +
                       (detailedRating.starCounts[1] || 0)
                     })`,
                   },
-                ].map((tab) => (
-                  <Pressable
-                    key={tab.id}
-                    onPress={() => setReviewFilterTab(tab.id as any)}
-                    className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer active:scale-95 transition-all ${
-                      reviewFilterTab === tab.id
-                        ? "bg-amber-500 border-amber-600 text-white shadow-2xs"
-                        : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100"
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-semibold ${
-                        reviewFilterTab === tab.id ? "text-white" : "text-gray-700"
-                      }`}
-                    >
-                      {tab.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
+                ]}
+                onChange={setReviewFilterTab}
+                minWidth={175}
+              />
 
-              <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 w-full sm:w-64 focus-within:border-[#EA5410] focus-within:bg-white">
-                <Ionicons name="search" size={14} color="#9CA3AF" />
+              <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-lg px-2.5 h-8 w-full sm:w-56">
+                <Ionicons name="search-outline" size={13} color="#9CA3AF" />
                 <TextInput
                   value={reviewSearchQuery}
                   onChangeText={setReviewSearchQuery}
-                  placeholder="Search comments or diners..."
+                  placeholder="Search reviews..."
                   placeholderTextColor="#9CA3AF"
-                  className="ml-2 text-xs text-gray-900 flex-1 outline-none"
+                  className="ml-1.5 text-xs text-gray-900 flex-1 outline-none"
                 />
                 {reviewSearchQuery ? (
                   <Pressable onPress={() => setReviewSearchQuery("")}>
-                    <Ionicons name="close-circle" size={14} color="#9CA3AF" />
+                    <Ionicons name="close-circle" size={13} color="#9CA3AF" />
                   </Pressable>
                 ) : null}
               </View>
             </View>
 
-            {/* Reviews List */}
-            {filteredReviews.length === 0 ? (
-              <View className="p-8 items-center justify-center bg-gray-50/50 rounded-2xl border border-gray-100">
-                <View className="w-12 h-12 rounded-full bg-amber-50 border border-amber-200 items-center justify-center mb-2">
-                  <Ionicons name="chatbubbles-outline" size={20} color="#D97706" />
+            {/* Fixed-Height Reviews List */}
+            <View style={{ height: 340 }}>
+              {filteredReviews.length === 0 ? (
+                <View className="flex-1 items-center justify-center bg-gray-50 rounded-xl border border-gray-200 px-4">
+                  <Ionicons name="chatbubbles-outline" size={22} color="#9CA3AF" />
+                  <Text className="text-xs font-semibold text-gray-600 mt-2">
+                    {reviews.length === 0 ? "No customer reviews yet" : "No matching reviews"}
+                  </Text>
                 </View>
-                <Text className="text-sm font-bold text-gray-800">
-                  {reviews.length === 0
-                    ? "No Customer Reviews Yet"
-                    : "No Reviews Match Your Filter"}
-                </Text>
-                <Text className="text-xs text-gray-400 text-center max-w-sm mt-1">
-                  {reviews.length === 0
-                    ? "When diners complete their delivery or pickup orders, their verified ratings, feedback comments, and compliments will appear here."
-                    : "Try selecting another star rating filter or clearing your search term."}
-                </Text>
-              </View>
-            ) : (
-              <ScrollView className="max-h-[360px]" contentContainerStyle={{ gap: 12 }}>
-                {filteredReviews.map((rev) => {
+              ) : (
+                <ScrollView
+                  className="flex-1"
+                  contentContainerStyle={{ gap: 10, paddingRight: 2 }}
+                  showsVerticalScrollIndicator
+                >
+                  {filteredReviews.map((rev) => {
                   const initial = (rev.customerName || "M")[0].toUpperCase();
                   const formattedDate = new Date(rev.createdAt).toLocaleDateString("en-US", {
                     month: "short",
@@ -2049,8 +1968,9 @@ export default function StoreDashboardOverview() {
                     </View>
                   );
                 })}
-              </ScrollView>
-            )}
+                </ScrollView>
+              )}
+            </View>
           </View>
         )}
       </View>

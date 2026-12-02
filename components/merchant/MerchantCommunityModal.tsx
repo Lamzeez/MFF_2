@@ -19,6 +19,7 @@ import {
 } from "../../services/community";
 import type { SocialPost } from "../../types/post";
 import { usePrompt } from "../../context/PromptContext";
+import { MerchantFilterDropdown } from "./MerchantFilterDropdown";
 
 interface MerchantCommunityModalProps {
   visible: boolean;
@@ -225,57 +226,40 @@ export function MerchantCommunityModal({
             </View>
           </View>
 
-          {/* Filter Bar */}
+          {/* Dropdown Filter Bar */}
           <View className="px-5 py-2.5 border-b border-gray-100 flex-row items-center justify-between">
-            <View className="flex-row items-center gap-1.5">
-              {(
-                [
-                  { id: "all", label: "All Community" },
-                  { id: "store", label: "My Store" },
-                ] as const
-              ).map((tab) => {
-                const active = filterMode === tab.id;
-                return (
-                  <Pressable
-                    key={tab.id}
-                    onPress={() => setFilterMode(tab.id)}
-                    className={`px-3 py-1 rounded-lg border cursor-pointer ${
-                      active
-                        ? "bg-[#EA5410] border-[#EA5410]"
-                        : "bg-white border-gray-200 hover:bg-gray-50"
-                    }`}
-                  >
-                    <Text
-                      className={`text-[11px] font-semibold ${
-                        active ? "text-white" : "text-gray-600"
-                      }`}
-                    >
-                      {tab.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <MerchantFilterDropdown
+              label="Feed"
+              value={filterMode}
+              options={[
+                { value: "all", label: "All Community" },
+                { value: "store", label: "My Store" },
+              ]}
+              onChange={setFilterMode}
+              minWidth={160}
+            />
             <Text className="text-[11px] text-gray-400">{filteredPosts.length} posts</Text>
           </View>
 
-          {/* Fixed-Height Scrollable Feed */}
-          <ScrollView className="max-h-[420px]" contentContainerStyle={{ padding: 16, gap: 12 }}>
+          {/* True Fixed-Height Scrollable Feed */}
+          <View style={{ height: 380 }}>
             {loading ? (
-              <View className="py-10 items-center justify-center">
+              <View className="flex-1 items-center justify-center">
                 <ActivityIndicator size="small" color="#EA5410" />
                 <Text className="text-xs text-gray-400 mt-2">Loading community feed...</Text>
               </View>
             ) : filteredPosts.length === 0 ? (
-              <View className="py-10 items-center justify-center bg-gray-50 rounded-xl border border-gray-200">
+              <View className="flex-1 items-center justify-center bg-gray-50 m-4 rounded-xl border border-gray-200">
                 <Ionicons name="chatbubbles-outline" size={24} color="#9CA3AF" />
                 <Text className="text-xs font-semibold text-gray-600 mt-2">No posts yet</Text>
-                <Text className="text-[11px] text-gray-400 mt-0.5">
-                  Publish your first store announcement above.
-                </Text>
               </View>
             ) : (
-              filteredPosts.map((post) => {
+              <ScrollView
+                className="flex-1"
+                contentContainerStyle={{ padding: 16, gap: 12 }}
+                showsVerticalScrollIndicator
+              >
+                {filteredPosts.map((post) => {
                 const isExpanded = expandedPostId === post.id;
                 return (
                   <View
@@ -398,9 +382,10 @@ export function MerchantCommunityModal({
                     )}
                   </View>
                 );
-              })
+              })}
+              </ScrollView>
             )}
-          </ScrollView>
+          </View>
         </View>
       </View>
     </Modal>

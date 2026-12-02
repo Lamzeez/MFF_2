@@ -488,14 +488,8 @@ export default function StoreProfile() {
     <View className="flex-1 p-4 lg:p-6 w-full max-w-4xl self-center">
       {/* Header */}
       <View className="mb-5">
-        <Text className="text-[10px] font-bold text-[#EA5410] uppercase tracking-wider mb-0.5">
-          Store Settings
-        </Text>
         <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-          Store Profile & Operating Hours
-        </Text>
-        <Text className="text-gray-500 text-xs mt-0.5">
-          Update how your restaurant appears to customers in Mati City.
+          Store Profile
         </Text>
       </View>
 
@@ -522,32 +516,27 @@ export default function StoreProfile() {
               />
               <View className="absolute inset-0 bg-black/25" />
 
-              {/* Status badge at top-right */}
-              <View className="absolute top-3 right-3 flex-row items-center gap-1.5">
+              {/* Status badge at top-right (Clean non-dot tag) */}
+              <View className="absolute top-3 right-3">
                 <View
-                  className={`px-2.5 py-1 rounded-full border flex-row items-center gap-1 ${
+                  className={`px-2.5 py-1 rounded-md ${
                     isTemporarilyOffline
-                      ? "bg-rose-600/95 border-rose-500"
+                      ? "bg-rose-600"
                       : isGracePeriod
-                        ? "bg-amber-600/95 border-amber-500"
+                        ? "bg-amber-600"
                         : isStoreOpen
-                          ? "bg-emerald-600/95 border-emerald-500"
-                          : "bg-gray-800/95 border-gray-700"
+                          ? "bg-gray-900/90"
+                          : "bg-gray-700/90"
                   }`}
                 >
-                  <View
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isStoreOpen && !isTemporarilyOffline ? "bg-white" : "bg-gray-400"
-                    }`}
-                  />
-                  <Text className="text-[10px] font-bold text-white">
+                  <Text className="text-[10px] font-bold uppercase tracking-wider text-white">
                     {isTemporarilyOffline
                       ? "Offline"
                       : isGracePeriod
                         ? "Grace Period"
                         : isStoreOpen
-                          ? "Store is Open"
-                          : "Store is Closed"}
+                          ? "Open"
+                          : "Closed"}
                   </Text>
                 </View>
               </View>
