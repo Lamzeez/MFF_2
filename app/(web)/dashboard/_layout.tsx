@@ -1,49 +1,59 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Redirect, usePathname, useRouter } from "expo-router";
 import { ActivityIndicator, Image, Platform, View, Text, Pressable, ScrollView } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
 import { fetchMerchantMembershipStatus } from "../../../services/merchant-registration";
+import { fetchStoreById, fetchUserStoreId } from "../../../services/catalog";
+import { canStoreAccessCommunity, normalizeSubscriptionTier } from "../../../lib/subscription-tiers";
+import { subscribeToStoreSubscriptionChanges } from "../../../lib/merchant-subscription-sync";
 import { isAdminNavItemActive } from "../../../lib/admin-report";
 import StoreDashboardOverview from "./index";
 import StoreRevenue from "./revenue";
 import MenuManager from "./menu";
 import StoreProfile from "./profile";
 import BillingView from "./billing";
+import MerchantCommunityScreen from "./community";
 import { LogoutConfirmModal } from "../../../components/ui/LogoutConfirmModal";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+import type { StoreSubscriptionTier } from "../../../types/restaurant";
 
 const mffLogo = require("../../../assets/logo.jpg");
 
-type MerchantTab = "overview" | "revenue" | "menu" | "profile" | "billing";
+type MerchantTab = "overview" | "revenue" | "menu" | "profile" | "billing" | "community";
 
-const MERCHANT_NAV_ITEMS = [
+const BASE_MERCHANT_NAV_ITEMS = [
   {
+    tab: "overview" as const,
     label: "Overview",
     href: "/(web)/dashboard",
     icon: "grid-outline" as const,
     activeIcon: "grid" as const,
   },
   {
+    tab: "menu" as const,
     label: "Menu Manager",
     href: "/(web)/dashboard/menu",
     icon: "restaurant-outline" as const,
     activeIcon: "restaurant" as const,
   },
   {
+    tab: "profile" as const,
     label: "Store Profile",
     href: "/(web)/dashboard/profile",
     icon: "storefront-outline" as const,
     activeIcon: "storefront" as const,
   },
   {
+    tab: "revenue" as const,
     label: "Revenue",
     href: "/(web)/dashboard/revenue",
     icon: "cash-outline" as const,
     activeIcon: "cash" as const,
   },
   {
+    tab: "billing" as const,
     label: "Billing & Plans",
     href: "/(web)/dashboard/billing",
     icon: "card-outline" as const,
@@ -51,12 +61,23 @@ const MERCHANT_NAV_ITEMS = [
   },
 ] as const;
 
+const COMMUNITY_NAV_ITEM = {
+  tab: "community" as const,
+  label: "Foodie Community",
+  href: "/(web)/dashboard/community",
+  icon: "chatbubbles-outline" as const,
+  activeIcon: "chatbubbles" as const,
+} as const;
+
 const resolveActiveMerchantTab = (path: string): MerchantTab => {
   // 1. High priority: explicit payment query params or billing URL
   if (path.includes("payment=") || path.includes("/billing")) {
     return "billing";
   }
   // 2. High priority: explicit tab path in URL
+  if (path.includes("/community")) {
+    return "community";
+  }
   if (path.includes("/revenue")) {
     return "revenue";
   }
@@ -78,6 +99,7 @@ const resolveActiveMerchantTab = (path: string): MerchantTab => {
         saved === "menu" ||
         saved === "profile" ||
         saved === "billing" ||
+        saved === "community" ||
         saved === "overview"
       ) {
         return saved;
@@ -121,6 +143,9 @@ export default function StoreAdminLayout() {
   const menuScrollRef = useRef<ScrollView>(null);
   const profileScrollRef = useRef<ScrollView>(null);
   const billingScrollRef = useRef<ScrollView>(null);
+  const communityScrollRef = useRef<ScrollView>(null);
+  const [merchantStoreId, setMerchantStoreId] = useState<string | null>(null);
+  const [subscriptionTier, setSubscriptionTier] = useState<StoreSubscriptionTier>("basic");
 
   const currentPath =
     Platform.OS === "web" && typeof window !== "undefined"
@@ -136,7 +161,7 @@ export default function StoreAdminLayout() {
     setActiveTab(resolved);
   }, [currentPath]);
 
-  // Allow child merchant views (e.g. Overview notifications / links) to switch persistent tabs cleanly
+  // Allow child merchant views (e.g. Overview notifications / Billing links) to switch persistent tabs cleanly
   useEffect(() => {
     if (Platform.OS !== "web" || typeof window === "undefined") return;
     const onSwitchTab = (event: Event) => {
@@ -147,7 +172,8 @@ export default function StoreAdminLayout() {
         target === "revenue" ||
         target === "menu" ||
         target === "profile" ||
-        target === "billing"
+        target === "billing" ||
+        target === "community"
       ) {
         handleSelectTab(target);
       }
@@ -201,7 +227,9 @@ export default function StoreAdminLayout() {
             ? menuScrollRef
             : tab === "profile"
               ? profileScrollRef
-              : billingScrollRef;
+              : tab === "community"
+                ? communityScrollRef
+                : billingScrollRef;
 
     try {
       scrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
@@ -275,6 +303,45 @@ export default function StoreAdminLayout() {
     };
   }, [status, identityId, hasMerchantRole]);
 
+  // Resolve store ID + live subscription tier so Commercial Foodie Community unlocks instantly without reload
+  useEffect(() => {
+    let active = true;
+    if (status !== "authenticated" || !identityId || !hasMerchantRole) {
+      setMerchantStoreId(null);
+      setSubscriptionTier("basic");
+      return;
+    }
+
+    fetchUserStoreId(identityId)
+      .then(async (id) => {
+        if (!active) return;
+        setMerchantStoreId(id);
+        if (!id) return;
+        const store = await fetchStoreById(id);
+        if (active && store) {
+          setSubscriptionTier(normalizeSubscriptionTier(store.subscription_tier));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [status, identityId, hasMerchantRole]);
+
+  useEffect(() => {
+    if (!merchantStoreId) return;
+    return subscribeToStoreSubscriptionChanges(merchantStoreId, (update) => {
+      setSubscriptionTier(normalizeSubscriptionTier(update.subscriptionTier));
+    });
+  }, [merchantStoreId]);
+
+  const hasCommunityAccess = canStoreAccessCommunity(subscriptionTier);
+  const merchantNavItems = useMemo(
+    () => (hasCommunityAccess ? [...BASE_MERCHANT_NAV_ITEMS, COMMUNITY_NAV_ITEM] : [...BASE_MERCHANT_NAV_ITEMS]),
+    [hasCommunityAccess]
+  );
+
   if (
     status === "loading" ||
     (status === "authenticated" &&
@@ -325,16 +392,8 @@ export default function StoreAdminLayout() {
           {/* Navigation Links */}
           <ScrollView className="px-3 py-4">
             <View className="gap-1">
-              {MERCHANT_NAV_ITEMS.map((item) => {
-                const targetTab: MerchantTab = item.href.includes("/dashboard/revenue")
-                  ? "revenue"
-                  : item.href.includes("/dashboard/menu")
-                    ? "menu"
-                    : item.href.includes("/dashboard/profile")
-                      ? "profile"
-                      : item.href.includes("/dashboard/billing")
-                        ? "billing"
-                        : "overview";
+              {merchantNavItems.map((item) => {
+                const targetTab: MerchantTab = item.tab;
                 // Single authoritative active tab check to prevent dual highlights on reload
                 const isActive = targetTab === activeTab;
                 void isAdminNavItemActive;
@@ -424,16 +483,8 @@ export default function StoreAdminLayout() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 10, gap: 6 }}
           >
-            {MERCHANT_NAV_ITEMS.map((item) => {
-              const targetTab: MerchantTab = item.href.includes("/dashboard/revenue")
-                ? "revenue"
-                : item.href.includes("/dashboard/menu")
-                  ? "menu"
-                  : item.href.includes("/dashboard/profile")
-                    ? "profile"
-                    : item.href.includes("/dashboard/billing")
-                      ? "billing"
-                      : "overview";
+            {merchantNavItems.map((item) => {
+              const targetTab: MerchantTab = item.tab;
               // Single authoritative active tab check to prevent dual highlights on reload
               const isActive = targetTab === activeTab;
               void isAdminNavItemActive;
@@ -525,6 +576,18 @@ export default function StoreAdminLayout() {
             >
               <SafeAreaView className="flex-1" edges={["top"]}>
                 <BillingView />
+              </SafeAreaView>
+            </ScrollView>
+          </View>
+
+          <View style={{ display: activeTab === "community" ? "flex" : "none", flex: 1 }}>
+            <ScrollView
+              ref={communityScrollRef}
+              contentContainerStyle={{ flexGrow: 1 }}
+              className="flex-1"
+            >
+              <SafeAreaView className="flex-1" edges={["top"]}>
+                <MerchantCommunityScreen />
               </SafeAreaView>
             </ScrollView>
           </View>

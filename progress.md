@@ -22,8 +22,12 @@
   - Extracted `StoreReviewsSection` and moved the Customer Reviews container from Overview (`index.tsx`) into the Store Profile page (`profile.tsx`), with Overview's `Customer Rating` KPI navigating directly to Store Profile.
   - Centered error dialogs, confirmation dialogs, and action-button modals vertically & horizontally (`justifyContent: "center"`) while keeping lightweight buttonless floating success prompts near upper-center (`paddingTop: 68`).
   - Improved `services/paymongo.ts` to attach the merchant session JWT when present and translate PayMongo HTTP 401 (`Received non-200 response: 404`) into an actionable secret-key message, and fixed `billing.tsx` to close `confirmingTier` before displaying errors and only cache pending PayMongo session state after checkout session creation succeeds.
+- **Commercial Foodie Community Tab, Instant Cross-Tab Subscription Sync & Overview Cleanup (`app/(web)/dashboard/community.tsx`, `lib/merchant-subscription-sync.ts`, `app/(web)/dashboard/_layout.tsx`, `app/(web)/dashboard/billing.tsx`, `app/(web)/dashboard/menu.tsx`, `app/(web)/dashboard/profile.tsx`, `app/(web)/dashboard/index.tsx`, `services/community.ts`, `services/storage.ts`, `components/community/CustomerPublicProfileModal.tsx`)**:
+  - Built the full Commercial Plan **Foodie Community** Social Feed page (`app/(web)/dashboard/community.tsx`) unlocked right below **Billing & Plans** in `_layout.tsx`, mirroring the customer feed's exact layout, photo uploads (`uploadDishPhoto` with `"merchant"` scope), mandatory restaurant/dish tagging (`StoreTagAutofillInput` + `validateCommunityPostDraft`), `PostDetailModal`, `CustomerPublicProfileModal`, likes, comments, shares, reports, and hide/undo controls.
+  - Added `lib/merchant-subscription-sync.ts` (`emitStoreSubscriptionUpdated` + `subscribeToStoreSubscriptionChanges` combining instant cross-tab broadcast with Supabase Realtime `stores` updates) so upgrading a plan in `billing.tsx` immediately updates `Menu Manager` limits (`2/40` → `2/100`), unlocks Reviews in `Store Profile`, unlocks **Foodie Community** in `_layout.tsx`, and refreshes `Overview` without requiring a page reload.
+  - Removed the redundant **Store Menu Highlights** container from Overview (`app/(web)/dashboard/index.tsx`) so **Live Kitchen Queue** spans full width cleanly.
 - **Verification**:
-  - Added Phase 92 tests in `tests/foundation/merchant-ops.test.ts` and ran `npm run check` (`tsc --noEmit` + 183 unit tests, 100% pass).
+  - Added Phase 92/93 tests in `tests/foundation/merchant-ops.test.ts` and ran `npm run check` (`tsc --noEmit` + 184 unit tests, 100% pass).
 
 ## Phase 91: Merchant Portal Phases A, B & C — Operations Integrity, Dedicated Revenue Page, Billing Lifecycle & Clean UI Revamp (2026-12-03)
 

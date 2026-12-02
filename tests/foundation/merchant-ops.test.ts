@@ -20,6 +20,11 @@ import {
   canStoreAccessCommunity,
   resolveStoreSubscriptionSummary,
 } from "../../lib/subscription-tiers";
+import {
+  emitStoreSubscriptionUpdated,
+  subscribeToStoreSubscriptionChanges,
+  type StoreSubscriptionUpdatePayload,
+} from "../../lib/merchant-subscription-sync";
 import type { LiveOrder } from "../../services/orders";
 import type { StoreSubscriptionInvoice } from "../../services/paymongo";
 
@@ -312,4 +317,70 @@ test("Phase 92: Merchant Portal enforces true fixed-height containers, dropdown 
   assert.equal(overviewSrc.includes("Table Booking Details"), true);
   assert.equal(overviewSrc.includes("setViewingReservation(res)"), true);
   assert.equal(dropdownSrc.includes("fitsLeftAligned"), true);
+
+  // Store Menu Highlights container removed from Overview
+  assert.equal(overviewSrc.includes("Store Menu Highlights"), false);
+});
+
+test("Phase 93: Commercial Foodie Community page unlocks below Billing & Plans and subscription updates sync live across all merchant tabs without reload", () => {
+  const root = process.cwd();
+  const layoutSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/_layout.tsx"), "utf-8");
+  const communitySrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/community.tsx"), "utf-8");
+  const billingSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/billing.tsx"), "utf-8");
+  const menuSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/menu.tsx"), "utf-8");
+  const profileSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/profile.tsx"), "utf-8");
+  const overviewSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/index.tsx"), "utf-8");
+
+  // Commercial Foodie Community placed below Billing & Plans and gated by Commercial tier
+  const billingIdx = layoutSrc.indexOf('label: "Billing & Plans"');
+  const communityIdx = layoutSrc.indexOf('label: "Foodie Community"');
+  assert.ok(billingIdx > -1 && communityIdx > billingIdx);
+  assert.equal(layoutSrc.includes("canStoreAccessCommunity"), true);
+  assert.equal(layoutSrc.includes("MerchantCommunityScreen"), true);
+
+  // Merchant Community page mirrors Customer Community capabilities (photo upload, store/dish tagging, post details, profiles)
+  assert.equal(communitySrc.includes("StoreTagAutofillInput"), true);
+  assert.equal(communitySrc.includes("validateCommunityPostDraft"), true);
+  assert.equal(communitySrc.includes("uploadDishPhoto"), true);
+  assert.equal(communitySrc.includes("PostDetailModal"), true);
+  assert.equal(communitySrc.includes("CustomerPublicProfileModal"), true);
+  assert.equal(communitySrc.includes('scope: "merchant"'), true);
+
+  // Zero emojis in Merchant Community page
+  const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  assert.equal(emojiRegex.test(communitySrc), false);
+
+  // Instant cross-tab subscription sync emitted from Billing and subscribed across all mounted tabs
+  assert.equal(billingSrc.includes("emitStoreSubscriptionUpdated"), true);
+  assert.equal(layoutSrc.includes("subscribeToStoreSubscriptionChanges"), true);
+  assert.equal(menuSrc.includes("subscribeToStoreSubscriptionChanges"), true);
+  assert.equal(profileSrc.includes("subscribeToStoreSubscriptionChanges"), true);
+  assert.equal(overviewSrc.includes("subscribeToStoreSubscriptionChanges"), true);
+  assert.equal(communitySrc.includes("subscribeToStoreSubscriptionChanges"), true);
+
+  // Runtime test of cross-tab subscription pub/sub (storeId scoped + normalized tier + clean unsubscribe)
+  const receivedStoreA: StoreSubscriptionUpdatePayload[] = [];
+  const receivedStoreB: StoreSubscriptionUpdatePayload[] = [];
+  const unsubA = subscribeToStoreSubscriptionChanges("store-a", (p) => receivedStoreA.push(p));
+  const unsubB = subscribeToStoreSubscriptionChanges("store-b", (p) => receivedStoreB.push(p));
+
+  emitStoreSubscriptionUpdated({
+    storeId: "store-a",
+    subscriptionTier: "commercial",
+    subscriptionStatus: "active",
+  });
+
+  assert.equal(receivedStoreA.length, 1);
+  assert.equal(receivedStoreA[0].subscriptionTier, "commercial");
+  assert.equal(receivedStoreB.length, 0);
+
+  unsubA();
+  unsubB();
+
+  emitStoreSubscriptionUpdated({
+    storeId: "store-a",
+    subscriptionTier: "standard",
+    subscriptionStatus: "active",
+  });
+  assert.equal(receivedStoreA.length, 1);
 });

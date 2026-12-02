@@ -16,12 +16,14 @@ import {
   fetchPublicCustomerProfile,
 } from "../../services/community";
 import type { SocialPost } from "../../types/post";
+import type { AuthPortalScope } from "../../types/auth";
 
 interface CustomerPublicProfileModalProps {
   visible: boolean;
   authorId: string | null;
   authorName: string;
   isCurrentUser?: boolean;
+  scope?: AuthPortalScope;
   storeRatingByName?: Record<string, string | null>;
   onViewOwnProfile?: () => void;
   onSelectPost: (post: SocialPost) => void;
@@ -37,6 +39,7 @@ export function CustomerPublicProfileModal({
   authorId,
   authorName,
   isCurrentUser = false,
+  scope = "customer",
   storeRatingByName = {},
   onViewOwnProfile,
   onSelectPost,
@@ -54,7 +57,7 @@ export function CustomerPublicProfileModal({
 
     let active = true;
     setLoading(true);
-    fetchPublicCustomerProfile(authorId, authorName)
+    fetchPublicCustomerProfile(authorId, authorName, scope)
       .then((res) => {
         if (active) setProfile(res);
       })
@@ -80,7 +83,7 @@ export function CustomerPublicProfileModal({
     return () => {
       active = false;
     };
-  }, [visible, authorId, authorName]);
+  }, [visible, authorId, authorName, scope]);
 
   if (!visible) return null;
 

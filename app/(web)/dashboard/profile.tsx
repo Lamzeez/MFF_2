@@ -34,6 +34,8 @@ import {
   type StoreReviewItem,
 } from "../../../services/reviews";
 import { StoreReviewsSection } from "../../../components/merchant/StoreReviewsSection";
+import { normalizeSubscriptionTier } from "../../../lib/subscription-tiers";
+import { subscribeToStoreSubscriptionChanges } from "../../../lib/merchant-subscription-sync";
 import {
   DEFAULT_CLOSE_TIME,
   DEFAULT_OPEN_TIME,
@@ -200,6 +202,26 @@ export default function StoreProfile() {
     return () => {
       active = false;
     };
+  }, [storeId]);
+
+  useEffect(() => {
+    if (!storeId) return;
+    return subscribeToStoreSubscriptionChanges(storeId, (update) => {
+      setSubscriptionTier(normalizeSubscriptionTier(update.subscriptionTier));
+      if (update.subscriptionStatus === "active" || update.subscriptionStatus === "trialing") {
+        setIsTemporarilyOffline(false);
+        setIsGracePeriod(false);
+      }
+      void fetchStoreById(storeId)
+        .then((fresh) => {
+          if (fresh) {
+            setSubscriptionTier(normalizeSubscriptionTier(fresh.subscription_tier));
+            setIsTemporarilyOffline(Boolean(fresh.isTemporarilyOffline));
+            setIsGracePeriod(Boolean(fresh.isGracePeriod));
+          }
+        })
+        .catch(() => {});
+    });
   }, [storeId]);
 
   const handleUploadAsset = async (

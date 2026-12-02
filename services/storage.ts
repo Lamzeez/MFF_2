@@ -5,6 +5,7 @@
  */
 
 import { getSupabaseClient } from "../lib/supabase/client";
+import type { AuthPortalScope } from "../types/auth";
 
 export interface UploadResult {
   publicUrl: string | null;
@@ -21,10 +22,11 @@ export async function uploadDishPhoto(
   options?: {
     mimeType?: string;
     folder?: string;
+    scope?: AuthPortalScope;
   }
 ): Promise<UploadResult> {
   try {
-    const client = getSupabaseClient();
+    const client = getSupabaseClient(options?.scope ?? "customer");
     const folder = options?.folder || "dishes";
     const mime = options?.mimeType || "image/jpeg";
     const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";

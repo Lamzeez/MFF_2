@@ -384,9 +384,10 @@ export async function fetchCommunityPosts(
  */
 export async function fetchPublicCustomerProfile(
   authorId: string,
-  fallbackName: string = "Mati Customer"
+  fallbackName: string = "Mati Customer",
+  scope: AuthPortalScope = "customer"
 ): Promise<PublicCustomerProfile> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(scope);
   const {
     data: { session },
   } = await supabase.auth.getSession();
@@ -492,9 +493,11 @@ export async function fetchPublicCustomerProfile(
 /**
  * Fetches post IDs previously reported by the currently signed-in customer.
  */
-export async function fetchUserReportedPostIds(): Promise<string[]> {
+export async function fetchUserReportedPostIds(
+  scope: AuthPortalScope = "customer"
+): Promise<string[]> {
   try {
-    const supabase = getSupabaseClient();
+    const supabase = getSupabaseClient(scope);
     const {
       data: { session },
     } = await supabase.auth.getSession();
@@ -713,9 +716,10 @@ export type CommunityReportReason = (typeof COMMUNITY_REPORT_REASONS)[number];
 export async function reportCommunityPost(
   postId: string,
   reason: string,
-  details?: string
+  details?: string,
+  scope: AuthPortalScope = "customer"
 ): Promise<void> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(scope);
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.user) {
     throw new Error("You must be signed in to report a post.");

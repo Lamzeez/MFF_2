@@ -18,7 +18,6 @@ import {
 } from "../../../services/paymongo";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 import { SubscriptionConfirmModal } from "../../../components/ui/SubscriptionConfirmModal";
-import { MerchantCommunityModal } from "../../../components/merchant/MerchantCommunityModal";
 import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
 import {
   SUBSCRIPTION_TIERS,
@@ -26,6 +25,7 @@ import {
   resolveStoreSubscriptionSummary,
   normalizeSubscriptionTier,
 } from "../../../lib/subscription-tiers";
+import { emitStoreSubscriptionUpdated } from "../../../lib/merchant-subscription-sync";
 import type { StoreSubscriptionTier } from "../../../types/restaurant";
 
 type HistoryFilter = "all" | "paid" | "pending" | "cancelled";
@@ -113,9 +113,14 @@ export default function StoreBilling() {
   const [showPaymentSuccessModal, setShowPaymentSuccessModal] = useState(false);
   const [paymentSuccessMessage, setPaymentSuccessMessage] = useState("");
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
-  const [showCommunityModal, setShowCommunityModal] = useState(false);
 
   const processedSessionRef = useRef<string | null>(null);
+
+  const navigateMerchantTab = (tab: "overview" | "revenue" | "menu" | "profile" | "billing" | "community") => {
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("mff:merchant-navigate-tab", { detail: { tab } }));
+    }
+  };
 
   const loadBillingData = useCallback(
     async (isRefresh = false) => {
@@ -158,6 +163,15 @@ export default function StoreBilling() {
           setStoreProfile(mergedStore);
           setOptimisticTier(targetTier);
 
+          emitStoreSubscriptionUpdated({
+            storeId: targetStoreId,
+            subscriptionTier: targetTier,
+            subscriptionStatus: targetStatus,
+            trialStartedAt: mergedStore.trial_started_at ?? null,
+            trialEndsAt: mergedStore.trial_ends_at ?? null,
+            subscribedAt: mergedStore.subscribed_at ?? null,
+          });
+
           if (Platform.OS === "web" && typeof window !== "undefined") {
             try {
               window.sessionStorage.setItem("mff_cached_store_profile", JSON.stringify(mergedStore));
@@ -182,7 +196,19 @@ export default function StoreBilling() {
                   fetchStoreById(targetStoreId),
                   fetchStoreSubscriptionInvoices(targetStoreId),
                 ]).then(([freshStore, freshInvoices]) => {
-                  if (freshStore) setStoreProfile(freshStore);
+                  if (freshStore) {
+                    const freshTier = normalizeSubscriptionTier(freshStore.subscription_tier);
+                    setStoreProfile(freshStore);
+                    setOptimisticTier(freshTier);
+                    emitStoreSubscriptionUpdated({
+                      storeId: targetStoreId,
+                      subscriptionTier: freshTier,
+                      subscriptionStatus: freshStore.subscription_status,
+                      trialStartedAt: freshStore.trial_started_at ?? null,
+                      trialEndsAt: freshStore.trial_ends_at ?? null,
+                      subscribedAt: freshStore.subscribed_at ?? null,
+                    });
+                  }
                   if (freshInvoices) setInvoices(freshInvoices);
                 });
               }
@@ -264,8 +290,9 @@ export default function StoreBilling() {
       const res = await verifyStoreSubscriptionPayment(sessionId);
       if (res.success && res.status === "paid") {
         const confirmedTier = res.data?.store_subscription_tier || optimisticTier || "Selected";
+        const normalizedConfirmedTier = normalizeSubscriptionTier(confirmedTier);
         if (res.data?.store_subscription_tier) {
-          setOptimisticTier(normalizeSubscriptionTier(res.data.store_subscription_tier));
+          setOptimisticTier(normalizedConfirmedTier);
           if (Platform.OS === "web" && typeof window !== "undefined") {
             try {
               window.sessionStorage.setItem("mff_store_active_plan", res.data.store_subscription_tier);
@@ -285,6 +312,15 @@ export default function StoreBilling() {
               window.history.replaceState(null, "", "/dashboard/billing");
             } catch {}
           }
+        }
+        const resolvedStoreId = storeId || storeProfile?.id || null;
+        if (resolvedStoreId) {
+          emitStoreSubscriptionUpdated({
+            storeId: resolvedStoreId,
+            subscriptionTier: normalizedConfirmedTier,
+            subscriptionStatus: "active",
+            subscribedAt: new Date().toISOString(),
+          });
         }
         const method = formatPaymentMethodLabel(res.paymentMethod, true);
         setPaymentSuccessMessage(
@@ -350,6 +386,8 @@ export default function StoreBilling() {
       try {
         const res = await selectMerchantSubscriptionPlan(storeId, tier);
         if (res.success && res.data) {
+          const nextTier = normalizeSubscriptionTier(res.data.subscription_tier);
+          setOptimisticTier(nextTier);
           setStoreProfile((prev) =>
             prev
               ? {
@@ -362,6 +400,14 @@ export default function StoreBilling() {
                 }
               : prev
           );
+          emitStoreSubscriptionUpdated({
+            storeId,
+            subscriptionTier: nextTier,
+            subscriptionStatus: res.data.subscription_status,
+            trialStartedAt: res.data.trial_started_at,
+            trialEndsAt: res.data.trial_ends_at,
+            subscribedAt: res.data.subscribed_at,
+          });
           setConfirmingTier(null);
           showSuccess("Plan Active", "Basic Plan is active under your 2-month free trial.");
         } else {
@@ -528,11 +574,11 @@ export default function StoreBilling() {
           <View className="flex-row items-center gap-2 shrink-0">
             {hasCommunityAccess && (
               <Pressable
-                onPress={() => setShowCommunityModal(true)}
+                onPress={() => navigateMerchantTab("community")}
                 className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1.5 cursor-pointer"
               >
                 <Ionicons name="chatbubbles-outline" size={13} color="#EA5410" />
-                <Text className="text-xs font-semibold text-gray-800">Community</Text>
+                <Text className="text-xs font-semibold text-gray-800">Foodie Community</Text>
               </Pressable>
             )}
 
@@ -835,12 +881,6 @@ export default function StoreBilling() {
             } catch {}
           }
         }}
-      />
-
-      <MerchantCommunityModal
-        visible={showCommunityModal}
-        storeName={storeName}
-        onClose={() => setShowCommunityModal(false)}
       />
     </View>
   );

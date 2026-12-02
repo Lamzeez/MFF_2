@@ -24,7 +24,8 @@ import {
 import { uploadMenuItemPhoto } from "../../../services/storage";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
-import { SUBSCRIPTION_TIERS } from "../../../lib/subscription-tiers";
+import { SUBSCRIPTION_TIERS, normalizeSubscriptionTier } from "../../../lib/subscription-tiers";
+import { subscribeToStoreSubscriptionChanges } from "../../../lib/merchant-subscription-sync";
 import {
   ImageUploadDropzone,
   type SelectedMerchantImageAsset,
@@ -147,11 +148,26 @@ export default function MenuManager() {
   useEffect(() => {
     if (!storeId) return;
     void loadMenu(storeId);
-    const unsub = subscribeToStoreMenuItems(storeId, () => {
+    const unsubMenu = subscribeToStoreMenuItems(storeId, () => {
       void loadMenu(storeId);
     });
+    const unsubPlan = subscribeToStoreSubscriptionChanges(storeId, (update) => {
+      setSubscriptionTier(normalizeSubscriptionTier(update.subscriptionTier));
+      if (update.subscriptionStatus === "active" || update.subscriptionStatus === "trialing") {
+        setIsTemporarilyOffline(false);
+      }
+      void fetchStoreById(storeId)
+        .then((fresh) => {
+          if (fresh) {
+            setSubscriptionTier(normalizeSubscriptionTier(fresh.subscription_tier));
+            setIsTemporarilyOffline(Boolean(fresh.isTemporarilyOffline));
+          }
+        })
+        .catch(() => {});
+    });
     return () => {
-      unsub();
+      unsubMenu();
+      unsubPlan();
     };
   }, [storeId, loadMenu]);
 

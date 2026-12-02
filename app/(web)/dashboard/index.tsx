@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Link, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
 import {
@@ -79,7 +79,7 @@ import {
   MerchantNotificationsModal,
   type MerchantNotificationItem,
 } from "../../../components/merchant/MerchantNotificationsModal";
-import { MerchantCommunityModal } from "../../../components/merchant/MerchantCommunityModal";
+import { subscribeToStoreSubscriptionChanges } from "../../../lib/merchant-subscription-sync";
 import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
 import { playKitchenChimeAudio } from "../../../lib/kitchen-audio";
 import type { FoodItem } from "../../../types/restaurant";
@@ -121,9 +121,6 @@ export default function StoreDashboardOverview() {
   const [chimeEnabled, setChimeEnabled] = useState(true);
   const chimeEnabledRef = useRef(true);
   const knownPlacedOrderIdsRef = useRef<Set<string>>(new Set());
-
-  // Commercial Plan Foodie Community Modal
-  const [showCommunityModal, setShowCommunityModal] = useState(false);
 
   // Live Editable Table Capacity
   const [tableCapacityInput, setTableCapacityInput] = useState<string>("8");
@@ -275,10 +272,35 @@ export default function StoreDashboardOverview() {
       });
     });
 
+    const unsubPlan = subscribeToStoreSubscriptionChanges(activeStoreId, (update) => {
+      if (!active) return;
+      setStore((prev) =>
+        prev
+          ? {
+              ...prev,
+              subscription_tier: update.subscriptionTier,
+              subscription_status: update.subscriptionStatus ?? prev.subscription_status,
+              trial_started_at: update.trialStartedAt ?? prev.trial_started_at,
+              trial_ends_at: update.trialEndsAt ?? prev.trial_ends_at,
+              subscribed_at: update.subscribedAt ?? prev.subscribed_at,
+            }
+          : prev
+      );
+      void Promise.all([
+        fetchStoreById(activeStoreId),
+        fetchStoreSubscriptionInvoices(activeStoreId).catch(() => []),
+      ]).then(([freshStore, freshInvoices]) => {
+        if (!active) return;
+        if (freshStore) setStore(freshStore);
+        setInvoices(freshInvoices);
+      });
+    });
+
     return () => {
       active = false;
       unsubOrders();
       unsubReservations();
+      unsubPlan();
     };
   }, [storeId]);
 
@@ -453,7 +475,9 @@ export default function StoreDashboardOverview() {
     return () => clearInterval(timer);
   }, [reservations]);
 
-  const navigateMerchantTab = (tab: "overview" | "revenue" | "menu" | "profile" | "billing") => {
+  const navigateMerchantTab = (
+    tab: "overview" | "revenue" | "menu" | "profile" | "billing" | "community"
+  ) => {
     if (Platform.OS === "web" && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("mff:merchant-navigate-tab", { detail: { tab } }));
     } else {
@@ -917,11 +941,11 @@ export default function StoreDashboardOverview() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Open Foodie Community"
-              onPress={() => setShowCommunityModal(true)}
+              onPress={() => navigateMerchantTab("community")}
               className="h-9 px-3 rounded-xl flex-row items-center gap-1.5 border border-orange-200 bg-orange-50 hover:bg-orange-100 cursor-pointer"
             >
               <Ionicons name="chatbubbles-outline" size={14} color="#EA5410" />
-              <Text className="text-[11px] font-bold text-[#EA5410]">Community</Text>
+              <Text className="text-[11px] font-bold text-[#EA5410]">Foodie Community</Text>
             </Pressable>
           )}
 
@@ -1098,10 +1122,9 @@ export default function StoreDashboardOverview() {
         </View>
       </View>
 
-      {/* Main Grid: Live Orders + Menu Highlights */}
-      <View className="flex-col xl:flex-row gap-4 w-full mb-5">
-        {/* Live Kitchen Queue Widget (Fixed-Height Container + Dropdown Filter) */}
-        <View className="flex-[2] bg-white rounded-2xl border border-gray-200 overflow-hidden">
+      {/* Live Kitchen Queue Widget (Full-Width Fixed-Height Container + Dropdown Filter) */}
+      <View className="w-full mb-5">
+        <View className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
           <View className="px-5 py-3.5 border-b border-gray-100">
             <View className="flex-row flex-wrap justify-between items-center gap-2 mb-3">
               <Text className="text-sm font-bold text-gray-900">Live Kitchen Queue</Text>
@@ -1400,72 +1423,6 @@ export default function StoreDashboardOverview() {
               </ScrollView>
             )}
           </View>
-        </View>
-
-        {/* Menu Highlights Widget */}
-        <View className="flex-1 bg-white rounded-2xl shadow-2xs border border-gray-200/80 p-4 sm:p-5 flex-col justify-between">
-          <View>
-            <Text className="text-sm font-bold text-gray-900 mb-0.5">Store Menu Highlights</Text>
-            <Text className="text-[11px] text-gray-400 mb-4">Menu items listed for diners in Mati</Text>
-
-            {loading ? (
-              <View className="py-8 items-center justify-center">
-                <ActivityIndicator size="small" color="#EA5410" />
-              </View>
-            ) : menuItems.length === 0 ? (
-              <View className="py-8 items-center justify-center">
-                <Ionicons name="restaurant-outline" size={24} color="#CBD5E1" />
-                <Text className="text-xs font-semibold text-gray-600 mt-2">
-                  No menu items added yet
-                </Text>
-                <Text className="text-[11px] text-gray-400 text-center mt-0.5">
-                  Add items in Menu Manager to appear in Mati discovery.
-                </Text>
-              </View>
-            ) : (
-              <View className="gap-3">
-                {menuItems.slice(0, 5).map((item, idx) => (
-                  <View
-                    key={item.id}
-                    className="flex-row justify-between items-center pb-2.5 border-b border-gray-100"
-                  >
-                    <View className="flex-row items-center gap-2.5 flex-1 min-w-0 pr-2">
-                      <Text className="w-5 text-xs font-bold text-[#EA5410] tabular-nums">
-                        {String(idx + 1).padStart(2, "0")}
-                      </Text>
-                      <View className="flex-1 min-w-0">
-                        <Text className="font-semibold text-gray-900 text-xs" numberOfLines={1}>
-                          {item.name}
-                        </Text>
-                        <Text className="text-[11px] text-gray-400 tabular-nums">
-                          ₱{item.price.toFixed(2)}
-                        </Text>
-                      </View>
-                    </View>
-                    <View
-                      className={`px-2 py-0.5 rounded-full ${
-                        item.available ? "bg-emerald-50" : "bg-gray-100"
-                      }`}
-                    >
-                      <Text
-                        className={`text-[9px] font-bold uppercase ${
-                          item.available ? "text-emerald-700" : "text-gray-500"
-                        }`}
-                      >
-                        {item.available ? "Available" : "Sold Out"}
-                      </Text>
-                    </View>
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
-
-          <Link href="/(web)/dashboard/menu" asChild>
-            <Pressable className="mt-4 h-9 bg-gray-50 border border-gray-200 rounded-xl items-center justify-center hover:bg-gray-100 transition-colors cursor-pointer">
-              <Text className="text-[11px] font-bold text-gray-700">View Full Menu Catalog</Text>
-            </Pressable>
-          </Link>
         </View>
       </View>
 
@@ -2537,12 +2494,6 @@ export default function StoreDashboardOverview() {
         onMarkAllRead={handleMarkAllNotificationsRead}
         onNavigateTab={(tab) => navigateMerchantTab(tab)}
         onClose={() => setShowNotificationsModal(false)}
-      />
-
-      <MerchantCommunityModal
-        visible={showCommunityModal}
-        storeName={store?.name || "Partner Store"}
-        onClose={() => setShowCommunityModal(false)}
       />
     </View>
   );
