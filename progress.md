@@ -2,7 +2,24 @@
 
 > Living project memory for Codex/agents. Update after meaningful
 > development sessions. Last repository review used for this snapshot:
-> 2026-12-03.
+> 2026-12-04.
+
+## Phase 97: Rider Portal Real-Data Cleanup, Declutter, Anchored Filters & ASD-STE100 (2026-12-04)
+
+### Completed Work
+- **100% Real-Time Data & Functional Controls (`app/(mobile)/rider/index.tsx`)**:
+  - Removed hardcoded fake motorcycle (`"Honda Click 125i (Verified)"`) and wired real registered vehicle info from Supabase Auth `user_metadata.motorcycle_info` (displaying `"Not set"` when empty).
+  - Removed fake `"5.0"` fallback rating when 0 reviews exist (now displays `"No ratings yet"`) and fetched live rider ratings automatically on mount and Profile tab focus instead of depending on a dead modal.
+  - Removed the fake hardcoded hotline button (`"09171234567"`) and non-functional `"Bisaya Dispatch Audio Chimes"` toggle, removed the unreachable `profileModalVisible` modal, and wired `gpsBeaconEnabled` directly into `Location.watchPositionAsync` / `updateCourierLiveLocation` so toggling **Live GPS Tracking** genuinely starts/pauses live telemetry.
+  - Fixed `Today's Trips` vs `Total Trips` counts and removed forced `₱35` fallback inflation in earnings analytics so `0` displays accurately when no deliveries exist.
+- **UI Declutter, Color Consolidation, Zero Emojis & ASD-STE100 (`app/(mobile)/rider/index.tsx`, `services/quick-dispatch.ts`, `components/map/leaflet-html.ts`)**:
+  - Consolidated Rider Portal surfaces around clean white cards (`bg-white border border-gray-200`), neutral gray page background, `#EA5410` primary accent, and restrained emerald/red semantic indicators only where meaningful — removing heavy black cards, orange banner blocks, and mixed amber/rose/blue card clutter.
+  - Fixed top bar layout so `Online/Offline` toggle and `Sign Out` never clip off narrow Android phone widths.
+  - Stripped all emojis from `app/(mobile)/rider/index.tsx`, `services/quick-dispatch.ts`, and the Leaflet rider map pin (`components/map/leaflet-html.ts`), replacing them with crisp `Ionicons`/SVG icons and concise ASD-STE100 phrasing.
+  - Upgraded filters with anchored `MerchantFilterDropdown` menus (`Available Orders`: All / Nearest First / Highest Fee / Urgent Only; `Shift History`: Today / Yesterday / This Week / Past 30 Days; `Restaurant Turnovers`: All Stores / Due / Settled) and bounded list sections in fixed-height scrollable containers (`height: 400`, `220`, `180`, `170`) to prevent endless page scrolling.
+  - Kept routine success confirmations (`showSuccess`) and Rider Logout (`ActionSuccessModal` with `buttonLabel={null}`) as small, upper-centered floating prompts without unnecessary extra buttons.
+- **Verification**:
+  - Updated `tests/foundation/responsive-layout.test.ts` and ran `npm run check` plus Android production bundle export probe.
 
 ## Phase 96: Full-Screen Emphasized Directions Map & Commercial Store Community Branding (2026-12-03)
 
@@ -15,6 +32,8 @@
   - Added RLS-safe `resolveStoreIdentityDirectory` (cached 30s lookup against publicly readable `public.stores` `logo_url` + `cover_image_url`, plus best-effort `store_memberships` fallback) and `matchStoreIdentityByAuthorName` in `services/community.ts`.
   - Wired store logo/cover resolution across `fetchCommunityPosts` (posts + comments), `fetchPublicCustomerProfile` (setting real `avatarUrl`, `coverPhotoUrl`, `isStoreAccount`, and `storeId`), and `addCommunityComment` so Commercial Plan stores display their real store branding instead of a generic initial/blank cover.
   - Updated `CustomerPublicProfileModal.tsx` to display `"Verified Store Partner · Mati FoodFinder"` and a `"View Store"` button (wired in `app/(mobile)/(tabs)/community.tsx` via `onOpenStore`) whenever viewing a store's community profile.
+- **Android Expo Go Compatibility Guard (`services/device-notifications-runtime.native.ts`)**:
+  - Guarded literal `require("expo-notifications")` behind an Android Expo Go check (`ExecutionEnvironment.StoreClient` / `appOwnership === "expo"`) so `npx expo start` in Expo Go SDK 57 does not throw the SDK 53+ `expo-notifications` Android Expo Go uncaught error, while preserving static Metro bundling and full push notifications in standalone EAS APK builds.
 - **Verification**:
   - Added regression tests in `tests/foundation/android-apk-readiness.test.ts` and ran `npm run check` + Android production bundle export check.
 

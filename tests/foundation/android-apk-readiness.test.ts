@@ -195,17 +195,21 @@ test("No indirect/dynamic require() of react-native or expo modules remains (pre
     );
   }
 
-  // Verify native platform-split adapters use static imports
+  // Verify native platform-split adapters use static imports / Metro-resolvable literal require
   assert.equal(read("lib/platform-os.native.ts").includes('from "react-native"'), true);
   assert.equal(read("lib/phone-runtime.native.ts").includes('from "react-native"'), true);
+  const notifNativeSrc = read("services/device-notifications-runtime.native.ts");
   assert.equal(
-    read("services/device-notifications-runtime.native.ts").includes('from "expo-notifications"'),
-    true
+    notifNativeSrc.includes('require("expo-notifications")'),
+    true,
+    "device-notifications-runtime.native.ts must guard literal require('expo-notifications') so Android Expo Go does not throw on import"
   );
   assert.equal(
-    read("services/device-notifications-runtime.native.ts").includes('from "react-native"'),
-    true
+    notifNativeSrc.includes("ExecutionEnvironment.StoreClient"),
+    true,
+    "device-notifications-runtime.native.ts must skip evaluating expo-notifications inside Android Expo Go"
   );
+  assert.equal(notifNativeSrc.includes('from "react-native"'), true);
 });
 
 test("Realtime channels use unique randomized names, PostDetailModal uses explicit native height, and native map uses WebView Leaflet", () => {

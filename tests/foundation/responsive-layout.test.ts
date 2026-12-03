@@ -1107,15 +1107,26 @@ test("Rider Navigation Tabs & Courier Registration Strict Validation", async () 
   assert.equal(regSrc.includes("Passwords match."), true);
   assert.equal(regSrc.includes("Passwords do not match."), true);
 
-  // Phase 3: Streamlined Earnings Page & Personalized Courier Profile
+  // Phase 3 & Phase 97: Streamlined Real-Data Rider Portal (Zero Mock/Emojis, Anchored Filters, Fixed Containers, ASD-STE100)
   assert.equal(riderSrc.includes("Today's Net Earnings"), true);
   assert.equal(riderSrc.includes("Cash on Hand"), true);
   assert.equal(riderSrc.includes("Remittance Due"), true);
   assert.equal(riderSrc.includes("Restaurant Turnovers"), true);
-  assert.equal(riderSrc.includes("Maayong"), true);
-  assert.equal(riderSrc.includes("High-Precision GPS Beacon"), true);
-  assert.equal(riderSrc.includes("Bisaya Dispatch Audio Chimes"), true);
-  assert.equal(riderSrc.includes("Mati Express Dispatch Hotline"), true);
+  assert.equal(riderSrc.includes("Live GPS Tracking"), true);
+  assert.equal(riderSrc.includes("MerchantFilterDropdown"), true);
+  assert.equal(riderSrc.includes("No ratings yet"), true);
+  assert.equal(riderSrc.includes("motorcycle_info"), true);
+  assert.equal(riderSrc.includes("height: 400"), true);
+  assert.equal(riderSrc.includes("buttonLabel={null}"), true);
+  // Ensure mock/hardcoded/non-functional items and emojis are permanently removed
+  assert.equal(riderSrc.includes("Honda Click 125i"), false);
+  assert.equal(riderSrc.includes("09171234567"), false);
+  assert.equal(riderSrc.includes("Bisaya Dispatch Audio Chimes"), false);
+  assert.equal(riderSrc.includes("Mati Express Dispatch Hotline"), false);
+  assert.equal(riderSrc.includes("Maayong"), false);
+  assert.equal(/[📋📍🏁💵⚠️🔐⏱️📞🛵👋🔄📸]/.test(riderSrc), false);
+  const quickDispatchSrc = readSource("services/quick-dispatch.ts");
+  assert.equal(/[🛵📍🔔💵⏳🥡🏡🚪🏠]/.test(quickDispatchSrc), false);
 });
 
 test("Official Mati FoodFinder logo (assets/logo.jpg) is unified across website favicon, icons, portals, and pages", () => {

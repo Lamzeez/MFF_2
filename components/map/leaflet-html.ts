@@ -393,7 +393,7 @@ export function buildUnifiedLeafletHtml(
         }
         var icon = L.divIcon({
           className: "",
-          html: '<div class="mff-pin-badge mff-pin-rider" style="transform: rotate(' + (r.heading || 0) + 'deg);">🛵</div>',
+          html: '<div class="mff-pin-badge mff-pin-rider" style="transform: rotate(' + (r.heading || 0) + 'deg);"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 21 12 17 5 21 12 2"/></svg></div>',
           iconSize: [36, 36],
           iconAnchor: [18, 18]
         });
