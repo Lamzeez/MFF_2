@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -28,12 +29,32 @@ export default function RiderLoginScreen() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const isSubmittingLoginRef = useRef(false);
+  const navigatedAfterLoginRef = useRef(false);
 
   useEffect(() => {
-    if (status === "authenticated" && identity?.roles.includes("rider") && !showSuccessModal) {
+    if (
+      status === "authenticated" &&
+      identity?.roles.includes("rider") &&
+      !showSuccessModal &&
+      !isSubmittingLoginRef.current &&
+      !navigatedAfterLoginRef.current
+    ) {
+      navigatedAfterLoginRef.current = true;
       router.replace("/(mobile)/rider");
     }
   }, [status, identity, showSuccessModal, router]);
+
+  const handleCloseSuccessModal = useCallback(() => {
+    if (navigatedAfterLoginRef.current) return;
+    navigatedAfterLoginRef.current = true;
+    setShowSuccessModal(false);
+    // Let Android native Modal detach before replacing the screen to prevent Fabric teardown crashes.
+    const delayMs = Platform.OS === "web" ? 0 : 120;
+    setTimeout(() => {
+      router.replace("/(mobile)/rider");
+    }, delayMs);
+  }, [router]);
 
   const handleLogin = async () => {
     setErrorMessage(null);
@@ -42,12 +63,14 @@ export default function RiderLoginScreen() {
       return;
     }
 
+    isSubmittingLoginRef.current = true;
     setLoading(true);
     try {
       await signIn(riderEmail.trim(), riderPassword);
       const client = getSupabaseClient("rider");
       const { data: roles, error: rolesError } = await client.rpc("get_my_application_roles");
       if (rolesError || !roles || !roles.includes("rider")) {
+        isSubmittingLoginRef.current = false;
         await logoutToGuest();
         setErrorMessage(
           "This account is not authorized as an active delivery rider in Mati City. Please apply or wait for admin approval."
@@ -57,6 +80,7 @@ export default function RiderLoginScreen() {
 
       setShowSuccessModal(true);
     } catch (err: unknown) {
+      isSubmittingLoginRef.current = false;
       const msg = authMessage(err);
       const errMessage =
         typeof err === "object" &&
@@ -245,7 +269,7 @@ export default function RiderLoginScreen() {
         message="Welcome to Mati Courier Delivery Dispatch!"
         buttonLabel="Continue"
         autoCloseMs={1500}
-        onClose={() => router.replace("/(mobile)/rider")}
+        onClose={handleCloseSuccessModal}
       />
     </View>
   );

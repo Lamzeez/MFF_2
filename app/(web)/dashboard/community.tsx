@@ -40,7 +40,11 @@ import {
 } from "../../../services/community";
 import { uploadDishPhoto } from "../../../services/storage";
 import { canStoreAccessCommunity, normalizeSubscriptionTier } from "../../../lib/subscription-tiers";
-import { subscribeToStoreSubscriptionChanges } from "../../../lib/merchant-subscription-sync";
+import {
+  emitMerchantNavigateTab,
+  subscribeToStoreSubscriptionChanges,
+  type MerchantTabKey,
+} from "../../../lib/merchant-subscription-sync";
 import { FieldValidationRow } from "../../../components/auth/FieldValidationRow";
 import { StoreTagAutofillInput } from "../../../components/community/StoreTagAutofillInput";
 import { PostDetailModal } from "../../../components/community/PostDetailModal";
@@ -379,10 +383,8 @@ export default function MerchantCommunityScreen() {
     return map;
   }, [liveStores]);
 
-  const navigateMerchantTab = (tab: "overview" | "revenue" | "menu" | "profile" | "billing" | "community") => {
-    if (Platform.OS === "web" && typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("mff:merchant-navigate-tab", { detail: { tab } }));
-    }
+  const navigateMerchantTab = (tab: MerchantTabKey) => {
+    emitMerchantNavigateTab(tab);
   };
 
   const handleOpenCreateModal = () => {

@@ -1,3 +1,5 @@
+import { getPhoneRuntime } from "./phone-runtime";
+
 /**
  * Sanitizes phone numbers by removing spaces, dashes, parentheses, and invalid characters.
  * Preserves leading '+' for international Philippine format (+63).
@@ -71,26 +73,12 @@ export async function callPhoneNumber(
   phone?: string | null,
   recipientName: string = "Contact"
 ): Promise<boolean> {
-  let rnAlert: any = null;
-  let rnLinking: any = null;
-  let rnPlatform: any = null;
-
-  try {
-    const req = typeof require !== "undefined" ? require : null;
-    if (req) {
-      const rn = req("react-native");
-      rnAlert = rn?.Alert;
-      rnLinking = rn?.Linking;
-      rnPlatform = rn?.Platform;
-    }
-  } catch {
-    // Dynamic fallback
-  }
+  const runtime = getPhoneRuntime();
 
   const showAlert = (title: string, message: string) => {
-    if (rnAlert?.alert) {
-      rnAlert.alert(title, message);
-    } else if (typeof window !== "undefined" && window.alert) {
+    if (runtime.alert) {
+      runtime.alert(title, message);
+    } else if (typeof window !== "undefined" && typeof window.alert === "function") {
       window.alert(`${title}: ${message}`);
     } else {
       console.warn(`[callPhoneNumber] ${title}: ${message}`);
@@ -117,17 +105,17 @@ export async function callPhoneNumber(
   const telUrl = `tel:${cleanNumber}`;
 
   try {
-    if (rnPlatform?.OS === "web" || typeof window !== "undefined") {
-      if (typeof window !== "undefined") {
-        window.location.href = telUrl;
-        return true;
-      }
+    if (runtime.platformOS === "web" && typeof window !== "undefined" && window.location) {
+      window.location.href = telUrl;
+      return true;
     }
 
-    if (rnLinking?.openURL) {
-      const canOpen = await rnLinking.canOpenURL(telUrl).catch(() => true);
+    if (runtime.openURL) {
+      const canOpen = runtime.canOpenURL
+        ? await runtime.canOpenURL(telUrl).catch(() => true)
+        : true;
       if (canOpen) {
-        await rnLinking.openURL(telUrl);
+        await runtime.openURL(telUrl);
         return true;
       }
     }

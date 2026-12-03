@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -27,12 +28,32 @@ export default function CustomerLoginScreen() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const isSubmittingLoginRef = useRef(false);
+  const navigatedAfterLoginRef = useRef(false);
 
   useEffect(() => {
-    if (status === "authenticated" && identity && !showSuccessModal) {
+    if (
+      status === "authenticated" &&
+      identity &&
+      !showSuccessModal &&
+      !isSubmittingLoginRef.current &&
+      !navigatedAfterLoginRef.current
+    ) {
+      navigatedAfterLoginRef.current = true;
       router.replace("/(mobile)/(tabs)/discover");
     }
   }, [status, identity, showSuccessModal, router]);
+
+  const handleCloseSuccessModal = useCallback(() => {
+    if (navigatedAfterLoginRef.current) return;
+    navigatedAfterLoginRef.current = true;
+    setShowSuccessModal(false);
+    // Let Android native Modal detach before replacing the screen to prevent Fabric teardown crashes.
+    const delayMs = Platform.OS === "web" ? 0 : 120;
+    setTimeout(() => {
+      router.replace("/(mobile)/(tabs)/discover");
+    }, delayMs);
+  }, [router]);
 
   const handleLogin = async () => {
     setErrorMessage(null);
@@ -41,11 +62,13 @@ export default function CustomerLoginScreen() {
       return;
     }
 
+    isSubmittingLoginRef.current = true;
     setLoading(true);
     try {
       await signIn(email.trim(), password);
       setShowSuccessModal(true);
     } catch (err: unknown) {
+      isSubmittingLoginRef.current = false;
       const msg = authMessage(err);
       const errMessage =
         typeof err === "object" &&
@@ -244,7 +267,7 @@ export default function CustomerLoginScreen() {
         message="Welcome back to Mati FoodFinder!"
         buttonLabel="Continue"
         autoCloseMs={1500}
-        onClose={() => router.replace("/(mobile)/(tabs)/discover")}
+        onClose={handleCloseSuccessModal}
       />
     </View>
   );

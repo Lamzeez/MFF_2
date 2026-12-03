@@ -7,6 +7,7 @@ import {
   Platform,
   Alert,
   Image,
+  Share,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { toQR } from "toqr";
@@ -78,8 +79,8 @@ export function PrintableTableQrModal({
     }
   }, [checkInPayload]);
 
-  // Print Action (Web Print Dialog or Native Sharing)
-  const handlePrint = () => {
+  // Print Action (Web Print Dialog or Native System Share)
+  const handlePrint = async () => {
     if (Platform.OS === "web" && typeof window !== "undefined") {
       const printWindow = window.open("", "_blank");
       if (printWindow) {
@@ -175,10 +176,17 @@ export function PrintableTableQrModal({
         printWindow.document.close();
       }
     } else {
-      Alert.alert(
-        "Table Stand Ready",
-        `High-resolution QR Stand generated for ${storeName} - ${selectedTable}.\n\nPayload: ${checkInPayload}\n\nOn computer web, click 'Print Stand' to open the instant A6 print template.`
-      );
+      try {
+        await Share.share({
+          title: `${storeName} - ${selectedTable} Check-In QR`,
+          message: `Mati FoodFinder Check-In QR\nStore: ${storeName}\nLocation: ${selectedTable}\nCheck-in link: ${checkInPayload}`,
+        });
+      } catch {
+        Alert.alert(
+          "Share Unavailable",
+          `Could not open the share sheet for ${storeName} - ${selectedTable}.`
+        );
+      }
     }
   };
 
@@ -291,9 +299,15 @@ export function PrintableTableQrModal({
                 onPress={handlePrint}
                 className="py-3.5 bg-[#EA5410] rounded-2xl items-center flex-row justify-center gap-2 shadow-sm active:opacity-90"
               >
-                <Ionicons name="print-outline" size={18} color="white" />
+                <Ionicons
+                  name={Platform.OS === "web" ? "print-outline" : "share-outline"}
+                  size={18}
+                  color="white"
+                />
                 <Text className="text-white font-black text-sm">
-                  Print Stand Card (A6 / Acrylic) 🖨️
+                  {Platform.OS === "web"
+                    ? "Print Stand Card (A6 / Acrylic)"
+                    : "Share Table Check-In QR"}
                 </Text>
               </Pressable>
 

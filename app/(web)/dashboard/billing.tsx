@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  AppState,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams } from "expo-router";
 import { useSession } from "../../../context/SessionContext";
@@ -25,7 +34,11 @@ import {
   resolveStoreSubscriptionSummary,
   normalizeSubscriptionTier,
 } from "../../../lib/subscription-tiers";
-import { emitStoreSubscriptionUpdated } from "../../../lib/merchant-subscription-sync";
+import {
+  emitMerchantNavigateTab,
+  emitStoreSubscriptionUpdated,
+  type MerchantTabKey,
+} from "../../../lib/merchant-subscription-sync";
 import type { StoreSubscriptionTier } from "../../../types/restaurant";
 
 type HistoryFilter = "all" | "paid" | "pending" | "cancelled";
@@ -115,11 +128,11 @@ export default function StoreBilling() {
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
 
   const processedSessionRef = useRef<string | null>(null);
+  const pendingNativeSessionIdRef = useRef<string | null>(null);
+  const handleVerifyPaymentRef = useRef<(sessionId: string) => Promise<void>>(async () => {});
 
-  const navigateMerchantTab = (tab: "overview" | "revenue" | "menu" | "profile" | "billing" | "community") => {
-    if (Platform.OS === "web" && typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("mff:merchant-navigate-tab", { detail: { tab } }));
-    }
+  const navigateMerchantTab = (tab: MerchantTabKey) => {
+    emitMerchantNavigateTab(tab);
   };
 
   const loadBillingData = useCallback(
@@ -284,6 +297,24 @@ export default function StoreBilling() {
     }
   }, [searchParams.payment, searchParams.session_id, invoices]);
 
+  // On native Android/iOS, PayMongo opens in the system browser and returns via AppState focus.
+  // Automatically verify any pending checkout session as soon as the merchant returns to the app.
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active") return;
+      const pendingId = pendingNativeSessionIdRef.current;
+      if (pendingId && processedSessionRef.current !== pendingId) {
+        pendingNativeSessionIdRef.current = null;
+        processedSessionRef.current = pendingId;
+        void handleVerifyPaymentRef.current(pendingId);
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+
   const handleVerifyPayment = async (sessionId: string) => {
     setVerifyingPayment(true);
     try {
@@ -343,6 +374,7 @@ export default function StoreBilling() {
       setVerifyingPayment(false);
     }
   };
+  handleVerifyPaymentRef.current = handleVerifyPayment;
 
   const latestPaidInvoice = useMemo(
     () => invoices.find((inv) => inv.status === "paid") ?? null,
@@ -450,6 +482,11 @@ export default function StoreBilling() {
           }
           window.location.href = checkoutRes.checkoutUrl;
         } else {
+          if (checkoutRes.sessionId) {
+            pendingNativeSessionIdRef.current = checkoutRes.sessionId;
+          }
+          setConfirmingTier(null);
+          setUpdatingTier(null);
           await Linking.openURL(checkoutRes.checkoutUrl);
         }
       } else {

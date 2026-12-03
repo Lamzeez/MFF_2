@@ -2,31 +2,12 @@ import { getSupabaseClient } from "../lib/supabase/client";
 import type { AuthPortalScope } from "../types/auth";
 import type { OrderStatus } from "../types/order";
 import { createNotification } from "./notifications";
+import { getDeviceNotificationsRuntime } from "./device-notifications-runtime";
 
-// Safely resolve React Native & Expo modules dynamically so Node.js test runners don't crash
-function getNativeModule(name: string): any {
-  if (typeof process !== "undefined" && process.release?.name === "node" && !process.env.EXPO_RUNTIME) {
-    // Running in pure Node unit test environment
-    return null;
-  }
-  try {
-    const req = typeof require !== "undefined" ? require : null;
-    if (req) {
-      return req(name);
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-const RN_PKG = "react" + "-native";
-const NOTIF_PKG = "expo" + "-notifications";
-const DEVICE_PKG = "expo" + "-device";
-
-const getPlatform = () => getNativeModule(RN_PKG)?.Platform;
-const getNotifications = () => getNativeModule(NOTIF_PKG);
-const getDevice = () => getNativeModule(DEVICE_PKG);
+const getPlatform = () => ({ OS: getDeviceNotificationsRuntime().platformOS });
+const getNotifications = () => getDeviceNotificationsRuntime().notifications;
+const getDevice = () => getDeviceNotificationsRuntime().device;
+const getEasProjectId = () => getDeviceNotificationsRuntime().easProjectId;
 
 // Configure presentation behavior in native app runtime
 const rnPlatform = getPlatform();
@@ -37,9 +18,11 @@ if (rnPlatform && rnPlatform.OS !== "web" && Notifications?.setNotificationHandl
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
         shouldShowAlert: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
         shouldPlaySound: true,
         shouldSetBadge: true,
-        priority: Notifications.AndroidNotificationPriority.MAX,
+        priority: Notifications.AndroidNotificationPriority?.MAX,
       }),
     });
   } catch {
@@ -127,7 +110,10 @@ export async function registerForPushNotificationsAsync(
     let token: string | null = null;
     if (notifs.getExpoPushTokenAsync) {
       try {
-        const pushTokenData = await notifs.getExpoPushTokenAsync();
+        const projectId = getEasProjectId();
+        const pushTokenData = projectId
+          ? await notifs.getExpoPushTokenAsync({ projectId })
+          : await notifs.getExpoPushTokenAsync();
         token = pushTokenData?.data || null;
       } catch (tokenErr) {
         console.warn("[device-notifications] Could not retrieve Expo push token:", tokenErr);

@@ -1,18 +1,20 @@
 /**
  * components/map/MatiInteractiveMap.tsx
  *
- * Native (iOS/Android) fallback for MatiInteractiveMap.
- * Renders consistent Mati landmarks, pins, and street layout using native views.
+ * Native (Android / iOS) interactive Leaflet + OpenStreetMap map powered by
+ * `react-native-webview`. Shares the exact same HTML, zoom/pan controls,
+ * pulsing pins, OSRM royal-blue road directions with arrows, and live rider
+ * tracking as `MatiInteractiveMap.web.tsx`.
  */
 
-import React from "react";
-import { View, Text, Pressable, StyleSheet, DimensionValue } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
-import { GeoCoordinates, MATI_CITY_HALL_COORDS, projectGeoToMapPercent } from "../../lib/geo-serviceability";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, StyleSheet, View, type DimensionValue } from "react-native";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import { GeoCoordinates, MATI_CITY_HALL_COORDS } from "../../lib/geo-serviceability";
 import { RouteCoordinate } from "../../lib/mati-routing";
-import type { MapMarker } from "./MatiInteractiveMap.web";
+import { buildUnifiedLeafletHtml, type MapMarker } from "./leaflet-html";
 
-export type { MapMarker } from "./MatiInteractiveMap.web";
+export type { MapMarker } from "./leaflet-html";
 
 export interface MatiInteractiveMapProps {
   initialCenter?: GeoCoordinates;
@@ -36,122 +38,135 @@ export interface MatiInteractiveMapProps {
 }
 
 export default function MatiInteractiveMap({
+  initialCenter = MATI_CITY_HALL_COORDS,
+  zoom = 14,
   markers = [],
   selectedMarkerId,
+  focusCoords,
+  fitRouteKey,
+  fitRouteBounds,
+  routePolyline = [],
   liveRider,
   showLandmarks = true,
+  interactive = true,
   height = 280,
+  onMapClick,
   onMarkerPress,
 }: MatiInteractiveMapProps) {
-  const riderPercent = liveRider
-    ? projectGeoToMapPercent(liveRider.latitude, liveRider.longitude)
-    : null;
+  const webViewRef = useRef<WebView | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+
+  const html = useMemo(
+    () =>
+      buildUnifiedLeafletHtml(
+        initialCenter,
+        zoom,
+        interactive,
+        showLandmarks,
+        markers,
+        routePolyline,
+        liveRider
+      ),
+    []
+  );
+
+  const postMessageToMap = useCallback((payload: Record<string, unknown>) => {
+    if (!webViewRef.current) return;
+    const serialized = JSON.stringify(payload).replace(/<\/script/gi, "<\\/script");
+    webViewRef.current.injectJavaScript(
+      `window.__mffHandleMessage && window.__mffHandleMessage(${serialized}); true;`
+    );
+  }, []);
+
+  const handleWebViewMessage = useCallback(
+    (event: WebViewMessageEvent) => {
+      const raw = event?.nativeEvent?.data;
+      if (!raw) return;
+      try {
+        const data = JSON.parse(raw);
+        if (data.type === "MFF_MAP_READY") {
+          setMapReady(true);
+        } else if (data.type === "MFF_MAP_CLICK" && onMapClick) {
+          onMapClick({ latitude: data.latitude, longitude: data.longitude });
+        } else if (data.type === "MFF_MARKER_CLICK" && onMarkerPress) {
+          onMarkerPress(data.id);
+        }
+      } catch {
+        // Ignore malformed non-JSON messages
+      }
+    },
+    [onMapClick, onMarkerPress]
+  );
+
+  // Sync live rider position
+  useEffect(() => {
+    if (!mapReady || !liveRider) return;
+    postMessageToMap({ type: "UPDATE_RIDER", rider: liveRider });
+  }, [mapReady, liveRider?.latitude, liveRider?.longitude, liveRider?.heading, postMessageToMap]);
+
+  // Sync markers
+  useEffect(() => {
+    if (!mapReady) return;
+    postMessageToMap({ type: "UPDATE_MARKERS", markers });
+  }, [mapReady, markers, postMessageToMap]);
+
+  // Sync selected marker pulse + popup
+  useEffect(() => {
+    if (!mapReady || !selectedMarkerId) return;
+    postMessageToMap({ type: "SELECT_MARKER", id: selectedMarkerId });
+  }, [mapReady, selectedMarkerId, postMessageToMap]);
+
+  // Smooth fly-to focus coordinates
+  useEffect(() => {
+    if (!mapReady || !focusCoords) return;
+    postMessageToMap({
+      type: "CENTER_ON",
+      latitude: focusCoords.latitude,
+      longitude: focusCoords.longitude,
+      zoom: focusCoords.zoom || 16,
+    });
+  }, [
+    mapReady,
+    focusCoords?.latitude,
+    focusCoords?.longitude,
+    focusCoords?.zoom,
+    focusCoords?.key,
+    postMessageToMap,
+  ]);
+
+  // Sync road route polyline + directional arrow
+  useEffect(() => {
+    if (!mapReady) return;
+    postMessageToMap({ type: "UPDATE_POLYLINE", polyline: routePolyline });
+  }, [mapReady, routePolyline, postMessageToMap]);
+
+  // Re-fit route bounds
+  useEffect(() => {
+    if (!mapReady || (!fitRouteKey && !fitRouteBounds)) return;
+    postMessageToMap({
+      type: "FIT_ROUTE_BOUNDS",
+      points: fitRouteBounds?.points || routePolyline,
+    });
+  }, [mapReady, fitRouteKey, fitRouteBounds?.key, routePolyline, postMessageToMap]);
 
   return (
     <View style={[styles.container, { height }]}>
-      {/* Grid Pattern */}
-      <View className="absolute inset-0 opacity-20 flex-row flex-wrap pointer-events-none">
-        {[...Array(24)].map((_, i) => (
-          <View key={i} className="w-1/4 h-20 border border-slate-300" />
-        ))}
-      </View>
-
-      {/* Mati Landmarks */}
-      {showLandmarks && (
-        <>
-          <View className="absolute bottom-2 left-2 bg-white/95 px-2 py-0.5 rounded-lg border border-gray-200 z-10">
-            <Text className="text-[9px] font-bold text-gray-800">Pujada Bay</Text>
-          </View>
-          <View className="absolute bottom-2 right-2 bg-white/95 px-2 py-0.5 rounded-lg border border-gray-200 z-10">
-            <Text className="text-[9px] font-bold text-gray-800">Dahican Beach</Text>
-          </View>
-          <View className="absolute top-2 left-2 bg-white/95 px-2 py-0.5 rounded-lg border border-gray-200 z-10">
-            <Text className="text-[9px] font-bold text-gray-800">Mati City Hall</Text>
-          </View>
-        </>
-      )}
-
-      {/* Markers */}
-      {markers.map((m) => {
-        const { xPercent, yPercent } = projectGeoToMapPercent(m.latitude, m.longitude);
-        const isUser = m.id === "user-current-location" || m.type === ("user" as any);
-        const isStore = m.type === "store";
-        const isCustomer = m.type === "customer" && !isUser;
-
-        if (isUser) {
-          return (
-            <Pressable
-              key={m.id}
-              onPress={() => onMarkerPress?.(m.id)}
-              style={{
-                position: "absolute",
-                left: `${xPercent}%`,
-                top: `${yPercent}%`,
-                transform: [{ translateX: -8 }, { translateY: -8 }],
-              }}
-              className="items-center z-30"
-              accessibilityLabel="Your Location"
-            >
-              <View className="w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-sm" />
-            </Pressable>
-          );
-        }
-
-        return (
-          <Pressable
-            key={m.id}
-            onPress={() => onMarkerPress?.(m.id)}
-            style={{
-              position: "absolute",
-              left: `${xPercent}%`,
-              top: `${yPercent}%`,
-              transform: [{ translateX: -15 }, { translateY: -15 }],
-            }}
-            className="items-center z-20"
-          >
-            <View
-              className={`w-[30px] h-[30px] rounded-full items-center justify-center border-2 border-white shadow-md ${
-                isStore
-                  ? "bg-[#EA5410]"
-                  : isCustomer
-                  ? "bg-emerald-600"
-                  : "bg-slate-600"
-              }`}
-            >
-              <Ionicons
-                name={isStore ? "restaurant" : isCustomer ? "home" : "location"}
-                size={13}
-                color="white"
-              />
-            </View>
-            {m.title && (
-              <View className="bg-white/95 px-1.5 py-0.5 rounded shadow-xs border border-gray-200 mt-0.5">
-                <Text className="text-[9px] font-bold text-gray-800" numberOfLines={1}>
-                  {m.title}
-                </Text>
-              </View>
-            )}
-          </Pressable>
-        );
-      })}
-
-      {/* Live Rider Marker */}
-      {riderPercent && (
-        <View
-          style={{
-            position: "absolute",
-            left: `${riderPercent.xPercent}%`,
-            top: `${riderPercent.yPercent}%`,
-            transform: [{ translateX: -18 }, { translateY: -18 }],
-          }}
-          className="items-center z-30"
-        >
-          <View className="w-9 h-9 rounded-full bg-blue-600 border-2 border-white shadow-lg items-center justify-center">
-            <Text className="text-sm">🛵</Text>
-          </View>
-          <View className="bg-blue-600 px-1.5 py-0.5 rounded-full mt-0.5">
-            <Text className="text-[8px] font-black text-white uppercase">You</Text>
-          </View>
+      <WebView
+        ref={webViewRef}
+        originWhitelist={["*"]}
+        source={{ html, baseUrl: "https://mati-foodfinder.onrender.com" }}
+        style={styles.webview}
+        javaScriptEnabled
+        domStorageEnabled
+        nestedScrollEnabled
+        scrollEnabled={interactive}
+        mixedContentMode="compatibility"
+        onMessage={handleWebViewMessage}
+        onLoadEnd={() => setMapReady(true)}
+      />
+      {!mapReady && (
+        <View style={styles.loadingOverlay} pointerEvents="none">
+          <ActivityIndicator size="small" color="#EA5410" />
         </View>
       )}
     </View>
@@ -165,7 +180,21 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     borderWidth: 1,
     borderColor: "#E2E8F0",
-    backgroundColor: "#F1F5F9",
+    backgroundColor: "#F8FAFC",
     position: "relative",
+  },
+  webview: {
+    flex: 1,
+    backgroundColor: "#F8FAFC",
+  },
+  loadingOverlay: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(248, 250, 252, 0.72)",
   },
 });

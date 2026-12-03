@@ -774,6 +774,32 @@ export default function MobileCustomerProfileScreen() {
                   </Text>
                 </Pressable>
               </View>
+
+              {Platform.OS !== "web" && (
+                <View className="mt-3 pt-3 border-t border-gray-100">
+                  <Text className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 text-center">
+                    Partner Portals
+                  </Text>
+                  <View className="flex-row gap-2">
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => router.push("/(mobile)/auth/rider-login")}
+                      className="flex-1 py-2 bg-gray-100 rounded-xl flex-row items-center justify-center gap-1.5 active:bg-gray-200"
+                    >
+                      <Ionicons name="bicycle-outline" size={13} color="#111827" />
+                      <Text className="text-[11px] font-bold text-gray-800">Driver Sign In</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => router.push("/(web)/auth/store-login")}
+                      className="flex-1 py-2 bg-gray-100 rounded-xl flex-row items-center justify-center gap-1.5 active:bg-gray-200"
+                    >
+                      <Ionicons name="storefront-outline" size={13} color="#047857" />
+                      <Text className="text-[11px] font-bold text-gray-800">Store Admin</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
             </View>
           )}
 

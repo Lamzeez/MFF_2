@@ -1254,6 +1254,7 @@ test("Explore Map screen uses unified non-truncating topnav, 100% live data, sma
   const mapSrc = readSource("app/(mobile)/(tabs)/map.tsx");
   const webMapSrc = readSource("components/map/MatiInteractiveMap.web.tsx");
   const nativeMapSrc = readSource("components/map/MatiInteractiveMap.tsx");
+  const leafletHtmlSrc = readSource("components/map/leaflet-html.ts");
   const reservationSrc = readSource("components/reservation/ReservationSheet.tsx");
 
   // 1. Unified non-truncating header & clean Guest/Customer layout (no "Live Food Map" cutoff or mock data)
@@ -1275,14 +1276,15 @@ test("Explore Map screen uses unified non-truncating topnav, 100% live data, sma
   assert.equal(mapSrc.includes("Sign In or Register"), true);
   assert.equal(mapSrc.includes("/(mobile)/auth/customer-register"), true);
 
-  // 2. Smaller user GPS pin & high-contrast blue route polyline with destination arrowhead
-  assert.equal(webMapSrc.includes("width: 16px; height: 16px;"), true);
-  assert.equal(webMapSrc.includes("iconSize: [16, 16]"), true);
-  assert.equal(nativeMapSrc.includes("w-4 h-4 rounded-full bg-blue-600"), true);
-  assert.equal(webMapSrc.includes('color: "#2563EB"'), true);
-  assert.equal(webMapSrc.includes("mff-route-arrow"), true);
-  assert.equal(webMapSrc.includes("computeBearingDeg"), true);
-  assert.equal(webMapSrc.includes("L.circleMarker(startPt"), true);
+  // 2. Smaller user GPS pin & high-contrast blue route polyline with destination arrowhead (shared by Web & Native Leaflet)
+  assert.equal(webMapSrc.includes("buildUnifiedLeafletHtml"), true);
+  assert.equal(nativeMapSrc.includes("buildUnifiedLeafletHtml"), true);
+  assert.equal(leafletHtmlSrc.includes("width: 16px; height: 16px;"), true);
+  assert.equal(leafletHtmlSrc.includes("iconSize: [16, 16]"), true);
+  assert.equal(leafletHtmlSrc.includes('color: "#2563EB"'), true);
+  assert.equal(leafletHtmlSrc.includes("mff-route-arrow"), true);
+  assert.equal(leafletHtmlSrc.includes("computeBearingDeg"), true);
+  assert.equal(leafletHtmlSrc.includes("L.circleMarker(startPt"), true);
 
   // 3. Scalable autofill ReservationSheet with live validation and pending-request semantics
   assert.equal(reservationSrc.includes("searchCommunityStores"), true);

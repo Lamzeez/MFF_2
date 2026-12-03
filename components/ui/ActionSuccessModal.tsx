@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { View, Text, Pressable, Modal, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -23,8 +23,24 @@ export function ActionSuccessModal({
   iconColor = "#059669",
   iconBgColor = "#ECFDF5",
   autoCloseMs,
-  onClose,
+  onClose: onCloseProp,
 }: ActionSuccessModalProps) {
+  const onCloseRef = useRef(onCloseProp);
+  const closedForOpenCycleRef = useRef(false);
+  onCloseRef.current = onCloseProp;
+
+  useEffect(() => {
+    if (visible) {
+      closedForOpenCycleRef.current = false;
+    }
+  }, [visible]);
+
+  const onClose = useCallback(() => {
+    if (closedForOpenCycleRef.current) return;
+    closedForOpenCycleRef.current = true;
+    onCloseRef.current();
+  }, []);
+
   useEffect(() => {
     if (!visible || !autoCloseMs) return;
     const timer = setTimeout(() => {

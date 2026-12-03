@@ -748,7 +748,7 @@ export function subscribeToStoreMenuItems(
 ): () => void {
   const client = getSupabaseClient("merchant");
   const channel = client
-    .channel(`store_menu_items_${storeId}_${Date.now()}`)
+    .channel(`store_menu_items_${storeId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
     .on(
       "postgres_changes",
       {

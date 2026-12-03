@@ -7,7 +7,11 @@ import { useSession } from "../../../context/SessionContext";
 import { fetchMerchantMembershipStatus } from "../../../services/merchant-registration";
 import { fetchStoreById, fetchUserStoreId } from "../../../services/catalog";
 import { canStoreAccessCommunity, normalizeSubscriptionTier } from "../../../lib/subscription-tiers";
-import { subscribeToStoreSubscriptionChanges } from "../../../lib/merchant-subscription-sync";
+import {
+  subscribeMerchantNavigateTab,
+  subscribeToStoreSubscriptionChanges,
+  type MerchantTabKey,
+} from "../../../lib/merchant-subscription-sync";
 import { isAdminNavItemActive } from "../../../lib/admin-report";
 import StoreDashboardOverview from "./index";
 import StoreRevenue from "./revenue";
@@ -21,7 +25,7 @@ import type { StoreSubscriptionTier } from "../../../types/restaurant";
 
 const mffLogo = require("../../../assets/logo.jpg");
 
-type MerchantTab = "overview" | "revenue" | "menu" | "profile" | "billing" | "community";
+type MerchantTab = MerchantTabKey;
 
 const BASE_MERCHANT_NAV_ITEMS = [
   {
@@ -161,27 +165,12 @@ export default function StoreAdminLayout() {
     setActiveTab(resolved);
   }, [currentPath]);
 
-  // Allow child merchant views (e.g. Overview notifications / Billing links) to switch persistent tabs cleanly
+  // Allow child merchant views (e.g. Overview notifications / Billing links / Reviews lock)
+  // to switch persistent tabs cleanly on BOTH Web and Native (Android/iOS)
   useEffect(() => {
-    if (Platform.OS !== "web" || typeof window === "undefined") return;
-    const onSwitchTab = (event: Event) => {
-      const custom = event as CustomEvent<{ tab?: MerchantTab }>;
-      const target = custom.detail?.tab;
-      if (
-        target === "overview" ||
-        target === "revenue" ||
-        target === "menu" ||
-        target === "profile" ||
-        target === "billing" ||
-        target === "community"
-      ) {
-        handleSelectTab(target);
-      }
-    };
-    window.addEventListener("mff:merchant-navigate-tab", onSwitchTab as EventListener);
-    return () => {
-      window.removeEventListener("mff:merchant-navigate-tab", onSwitchTab as EventListener);
-    };
+    return subscribeMerchantNavigateTab((target) => {
+      handleSelectTab(target);
+    });
   }, []);
 
   // Synchronize browser address bar with the authoritative active tab
@@ -365,7 +354,9 @@ export default function StoreAdminLayout() {
   }
 
   return (
-    <View className="flex-1 flex-row bg-[#F8FAFC] h-screen w-full">
+    <View
+      className={`flex-1 flex-row bg-[#F8FAFC] w-full ${Platform.OS === "web" ? "h-screen" : "h-full"}`}
+    >
       {/* Sidebar Navigation (Desktop) — Lively Light Theme matching System Admin scale & pill highlight */}
       <View className="w-56 bg-white border-r border-gray-200/90 h-full flex-col justify-between hidden md:flex shadow-2xs">
         <View>
@@ -457,9 +448,11 @@ export default function StoreAdminLayout() {
       </View>
 
       {/* Main Content Area */}
-      <View className="flex-1 min-w-0 h-screen overflow-hidden flex-col">
-        {/* Mobile Header (Only visible on small screens) */}
-        <View className="md:hidden bg-white z-20 border-b border-gray-200 shadow-2xs">
+      <View
+        className={`flex-1 min-w-0 overflow-hidden flex-col ${Platform.OS === "web" ? "h-screen" : "h-full"}`}
+      >
+        {/* Mobile Header (Only visible on small screens / Android APK) */}
+        <SafeAreaView edges={["top"]} className="md:hidden bg-white z-20 border-b border-gray-200 shadow-2xs">
           <View className="px-4 py-2.5 flex-row justify-between items-center">
             <View className="flex-row items-center gap-2">
               <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
@@ -516,81 +509,93 @@ export default function StoreAdminLayout() {
               );
             })}
           </ScrollView>
-        </View>
+        </SafeAreaView>
 
-        {/* Persistent 5-Tab Container — All 5 tabs load once on login and remain in memory without reloading */}
+        {/* Tab Container — Web keeps all 6 tabs warm; Native Android/iOS mounts only the active tab to prevent OOM on mobile devices */}
         <View className="flex-1 relative">
-          <View style={{ display: activeTab === "overview" ? "flex" : "none", flex: 1 }}>
-            <ScrollView
-              ref={overviewScrollRef}
-              contentContainerStyle={{ flexGrow: 1 }}
-              className="flex-1"
-            >
-              <SafeAreaView className="flex-1" edges={["top"]}>
-                <StoreDashboardOverview />
-              </SafeAreaView>
-            </ScrollView>
-          </View>
+          {(Platform.OS === "web" || activeTab === "overview") && (
+            <View style={{ display: activeTab === "overview" ? "flex" : "none", flex: 1 }}>
+              <ScrollView
+                ref={overviewScrollRef}
+                contentContainerStyle={{ flexGrow: 1 }}
+                className="flex-1"
+              >
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                  <StoreDashboardOverview />
+                </SafeAreaView>
+              </ScrollView>
+            </View>
+          )}
 
-          <View style={{ display: activeTab === "revenue" ? "flex" : "none", flex: 1 }}>
-            <ScrollView
-              ref={revenueScrollRef}
-              contentContainerStyle={{ flexGrow: 1 }}
-              className="flex-1"
-            >
-              <SafeAreaView className="flex-1" edges={["top"]}>
-                <StoreRevenue />
-              </SafeAreaView>
-            </ScrollView>
-          </View>
+          {(Platform.OS === "web" || activeTab === "revenue") && (
+            <View style={{ display: activeTab === "revenue" ? "flex" : "none", flex: 1 }}>
+              <ScrollView
+                ref={revenueScrollRef}
+                contentContainerStyle={{ flexGrow: 1 }}
+                className="flex-1"
+              >
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                  <StoreRevenue />
+                </SafeAreaView>
+              </ScrollView>
+            </View>
+          )}
 
-          <View style={{ display: activeTab === "menu" ? "flex" : "none", flex: 1 }}>
-            <ScrollView
-              ref={menuScrollRef}
-              contentContainerStyle={{ flexGrow: 1 }}
-              className="flex-1"
-            >
-              <SafeAreaView className="flex-1" edges={["top"]}>
-                <MenuManager />
-              </SafeAreaView>
-            </ScrollView>
-          </View>
+          {(Platform.OS === "web" || activeTab === "menu") && (
+            <View style={{ display: activeTab === "menu" ? "flex" : "none", flex: 1 }}>
+              <ScrollView
+                ref={menuScrollRef}
+                contentContainerStyle={{ flexGrow: 1 }}
+                className="flex-1"
+              >
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                  <MenuManager />
+                </SafeAreaView>
+              </ScrollView>
+            </View>
+          )}
 
-          <View style={{ display: activeTab === "profile" ? "flex" : "none", flex: 1 }}>
-            <ScrollView
-              ref={profileScrollRef}
-              contentContainerStyle={{ flexGrow: 1 }}
-              className="flex-1"
-            >
-              <SafeAreaView className="flex-1" edges={["top"]}>
-                <StoreProfile />
-              </SafeAreaView>
-            </ScrollView>
-          </View>
+          {(Platform.OS === "web" || activeTab === "profile") && (
+            <View style={{ display: activeTab === "profile" ? "flex" : "none", flex: 1 }}>
+              <ScrollView
+                ref={profileScrollRef}
+                contentContainerStyle={{ flexGrow: 1 }}
+                className="flex-1"
+              >
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                  <StoreProfile />
+                </SafeAreaView>
+              </ScrollView>
+            </View>
+          )}
 
-          <View style={{ display: activeTab === "billing" ? "flex" : "none", flex: 1 }}>
-            <ScrollView
-              ref={billingScrollRef}
-              contentContainerStyle={{ flexGrow: 1 }}
-              className="flex-1"
-            >
-              <SafeAreaView className="flex-1" edges={["top"]}>
-                <BillingView />
-              </SafeAreaView>
-            </ScrollView>
-          </View>
+          {(Platform.OS === "web" || activeTab === "billing") && (
+            <View style={{ display: activeTab === "billing" ? "flex" : "none", flex: 1 }}>
+              <ScrollView
+                ref={billingScrollRef}
+                contentContainerStyle={{ flexGrow: 1 }}
+                className="flex-1"
+              >
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                  <BillingView />
+                </SafeAreaView>
+              </ScrollView>
+            </View>
+          )}
 
-          <View style={{ display: activeTab === "community" ? "flex" : "none", flex: 1 }}>
-            <ScrollView
-              ref={communityScrollRef}
-              contentContainerStyle={{ flexGrow: 1 }}
-              className="flex-1"
-            >
-              <SafeAreaView className="flex-1" edges={["top"]}>
-                <MerchantCommunityScreen />
-              </SafeAreaView>
-            </ScrollView>
-          </View>
+          {(Platform.OS === "web" || activeTab === "community") && (
+            <View style={{ display: activeTab === "community" ? "flex" : "none", flex: 1 }}>
+              <ScrollView
+                ref={communityScrollRef}
+                contentContainerStyle={{ flexGrow: 1 }}
+                className="flex-1"
+              >
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                  <MerchantCommunityScreen />
+                </SafeAreaView>
+              </ScrollView>
+            </View>
+          )}
         </View>
       </View>
 

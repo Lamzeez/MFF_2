@@ -656,7 +656,7 @@ export function subscribeToCommunityFeed(
 ) {
   const supabase = getSupabaseClient(scope);
   const channel = supabase
-    .channel(`community_realtime_feed_${scope}_${Date.now()}`)
+    .channel(`community_realtime_feed_${scope}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
     .on(
       "postgres_changes",
       {

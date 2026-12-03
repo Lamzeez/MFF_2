@@ -11,12 +11,21 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.matifoodfinder.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA",
+        "READ_MEDIA_IMAGES",
+        "POST_NOTIFICATIONS"
+      ],
       "predictiveBackGestureEnabled": false
     },
     "web": {
@@ -43,6 +52,13 @@
         }
       ],
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Mati FoodFinder to access your photos to upload dish, store, and proof-of-delivery images.",
+          "cameraPermission": "Allow Mati FoodFinder to use your camera to capture proof-of-delivery and food photos."
+        }
+      ],
+      [
         "expo-notifications",
         {
           "icon": "./assets/icon.png",
@@ -50,6 +66,19 @@
         }
       ],
       "expo-sqlite"
-    ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true,
+          "android": false,
+          "ios": false
+        }
+      },
+      "eas": {
+        "projectId": "96d184c3-b91c-4f64-9c03-4b4a61fe0175"
+      }
+    },
+    "owner": "lamostedave244"
   }
 }

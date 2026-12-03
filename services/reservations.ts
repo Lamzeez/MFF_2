@@ -359,7 +359,7 @@ export function subscribeToCustomerReservations(
 ) {
   const supabase = getSupabaseClient();
   const channel = supabase
-    .channel(`customer_reservations_${customerId}_${Date.now()}`)
+    .channel(`customer_reservations_${customerId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
     .on(
       "postgres_changes",
       {
@@ -388,7 +388,7 @@ export function subscribeToStoreReservations(
 ) {
   const supabase = getSupabaseClient("merchant");
   const channel = supabase
-    .channel(`store_reservations_${storeId}_${Date.now()}`)
+    .channel(`store_reservations_${storeId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
     .on(
       "postgres_changes",
       {

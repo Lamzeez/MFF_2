@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -32,17 +33,24 @@ export default function StoreLogin() {
   >(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [successTarget, setSuccessTarget] = useState<"/(web)/dashboard" | "/(web)/auth/verification">("/(web)/dashboard");
+  const isSubmittingLoginRef = useRef(false);
+  const navigatedAfterLoginRef = useRef(false);
 
   useEffect(() => {
     let active = true;
-    if (status !== "authenticated" || !identity?.roles.includes("merchant")) {
+    if (
+      status !== "authenticated" ||
+      !identity?.roles.includes("merchant") ||
+      isSubmittingLoginRef.current ||
+      navigatedAfterLoginRef.current
+    ) {
       setRedirectHref(null);
       return;
     }
 
     fetchMerchantMembershipStatus(identity.id)
       .then((membership) => {
-        if (!active) return;
+        if (!active || isSubmittingLoginRef.current || navigatedAfterLoginRef.current) return;
         if (!membership.hasMembership) {
           setRedirectHref(null);
           return;
@@ -72,7 +80,18 @@ export default function StoreLogin() {
     };
   }, [status, identity?.id, identity?.roles, logoutToGuest]);
 
-  if (redirectHref && !showSuccessModal) {
+  const handleCloseSuccessModal = useCallback(() => {
+    if (navigatedAfterLoginRef.current) return;
+    navigatedAfterLoginRef.current = true;
+    setShowSuccessModal(false);
+    // Let Android native Modal detach before replacing the screen to prevent Fabric teardown crashes.
+    const delayMs = Platform.OS === "web" ? 0 : 120;
+    setTimeout(() => {
+      router.replace(successTarget);
+    }, delayMs);
+  }, [router, successTarget]);
+
+  if (redirectHref && !showSuccessModal && !isSubmittingLoginRef.current) {
     return <Redirect href={redirectHref} />;
   }
 
@@ -83,6 +102,7 @@ export default function StoreLogin() {
       return;
     }
 
+    isSubmittingLoginRef.current = true;
     setLoading(true);
     try {
       await signIn(email.trim(), password);
@@ -94,12 +114,14 @@ export default function StoreLogin() {
 
       const membership = await fetchMerchantMembershipStatus(user.id);
       if (!membership.hasMembership) {
+        isSubmittingLoginRef.current = false;
         await logoutToGuest();
         setErrorMessage("This account does not have an active store merchant role.");
         return;
       }
 
       if (membership.isSuspended) {
+        isSubmittingLoginRef.current = false;
         await logoutToGuest();
         setErrorMessage(
           "This store is currently suspended due to policy review. Contact platform support."
@@ -114,6 +136,7 @@ export default function StoreLogin() {
       }
 
       if (membership.approvalStatus === "rejected") {
+        isSubmittingLoginRef.current = false;
         await logoutToGuest();
         setErrorMessage("Your store application was declined. Contact support for assistance.");
         return;
@@ -122,6 +145,7 @@ export default function StoreLogin() {
       setSuccessTarget("/(web)/dashboard");
       setShowSuccessModal(true);
     } catch (err: unknown) {
+      isSubmittingLoginRef.current = false;
       const msg = authMessage(err);
       const errMessage =
         typeof err === "object" &&
@@ -309,7 +333,7 @@ export default function StoreLogin() {
         message="Welcome to your Store Merchant portal!"
         buttonLabel="Continue"
         autoCloseMs={1500}
-        onClose={() => router.replace(successTarget)}
+        onClose={handleCloseSuccessModal}
       />
     </View>
   );

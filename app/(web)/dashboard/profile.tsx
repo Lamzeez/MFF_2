@@ -35,7 +35,10 @@ import {
 } from "../../../services/reviews";
 import { StoreReviewsSection } from "../../../components/merchant/StoreReviewsSection";
 import { normalizeSubscriptionTier } from "../../../lib/subscription-tiers";
-import { subscribeToStoreSubscriptionChanges } from "../../../lib/merchant-subscription-sync";
+import {
+  emitMerchantNavigateTab,
+  subscribeToStoreSubscriptionChanges,
+} from "../../../lib/merchant-subscription-sync";
 import {
   DEFAULT_CLOSE_TIME,
   DEFAULT_OPEN_TIME,
@@ -1060,11 +1063,7 @@ export default function StoreProfile() {
         reviews={reviews}
         detailedRating={detailedRating}
         onUpgradePress={() => {
-          if (Platform.OS === "web" && typeof window !== "undefined") {
-            window.dispatchEvent(
-              new CustomEvent("mff:merchant-navigate-tab", { detail: { tab: "billing" } })
-            );
-          }
+          emitMerchantNavigateTab("billing");
         }}
       />
 

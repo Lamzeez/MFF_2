@@ -4,6 +4,34 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-03.
 
+## Phase 95: Single 3-Role Android APK Prep via EAS Cloud Build (2026-12-03)
+
+### Completed Work
+- **Android Packaging & EAS Build Configuration (`app.json`, `eas.json`)**:
+  - Added Android package identifier (`com.matifoodfinder.app`), `versionCode: 1`, explicit runtime permissions (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `CAMERA`, `READ_MEDIA_IMAGES`, `POST_NOTIFICATIONS`), and `expo-image-picker` plugin with photo/camera usage descriptions in `app.json` (preserving `scheme: "mff"`).
+  - Created `eas.json` with `development`, `preview` (`distribution: "internal"`, `android.buildType: "apk"`), and `production` (`autoIncrement: true`, `android.buildType: "apk"`) profiles with `EXPO_PUBLIC_STRICT_PLATFORM_GUARDS: "false"` so all 3 roles operate in one installable `.apk`.
+- **Native 3-Role Launcher & Guest Role Switching (`app/index.tsx`, `app/(mobile)/(tabs)/profile.tsx`)**:
+  - Added `NativeThreeRoleLauncher` on native (`Platform.OS !== "web"`) while preserving `WebIndex` unchanged on web: auto-routes persisted `expo-sqlite` sessions (`merchant` → `/(web)/dashboard`, `rider` → `/(mobile)/rider`, `customer` → `/(mobile)/(tabs)/discover`) and presents a 3-role launcher (**Customer**, **Delivery Driver**, **Store Admin**) when signed out.
+  - Added a native-only **Partner Portals** card (`Driver Sign In` / `Store Admin`) inside the Guest welcome view in `app/(mobile)/(tabs)/profile.tsx`.
+- **Store Admin Native Android Compatibility (`lib/merchant-subscription-sync.ts`, `app/(web)/dashboard/_layout.tsx`, `index.tsx`, `billing.tsx`, `profile.tsx`, `community.tsx`, `components/merchant/PrintableTableQrModal.tsx`)**:
+  - Added cross-platform `emitMerchantNavigateTab` and `subscribeMerchantNavigateTab` (in-memory listeners + browser `CustomEvent`) and migrated `_layout.tsx`, `index.tsx`, `billing.tsx`, `profile.tsx`, and `community.tsx` so cross-tab shortcuts work natively on Android.
+  - Replaced unconditional `h-screen` in `_layout.tsx` with `Platform.OS === "web" ? "h-screen" : "h-full"` and wrapped the mobile header in `SafeAreaView` (`edges={["top"]}`) to prevent Android status-bar overlap.
+  - Added native `Share.share(...)` fallbacks for Kitchen Chit printing (`dashboard/index.tsx`) and Table Check-In QR stand sharing (`PrintableTableQrModal.tsx`).
+  - Added `AppState` foreground verification (`pendingNativeSessionIdRef` + `handleVerifyPaymentRef`) in `billing.tsx` so PayMongo subscriptions opened in the Android browser verify automatically when returning to the APK.
+- **Android Login Crash Fix & OnRender Welcome Page Parity (`app/(mobile)/auth/customer-login.tsx`, `app/(mobile)/auth/rider-login.tsx`, `app/(web)/auth/store-login.tsx`, `components/ui/ActionSuccessModal.tsx`, `app/_layout.tsx`, `app/index.tsx`, `components/portal/LandingPage.tsx`)**:
+  - Fixed Android Fabric crash on login across all 3 login screens: guarded existing-session auto-redirects with `isSubmittingLoginRef` so `router.replace`/`<Redirect>` never races with `setShowSuccessModal(true)`, closed `setShowSuccessModal(false)` and waited `120ms` on native before calling `router.replace(...)`, made `ActionSuccessModal` strictly single-fire (`closedForOpenCycleRef` + `onCloseRef`), and added a root Expo Router `ErrorBoundary` in `app/_layout.tsx`.
+  - Updated `app/index.tsx` (`NativeIndex`) so signed-out APK launches render the exact same `<LandingPage />` Welcome Page as OnRender (hiding only the web-only `"Get Mobile App"` button on native and adding Android bottom safe-area inset to the sticky CTA dock).
+  - Updated `app/(web)/dashboard/_layout.tsx` so native Android/iOS mounts only the currently active Store Admin tab (instead of all 6 tabs simultaneously) to prevent memory/OOM crashes on 4GB Android devices while keeping web's 6-tab warm cache intact.
+- **Root-Cause Android Hermes Crash Fix (`adb logcat` Confirmed: `Requiring unknown module "react-native"`) (`lib/platform-policy.ts`, `lib/platform-os.ts`, `lib/platform-os.native.ts`, `services/device-notifications.ts`, `services/device-notifications-runtime.ts`, `services/device-notifications-runtime.native.ts`, `lib/phone.ts`, `lib/phone-runtime.ts`, `lib/phone-runtime.native.ts`)**:
+  - `adb logcat` on the user's itel S23 4G proved both crashes (Build 1 login crash in `device-notifications.ts` → `initializeNotificationChannels` and Build 2 Welcome Page launch crash in `platform-policy.ts` → `getPlatformOS` → `isDesktopDevice` → `LandingPage`) were caused by indirect `const req = require; req("react-native")` calls that Metro cannot statically resolve in Hermes production bundles, causing `guardedLoadModule` to call `ErrorUtils.reportFatalError` and kill the Android process even inside `try/catch`.
+  - Replaced all 3 indirect `require()` sites (`platform-policy.ts`, `device-notifications.ts`, `phone.ts`) with Metro `.native.ts` static-import adapters + Node/Web-safe `.ts` fallbacks (and fixed `lib/phone.ts` checking `runtime.platformOS === "web"` instead of `typeof window !== "undefined"`).
+- **Post-Login & Profile Realtime Collision Fix, Native Interactive Leaflet Map & PostDetailModal Fix (`services/notifications.ts`, `services/reservations.ts`, `services/catalog.ts`, `services/community.ts`, `components/map/leaflet-html.ts`, `components/map/MatiInteractiveMap.tsx`, `components/map/MatiInteractiveMap.web.tsx`, `components/community/PostDetailModal.tsx`, `package.json`)**:
+  - Fixed `cannot add 'postgres_changes' callbacks for realtime:notifications_<id> after 'subscribe()'` crash (which caused the post-login ErrorBoundary screen AND the Profile page crash on both Web/Render and Android APK because Home and Profile both subscribed to the static channel `notifications_${userId}`). Made `notifications`, `reservations`, `catalog`, and `community` Realtime channel names unique with timestamp + random suffix.
+  - Installed `react-native-webview@13.16.1` (Expo SDK 57 bundled version) and upgraded `components/map/MatiInteractiveMap.tsx` to render the shared interactive Leaflet + OpenStreetMap map (`components/map/leaflet-html.ts`) with pinch-zoom, pan, `+ / -` zoom controls, pulsing store pins, royal-blue OSRM driving directions with arrowheads, live rider tracking, and `baseUrl` for OpenStreetMap tile access.
+  - Fixed collapsed `PostDetailModal` on Android (`components/community/PostDetailModal.tsx`) by assigning an explicit native modal height (`height: Math.round(height * 0.84)`) so Yoga doesn't collapse `<ScrollView className="flex-1">` to `0px`, restoring full post descriptions, photos, likes, and scrollable comments.
+- **Verification**:
+  - Updated `tests/foundation/android-apk-readiness.test.ts` and ran `npm run check` plus Android production bundle export check.
+
 ## Phase 94: Customer ↔ Store Admin ↔ Rider QA Relationship Fixes (Ordering & Table Reservations) (2026-12-03)
 
 ### Completed Work

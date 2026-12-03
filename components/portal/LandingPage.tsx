@@ -15,7 +15,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { type Href, useRouter } from "expo-router";
@@ -331,6 +331,7 @@ function HighlightCarousel({
 
 export default function LandingPage() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isDesktop = isDesktopDevice(windowWidth);
   const isWideHero = windowWidth >= 900;
@@ -408,15 +409,17 @@ export default function LandingPage() {
                 <Ionicons name="arrow-forward" size={15} color="white" />
               </TouchableOpacity>
 
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel="Get the free mobile app"
-                onPress={() => openMobileAppModal("Get the Mati FoodFinder App")}
-                style={[s.headerAppBtn, isTinyPhone && s.btnCompact]}
-              >
-                <Ionicons name="download-outline" size={16} color={colors.ink} />
-                <Text style={s.headerAppBtnText}>Get Mobile App</Text>
-              </TouchableOpacity>
+              {Platform.OS === "web" && (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Get the free mobile app"
+                  onPress={() => openMobileAppModal("Get the Mati FoodFinder App")}
+                  style={[s.headerAppBtn, isTinyPhone && s.btnCompact]}
+                >
+                  <Ionicons name="download-outline" size={16} color={colors.ink} />
+                  <Text style={s.headerAppBtnText}>Get Mobile App</Text>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
         </View>
@@ -580,7 +583,12 @@ export default function LandingPage() {
 
       {/* Mobile Sticky Bottom CTA Dock */}
       {isMobile && (
-        <View style={s.dockContainer}>
+        <View
+          style={[
+            s.dockContainer,
+            Platform.OS !== "web" && { paddingBottom: Math.max(14, insets.bottom + 8) },
+          ]}
+        >
           <View style={s.dockInner}>
             <TouchableOpacity
               accessibilityRole="button"

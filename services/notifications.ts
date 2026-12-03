@@ -136,8 +136,9 @@ export async function createNotification(
  */
 export function subscribeToNotifications(userId: string, onChange: () => void) {
   const supabase = getSupabaseClient();
+  const channelName = `notifications_${userId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const channel = supabase
-    .channel(`notifications_${userId}`)
+    .channel(channelName)
     .on(
       "postgres_changes",
       {

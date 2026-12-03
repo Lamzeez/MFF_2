@@ -11,6 +11,8 @@
  *     - Store Admins: Web Dashboard on computer, Kitchen display on tablet & mobile phone.
  */
 
+import { detectRuntimePlatformOS } from "./platform-os";
+
 export const ENFORCE_STRICT_PLATFORM_GUARDS =
   process.env.EXPO_PUBLIC_STRICT_PLATFORM_GUARDS === "true";
 
@@ -19,17 +21,7 @@ export const ENFORCE_STRICT_PLATFORM_GUARDS =
  */
 export function getPlatformOS(override?: string): string {
   if (override) return override;
-  try {
-    // Dynamic access to avoid esbuild parsing react-native flow syntax in pure node tests
-    const req = typeof require !== "undefined" ? require : null;
-    if (req) {
-      const rn = req("react-native");
-      if (rn?.Platform?.OS) return rn.Platform.OS;
-    }
-  } catch {
-    // Fallback for environments where react-native is not bundled
-  }
-  return typeof window !== "undefined" ? "web" : "web";
+  return detectRuntimePlatformOS();
 }
 
 /**

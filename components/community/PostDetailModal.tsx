@@ -128,7 +128,12 @@ export function PostDetailModal({
         />
 
         <View
-          style={[styles.card, { maxHeight: Math.round(height * 0.88) }]}
+          style={[
+            styles.card,
+            Platform.OS === "web"
+              ? { maxHeight: Math.round(height * 0.88) }
+              : { height: Math.round(height * 0.84) },
+          ]}
           className="bg-white rounded-2xl border border-gray-100 overflow-hidden"
         >
           {/* Top Modal Bar */}
@@ -175,6 +180,7 @@ export function PostDetailModal({
             className="flex-1"
             contentContainerStyle={{ padding: 16, paddingBottom: 20 }}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
           >
             {/* Tagged Restaurant, Dish & Live Store Overall Star Rating (1 Star Icon) */}
             {post.taggedRestaurant ? (

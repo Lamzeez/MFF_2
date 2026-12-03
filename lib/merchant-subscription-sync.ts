@@ -12,10 +12,84 @@ export interface StoreSubscriptionUpdatePayload {
 }
 
 export const STORE_SUBSCRIPTION_UPDATED_EVENT = "mff:store-subscription-updated";
+export const MERCHANT_NAVIGATE_TAB_EVENT = "mff:merchant-navigate-tab";
+
+export type MerchantTabKey =
+  | "overview"
+  | "revenue"
+  | "menu"
+  | "profile"
+  | "billing"
+  | "community";
 
 type SubscriptionListener = (payload: StoreSubscriptionUpdatePayload) => void;
+type MerchantTabListener = (tab: MerchantTabKey) => void;
 
 const inMemoryListeners = new Set<SubscriptionListener>();
+const inMemoryTabListeners = new Set<MerchantTabListener>();
+
+const VALID_MERCHANT_TABS: ReadonlySet<string> = new Set<MerchantTabKey>([
+  "overview",
+  "revenue",
+  "menu",
+  "profile",
+  "billing",
+  "community",
+]);
+
+/**
+ * Switches the active tab in the Merchant Portal on BOTH Web and Native (Android/iOS)
+ * without relying solely on browser CustomEvents.
+ */
+export function emitMerchantNavigateTab(tab: MerchantTabKey): void {
+  if (!VALID_MERCHANT_TABS.has(tab)) return;
+
+  for (const listener of inMemoryTabListeners) {
+    try {
+      listener(tab);
+    } catch {
+      // Isolate listener errors
+    }
+  }
+
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    try {
+      window.dispatchEvent(
+        new CustomEvent<{ tab: MerchantTabKey }>(MERCHANT_NAVIGATE_TAB_EVENT, {
+          detail: { tab },
+        })
+      );
+    } catch {
+      // Non-fatal in restricted environments
+    }
+  }
+}
+
+/**
+ * Subscribes the Merchant Portal layout to cross-tab navigation requests from child tabs.
+ */
+export function subscribeMerchantNavigateTab(onNavigate: MerchantTabListener): () => void {
+  inMemoryTabListeners.add(onNavigate);
+
+  const handleWindowEvent = (event: Event) => {
+    const custom = event as CustomEvent<{ tab?: MerchantTabKey }>;
+    const target = custom?.detail?.tab;
+    if (target && VALID_MERCHANT_TABS.has(target)) {
+      onNavigate(target);
+    }
+  };
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener(MERCHANT_NAVIGATE_TAB_EVENT, handleWindowEvent as EventListener);
+  }
+
+  return () => {
+    inMemoryTabListeners.delete(onNavigate);
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener(MERCHANT_NAVIGATE_TAB_EVENT, handleWindowEvent as EventListener);
+    }
+  };
+}
 
 /**
  * Broadcasts a store subscription plan change immediately to all mounted

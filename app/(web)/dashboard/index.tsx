@@ -5,6 +5,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   Text,
   TextInput,
   View,
@@ -80,7 +81,11 @@ import {
   MerchantNotificationsModal,
   type MerchantNotificationItem,
 } from "../../../components/merchant/MerchantNotificationsModal";
-import { subscribeToStoreSubscriptionChanges } from "../../../lib/merchant-subscription-sync";
+import {
+  emitMerchantNavigateTab,
+  subscribeToStoreSubscriptionChanges,
+  type MerchantTabKey,
+} from "../../../lib/merchant-subscription-sync";
 import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
 import { playKitchenChimeAudio } from "../../../lib/kitchen-audio";
 import type { FoodItem } from "../../../types/restaurant";
@@ -487,14 +492,8 @@ export default function StoreDashboardOverview() {
     return () => clearInterval(timer);
   }, [reservations]);
 
-  const navigateMerchantTab = (
-    tab: "overview" | "revenue" | "menu" | "profile" | "billing" | "community"
-  ) => {
-    if (Platform.OS === "web" && typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("mff:merchant-navigate-tab", { detail: { tab } }));
-    } else {
-      router.push(tab === "overview" ? "/(web)/dashboard" : (`/(web)/dashboard/${tab}` as any));
-    }
+  const navigateMerchantTab = (tab: MerchantTabKey) => {
+    emitMerchantNavigateTab(tab);
   };
 
   const revenueSummary = useMemo(() => computeMerchantRevenueSummary(orders), [orders]);
@@ -2172,15 +2171,43 @@ export default function StoreDashboardOverview() {
               {/* Chit Modal Action Buttons */}
               <View className="p-4 bg-gray-50 border-t border-gray-200 flex-row justify-between items-center gap-2">
                 <Pressable
-                  onPress={() => {
+                  onPress={async () => {
                     if (Platform.OS === "web" && typeof window !== "undefined") {
                       window.print();
+                      return;
+                    }
+                    const itemsList = (viewingTicketOrder.items || [])
+                      .map((item) => `• ${item.quantity}x ${item.name} — ₱${(item.price * item.quantity).toFixed(2)}`)
+                      .join("\n");
+                    const receiptText = [
+                      `${store?.name || "Mati FoodFinder"} — Kitchen Chit`,
+                      `Order #${viewingTicketOrder.orderNumber}`,
+                      `Customer: ${viewingTicketOrder.customerName || "Customer"}`,
+                      viewingTicketOrder.deliveryAddress ? `Address: ${viewingTicketOrder.deliveryAddress}` : null,
+                      itemsList ? `\nItems:\n${itemsList}` : null,
+                      `\nTotal COD: ₱${viewingTicketOrder.total.toFixed(2)}`,
+                    ]
+                      .filter(Boolean)
+                      .join("\n");
+                    try {
+                      await Share.share({
+                        title: `Kitchen Chit #${viewingTicketOrder.orderNumber}`,
+                        message: receiptText,
+                      });
+                    } catch {
+                      showError("Share Failed", "Could not open the share sheet for this kitchen chit.");
                     }
                   }}
                   className="h-9 px-4 rounded-xl bg-gray-900 hover:bg-black text-white flex-row items-center gap-1.5 shadow-2xs cursor-pointer"
                 >
-                  <Ionicons name="print-outline" size={14} color="white" />
-                  <Text className="text-xs font-bold text-white">Print Chit</Text>
+                  <Ionicons
+                    name={Platform.OS === "web" ? "print-outline" : "share-outline"}
+                    size={14}
+                    color="white"
+                  />
+                  <Text className="text-xs font-bold text-white">
+                    {Platform.OS === "web" ? "Print Chit" : "Share Chit"}
+                  </Text>
                 </Pressable>
 
                 <Pressable
