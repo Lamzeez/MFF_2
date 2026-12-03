@@ -150,6 +150,13 @@ export default function MobileMapScreen() {
   // Live Road Navigation & Routing State
   const [activeRoute, setActiveRoute] = useState<MatiRouteResult | null>(null);
   const [isRouting, setIsRouting] = useState(false);
+  const [isDirectionsFullscreen, setIsDirectionsFullscreen] = useState(false);
+  const [directionsCameraFocus, setDirectionsCameraFocus] = useState<{
+    latitude: number;
+    longitude: number;
+    zoom?: number;
+    key?: number | string;
+  } | null>(null);
 
   // 100% Live Supabase Catalog State (zero mock/hardcoded data)
   const [rawSpots, setRawSpots] = useState<ExploreSpotItem[]>([]);
@@ -479,6 +486,36 @@ export default function MobileMapScreen() {
     return list;
   }, [sortedSpots, selectedSpot?.id, userLocation.latitude, userLocation.longitude, locationName]);
 
+  const directionsMarkers = useMemo<MapMarker[]>(() => {
+    if (!selectedSpot) return [];
+    return [
+      {
+        id: String(selectedSpot.id),
+        latitude: selectedSpot.latitude,
+        longitude: selectedSpot.longitude,
+        title: selectedSpot.name,
+        subtitle: selectedSpot.area,
+        type: "store",
+        color: "#EA5410",
+      },
+      {
+        id: "user-current-location",
+        latitude: userLocation.latitude,
+        longitude: userLocation.longitude,
+        title: "Your Location",
+        subtitle: locationName,
+        type: "customer",
+        color: "#2563EB",
+      },
+    ];
+  }, [selectedSpot, userLocation.latitude, userLocation.longitude, locationName]);
+
+  const handleClearDirections = () => {
+    setIsDirectionsFullscreen(false);
+    setDirectionsCameraFocus(null);
+    setActiveRoute(null);
+  };
+
   const handleComputeRouteToSpot = async (spot: ExploreSpotItem) => {
     setIsRouting(true);
     try {
@@ -487,6 +524,8 @@ export default function MobileMapScreen() {
         longitude: spot.longitude,
       });
       setActiveRoute(route);
+      setDirectionsCameraFocus(null);
+      setIsDirectionsFullscreen(true);
       setFitRouteKey((k) => k + 1);
     } catch {
       showError("Directions Unavailable", "Could not compute road directions right now. Please try again.");
@@ -898,6 +937,19 @@ export default function MobileMapScreen() {
                 </View>
                 <View className="flex-row items-center gap-1.5 shrink-0">
                   <Pressable
+                    onPress={() => {
+                      setDirectionsCameraFocus(null);
+                      setIsDirectionsFullscreen(true);
+                      setFitRouteKey((k) => k + 1);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open Full-Screen Directions"
+                    className="px-2.5 py-1.5 bg-[#2563EB] rounded-xl flex-row items-center gap-1 active:opacity-90 cursor-pointer"
+                  >
+                    <Ionicons name="expand-outline" size={13} color="white" />
+                    <Text className="text-[11px] font-bold text-white">Full</Text>
+                  </Pressable>
+                  <Pressable
                     onPress={() => setFitRouteKey((k) => k + 1)}
                     accessibilityRole="button"
                     accessibilityLabel="Fit Route View"
@@ -907,7 +959,7 @@ export default function MobileMapScreen() {
                     <Text className="text-[11px] font-bold text-[#2563EB]">Fit</Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => setActiveRoute(null)}
+                    onPress={handleClearDirections}
                     accessibilityRole="button"
                     accessibilityLabel="Close Directions"
                     className="w-7 h-7 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200 cursor-pointer"
@@ -977,7 +1029,7 @@ export default function MobileMapScreen() {
                         <Pressable
                           onPress={() => {
                             setSelectedSpotId(null);
-                            setActiveRoute(null);
+                            handleClearDirections();
                           }}
                           accessibilityRole="button"
                           accessibilityLabel="Close preview"
@@ -1104,7 +1156,7 @@ export default function MobileMapScreen() {
                   <Pressable
                     onPress={() => {
                       if (activeRoute) {
-                        setActiveRoute(null);
+                        handleClearDirections();
                       } else if (selectedSpot) {
                         void handleComputeRouteToSpot(selectedSpot);
                       }
@@ -1548,6 +1600,217 @@ export default function MobileMapScreen() {
           router.push("/(mobile)/auth/customer-register");
         }}
       />
+
+      {/* Full-Screen Emphasized Directions Modal */}
+      <Modal
+        visible={isDirectionsFullscreen && Boolean(activeRoute && selectedSpot)}
+        animationType="slide"
+        onRequestClose={() => setIsDirectionsFullscreen(false)}
+        statusBarTranslucent
+      >
+        {activeRoute && selectedSpot ? (
+          <SafeAreaView className="flex-1 bg-white" edges={["top", "bottom"]}>
+            {/* Dedicated Navigation Header (sits above the map so it never obscures the route) */}
+            <View className="px-3.5 py-2.5 bg-white border-b border-gray-200 flex-row items-center justify-between gap-2.5">
+              <Pressable
+                onPress={() => setIsDirectionsFullscreen(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Minimize full-screen directions"
+                className="w-9 h-9 rounded-full bg-gray-100 active:bg-gray-200 items-center justify-center shrink-0 cursor-pointer"
+              >
+                <Ionicons name="arrow-back" size={18} color="#111827" />
+              </Pressable>
+
+              <View className="flex-1 min-w-0">
+                <View className="flex-row items-center gap-1.5">
+                  <View className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" />
+                  <Text className="text-sm font-black text-gray-900 flex-1" numberOfLines={1}>
+                    {selectedSpot.name}
+                  </Text>
+                </View>
+                <View className="flex-row items-center gap-2 mt-0.5 flex-wrap">
+                  <View className="bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full flex-row items-center gap-1">
+                    <Ionicons name="navigate" size={10} color="#2563EB" />
+                    <Text className="text-[11px] font-bold text-[#2563EB]">
+                      {activeRoute.roadDistanceKm.toFixed(1)} km · ~{activeRoute.estMinutes} min
+                    </Text>
+                  </View>
+                  <Text className="text-[11px] text-gray-500 font-medium" numberOfLines={1}>
+                    {activeRoute.isRealRoad ? "Road route" : "Estimated route"}
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                onPress={() => {
+                  setDirectionsCameraFocus(null);
+                  setFitRouteKey((k) => k + 1);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Zoom to full directions route"
+                className="px-3 py-2 bg-blue-50 border border-blue-200 rounded-xl flex-row items-center gap-1 active:bg-blue-100 shrink-0 cursor-pointer"
+              >
+                <Ionicons name="scan-outline" size={14} color="#2563EB" />
+                <Text className="text-xs font-bold text-[#2563EB]">Fit Route</Text>
+              </Pressable>
+            </View>
+
+            {/* Full-Screen Interactive Directions Canvas */}
+            <View className="flex-1 relative bg-slate-100">
+              <MatiInteractiveMap
+                initialCenter={userLocation}
+                zoom={15}
+                markers={directionsMarkers}
+                selectedMarkerId={String(selectedSpot.id)}
+                focusCoords={directionsCameraFocus || undefined}
+                fitRouteKey={fitRouteKey}
+                fitRouteBounds={{
+                  key: fitRouteKey,
+                  points:
+                    activeRoute.polyline.length > 0
+                      ? activeRoute.polyline
+                      : [
+                          userLocation,
+                          {
+                            latitude: selectedSpot.latitude,
+                            longitude: selectedSpot.longitude,
+                          },
+                        ],
+                }}
+                routePolyline={activeRoute.polyline}
+                emphasizedRoute={true}
+                borderless={true}
+                interactive={true}
+                showLandmarks={false}
+                height="100%"
+              />
+
+              {/* Subtle Floating Map Controls (Bottom-Right) */}
+              <View className="absolute right-3.5 bottom-3.5 gap-2">
+                <Pressable
+                  onPress={() =>
+                    setDirectionsCameraFocus({
+                      latitude: userLocation.latitude,
+                      longitude: userLocation.longitude,
+                      zoom: 17,
+                      key: Date.now(),
+                    })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Center on your GPS location"
+                  className="w-10 h-10 rounded-full bg-white border border-gray-200 shadow-md items-center justify-center active:bg-gray-50 cursor-pointer"
+                >
+                  <Ionicons name="locate" size={19} color="#2563EB" />
+                </Pressable>
+                <Pressable
+                  onPress={() =>
+                    setDirectionsCameraFocus({
+                      latitude: selectedSpot.latitude,
+                      longitude: selectedSpot.longitude,
+                      zoom: 17,
+                      key: Date.now(),
+                    })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Focus destination store"
+                  className="w-10 h-10 rounded-full bg-white border border-gray-200 shadow-md items-center justify-center active:bg-gray-50 cursor-pointer"
+                >
+                  <Ionicons name="storefront" size={17} color="#EA5410" />
+                </Pressable>
+              </View>
+            </View>
+
+            {/* Compact Bottom Destination Bar */}
+            <View className="bg-white border-t border-gray-200 px-4 py-3">
+              <View className="flex-row items-center gap-3 mb-2.5">
+                {selectedSpot.imageUrl ? (
+                  <Image
+                    source={{ uri: selectedSpot.imageUrl }}
+                    className="w-11 h-11 rounded-xl bg-gray-100 shrink-0"
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View className="w-11 h-11 rounded-xl bg-gray-100 border border-gray-200 items-center justify-center shrink-0">
+                    <Ionicons name="storefront-outline" size={18} color="#9CA3AF" />
+                  </View>
+                )}
+                <View className="flex-1 min-w-0">
+                  <View className="flex-row items-center gap-2">
+                    <Text className="text-sm font-black text-gray-900 flex-1" numberOfLines={1}>
+                      {selectedSpot.name}
+                    </Text>
+                    <View
+                      className={`px-2 py-0.5 rounded-lg border shrink-0 ${
+                        selectedSpot.isOpenNow
+                          ? "bg-emerald-50 border-emerald-200"
+                          : "bg-gray-100 border-gray-200"
+                      }`}
+                    >
+                      <Text
+                        className={`text-[10px] font-bold ${
+                          selectedSpot.isOpenNow ? "text-emerald-700" : "text-gray-500"
+                        }`}
+                      >
+                        {selectedSpot.isOpenNow ? "Open" : "Closed"}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text className="text-xs text-gray-500 font-medium mt-0.5" numberOfLines={1}>
+                    {selectedSpot.category} · {selectedSpot.area}
+                  </Text>
+                </View>
+              </View>
+
+              <View className="flex-row gap-2">
+                <Pressable
+                  onPress={handleClearDirections}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear route and exit directions"
+                  className="flex-1 py-2.5 px-2 rounded-xl bg-blue-50 border border-[#2563EB] flex-row items-center justify-center gap-1 active:opacity-90 cursor-pointer"
+                >
+                  <Ionicons name="close-circle-outline" size={14} color="#2563EB" />
+                  <Text className="text-[11px] font-bold text-[#2563EB]" numberOfLines={1}>
+                    Clear Route
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => {
+                    setIsDirectionsFullscreen(false);
+                    handleOpenReservation(selectedSpot.name);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Reserve a table at this store"
+                  className="flex-1 py-2.5 px-2 rounded-xl bg-white border border-gray-200 flex-row items-center justify-center gap-1 active:bg-gray-50 cursor-pointer"
+                >
+                  <Ionicons name="calendar-outline" size={14} color="#374151" />
+                  <Text className="text-[11px] font-bold text-gray-800" numberOfLines={1}>
+                    Reserve Table
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => {
+                    setIsDirectionsFullscreen(false);
+                    router.push({
+                      pathname: "/(mobile)/store/[id]",
+                      params: { id: selectedSpot.storeId, name: selectedSpot.name },
+                    });
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open store profile"
+                  className="flex-1 py-2.5 px-2 rounded-xl bg-[#EA5410] flex-row items-center justify-center gap-1 active:opacity-95 cursor-pointer"
+                >
+                  <Ionicons name="storefront-outline" size={14} color="white" />
+                  <Text className="text-[11px] font-bold text-white" numberOfLines={1}>
+                    Store Profile
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </SafeAreaView>
+        ) : null}
+      </Modal>
 
       {/* Category Dropdown Modal */}
       <Modal

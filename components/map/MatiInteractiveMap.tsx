@@ -32,6 +32,8 @@ export interface MatiInteractiveMapProps {
   };
   showLandmarks?: boolean;
   interactive?: boolean;
+  emphasizedRoute?: boolean;
+  borderless?: boolean;
   height?: DimensionValue;
   onMapClick?: (coords: GeoCoordinates) => void;
   onMarkerPress?: (id: string) => void;
@@ -49,6 +51,8 @@ export default function MatiInteractiveMap({
   liveRider,
   showLandmarks = true,
   interactive = true,
+  emphasizedRoute = false,
+  borderless = false,
   height = 280,
   onMapClick,
   onMarkerPress,
@@ -65,7 +69,8 @@ export default function MatiInteractiveMap({
         showLandmarks,
         markers,
         routePolyline,
-        liveRider
+        liveRider,
+        emphasizedRoute
       ),
     []
   );
@@ -137,8 +142,12 @@ export default function MatiInteractiveMap({
   // Sync road route polyline + directional arrow
   useEffect(() => {
     if (!mapReady) return;
-    postMessageToMap({ type: "UPDATE_POLYLINE", polyline: routePolyline });
-  }, [mapReady, routePolyline, postMessageToMap]);
+    postMessageToMap({
+      type: "UPDATE_POLYLINE",
+      polyline: routePolyline,
+      emphasized: emphasizedRoute,
+    });
+  }, [mapReady, routePolyline, emphasizedRoute, postMessageToMap]);
 
   // Re-fit route bounds
   useEffect(() => {
@@ -146,11 +155,12 @@ export default function MatiInteractiveMap({
     postMessageToMap({
       type: "FIT_ROUTE_BOUNDS",
       points: fitRouteBounds?.points || routePolyline,
+      emphasized: emphasizedRoute,
     });
-  }, [mapReady, fitRouteKey, fitRouteBounds?.key, routePolyline, postMessageToMap]);
+  }, [mapReady, fitRouteKey, fitRouteBounds?.key, routePolyline, emphasizedRoute, postMessageToMap]);
 
   return (
-    <View style={[styles.container, { height }]}>
+    <View style={[styles.container, borderless && styles.containerBorderless, { height }]}>
       <WebView
         ref={webViewRef}
         originWhitelist={["*"]}
@@ -182,6 +192,10 @@ const styles = StyleSheet.create({
     borderColor: "#E2E8F0",
     backgroundColor: "#F8FAFC",
     position: "relative",
+  },
+  containerBorderless: {
+    borderRadius: 0,
+    borderWidth: 0,
   },
   webview: {
     flex: 1,

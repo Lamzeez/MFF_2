@@ -21,13 +21,151 @@ export interface PublicCustomerProfile {
   initial: string;
   avatarUrl: string | null;
   coverPhotoUrl: string | null;
+  isStoreAccount?: boolean;
+  storeId?: string;
   totalReviews: number;
   totalLikes: number;
   reviewedRestaurants: string[];
   posts: SocialPost[];
 }
 
+export interface StoreCommunityIdentity {
+  storeId: string;
+  storeName: string;
+  logoUrl: string | null;
+  coverPhotoUrl: string | null;
+  subscriptionTier: string | null;
+}
+
 const storageAssetCache = new Map<string, string | null>();
+const STORE_IDENTITY_CACHE_TTL_MS = 30_000;
+let storeIdentityDirectoryCache: {
+  fetchedAt: number;
+  byNormalizedName: Map<string, StoreCommunityIdentity>;
+  byStoreId: Map<string, StoreCommunityIdentity>;
+} | null = null;
+
+function normalizeStoreAuthorKey(name: string | null | undefined): string {
+  return (name || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Pure helper that resolves a store's community branding (profile logo + cover photo)
+ * from a directory map keyed by normalized store name.
+ */
+export function matchStoreIdentityByAuthorName(
+  authorName: string | null | undefined,
+  directory: ReadonlyMap<string, StoreCommunityIdentity>
+): StoreCommunityIdentity | null {
+  const key = normalizeStoreAuthorKey(authorName);
+  if (!key) return null;
+  return directory.get(key) ?? null;
+}
+
+/**
+ * Loads live public store logos and cover photos from `public.stores` (readable by
+ * guests and signed-in users alike) with a short TTL cache so commercial store posts
+ * and author modals always display the store's real profile picture and cover photo.
+ */
+async function resolveStoreIdentityDirectory(
+  scope: AuthPortalScope = "customer"
+): Promise<{
+  byNormalizedName: Map<string, StoreCommunityIdentity>;
+  byStoreId: Map<string, StoreCommunityIdentity>;
+}> {
+  const now = Date.now();
+  if (
+    storeIdentityDirectoryCache &&
+    now - storeIdentityDirectoryCache.fetchedAt < STORE_IDENTITY_CACHE_TTL_MS
+  ) {
+    return {
+      byNormalizedName: storeIdentityDirectoryCache.byNormalizedName,
+      byStoreId: storeIdentityDirectoryCache.byStoreId,
+    };
+  }
+
+  const byNormalizedName = new Map<string, StoreCommunityIdentity>();
+  const byStoreId = new Map<string, StoreCommunityIdentity>();
+
+  try {
+    const supabase = getSupabaseClient(scope);
+    const { data, error } = await supabase
+      .from("stores")
+      .select("id, name, logo_url, cover_image_url, subscription_tier, approval_status")
+      .is("archived_at", null);
+
+    if (!error && Array.isArray(data)) {
+      for (const row of data) {
+        const key = normalizeStoreAuthorKey(row.name);
+        if (!key) continue;
+        const logoUrl =
+          typeof row.logo_url === "string" && row.logo_url.trim().length > 0
+            ? row.logo_url.trim()
+            : null;
+        const coverPhotoUrl =
+          typeof row.cover_image_url === "string" && row.cover_image_url.trim().length > 0
+            ? row.cover_image_url.trim()
+            : null;
+
+        const identity: StoreCommunityIdentity = {
+          storeId: row.id,
+          storeName: row.name,
+          logoUrl,
+          coverPhotoUrl,
+          subscriptionTier: row.subscription_tier ?? null,
+        };
+
+        byStoreId.set(row.id, identity);
+        const existing = byNormalizedName.get(key);
+        // Prefer approved stores or entries with real branding media if duplicate names exist
+        if (
+          !existing ||
+          (row.approval_status === "approved" && (!existing.logoUrl || logoUrl))
+        ) {
+          byNormalizedName.set(key, identity);
+        }
+      }
+      storeIdentityDirectoryCache = {
+        fetchedAt: now,
+        byNormalizedName,
+        byStoreId,
+      };
+    }
+  } catch {
+    // Non-fatal: fall back cleanly to customer storage avatars
+  }
+
+  return { byNormalizedName, byStoreId };
+}
+
+/**
+ * Best-effort fallback lookup by user_id via `store_memberships` when accessible
+ * (e.g., merchant viewing their own account or platform admin). Silently returns
+ * null when RLS restricts `store_memberships` for guests/customers.
+ */
+async function resolveStoreIdentityByUserId(
+  userId: string | null | undefined,
+  scope: AuthPortalScope,
+  byStoreId: ReadonlyMap<string, StoreCommunityIdentity>
+): Promise<StoreCommunityIdentity | null> {
+  if (!userId) return null;
+  try {
+    const supabase = getSupabaseClient(scope);
+    const { data, error } = await supabase
+      .from("store_memberships")
+      .select("store_id")
+      .eq("user_id", userId)
+      .eq("is_active", true)
+      .limit(1);
+
+    if (error || !data || data.length === 0 || !data[0]?.store_id) {
+      return null;
+    }
+    return byStoreId.get(data[0].store_id) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 async function resolveCustomerStorageAssetUrl(
   userId: string | null | undefined,
@@ -289,7 +427,7 @@ export async function fetchCommunityPosts(
     .in("post_id", postIds)
     .order("created_at", { ascending: true });
 
-  // Resolve real customer profile pictures from Supabase Storage
+  // Resolve real customer profile pictures from Supabase Storage + live Store logos
   const authorIds = new Set<string>();
   for (const p of posts) {
     if (p.author_id) authorIds.add(p.author_id);
@@ -297,7 +435,25 @@ export async function fetchCommunityPosts(
   for (const c of comments || []) {
     if (c.author_id) authorIds.add(c.author_id);
   }
-  const avatarMap = await resolveAvatarsForUsers(authorIds);
+  const [avatarMap, storeDirectory] = await Promise.all([
+    resolveAvatarsForUsers(authorIds),
+    resolveStoreIdentityDirectory(scope),
+  ]);
+
+  const resolveAuthorAvatar = (
+    authorId: string | null | undefined,
+    authorName: string | null | undefined
+  ): string | undefined => {
+    const matchedStore = matchStoreIdentityByAuthorName(
+      authorName,
+      storeDirectory.byNormalizedName
+    );
+    if (matchedStore) {
+      const storeAvatar = matchedStore.logoUrl || matchedStore.coverPhotoUrl;
+      if (storeAvatar) return storeAvatar;
+    }
+    return (authorId ? avatarMap.get(authorId) : null) || undefined;
+  };
 
   const commentsByPost: Record<string, FeedComment[]> = {};
   for (const c of comments || []) {
@@ -308,7 +464,7 @@ export async function fetchCommunityPosts(
       id: c.id,
       authorId: c.author_id || undefined,
       author: c.author_name,
-      authorAvatarUrl: (c.author_id ? avatarMap.get(c.author_id) : null) || undefined,
+      authorAvatarUrl: resolveAuthorAvatar(c.author_id, c.author_name),
       avatarColor: "bg-[#EA5410]",
       text: c.text,
       timestamp: formatRelativeTime(c.created_at),
@@ -350,7 +506,7 @@ export async function fetchCommunityPosts(
       authorId: p.author_id || undefined,
       author: p.author_name,
       authorInitial: p.author_name.charAt(0).toUpperCase() || "F",
-      authorAvatarUrl: (p.author_id ? avatarMap.get(p.author_id) : null) || undefined,
+      authorAvatarUrl: resolveAuthorAvatar(p.author_id, p.author_name),
       avatarBg: "bg-[#EA5410]",
       timestamp: formatRelativeTime(p.created_at),
       createdAt: p.created_at,
@@ -393,9 +549,10 @@ export async function fetchPublicCustomerProfile(
   } = await supabase.auth.getSession();
   const currentUserId = session?.user?.id;
 
-  const [avatarUrl, coverPhotoUrl, postsRes] = await Promise.all([
+  const [customerAvatarUrl, customerCoverPhotoUrl, storeDirectory, postsRes] = await Promise.all([
     resolveCustomerStorageAssetUrl(authorId, "avatar"),
     resolveCustomerStorageAssetUrl(authorId, "cover"),
+    resolveStoreIdentityDirectory(scope),
     supabase
       .from("community_posts")
       .select("*")
@@ -407,6 +564,22 @@ export async function fetchPublicCustomerProfile(
 
   const rows = postsRes.data || [];
   const postIds = rows.map((p) => p.id);
+  const resolvedName = rows[0]?.author_name || fallbackName;
+
+  // Match Commercial/Partner Store branding (logo_url + cover_image_url) before falling back to customer storage
+  let matchedStore =
+    matchStoreIdentityByAuthorName(resolvedName, storeDirectory.byNormalizedName) ||
+    matchStoreIdentityByAuthorName(fallbackName, storeDirectory.byNormalizedName);
+  if (!matchedStore) {
+    matchedStore = await resolveStoreIdentityByUserId(authorId, scope, storeDirectory.byStoreId);
+  }
+
+  const avatarUrl =
+    (matchedStore ? matchedStore.logoUrl || matchedStore.coverPhotoUrl : null) ||
+    customerAvatarUrl;
+  const coverPhotoUrl =
+    (matchedStore ? matchedStore.coverPhotoUrl || matchedStore.logoUrl : null) ||
+    customerCoverPhotoUrl;
 
   let commentsByPost: Record<string, FeedComment[]> = {};
   const userLikedPostIds = new Set<string>();
@@ -435,11 +608,19 @@ export async function fetchPublicCustomerProfile(
 
     for (const c of commentsRes.data || []) {
       if (!commentsByPost[c.post_id]) commentsByPost[c.post_id] = [];
+      const commentStore = matchStoreIdentityByAuthorName(
+        c.author_name,
+        storeDirectory.byNormalizedName
+      );
+      const commentAvatarUrl =
+        (commentStore ? commentStore.logoUrl || commentStore.coverPhotoUrl : null) ||
+        (c.author_id ? commentAvatars.get(c.author_id) : null) ||
+        undefined;
       commentsByPost[c.post_id].push({
         id: c.id,
         authorId: c.author_id || undefined,
         author: c.author_name,
-        authorAvatarUrl: (c.author_id ? commentAvatars.get(c.author_id) : null) || undefined,
+        authorAvatarUrl: commentAvatarUrl,
         avatarColor: "bg-[#EA5410]",
         text: c.text,
         timestamp: formatRelativeTime(c.created_at),
@@ -452,7 +633,6 @@ export async function fetchPublicCustomerProfile(
     }
   }
 
-  const resolvedName = rows[0]?.author_name || fallbackName;
   const posts: SocialPost[] = rows.map((p) => ({
     id: p.id,
     authorId: p.author_id || undefined,
@@ -479,10 +659,12 @@ export async function fetchPublicCustomerProfile(
 
   return {
     authorId,
-    name: resolvedName,
-    initial: resolvedName.charAt(0).toUpperCase() || "C",
+    name: matchedStore?.storeName || resolvedName,
+    initial: (matchedStore?.storeName || resolvedName).charAt(0).toUpperCase() || "C",
     avatarUrl,
     coverPhotoUrl,
+    isStoreAccount: Boolean(matchedStore),
+    storeId: matchedStore?.storeId,
     totalReviews: posts.length,
     totalLikes,
     reviewedRestaurants,
@@ -633,7 +815,17 @@ export async function addCommunityComment(
     throw new Error(error?.message || "Failed to add comment");
   }
 
-  const avatarUrl = await resolveCustomerStorageAssetUrl(session.user.id, "avatar");
+  const [storeDirectory, customerAvatarUrl] = await Promise.all([
+    resolveStoreIdentityDirectory(scope),
+    resolveCustomerStorageAssetUrl(session.user.id, "avatar"),
+  ]);
+  const matchedStore = matchStoreIdentityByAuthorName(
+    data.author_name,
+    storeDirectory.byNormalizedName
+  );
+  const avatarUrl =
+    (matchedStore ? matchedStore.logoUrl || matchedStore.coverPhotoUrl : null) ||
+    customerAvatarUrl;
 
   return {
     id: data.id,

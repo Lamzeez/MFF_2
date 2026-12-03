@@ -161,7 +161,11 @@ export default function MerchantCommunityScreen() {
 
   const merchantAuthorName =
     storeProfile?.name || identity?.profile?.display_name || "Commercial Store";
-  const merchantAvatarUrl = storeProfile?.logo_url || storeProfile?.logoUrl || null;
+  const merchantAvatarUrl =
+    storeProfile?.logo_url ||
+    storeProfile?.logoUrl ||
+    storeProfile?.cover_image_url ||
+    null;
   const merchantUserRef = useMemo(
     () =>
       identity?.id

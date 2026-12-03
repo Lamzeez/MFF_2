@@ -30,6 +30,8 @@ export interface MatiInteractiveMapProps {
   };
   showLandmarks?: boolean;
   interactive?: boolean;
+  emphasizedRoute?: boolean;
+  borderless?: boolean;
   height?: DimensionValue;
   onMapClick?: (coords: GeoCoordinates) => void;
   onMarkerPress?: (id: string) => void;
@@ -47,6 +49,8 @@ export default function MatiInteractiveMap({
   liveRider,
   showLandmarks = true,
   interactive = true,
+  emphasizedRoute = false,
+  borderless = false,
   height = 280,
   onMapClick,
   onMarkerPress,
@@ -62,7 +66,8 @@ export default function MatiInteractiveMap({
         showLandmarks,
         markers,
         routePolyline,
-        liveRider
+        liveRider,
+        emphasizedRoute
       ),
     []
   );
@@ -129,10 +134,10 @@ export default function MatiInteractiveMap({
   useEffect(() => {
     if (!iframeRef.current?.contentWindow) return;
     iframeRef.current.contentWindow.postMessage(
-      { type: "UPDATE_POLYLINE", polyline: routePolyline },
+      { type: "UPDATE_POLYLINE", polyline: routePolyline, emphasized: emphasizedRoute },
       "*"
     );
-  }, [routePolyline]);
+  }, [routePolyline, emphasizedRoute]);
 
   // Re-fit route bounds on trigger or points update
   useEffect(() => {
@@ -141,13 +146,14 @@ export default function MatiInteractiveMap({
       {
         type: "FIT_ROUTE_BOUNDS",
         points: fitRouteBounds?.points || routePolyline,
+        emphasized: emphasizedRoute,
       },
       "*"
     );
-  }, [fitRouteKey, fitRouteBounds?.key, routePolyline]);
+  }, [fitRouteKey, fitRouteBounds?.key, routePolyline, emphasizedRoute]);
 
   return (
-    <View style={[styles.container, { height }]}>
+    <View style={[styles.container, borderless && styles.containerBorderless, { height }]}>
       <iframe
         ref={iframeRef}
         srcDoc={srcDoc}
@@ -167,5 +173,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E2E8F0",
     backgroundColor: "#F8FAFC",
+  },
+  containerBorderless: {
+    borderRadius: 0,
+    borderWidth: 0,
   },
 });

@@ -4,6 +4,20 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-03.
 
+## Phase 96: Full-Screen Emphasized Directions Map & Commercial Store Community Branding (2026-12-03)
+
+### Completed Work
+- **Full-Screen Emphasized Directions View (`app/(mobile)/(tabs)/map.tsx`, `components/map/leaflet-html.ts`, `components/map/MatiInteractiveMap.tsx`, `components/map/MatiInteractiveMap.web.tsx`)**:
+  - Updated `handleComputeRouteToSpot` in `app/(mobile)/(tabs)/map.tsx` to launch a dedicated **Full-Screen Directions Modal** (`isDirectionsFullscreen`) when tapping **Directions** on any store (plus a 1-tap `"Full"` expand pill on the inline route banner when minimized).
+  - Positioned the route header (Back/Minimize, Store Name, `km · ~min` pill, `Fit Route` button) *above* the map canvas and a compact destination footer (`Clear Route`, `Reserve Table`, `Store Profile`) *below* it so the map fills the screen edge-to-edge without any overlay blocking the route.
+  - Added `emphasizedRoute` and `borderless` support to `MatiInteractiveMap` (native + web) and `buildUnifiedLeafletHtml`: renders a multi-layer royal-blue route with outer halo, crisp white road casing, animated directional flow dashes (`mff-route-flow`), mid-route + destination arrows, focused origin/destination markers (`directionsMarkers`, hiding distracting landmarks), and calls `map.invalidateSize(false)` before tightly fitting route bounds (`[44, 44]`, `maxZoom: 18`).
+- **Commercial Store Profile Photo & Cover Photo in Community Feed (`services/community.ts`, `components/community/CustomerPublicProfileModal.tsx`, `app/(mobile)/(tabs)/community.tsx`, `app/(web)/dashboard/community.tsx`)**:
+  - Added RLS-safe `resolveStoreIdentityDirectory` (cached 30s lookup against publicly readable `public.stores` `logo_url` + `cover_image_url`, plus best-effort `store_memberships` fallback) and `matchStoreIdentityByAuthorName` in `services/community.ts`.
+  - Wired store logo/cover resolution across `fetchCommunityPosts` (posts + comments), `fetchPublicCustomerProfile` (setting real `avatarUrl`, `coverPhotoUrl`, `isStoreAccount`, and `storeId`), and `addCommunityComment` so Commercial Plan stores display their real store branding instead of a generic initial/blank cover.
+  - Updated `CustomerPublicProfileModal.tsx` to display `"Verified Store Partner · Mati FoodFinder"` and a `"View Store"` button (wired in `app/(mobile)/(tabs)/community.tsx` via `onOpenStore`) whenever viewing a store's community profile.
+- **Verification**:
+  - Added regression tests in `tests/foundation/android-apk-readiness.test.ts` and ran `npm run check` + Android production bundle export check.
+
 ## Phase 95: Single 3-Role Android APK Prep via EAS Cloud Build (2026-12-03)
 
 ### Completed Work

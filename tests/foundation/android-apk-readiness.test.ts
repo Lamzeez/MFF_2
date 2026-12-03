@@ -244,3 +244,42 @@ test("Realtime channels use unique randomized names, PostDetailModal uses explic
   assert.equal(leafletHtmlSrc.includes("ReactNativeWebView"), true);
   assert.equal(leafletHtmlSrc.includes("__mffHandleMessage"), true);
 });
+
+test("Full-screen Directions mode emphasizes route zoom and animation without obscuring the path", () => {
+  const leafletHtmlSrc = read("components/map/leaflet-html.ts");
+  assert.equal(leafletHtmlSrc.includes("emphasizedRoute: boolean = false"), true);
+  assert.equal(leafletHtmlSrc.includes("mff-route-flow"), true);
+  assert.equal(leafletHtmlSrc.includes("map.invalidateSize(false)"), true);
+  assert.equal(leafletHtmlSrc.includes("paddingTopLeft: useEmphasized ? [44, 44] : [40, 80]"), true);
+
+  const nativeMapSrc = read("components/map/MatiInteractiveMap.tsx");
+  assert.equal(nativeMapSrc.includes("emphasizedRoute?: boolean"), true);
+  assert.equal(nativeMapSrc.includes("borderless?: boolean"), true);
+
+  const webMapSrc = read("components/map/MatiInteractiveMap.web.tsx");
+  assert.equal(webMapSrc.includes("emphasizedRoute?: boolean"), true);
+  assert.equal(webMapSrc.includes("borderless?: boolean"), true);
+
+  const mapScreenSrc = read("app/(mobile)/(tabs)/map.tsx");
+  assert.equal(mapScreenSrc.includes("isDirectionsFullscreen"), true);
+  assert.equal(mapScreenSrc.includes("emphasizedRoute={true}"), true);
+  assert.equal(mapScreenSrc.includes("borderless={true}"), true);
+  assert.equal(mapScreenSrc.includes("directionsMarkers"), true);
+  assert.equal(mapScreenSrc.includes("Open Full-Screen Directions"), true);
+});
+
+test("Commercial store posts and author profile modal resolve real store logo_url and cover_image_url", () => {
+  const communityServiceSrc = read("services/community.ts");
+  assert.equal(communityServiceSrc.includes("resolveStoreIdentityDirectory"), true);
+  assert.equal(communityServiceSrc.includes("matchStoreIdentityByAuthorName"), true);
+  assert.equal(communityServiceSrc.includes("logo_url, cover_image_url"), true);
+  assert.equal(communityServiceSrc.includes("isStoreAccount: Boolean(matchedStore)"), true);
+
+  const publicProfileModalSrc = read("components/community/CustomerPublicProfileModal.tsx");
+  assert.equal(publicProfileModalSrc.includes("profile?.isStoreAccount"), true);
+  assert.equal(publicProfileModalSrc.includes("Verified Store Partner"), true);
+  assert.equal(publicProfileModalSrc.includes("View Store"), true);
+
+  const communityTabSrc = read("app/(mobile)/(tabs)/community.tsx");
+  assert.equal(communityTabSrc.includes("onOpenStore={(storeName)"), true);
+});

@@ -1540,6 +1540,11 @@ export default function MobileCommunityScreen() {
           setViewingAuthor(null);
           router.push("/(mobile)/(tabs)/profile");
         }}
+        onOpenStore={(storeName) => {
+          setReturnToPostDetailId(null);
+          setViewingAuthor(null);
+          handleOpenRestaurant(storeName);
+        }}
         onSelectPost={(post) => {
           setReturnToPostDetailId(null);
           setViewingAuthor(null);

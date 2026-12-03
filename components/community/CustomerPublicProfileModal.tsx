@@ -26,6 +26,7 @@ interface CustomerPublicProfileModalProps {
   scope?: AuthPortalScope;
   storeRatingByName?: Record<string, string | null>;
   onViewOwnProfile?: () => void;
+  onOpenStore?: (storeName: string, storeId?: string) => void;
   onSelectPost: (post: SocialPost) => void;
   onClose: () => void;
 }
@@ -42,6 +43,7 @@ export function CustomerPublicProfileModal({
   scope = "customer",
   storeRatingByName = {},
   onViewOwnProfile,
+  onOpenStore,
   onSelectPost,
   onClose,
 }: CustomerPublicProfileModalProps) {
@@ -167,13 +169,33 @@ export function CustomerPublicProfileModal({
                   >
                     <Text className="text-xs font-bold text-gray-800">Open My Profile</Text>
                   </Pressable>
+                ) : profile?.isStoreAccount && onOpenStore ? (
+                  <Pressable
+                    onPress={() => onOpenStore(displayName, profile.storeId)}
+                    className="bg-[#EA5410] hover:bg-[#D04508] px-3 py-1.5 rounded-xl flex-row items-center gap-1.5 cursor-pointer mb-0.5"
+                  >
+                    <Ionicons name="storefront-outline" size={13} color="white" />
+                    <Text className="text-xs font-bold text-white">View Store</Text>
+                  </Pressable>
                 ) : null}
               </View>
 
               <Text className="text-base font-black text-gray-900 tracking-tight">
                 {displayName}
               </Text>
-              <Text className="text-xs text-gray-500 mt-0.5">Mati FoodFinder Community Member</Text>
+              {profile?.isStoreAccount ? (
+                <View className="flex-row items-center gap-1.5 mt-0.5">
+                  <Ionicons name="storefront" size={12} color="#EA5410" />
+                  <Text className="text-xs font-semibold text-[#EA5410]">
+                    Verified Store Partner
+                  </Text>
+                  <Text className="text-xs text-gray-400">· Mati FoodFinder</Text>
+                </View>
+              ) : (
+                <Text className="text-xs text-gray-500 mt-0.5">
+                  Mati FoodFinder Community Member
+                </Text>
+              )}
 
               {loading ? (
                 <View className="py-10 items-center">

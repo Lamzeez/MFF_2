@@ -22,7 +22,8 @@ export function buildUnifiedLeafletHtml(
   showLandmarks: boolean,
   initialMarkers: MapMarker[],
   initialPolyline: RouteCoordinate[],
-  initialRider?: { latitude: number; longitude: number; heading?: number }
+  initialRider?: { latitude: number; longitude: number; heading?: number },
+  emphasizedRoute: boolean = false
 ): string {
   const safeCenterLat = Number(center.latitude.toFixed(6));
   const safeCenterLng = Number(center.longitude.toFixed(6));
@@ -73,6 +74,19 @@ export function buildUnifiedLeafletHtml(
       width: 18px; height: 18px;
       pointer-events: none;
       filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.35));
+    }
+    .mff-route-arrow-lg {
+      display: flex; align-items: center; justify-content: center;
+      width: 24px; height: 24px;
+      pointer-events: none;
+      filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.45));
+    }
+    @keyframes mff-route-dash {
+      from { stroke-dashoffset: 56; }
+      to { stroke-dashoffset: 0; }
+    }
+    .mff-route-flow {
+      animation: mff-route-dash 1.3s linear infinite;
     }
 
     @keyframes mff-pin-pulse {
@@ -155,6 +169,7 @@ export function buildUnifiedLeafletHtml(
       var currentMarkers = ${markersJson};
       var currentSelectedId = null;
       var markerInstances = {};
+      var isEmphasizedRoute = ${emphasizedRoute ? "true" : "false"};
 
       function createIcon(type, isSelected, markerId) {
         var isUser = markerId === "user-current-location" || type === "user";
@@ -225,36 +240,112 @@ export function buildUnifiedLeafletHtml(
         return (Math.atan2(dLng, dLat) * 180) / Math.PI;
       }
 
-      function renderPolyline(points) {
+      function fitRouteLatLngs(latLngs, emphasized) {
+        if (!latLngs || latLngs.length === 0) return;
+        map.invalidateSize(false);
+        var useEmphasized = typeof emphasized === "boolean" ? emphasized : isEmphasizedRoute;
+        map.fitBounds(latLngs, {
+          paddingTopLeft: useEmphasized ? [44, 44] : [40, 80],
+          paddingBottomRight: useEmphasized ? [44, 44] : [40, 40],
+          maxZoom: useEmphasized ? 18 : 17,
+          animate: true
+        });
+      }
+
+      function renderPolyline(points, emphasized) {
+        if (typeof emphasized === "boolean") {
+          isEmphasizedRoute = emphasized;
+        }
         polylineLayer.clearLayers();
         if (!points || points.length < 2) return [];
         var latLngs = points.map(function(p) { return [p.latitude, p.longitude]; });
 
-        L.polyline(latLngs, {
-          color: "#1D4ED8",
-          weight: 7,
-          opacity: 0.22,
-          lineCap: "round",
-          lineJoin: "round"
-        }).addTo(polylineLayer);
+        if (isEmphasizedRoute) {
+          // Outer soft glow + crisp white casing + bold royal-blue path + animated directional flow
+          L.polyline(latLngs, {
+            color: "#1D4ED8",
+            weight: 13,
+            opacity: 0.22,
+            lineCap: "round",
+            lineJoin: "round"
+          }).addTo(polylineLayer);
 
-        L.polyline(latLngs, {
-          color: "#2563EB",
-          weight: 4,
-          opacity: 0.95,
-          lineCap: "round",
-          lineJoin: "round"
-        }).addTo(polylineLayer);
+          L.polyline(latLngs, {
+            color: "#FFFFFF",
+            weight: 8.5,
+            opacity: 0.94,
+            lineCap: "round",
+            lineJoin: "round"
+          }).addTo(polylineLayer);
+
+          L.polyline(latLngs, {
+            color: "#2563EB",
+            weight: 5.5,
+            opacity: 1,
+            lineCap: "round",
+            lineJoin: "round"
+          }).addTo(polylineLayer);
+
+          L.polyline(latLngs, {
+            color: "#DBEAFE",
+            weight: 2.5,
+            opacity: 0.95,
+            dashArray: "10 18",
+            lineCap: "round",
+            lineJoin: "round",
+            className: "mff-route-flow"
+          }).addTo(polylineLayer);
+        } else {
+          L.polyline(latLngs, {
+            color: "#1D4ED8",
+            weight: 7,
+            opacity: 0.22,
+            lineCap: "round",
+            lineJoin: "round"
+          }).addTo(polylineLayer);
+
+          L.polyline(latLngs, {
+            color: "#2563EB",
+            weight: 4,
+            opacity: 0.95,
+            lineCap: "round",
+            lineJoin: "round"
+          }).addTo(polylineLayer);
+        }
 
         var startPt = latLngs[0];
         L.circleMarker(startPt, {
-          radius: 4.5,
+          radius: isEmphasizedRoute ? 6.5 : 4.5,
           color: "#2563EB",
-          weight: 2.5,
+          weight: isEmphasizedRoute ? 3 : 2.5,
           fillColor: "#FFFFFF",
           fillOpacity: 1,
           interactive: false
         }).addTo(polylineLayer);
+
+        // Mid-route heading chevron in full-screen Directions mode
+        if (isEmphasizedRoute && latLngs.length >= 6) {
+          var midIdx = Math.floor(latLngs.length / 2);
+          var midPrev = latLngs[Math.max(0, midIdx - 1)];
+          var midNext = latLngs[Math.min(latLngs.length - 1, midIdx + 1)];
+          var midAngle = computeBearingDeg(midPrev, midNext);
+          var midIcon = L.divIcon({
+            className: "",
+            html:
+              '<div class="mff-route-arrow" style="transform: rotate(' + midAngle.toFixed(1) + 'deg);">' +
+              '<svg width="16" height="16" viewBox="0 0 16 16" fill="none">' +
+              '<path d="M8 2L13 13L8 10.4L3 13L8 2Z" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.6" stroke-linejoin="round"/>' +
+              '</svg>' +
+              '</div>',
+            iconSize: [18, 18],
+            iconAnchor: [9, 9]
+          });
+          L.marker(latLngs[midIdx], {
+            icon: midIcon,
+            interactive: false,
+            zIndexOffset: 940
+          }).addTo(polylineLayer);
+        }
 
         var endPt = latLngs[latLngs.length - 1];
         var prevPt = latLngs[0];
@@ -269,16 +360,18 @@ export function buildUnifiedLeafletHtml(
         var arrowAngle = computeBearingDeg(prevPt, endPt);
         var arrowLat = prevPt[0] + (endPt[0] - prevPt[0]) * 0.88;
         var arrowLng = prevPt[1] + (endPt[1] - prevPt[1]) * 0.88;
+        var arrowSize = isEmphasizedRoute ? 24 : 18;
+        var svgSize = isEmphasizedRoute ? 22 : 16;
         var arrowIcon = L.divIcon({
           className: "",
           html:
-            '<div class="mff-route-arrow" style="transform: rotate(' + arrowAngle.toFixed(1) + 'deg);">' +
-            '<svg width="16" height="16" viewBox="0 0 16 16" fill="none">' +
+            '<div class="' + (isEmphasizedRoute ? "mff-route-arrow-lg" : "mff-route-arrow") + '" style="transform: rotate(' + arrowAngle.toFixed(1) + 'deg);">' +
+            '<svg width="' + svgSize + '" height="' + svgSize + '" viewBox="0 0 16 16" fill="none">' +
             '<path d="M8 1.5L13.5 13.5L8 10.6L2.5 13.5L8 1.5Z" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>' +
             '</svg>' +
             '</div>',
-          iconSize: [18, 18],
-          iconAnchor: [9, 9]
+          iconSize: [arrowSize, arrowSize],
+          iconAnchor: [arrowSize / 2, arrowSize / 2]
         });
         L.marker([arrowLat, arrowLng], {
           icon: arrowIcon,
@@ -287,12 +380,7 @@ export function buildUnifiedLeafletHtml(
         }).addTo(polylineLayer);
 
         if (latLngs.length > 0) {
-          map.fitBounds(latLngs, {
-            paddingTopLeft: [40, 80],
-            paddingBottomRight: [40, 40],
-            maxZoom: 17,
-            animate: true
-          });
+          fitRouteLatLngs(latLngs, isEmphasizedRoute);
         }
 
         return latLngs;
@@ -339,12 +427,19 @@ export function buildUnifiedLeafletHtml(
       var initialRider = ${riderJson};
 
       var mBounds = renderMarkers(initialMarkers);
-      var pBounds = renderPolyline(initialPoly);
+      var pBounds = renderPolyline(initialPoly, isEmphasizedRoute);
       updateRider(initialRider);
 
-      var allBounds = mBounds.concat(pBounds);
-      if (allBounds.length > 1) {
-        map.fitBounds(allBounds, { padding: [35, 35], maxZoom: 16 });
+      if (isEmphasizedRoute && pBounds.length > 1) {
+        fitRouteLatLngs(pBounds, true);
+        setTimeout(function() {
+          fitRouteLatLngs(pBounds, true);
+        }, 240);
+      } else {
+        var allBounds = mBounds.concat(pBounds);
+        if (allBounds.length > 1) {
+          map.fitBounds(allBounds, { padding: [35, 35], maxZoom: 16 });
+        }
       }
 
       map.on("click", function(e) {
@@ -367,7 +462,7 @@ export function buildUnifiedLeafletHtml(
           currentMarkers = msg.markers || [];
           renderMarkers(currentMarkers, currentSelectedId);
         } else if (msg.type === "UPDATE_POLYLINE") {
-          renderPolyline(msg.polyline || []);
+          renderPolyline(msg.polyline || [], msg.emphasized);
         } else if (msg.type === "FIT_ROUTE_BOUNDS") {
           var pts = (msg.points && msg.points.length > 0) ? msg.points : [];
           var latLngs = [];
@@ -384,12 +479,7 @@ export function buildUnifiedLeafletHtml(
             });
           }
           if (latLngs.length > 0) {
-            map.fitBounds(latLngs, {
-              paddingTopLeft: [40, 80],
-              paddingBottomRight: [40, 40],
-              maxZoom: 17,
-              animate: true
-            });
+            fitRouteLatLngs(latLngs, msg.emphasized);
           }
         } else if (msg.type === "CENTER_ON") {
           map.flyTo([msg.latitude, msg.longitude], msg.zoom || 16, { duration: 0.8, easeLinearity: 0.25 });
