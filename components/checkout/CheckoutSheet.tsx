@@ -26,9 +26,18 @@ import {
   Voucher,
 } from "../../services/vouchers";
 import { checkCustomerCodEligibility } from "../../services/orders";
+import { fetchOnlineRidersSummary, type OnlineRidersSummary } from "../../services/rider-availability";
 import { getSavedAddresses, SavedAddress } from "../../lib/saved-addresses";
 import { getSupabaseClient } from "../../lib/supabase/client";
-import { isStoreCurrentlyOpen } from "../../lib/geo-serviceability";
+import {
+  MATI_BARANGAY_CENTROIDS,
+  MATI_CITY_HALL_COORDS,
+  calculateDistanceDeliveryFee,
+  evaluateStoreDeliveryServiceability,
+  isStoreCurrentlyOpen,
+  parsePostGisPoint,
+  type GeoCoordinates,
+} from "../../lib/geo-serviceability";
 
 export interface CheckoutConfirmedPayload {
   dish?: FoodItem;
@@ -159,6 +168,12 @@ export function CheckoutSheet({
   const [activeAddressId, setActiveAddressId] = useState<string | null>(null);
   const [storeClosedNotice, setStoreClosedNotice] = useState<string | null>(null);
   const [storeDeliveryEnabled, setStoreDeliveryEnabled] = useState<boolean>(true);
+  const [storeGeoInfo, setStoreGeoInfo] = useState<{
+    name: string;
+    barangay?: string;
+    coords: GeoCoordinates;
+  } | null>(null);
+  const [onlineRidersSummary, setOnlineRidersSummary] = useState<OnlineRidersSummary | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const profileDeliveryAddress = String((identity?.profile as any)?.delivery_address || "").trim();
@@ -182,21 +197,36 @@ export function CheckoutSheet({
     if (!visible || !targetStoreId) {
       setStoreClosedNotice(null);
       setStoreDeliveryEnabled(true);
+      setStoreGeoInfo(null);
+      setOnlineRidersSummary(null);
       return;
     }
     let cancelled = false;
     (async () => {
       try {
         const client = getSupabaseClient("customer");
-        const { data } = await client
-          .from("stores")
-          .select("name, is_open, operating_hours, subscription_status, delivery_enabled")
-          .eq("id", targetStoreId)
-          .maybeSingle();
-        if (cancelled || !data) return;
+        const [{ data }, riderSummary] = await Promise.all([
+          client
+            .from("stores")
+            .select("name, is_open, operating_hours, subscription_status, delivery_enabled, barangay, location")
+            .eq("id", targetStoreId)
+            .maybeSingle(),
+          fetchOnlineRidersSummary(15, "customer"),
+        ]);
+        if (cancelled) return;
+        setOnlineRidersSummary(riderSummary);
+        if (!data) return;
+
+        const parsedCoords = parsePostGisPoint(data.location) || MATI_CITY_HALL_COORDS;
+        setStoreGeoInfo({
+          name: data.name || "Mati Store",
+          barangay: data.barangay || undefined,
+          coords: parsedCoords,
+        });
+
         const deliveryAllowed = data.delivery_enabled !== false;
         setStoreDeliveryEnabled(deliveryAllowed);
-        if (!deliveryAllowed) {
+        if (!deliveryAllowed || (riderSummary.verified && riderSummary.onlineCount === 0)) {
           setFulfillment("pickup");
         }
         if (data.subscription_status === "expired") {
@@ -291,7 +321,44 @@ export function CheckoutSheet({
   const effectiveStoreName = cartStoreName || dish?.store || "Mati Restaurant";
   const effectiveTotalCount = cartItems.length > 0 ? cartTotalCount : (dish ? singleDishQty : 0);
   const foodSubtotal = cartItems.length > 0 ? cartFoodSubtotal : (dish ? dish.price * singleDishQty : 0);
-  const deliveryFee = fulfillment === "delivery" ? 35 : 0;
+
+  // Layer 1 & 2: Live delivery radius check + distance-based fee calculation
+  const deliveryServiceability = useMemo(() => {
+    if (!storeGeoInfo) return null;
+    const customerCoords =
+      dropoffCoords ||
+      MATI_BARANGAY_CENTROIDS[selectedBarangay] ||
+      MATI_BARANGAY_CENTROIDS["Central (Poblacion)"];
+    return evaluateStoreDeliveryServiceability(customerCoords, {
+      latitude: storeGeoInfo.coords.latitude,
+      longitude: storeGeoInfo.coords.longitude,
+      deliveryEnabled: storeDeliveryEnabled,
+      barangay: storeGeoInfo.barangay,
+      name: storeGeoInfo.name,
+    });
+  }, [storeGeoInfo, dropoffCoords, selectedBarangay, storeDeliveryEnabled]);
+
+  const deliveryFeeBreakdown = useMemo(
+    () => calculateDistanceDeliveryFee(deliveryServiceability?.roadDistanceKm ?? 1.0),
+    [deliveryServiceability?.roadDistanceKm]
+  );
+
+  const noRidersOnline = Boolean(
+    onlineRidersSummary?.verified && onlineRidersSummary.onlineCount === 0
+  );
+  const outsideDeliveryRadius = Boolean(
+    deliveryServiceability && !deliveryServiceability.isServiceable
+  );
+  const canUseDelivery =
+    storeDeliveryEnabled && codEligibility.eligible && !noRidersOnline && !outsideDeliveryRadius;
+
+  useEffect(() => {
+    if (fulfillment === "delivery" && (outsideDeliveryRadius || noRidersOnline)) {
+      setFulfillment("pickup");
+    }
+  }, [fulfillment, outsideDeliveryRadius, noRidersOnline]);
+
+  const deliveryFee = fulfillment === "delivery" ? deliveryFeeBreakdown.totalFee : 0;
   const discount = appliedVoucher
     ? calculateVoucherDiscount(appliedVoucher, foodSubtotal, deliveryFee)
     : 0;
@@ -404,6 +471,21 @@ export function CheckoutSheet({
       showError(
         "Pickup Only",
         "This store offers counter pickup only. Please switch fulfillment to Self-Pickup."
+      );
+      return;
+    }
+    if (fulfillment === "delivery" && noRidersOnline) {
+      showError(
+        "No Riders Online",
+        "No delivery riders are online right now. Choose Self-Pickup or try again later."
+      );
+      return;
+    }
+    if (fulfillment === "delivery" && outsideDeliveryRadius) {
+      showError(
+        "Outside Delivery Radius",
+        deliveryServiceability?.notice ||
+          "This address is outside the store's delivery zone. Choose Self-Pickup."
       );
       return;
     }
@@ -639,6 +721,21 @@ export function CheckoutSheet({
                         );
                         return;
                       }
+                      if (noRidersOnline) {
+                        showError(
+                          "No Riders Online",
+                          "No delivery riders are online right now. Choose Self-Pickup or try again later."
+                        );
+                        return;
+                      }
+                      if (outsideDeliveryRadius) {
+                        showError(
+                          "Outside Delivery Zone",
+                          deliveryServiceability?.notice ||
+                            "This address is outside this store's delivery radius. Choose Self-Pickup."
+                        );
+                        return;
+                      }
                       if (!codEligibility.eligible) {
                         showError(
                           "COD Delivery Suspended",
@@ -649,7 +746,7 @@ export function CheckoutSheet({
                       setFulfillment("delivery");
                     }}
                     className={`flex-1 p-2.5 rounded-xl border flex-row items-center gap-2 ${
-                      !codEligibility.eligible || !storeDeliveryEnabled
+                      !canUseDelivery
                         ? "bg-gray-100 border-gray-200 opacity-60"
                         : fulfillment === "delivery"
                         ? "bg-orange-50/80 border-[#EA5410]"
@@ -658,25 +755,31 @@ export function CheckoutSheet({
                   >
                     <View
                       className={`w-7 h-7 rounded-lg items-center justify-center ${
-                        fulfillment === "delivery" && storeDeliveryEnabled ? "bg-orange-100" : "bg-gray-100"
+                        fulfillment === "delivery" && canUseDelivery ? "bg-orange-100" : "bg-gray-100"
                       }`}
                     >
                       <Ionicons
                         name="bicycle"
                         size={16}
-                        color={fulfillment === "delivery" && storeDeliveryEnabled ? "#EA5410" : "#6B7280"}
+                        color={fulfillment === "delivery" && canUseDelivery ? "#EA5410" : "#6B7280"}
                       />
                     </View>
                     <View className="flex-1">
                       <Text
                         className={`text-xs font-black ${
-                          fulfillment === "delivery" && storeDeliveryEnabled ? "text-gray-900" : "text-gray-700"
+                          fulfillment === "delivery" && canUseDelivery ? "text-gray-900" : "text-gray-700"
                         }`}
                       >
                         COD Delivery
                       </Text>
-                      <Text className="text-[9px] text-gray-500">
-                        {!storeDeliveryEnabled ? "Pickup only" : "Mati Rider (₱35)"}
+                      <Text className="text-[9px] text-gray-500" numberOfLines={1}>
+                        {!storeDeliveryEnabled
+                          ? "Pickup only"
+                          : noRidersOnline
+                          ? "No riders online"
+                          : outsideDeliveryRadius
+                          ? "Outside radius"
+                          : `Rider (₱${deliveryFeeBreakdown.totalFee})`}
                       </Text>
                     </View>
                   </Pressable>
@@ -712,6 +815,39 @@ export function CheckoutSheet({
                     </View>
                   </Pressable>
                 </View>
+
+                {/* Live Rider Availability / Radius / Distance Fee Info Banner */}
+                {noRidersOnline ? (
+                  <View className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 mb-3 flex-row items-center gap-2">
+                    <Ionicons name="alert-circle-outline" size={15} color="#B45309" />
+                    <Text className="text-[11px] font-semibold text-amber-900 flex-1">
+                      No delivery riders are online right now. Self-Pickup is ready.
+                    </Text>
+                  </View>
+                ) : outsideDeliveryRadius ? (
+                  <View className="bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 mb-3 flex-row items-center gap-2">
+                    <Ionicons name="location-outline" size={15} color="#BE123C" />
+                    <Text className="text-[11px] font-semibold text-rose-900 flex-1">
+                      {deliveryServiceability?.notice}
+                    </Text>
+                  </View>
+                ) : fulfillment === "delivery" && storeDeliveryEnabled ? (
+                  <View className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 mb-3 flex-row items-center justify-between gap-2">
+                    <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
+                      <Ionicons name="bicycle-outline" size={14} color="#059669" />
+                      <Text className="text-[11px] font-semibold text-gray-700" numberOfLines={1}>
+                        {onlineRidersSummary?.verified
+                          ? `${onlineRidersSummary.onlineCount} ${
+                              onlineRidersSummary.onlineCount === 1 ? "rider" : "riders"
+                            } online`
+                          : "Delivery available"}
+                      </Text>
+                    </View>
+                    <Text className="text-[10px] font-semibold text-gray-500 shrink-0">
+                      {deliveryFeeBreakdown.breakdownLabel}
+                    </Text>
+                  </View>
+                ) : null}
 
                 {/* Promo Code Input & Instant Validation */}
                 <View className="mb-3">

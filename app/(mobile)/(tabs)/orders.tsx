@@ -18,8 +18,10 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import {
   createOrder,
   fetchCustomerOrders,
+  isDeliveryUnclaimedEscalated,
   LiveOrder,
   subscribeToOrders,
+  switchOrderToPickup,
   updateOrderStatus,
 } from "../../../services/orders";
 import {
@@ -470,6 +472,32 @@ export default function MobileOrdersScreen() {
           }
         } finally {
           setCancellingOrderId(null);
+        }
+      },
+    });
+  };
+
+  const [switchingPickupOrderId, setSwitchingPickupOrderId] = useState<string | null>(null);
+
+  const handleSwitchOrderToPickup = (order: LiveOrder) => {
+    showPrompt({
+      title: "Switch to Self-Pickup?",
+      message: `Pick up order #${order.orderNumber} directly at ${order.storeName}. The ₱${order.deliveryFee.toFixed(0)} delivery fee will be waived.`,
+      tone: "success",
+      actionLabel: "Switch to Self-Pickup",
+      onAction: async () => {
+        setSwitchingPickupOrderId(order.id);
+        try {
+          await switchOrderToPickup(order.id);
+          showSuccess("Switched to Self-Pickup", "Delivery fee waived. Pick up at the store counter.");
+          void loadLiveOrders();
+        } catch (err: any) {
+          showError(
+            "Switch Failed",
+            err?.message || "Could not switch this order to Self-Pickup."
+          );
+        } finally {
+          setSwitchingPickupOrderId(null);
         }
       },
     });
@@ -1172,6 +1200,55 @@ export default function MobileOrdersScreen() {
               </View>
             </View>
           )}
+
+          {/* Layer 4 Fallback: Unclaimed Delivery Escalation (Switch to Self-Pickup or Cancel) */}
+          {!isPickup &&
+            !order.riderId &&
+            (isDeliveryUnclaimedEscalated(
+              order.status,
+              order.updatedAt,
+              order.riderId,
+              order.fulfillmentType,
+              15,
+              nowTick
+            ) ||
+              (order.isRebroadcast && order.status === "ready_for_pickup")) && (
+              <View className="bg-amber-50 border border-amber-200 p-3 rounded-xl mb-3">
+                <View className="flex-row items-center gap-2 mb-2">
+                  <Ionicons name="alert-circle-outline" size={16} color="#B45309" />
+                  <View className="flex-1">
+                    <Text className="text-xs font-bold text-amber-900">
+                      No Rider Accepted Yet
+                    </Text>
+                    <Text className="text-[11px] text-amber-800 mt-0.5">
+                      Switch to Self-Pickup (delivery fee waived) or wait for the next available rider.
+                    </Text>
+                  </View>
+                </View>
+                <View className="flex-row gap-2">
+                  <Pressable
+                    onPress={() => handleSwitchOrderToPickup(order)}
+                    disabled={switchingPickupOrderId === order.id}
+                    className="flex-1 py-2 px-3 bg-[#EA5410] active:bg-[#D04508] rounded-xl items-center cursor-pointer"
+                  >
+                    <Text className="text-[11px] font-bold text-white">
+                      {switchingPickupOrderId === order.id
+                        ? "Switching..."
+                        : "Switch to Self-Pickup"}
+                    </Text>
+                  </Pressable>
+                  {order.status !== "ready_for_pickup" ? (
+                    <Pressable
+                      onPress={() => handleCancelOrder(order)}
+                      disabled={isCancelling}
+                      className="py-2 px-3 bg-white border border-amber-300 rounded-xl items-center cursor-pointer"
+                    >
+                      <Text className="text-[11px] font-bold text-amber-900">Cancel</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            )}
 
           {/* Courier Re-broadcast / Re-assignment Notice (Delivery orders only) */}
           {!isPickup && order.isRebroadcast && order.status === "ready_for_pickup" && (

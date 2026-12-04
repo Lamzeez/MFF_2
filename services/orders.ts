@@ -4,9 +4,12 @@ import type { AuthPortalScope } from "../types/auth";
 import type { OrderStatus } from "../types/order";
 import { recordVoucherRedemption } from "./vouchers";
 import { notifyCustomerOrderLifecycle } from "./device-notifications";
+import { createNotification } from "./notifications";
+import { fetchOnlineRidersSummary } from "./rider-availability";
 import {
   isStoreCurrentlyOpen,
   evaluateStoreDeliveryServiceability,
+  calculateDistanceDeliveryFee,
   MATI_BARANGAY_CENTROIDS,
   parsePostGisPoint,
   GeoCoordinates,
@@ -82,6 +85,7 @@ export interface LiveOrder {
   handshakePin: string;
   items: LiveOrderItem[];
   isRebroadcast?: boolean;
+  isStoreSelfDelivery?: boolean;
   isRemitted?: boolean;
   podImageUrl?: string;
   podTimestamp?: string;
@@ -118,6 +122,7 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
       notesText.includes("Courier Released") ||
       notesText.includes("Merchant Re-broadcast")
   );
+  const isStoreSelfDelivery = notesText.includes("Store Staff Self-Delivery");
   const isRemitted = Boolean(
     row.cod_remitted ||
       notesText.includes("COD Remitted") ||
@@ -176,6 +181,7 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     handshakePin: row.handshake_pin,
     items,
     isRebroadcast,
+    isStoreSelfDelivery,
     isRemitted,
     podImageUrl: row.pod_image_url || undefined,
     podTimestamp: row.pod_timestamp || undefined,
@@ -202,19 +208,13 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
   }
 
   const subtotalPesos = payload.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const deliveryFeePesos = payload.fulfillmentType === "delivery" ? 35 : 0;
+  let deliveryFeePesos = payload.fulfillmentType === "delivery" ? 35 : 0;
   const discountPesos = payload.discount || 0;
-  const totalPesos = Math.max(0, subtotalPesos + deliveryFeePesos - discountPesos);
-
-  const subtotalCentavos = Math.round(subtotalPesos * 100);
-  const deliveryFeeCentavos = Math.round(deliveryFeePesos * 100);
-  const discountCentavos = Math.round(discountPesos * 100);
-  const totalCentavos = Math.round(totalPesos * 100);
   const handshakePin = generateHandshakePin();
 
   let initialNotes = payload.notes || "";
 
-  // 0. Live Store Open Status, Operating Hours & Delivery Serviceability Guard
+  // 0. Live Store Open Status, Operating Hours, Delivery Serviceability, Distance Fee & Online Rider Guard
   if (payload.storeId) {
     try {
       const { data: storeInfo } = await client
@@ -269,19 +269,42 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
           if (!evalResult.isServiceable) {
             throw new Error(`[Serviceability Error] ${evalResult.notice}`);
           }
+
+          // Layer 1: Distance-based delivery fee (+ late-night rider incentive)
+          const feeBreakdown = calculateDistanceDeliveryFee(evalResult.roadDistanceKm);
+          deliveryFeePesos = feeBreakdown.totalFee;
+
+          // Layer 5: Verify at least 1 independent rider is online when heartbeat RPC is reachable
+          const onlineSummary = await fetchOnlineRidersSummary(15, "customer");
+          if (onlineSummary.verified && onlineSummary.onlineCount === 0) {
+            throw new Error(
+              "[No Riders Online] No delivery riders are online right now. Please choose Self-Pickup or try again later."
+            );
+          }
         }
       }
     } catch (checkErr: any) {
       if (
         checkErr.message?.startsWith("[Store Closed]") ||
         checkErr.message?.startsWith("[Serviceability Error]") ||
+        checkErr.message?.startsWith("[No Riders Online]") ||
         checkErr.message?.includes("counter pickup only")
       ) {
-        throw new Error(checkErr.message.replace(/^\[Store Closed\]\s*/, ""));
+        throw new Error(
+          checkErr.message
+            .replace(/^\[Store Closed\]\s*/, "")
+            .replace(/^\[No Riders Online\]\s*/, "")
+        );
       }
       console.warn("[orders] Non-blocking store availability check notice:", checkErr);
     }
   }
+
+  const totalPesos = Math.max(0, subtotalPesos + deliveryFeePesos - discountPesos);
+  const subtotalCentavos = Math.round(subtotalPesos * 100);
+  const deliveryFeeCentavos = Math.round(deliveryFeePesos * 100);
+  const discountCentavos = Math.round(discountPesos * 100);
+  const totalCentavos = Math.round(totalPesos * 100);
 
   const dropoffCoords =
     payload.fulfillmentType === "delivery" && payload.customerCoordinates
@@ -538,6 +561,51 @@ export async function fetchStoreOrders(storeId: string): Promise<LiveOrder[]> {
 /**
  * Checks if an active delivery has exceeded the allowable courier inactivity window.
  */
+export const READY_FOR_PICKUP_EXPIRY_HOURS = 3;
+export const UNCLAIMED_DELIVERY_ESCALATION_MINUTES = 15;
+
+/**
+ * Checks whether an unassigned delivery order in `accepted`, `preparing`, or
+ * `ready_for_pickup` has waited past the escalation window (default 15 minutes)
+ * without any independent rider accepting it.
+ */
+export function isDeliveryUnclaimedEscalated(
+  status: OrderStatus,
+  updatedAt?: string | null,
+  riderId?: string | null,
+  fulfillmentType: "delivery" | "pickup" = "delivery",
+  maxMinutes: number = UNCLAIMED_DELIVERY_ESCALATION_MINUTES,
+  nowMs: number = Date.now()
+): boolean {
+  if (fulfillmentType !== "delivery") return false;
+  if (riderId) return false;
+  if (!["accepted", "preparing", "ready_for_pickup"].includes(status)) return false;
+  if (!updatedAt) return false;
+  const updatedMs = new Date(updatedAt).getTime();
+  if (Number.isNaN(updatedMs)) return false;
+  return nowMs - updatedMs >= maxMinutes * 60 * 1000;
+}
+
+/**
+ * Checks whether an unclaimed `ready_for_pickup` delivery order has exceeded the
+ * fresh-food dispatch window (default 3 hours) and should be treated as expired.
+ */
+export function isReadyPickupOrderExpired(
+  updatedAt?: string | null,
+  createdAt?: string | null,
+  maxHours: number = READY_FOR_PICKUP_EXPIRY_HOURS,
+  nowMs: number = Date.now()
+): boolean {
+  const refStr = updatedAt || createdAt;
+  if (!refStr) return false;
+  const refMs = new Date(refStr).getTime();
+  if (Number.isNaN(refMs)) return false;
+  return nowMs - refMs >= maxHours * 60 * 60 * 1000;
+}
+
+/**
+ * Checks if a delivery job is stale (no status update for > 15 minutes).
+ */
 export function isDeliveryStale(updatedAt: string, maxMinutes: number = 15): boolean {
   if (!updatedAt) return false;
   const updatedMs = new Date(updatedAt).getTime();
@@ -576,20 +644,27 @@ export async function reassignStaleDeliveryJob(orderId: string): Promise<boolean
 }
 
 /**
- * Fetches unassigned delivery jobs ready for pickup across Mati City.
- * Also scans and automatically releases any stale deliveries (>15 min courier inactivity).
+ * Fetches fresh, unassigned delivery jobs ready for pickup across Mati City.
+ * Automatically releases stale recent deliveries (>15 min inactivity within active window)
+ * and filters out expired unclaimed orders (>3 hours old) so riders never see dead orders.
  */
 export async function fetchAvailableRiderJobs(): Promise<LiveOrder[]> {
   const client = getSupabaseClient("rider");
+  const nowMs = Date.now();
+  const expiryCutoffIso = new Date(
+    nowMs - READY_FOR_PICKUP_EXPIRY_HOURS * 60 * 60 * 1000
+  ).toISOString();
 
-  // Auto-reassign any deliveries stuck in out_for_delivery for > 15 minutes
-  const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+  // Auto-reassign only RECENT deliveries stuck in out_for_delivery for > 15 minutes
+  // (never revive ancient/expired orders back into ready_for_pickup).
+  const fifteenMinutesAgo = new Date(nowMs - 15 * 60 * 1000).toISOString();
   const { data: staleOrders } = await client
     .from("orders")
-    .select("id, updated_at")
+    .select("id, created_at, updated_at")
     .eq("status", "out_for_delivery")
     .eq("fulfillment_type", "delivery")
-    .lt("updated_at", fifteenMinutesAgo);
+    .lt("updated_at", fifteenMinutesAgo)
+    .gte("created_at", expiryCutoffIso);
 
   if (staleOrders && staleOrders.length > 0) {
     for (const stale of staleOrders) {
@@ -597,10 +672,11 @@ export async function fetchAvailableRiderJobs(): Promise<LiveOrder[]> {
     }
   }
 
+  // Layer 3: Early dispatch — include unassigned accepted, preparing, and ready_for_pickup delivery orders
   const { data, error } = await client
     .from("orders")
     .select("*, order_items(*), stores(name, address_text, public_phone, barangay, location), customer:customer_id(display_name, contact_phone)")
-    .eq("status", "ready_for_pickup")
+    .in("status", ["accepted", "preparing", "ready_for_pickup"])
     .is("rider_id", null)
     .eq("fulfillment_type", "delivery")
     .order("created_at", { ascending: false });
@@ -608,7 +684,43 @@ export async function fetchAvailableRiderJobs(): Promise<LiveOrder[]> {
   if (error) {
     throw new Error(`Could not load available delivery jobs: ${error.message}`);
   }
-  return (data || []).map(mapDatabaseOrderToLiveOrder);
+
+  const mapped = (data || []).map(mapDatabaseOrderToLiveOrder);
+  const freshJobs: LiveOrder[] = [];
+  const expiredJobs: LiveOrder[] = [];
+
+  for (const order of mapped) {
+    if (isReadyPickupOrderExpired(order.updatedAt, order.createdAt, READY_FOR_PICKUP_EXPIRY_HOURS, nowMs)) {
+      expiredJobs.push(order);
+    } else {
+      freshJobs.push(order);
+    }
+  }
+
+  // Best-effort auto-cancel expired unclaimed orders if RLS permits; always excluded from active pool
+  if (expiredJobs.length > 0) {
+    await Promise.all(
+      expiredJobs.map(async (ord) => {
+        try {
+          await client
+            .from("orders")
+            .update({
+              status: "cancelled",
+              notes: ord.notes
+                ? `${ord.notes} [System: Expired — unclaimed by rider after ${READY_FOR_PICKUP_EXPIRY_HOURS}h]`
+                : `[System: Expired — unclaimed by rider after ${READY_FOR_PICKUP_EXPIRY_HOURS}h]`,
+            })
+            .eq("id", ord.id)
+            .eq("status", "ready_for_pickup")
+            .is("rider_id", null);
+        } catch {
+          // Non-fatal if rider RLS only allows claiming; order remains hidden from live queue
+        }
+      })
+    );
+  }
+
+  return freshJobs;
 }
 
 /**
@@ -634,7 +746,9 @@ export async function fetchRiderDeliveries(): Promise<{
 
   const orders = (data || []).map(mapDatabaseOrderToLiveOrder);
   return {
-    active: orders.filter((o) => o.status === "out_for_delivery"),
+    active: orders.filter((o) =>
+      ["accepted", "preparing", "ready_for_pickup", "out_for_delivery"].includes(o.status)
+    ),
     completed: orders.filter((o) => o.status === "delivered"),
   };
 }
@@ -710,6 +824,55 @@ export async function acceptDeliveryJob(orderId: string): Promise<LiveOrder> {
 
   const liveOrder = mapDatabaseOrderToLiveOrder(fullOrder || rpcRes.data);
 
+  if (liveOrder.status === "out_for_delivery") {
+    notifyCustomerOrderLifecycle({
+      status: "out_for_delivery",
+      storeName: liveOrder.storeName,
+      handshakePin: liveOrder.handshakePin,
+      orderNumber: liveOrder.orderNumber,
+      orderId: liveOrder.id,
+      customerId: liveOrder.customerId,
+      scope: "rider",
+    }).catch((err) => console.warn("[orders] acceptDeliveryJob notification note:", err));
+  } else if (liveOrder.customerId) {
+    createNotification(
+      {
+        userId: liveOrder.customerId,
+        title: `Rider Assigned (#${liveOrder.orderNumber})`,
+        message: `${liveOrder.riderName || "A rider"} accepted your delivery from ${liveOrder.storeName} and will pick it up once ready.`,
+        type: "order",
+      },
+      "rider"
+    ).catch((err) => console.warn("[orders] acceptDeliveryJob pre-assign notice:", err));
+  }
+
+  return liveOrder;
+}
+
+export const claimRiderJob = acceptDeliveryJob;
+
+/**
+ * Assigned rider confirms physical counter pickup once the store marks `ready_for_pickup`,
+ * advancing the order to `out_for_delivery` and notifying the customer.
+ */
+export async function riderConfirmPickup(orderId: string): Promise<LiveOrder> {
+  const client = getSupabaseClient("rider");
+  const { data, error } = await (client as any).rpc("rider_confirm_pickup", {
+    p_order_id: orderId,
+  });
+
+  if (error) {
+    throw new Error(error.message || "Could not confirm pickup yet.");
+  }
+
+  const { data: fullOrder } = await client
+    .from("orders")
+    .select("*, order_items(*), stores(name, address_text, public_phone), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+    .eq("id", orderId)
+    .single();
+
+  const liveOrder = mapDatabaseOrderToLiveOrder(fullOrder || data);
+
   notifyCustomerOrderLifecycle({
     status: "out_for_delivery",
     storeName: liveOrder.storeName,
@@ -718,12 +881,68 @@ export async function acceptDeliveryJob(orderId: string): Promise<LiveOrder> {
     orderId: liveOrder.id,
     customerId: liveOrder.customerId,
     scope: "rider",
-  }).catch((err) => console.warn("[orders] acceptDeliveryJob notification note:", err));
+  }).catch((err) => console.warn("[orders] riderConfirmPickup notification note:", err));
 
   return liveOrder;
 }
 
-export const claimRiderJob = acceptDeliveryJob;
+/**
+ * Layer 4 Fallback (Customer): Converts an unassigned delivery order to Self-Pickup,
+ * waiving the delivery fee cleanly.
+ */
+export async function switchOrderToPickup(orderId: string): Promise<LiveOrder> {
+  const client = getSupabaseClient("customer");
+  const { data, error } = await (client as any).rpc("switch_order_to_pickup", {
+    p_order_id: orderId,
+  });
+
+  if (error) {
+    throw new Error(error.message || "Could not switch this order to Self-Pickup.");
+  }
+
+  const { data: fullOrder } = await client
+    .from("orders")
+    .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+    .eq("id", orderId)
+    .single();
+
+  return mapDatabaseOrderToLiveOrder(fullOrder || data);
+}
+
+/**
+ * Layer 4 Fallback (Store Admin / 24-Hour Stores): Allows the store's own staff to
+ * deliver an unassigned order when independent riders are unavailable.
+ */
+export async function startStoreSelfDelivery(orderId: string): Promise<LiveOrder> {
+  const client = getSupabaseClient("merchant");
+  const { data, error } = await (client as any).rpc("start_store_self_delivery", {
+    p_order_id: orderId,
+  });
+
+  if (error) {
+    throw new Error(error.message || "Could not start store self-delivery.");
+  }
+
+  const { data: fullOrder } = await client
+    .from("orders")
+    .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+    .eq("id", orderId)
+    .single();
+
+  const liveOrder = mapDatabaseOrderToLiveOrder(fullOrder || data);
+
+  notifyCustomerOrderLifecycle({
+    status: "out_for_delivery",
+    storeName: liveOrder.storeName,
+    handshakePin: liveOrder.handshakePin,
+    orderNumber: liveOrder.orderNumber,
+    orderId: liveOrder.id,
+    customerId: liveOrder.customerId,
+    scope: "merchant",
+  }).catch((err) => console.warn("[orders] startStoreSelfDelivery notification note:", err));
+
+  return liveOrder;
+}
 
 /**
  * Broadcasts the courier's real-time GPS location and heading to the active order.

@@ -4,6 +4,28 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-04.
 
+## Phase 98: 5-Layer Independent Rider Dispatch & 24-Hour Store Fulfillment System (2026-12-04)
+
+### Completed Work
+- **Remote Supabase Migration (`supabase/migrations/20261204000100_five_layer_independent_rider_dispatch.sql`)** — pushed directly to hosted Supabase:
+  - Created `public.rider_availability` (with strict RLS) + `upsert_rider_heartbeat` and privacy-safe `get_online_riders_summary` RPCs.
+  - Added rider early-dispatch SELECT policy (`accepted`, `preparing`, `ready_for_pickup` unassigned delivery orders), upgraded `accept_delivery_job` to pre-assign `rider_id` while preserving kitchen `accepted`/`preparing` status until `ready_for_pickup`, and added `rider_confirm_pickup` RPC (`ready_for_pickup` → `out_for_delivery`).
+  - Added fallback RPCs `switch_order_to_pickup` (customer switches unassigned delivery to Self-Pickup and waives delivery fee) and `start_store_self_delivery` (store staff delivers directly when no independent rider claims the order).
+- **Layer 1 & 2 — Distance-Based Delivery Fee & Strict Checkout Radius (`lib/geo-serviceability.ts`, `components/checkout/CheckoutSheet.tsx`, `services/orders.ts`)**:
+  - Added `calculateDistanceDeliveryFee` (₱35 base ≤2 km + ₱10/km beyond 2 km + ₱15 late-night rider incentive 10 PM – 5 AM Mati time, capped at ₱145) and wired it into both `CheckoutSheet` previews and `createOrder` totals.
+  - Enforced live delivery radius checks inside `CheckoutSheet` so outside-radius addresses disable Delivery and switch cleanly to Self-Pickup.
+- **Layer 3 — Early Dispatch & Unclaimed Escalation (`services/orders.ts`, `app/(mobile)/rider/index.tsx`, `app/(web)/dashboard/index.tsx`)**:
+  - Riders now see unassigned `accepted`, `preparing`, and `ready_for_pickup` orders with clear kitchen stage badges, can pre-claim while the store cooks, and confirm physical pickup via `riderConfirmPickup` once marked Ready.
+  - Added `UNCLAIMED_DELIVERY_ESCALATION_MINUTES = 15` and `isDeliveryUnclaimedEscalated(...)`.
+- **Layer 4 — Clean Fallbacks When Riders Decline (`app/(web)/dashboard/index.tsx`, `app/(mobile)/(tabs)/orders.tsx`)**:
+  - Store Admin displays live `"Rider: <Name>"` badges on pre-claimed orders, `"Store Delivery"` fallback (`startStoreSelfDelivery`) on unassigned delivery orders, and `"Mark Delivered"` for store-staff deliveries.
+  - Customer Orders displays a `"No Rider Accepted Yet"` fallback bar with 1-tap **"Switch to Self-Pickup"** (waiving the delivery fee) and **"Cancel"** when an unassigned delivery order exceeds 15 minutes or is re-broadcasted.
+- **Layer 5 — Online Rider Heartbeat & Pre-Checkout Availability Guard (`services/rider-availability.ts`, `app/(mobile)/rider/index.tsx`, `components/checkout/CheckoutSheet.tsx`, `services/orders.ts`)**:
+  - Rider Portal sends live heartbeats on mount, Online/Offline toggle, every 2 minutes while Online, and offline heartbeat on Sign Out.
+  - Checkout and `createOrder` check `fetchOnlineRidersSummary(15)` and automatically disable Delivery / offer Self-Pickup when 0 independent riders are online.
+- **Verification**:
+  - Added `tests/foundation/five-layer-rider-dispatch.test.ts` and ran `npm run check` (`tsc --noEmit` + 201/201 unit tests passed).
+
 ## Phase 97: Rider Portal Real-Data Cleanup, Declutter, Anchored Filters & ASD-STE100 (2026-12-04)
 
 ### Completed Work
@@ -18,6 +40,10 @@
   - Stripped all emojis from `app/(mobile)/rider/index.tsx`, `services/quick-dispatch.ts`, and the Leaflet rider map pin (`components/map/leaflet-html.ts`), replacing them with crisp `Ionicons`/SVG icons and concise ASD-STE100 phrasing.
   - Upgraded filters with anchored `MerchantFilterDropdown` menus (`Available Orders`: All / Nearest First / Highest Fee / Urgent Only; `Shift History`: Today / Yesterday / This Week / Past 30 Days; `Restaurant Turnovers`: All Stores / Due / Settled) and bounded list sections in fixed-height scrollable containers (`height: 400`, `220`, `180`, `170`) to prevent endless page scrolling.
   - Kept routine success confirmations (`showSuccess`) and Rider Logout (`ActionSuccessModal` with `buttonLabel={null}`) as small, upper-centered floating prompts without unnecessary extra buttons.
+- **Rider Header/Bottom-Nav Polish, Dropdown Alignment & Stale Ready-Order Cutoff (`app/(mobile)/rider/index.tsx`, `components/merchant/MerchantFilterDropdown.tsx`, `services/orders.ts`)**:
+  - Upgraded Rider header logo & brand lockup to match Customer Home (`w-9 h-9` / `28x28` logo, `Mati FoodFinder` + `Rider` subtitle), replaced boxy native Android `<Switch>` header box with a sleek `h-9` tactile availability toggle matched to the `h-9` `Sign Out` button, removed redundant `"Mati City"` right label, and set dynamic bottom navigation safe-area clearance (`insets.bottom > 0 ? insets.bottom + 4 : 8` + `#FEF1E8` active pill) so tabs always sit directly above system 3-button nav bars and flush at the bottom on gesture-only devices.
+  - Fixed Android `MerchantFilterDropdown` vertical and horizontal alignment by compensating `measureInWindow` `y` with `StatusBar.currentHeight` (for `<Modal statusBarTranslucent>`) and matching `menuWidth` and left/right edges exactly to the trigger container (`anchor.width`).
+  - Added `READY_FOR_PICKUP_EXPIRY_HOURS = 3` and `isReadyPickupOrderExpired(...)` in `services/orders.ts` so old/abandoned `ready_for_pickup` orders (>3h unclaimed) are excluded from the live rider dispatch pool (and ancient `out_for_delivery` orders are not revived), plus live relative order age and `< 0.5 km` distance labels on order cards.
 - **Verification**:
   - Updated `tests/foundation/responsive-layout.test.ts` and ran `npm run check` plus Android production bundle export probe.
 

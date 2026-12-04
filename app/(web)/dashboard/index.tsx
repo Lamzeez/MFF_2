@@ -25,7 +25,9 @@ import {
 import { fetchMerchantStoreMetrics, type StoreMetrics } from "../../../services/admin";
 import {
   fetchStoreOrders,
+  isDeliveryUnclaimedEscalated,
   merchantRebroadcastOrder,
+  startStoreSelfDelivery,
   subscribeToOrders,
   updateOrderStatus,
   confirmCodRemittance,
@@ -102,7 +104,7 @@ export const ORDER_DECLINE_REASONS = [
 
 export default function StoreDashboardOverview() {
   const { identity } = useSession("merchant");
-  const { showError, showSuccess } = usePrompt();
+  const { showError, showSuccess, showPrompt } = usePrompt();
   const [storeId, setStoreId] = useState<string | null>(null);
 
   const [isOpen, setIsOpen] = useState(true);
@@ -753,6 +755,33 @@ export default function StoreDashboardOverview() {
     }
   };
 
+  const handleStoreSelfDelivery = (orderId: string) => {
+    if (!storeId) return;
+    showPrompt({
+      title: "Deliver With Store Staff?",
+      message:
+        "Use your own store rider to deliver this order directly. Independent riders will no longer claim it.",
+      tone: "success",
+      actionLabel: "Start Store Delivery",
+      onAction: async () => {
+        setProcessingOrderId(orderId);
+        try {
+          await startStoreSelfDelivery(orderId);
+          showSuccess("Store Delivery Started", "Order marked out for delivery by store staff.");
+          const updated = await fetchStoreOrders(storeId);
+          setOrders(updated);
+        } catch (err: any) {
+          showError(
+            "Self-Delivery Failed",
+            err?.message || "Could not start store self-delivery."
+          );
+        } finally {
+          setProcessingOrderId(null);
+        }
+      },
+    });
+  };
+
   const handleConfirmRemittance = async (orderId: string, foodAmount: number) => {
     if (!storeId) return;
     setConfirmingRemittanceId(orderId);
@@ -1361,23 +1390,61 @@ export default function StoreDashboardOverview() {
                         )}
 
                         {order.status === "accepted" && (
-                          <Pressable
-                            disabled={isProcessing}
-                            onPress={() => handleOrderStatusUpdate(order.id, "preparing")}
-                            className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
-                          >
-                            <Text className="text-[11px] font-bold text-white">Start Cooking</Text>
-                          </Pressable>
+                          <>
+                            <Pressable
+                              disabled={isProcessing}
+                              onPress={() => handleOrderStatusUpdate(order.id, "preparing")}
+                              className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                            >
+                              <Text className="text-[11px] font-bold text-white">Start Cooking</Text>
+                            </Pressable>
+                            {order.fulfillmentType !== "pickup" && order.riderId ? (
+                              <View className="h-7 bg-emerald-50 border border-emerald-200 px-2.5 rounded-lg flex-row items-center gap-1">
+                                <Ionicons name="bicycle-outline" size={12} color="#059669" />
+                                <Text className="text-[11px] font-semibold text-emerald-700">
+                                  Rider: {order.riderName || "Assigned"}
+                                </Text>
+                              </View>
+                            ) : order.fulfillmentType !== "pickup" &&
+                              isDeliveryUnclaimedEscalated(
+                                order.status,
+                                order.updatedAt,
+                                order.riderId,
+                                order.fulfillmentType,
+                                15,
+                                nowTick
+                              ) ? (
+                              <Pressable
+                                disabled={isProcessing}
+                                onPress={() => handleStoreSelfDelivery(order.id)}
+                                className="h-7 bg-white hover:bg-gray-50 px-2.5 rounded-lg flex-row items-center gap-1 border border-gray-200 cursor-pointer"
+                              >
+                                <Text className="text-[11px] font-semibold text-gray-700">
+                                  Store Delivery
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                          </>
                         )}
 
                         {order.status === "preparing" && (
-                          <Pressable
-                            disabled={isProcessing}
-                            onPress={() => handleOrderStatusUpdate(order.id, "ready_for_pickup")}
-                            className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
-                          >
-                            <Text className="text-[11px] font-bold text-white">Mark Ready</Text>
-                          </Pressable>
+                          <>
+                            <Pressable
+                              disabled={isProcessing}
+                              onPress={() => handleOrderStatusUpdate(order.id, "ready_for_pickup")}
+                              className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                            >
+                              <Text className="text-[11px] font-bold text-white">Mark Ready</Text>
+                            </Pressable>
+                            {order.fulfillmentType !== "pickup" && order.riderId ? (
+                              <View className="h-7 bg-emerald-50 border border-emerald-200 px-2.5 rounded-lg flex-row items-center gap-1">
+                                <Ionicons name="bicycle-outline" size={12} color="#059669" />
+                                <Text className="text-[11px] font-semibold text-emerald-700">
+                                  Rider: {order.riderName || "Assigned"}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </>
                         )}
 
                         {order.status === "ready_for_pickup" &&
@@ -1390,6 +1457,13 @@ export default function StoreDashboardOverview() {
                               <Ionicons name="checkmark-done" size={12} color="white" />
                               <Text className="text-[11px] font-bold text-white">Mark as Picked Up</Text>
                             </Pressable>
+                          ) : order.riderId ? (
+                            <View className="h-7 bg-emerald-50 border border-emerald-200 px-2.5 rounded-lg flex-row items-center gap-1">
+                              <Ionicons name="bicycle-outline" size={12} color="#059669" />
+                              <Text className="text-[11px] font-semibold text-emerald-700">
+                                Rider Ready: {order.riderName || "Assigned"}
+                              </Text>
+                            </View>
                           ) : (
                             <>
                               <View className="h-7 bg-amber-50 border border-amber-200 px-2.5 rounded-lg flex-row items-center gap-1">
@@ -1407,6 +1481,15 @@ export default function StoreDashboardOverview() {
                                   Re-broadcast
                                 </Text>
                               </Pressable>
+                              <Pressable
+                                disabled={isProcessing}
+                                onPress={() => handleStoreSelfDelivery(order.id)}
+                                className="h-7 bg-white hover:bg-gray-50 px-2.5 rounded-lg flex-row items-center gap-1 border border-orange-200 cursor-pointer"
+                              >
+                                <Text className="text-[11px] font-semibold text-[#EA5410]">
+                                  Store Delivery
+                                </Text>
+                              </Pressable>
                             </>
                           ))}
 
@@ -1414,10 +1497,23 @@ export default function StoreDashboardOverview() {
                           <View className="flex-row items-center gap-1.5 flex-wrap">
                             <View className="flex-row items-center gap-1.5 bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg">
                               <Text className="text-[11px] font-semibold text-gray-700">
-                                With {order.riderName || "rider"}
+                                {order.isStoreSelfDelivery
+                                  ? "Store Staff Delivering"
+                                  : `With ${order.riderName || "rider"}`}
                               </Text>
                             </View>
-                            {order.fulfillmentType !== "pickup" && (
+                            {order.isStoreSelfDelivery ? (
+                              <Pressable
+                                disabled={isProcessing}
+                                onPress={() => handleOrderStatusUpdate(order.id, "delivered")}
+                                className="h-7 bg-emerald-600 hover:bg-emerald-700 px-2.5 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                              >
+                                <Ionicons name="checkmark-done" size={12} color="white" />
+                                <Text className="text-[11px] font-bold text-white">
+                                  Mark Delivered
+                                </Text>
+                              </Pressable>
+                            ) : order.fulfillmentType !== "pickup" ? (
                               <Pressable
                                 disabled={isProcessing}
                                 onPress={() => handleRebroadcast(order.id)}
@@ -1427,7 +1523,7 @@ export default function StoreDashboardOverview() {
                                   Re-broadcast
                                 </Text>
                               </Pressable>
-                            )}
+                            ) : null}
                           </View>
                         )}
 

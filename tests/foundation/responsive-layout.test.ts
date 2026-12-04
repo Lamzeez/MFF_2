@@ -1127,6 +1127,22 @@ test("Rider Navigation Tabs & Courier Registration Strict Validation", async () 
   assert.equal(/[📋📍🏁💵⚠️🔐⏱️📞🛵👋🔄📸]/.test(riderSrc), false);
   const quickDispatchSrc = readSource("services/quick-dispatch.ts");
   assert.equal(/[🛵📍🔔💵⏳🥡🏡🚪🏠]/.test(quickDispatchSrc), false);
+
+  // Phase 97B: Rider header scale, sleek availability switch, Android dropdown offset/width match, dynamic bottom inset, and stale ready-order expiry
+  assert.equal(riderSrc.includes('width: 28, height: 28'), true);
+  assert.equal(riderSrc.includes('accessibilityRole="switch"'), true);
+  assert.equal(riderSrc.includes("Mati City</Text>"), false);
+  assert.equal(riderSrc.includes('backgroundColor: activeTab === "deliveries" ? "#FEF1E8" : "transparent"'), true);
+  assert.equal(riderSrc.includes("insets.bottom > 0 ? insets.bottom + 4 : 8"), true);
+
+  const dropdownSrc = readSource("components/merchant/MerchantFilterDropdown.tsx");
+  assert.equal(dropdownSrc.includes("StatusBar.currentHeight"), true);
+  assert.equal(dropdownSrc.includes("anchor?.width ? Math.max(anchor.width, minWidth) : minWidth"), true);
+
+  const { isReadyPickupOrderExpired } = await import("../../services/orders");
+  const now = new Date("2026-12-04T03:30:00.000Z").getTime();
+  assert.equal(isReadyPickupOrderExpired("2026-12-04T03:00:00.000Z", null, 3, now), false);
+  assert.equal(isReadyPickupOrderExpired("2026-12-03T22:00:00.000Z", null, 3, now), true);
 });
 
 test("Official Mati FoodFinder logo (assets/logo.jpg) is unified across website favicon, icons, portals, and pages", () => {

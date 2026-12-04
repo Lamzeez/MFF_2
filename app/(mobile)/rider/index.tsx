@@ -42,10 +42,13 @@ import {
   fetchRiderDeliveries,
   releaseDeliveryJob,
   reportCustomerNoShow,
+  riderConfirmPickup,
   subscribeToOrders,
   updateCourierLiveLocation,
   uploadProofOfDeliveryPhoto,
 } from "../../../services/orders";
+import { sendRiderHeartbeat } from "../../../services/rider-availability";
+import type { OrderStatus } from "../../../types/order";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
 import { RiderRatingSummary, fetchRiderRatingSummary } from "../../../services/reviews";
@@ -80,12 +83,14 @@ interface RiderJob {
   distanceKm: number;
   distance: string;
   estTime: string;
+  ageLabel: string;
   deliveryFee: string;
   deliveryFeeNum: number;
   codAmount: string;
   customerName: string;
   customerPhone: string;
   items: string;
+  orderStatus: OrderStatus;
   isRebroadcast?: boolean;
   storeLat?: number;
   storeLng?: number;
@@ -211,6 +216,15 @@ export default function MobileRiderMode() {
     }
   }, [activeTab, loadRiderRatings]);
 
+  const formatOrderAge = (isoDate?: string | null): string => {
+    if (!isoDate) return "Just now";
+    const diffMin = Math.max(0, Math.floor((Date.now() - new Date(isoDate).getTime()) / 60000));
+    if (diffMin < 1) return "Just now";
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHrs = Math.floor(diffMin / 60);
+    return `${diffHrs}h ago`;
+  };
+
   const mapOrderToRiderJob = (o: LiveOrder): RiderJob => {
     const sCoords =
       typeof o.storeLatitude === "number" && typeof o.storeLongitude === "number"
@@ -242,14 +256,16 @@ export default function MobileRiderMode() {
       pickupArea: o.storeAddress || "Mati City",
       dropoffArea: o.barangay ? `${o.deliveryAddress}, Brgy. ${o.barangay}` : o.deliveryAddress,
       distanceKm: safeKm,
-      distance: `${safeKm.toFixed(1)} km`,
+      distance: safeKm < 0.2 ? "< 0.5 km" : `${safeKm.toFixed(1)} km`,
       estTime: `~${estMins} min`,
+      ageLabel: formatOrderAge(o.updatedAt || o.createdAt),
       deliveryFee: `₱${feeNum.toFixed(2)}`,
       deliveryFeeNum: feeNum,
       codAmount: `₱${o.total.toFixed(2)}`,
       customerName: o.customerName || "Customer",
       customerPhone: o.customerPhone || "",
       items: o.items.map((i) => `${i.quantity}x ${i.name}`).join(", "),
+      orderStatus: o.status,
       isRebroadcast: o.isRebroadcast,
       storeLat: sCoords.latitude,
       storeLng: sCoords.longitude,
@@ -320,6 +336,17 @@ export default function MobileRiderMode() {
     const unsubscribe = subscribeToOrders(null, () => void loadRiderJobs(), "rider");
     return () => unsubscribe();
   }, [loadRiderJobs]);
+
+  // Layer 5: Online Rider Heartbeat (on mount, toggle, and every 2 minutes while Online)
+  useEffect(() => {
+    if (!identity?.id || !identity.roles.includes("rider")) return;
+    void sendRiderHeartbeat(isOnline, riderGps);
+    if (!isOnline) return;
+    const interval = setInterval(() => {
+      void sendRiderHeartbeat(true, riderGps);
+    }, 2 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [identity?.id, isOnline, riderGps?.latitude, riderGps?.longitude]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -811,6 +838,7 @@ export default function MobileRiderMode() {
     setShowLogoutSuccess(false);
     setSigningOut(true);
     try {
+      await sendRiderHeartbeat(false);
       await logoutToGuest();
     } catch (err) {
       console.error("Rider sign out error:", err);
@@ -850,55 +878,76 @@ export default function MobileRiderMode() {
 
   return (
     <SafeAreaView className="flex-1 bg-gray-50" edges={["top"]}>
-      {/* Compact Non-Clipping Top Bar */}
+      {/* Clean Top Bar (Matches Customer Home Logo Scale + Aligned Controls) */}
       <View className="px-4 py-2.5 bg-white border-b border-gray-200">
         <View className="w-full max-w-3xl self-center gap-2">
-          {/* Row 1: Brand + Online Switch + Sign Out (never overflows mobile screens) */}
-          <View className="flex-row items-center justify-between gap-2">
-            <View className="flex-row items-center gap-2 flex-1 min-w-0">
-              <View className="w-6 h-6 rounded-md bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shrink-0">
+          {/* Row 1: Brand Lockup + Sleek Online Toggle + Clean Sign Out */}
+          <View className="flex-row items-center justify-between gap-2.5">
+            <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+              <View className="w-9 h-9 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shrink-0">
                 <Image
                   source={mffLogo}
-                  style={{ width: 18, height: 18, borderRadius: 4 }}
+                  style={{ width: 28, height: 28, borderRadius: 6 }}
                   resizeMode="contain"
                   accessibilityLabel="Mati FoodFinder logo"
                 />
               </View>
-              <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
-                Mati FoodFinder <Text className="text-gray-400 font-medium">· Rider</Text>
-              </Text>
+              <View className="flex-1 min-w-0">
+                <Text
+                  className="text-sm font-black text-gray-900 tracking-tight"
+                  numberOfLines={1}
+                >
+                  Mati FoodFinder
+                </Text>
+                <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">
+                  Rider
+                </Text>
+              </View>
             </View>
 
-            <View className="flex-row items-center gap-1.5 shrink-0">
-              <View className="flex-row items-center gap-1 bg-gray-50 border border-gray-200 pl-2 pr-1 py-0.5 rounded-xl">
+            <View className="flex-row items-center gap-2 shrink-0">
+              {/* Sleek Tactile Availability Toggle (exact h-9 alignment with Sign Out) */}
+              <Pressable
+                onPress={() => {
+                  const next = !isOnline;
+                  setIsOnline(next);
+                  showSuccess(
+                    next ? "You Are Online" : "You Are Offline",
+                    next ? "You can accept orders now." : "New orders are paused."
+                  );
+                }}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: isOnline }}
+                accessibilityLabel={isOnline ? "Status Online. Tap to go offline" : "Status Offline. Tap to go online"}
+                className={`h-9 px-2.5 rounded-xl border flex-row items-center gap-2 cursor-pointer ${
+                  isOnline
+                    ? "bg-emerald-50 border-emerald-200"
+                    : "bg-gray-100 border-gray-200"
+                }`}
+              >
                 <Text
-                  className={`font-bold text-[10px] ${
-                    isOnline ? "text-emerald-700" : "text-gray-500"
+                  className={`font-bold text-[11px] ${
+                    isOnline ? "text-emerald-700" : "text-gray-600"
                   }`}
                 >
                   {isOnline ? "Online" : "Offline"}
                 </Text>
-                <Switch
-                  value={isOnline}
-                  onValueChange={(next) => {
-                    setIsOnline(next);
-                    showSuccess(
-                      next ? "You Are Online" : "You Are Offline",
-                      next ? "You can accept orders now." : "New orders are paused."
-                    );
-                  }}
-                  trackColor={{ false: "#D1D5DB", true: "#059669" }}
-                  thumbColor="#FFFFFF"
-                  style={{ transform: [{ scaleX: 0.78 }, { scaleY: 0.78 }] }}
-                />
-              </View>
+                <View
+                  className={`w-8 h-4 rounded-full p-0.5 flex-row items-center ${
+                    isOnline ? "bg-emerald-600 justify-end" : "bg-gray-300 justify-start"
+                  }`}
+                >
+                  <View className="w-3 h-3 rounded-full bg-white" />
+                </View>
+              </Pressable>
 
+              {/* Clean Matched-Height Sign Out Button */}
               <Pressable
                 onPress={handleSignOutRider}
                 disabled={signingOut}
                 accessibilityRole="button"
                 accessibilityLabel="Sign out of rider account"
-                className="flex-row items-center gap-1 bg-red-50 active:bg-red-100 border border-red-200 px-2.5 py-1.5 rounded-xl cursor-pointer"
+                className="h-9 px-3 rounded-xl bg-white border border-gray-200 active:bg-red-50 active:border-red-200 flex-row items-center gap-1.5 cursor-pointer"
               >
                 {signingOut ? (
                   <ActivityIndicator size="small" color="#DC2626" />
@@ -913,18 +962,15 @@ export default function MobileRiderMode() {
           {/* Row 2: Rider Identity Summary */}
           <Pressable
             onPress={() => setActiveTab("profile")}
-            className="flex-row items-center justify-between pt-1.5 border-t border-gray-100 cursor-pointer"
+            className="flex-row items-center gap-2 pt-2 border-t border-gray-100 cursor-pointer"
           >
-            <View className="flex-row items-center gap-2 flex-1 min-w-0">
-              <View className="w-7 h-7 rounded-full bg-orange-50 border border-orange-200 items-center justify-center shrink-0">
-                <Ionicons name="bicycle-outline" size={15} color="#EA5410" />
-              </View>
-              <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
-                {identity.profile?.display_name || "Rider"}
-              </Text>
-              <Text className="text-[11px] font-semibold text-gray-400 shrink-0">#{riderCode}</Text>
+            <View className="w-7 h-7 rounded-full bg-orange-50 border border-orange-200 items-center justify-center shrink-0">
+              <Ionicons name="bicycle-outline" size={15} color="#EA5410" />
             </View>
-            <Text className="text-[11px] font-semibold text-gray-500 shrink-0">Mati City</Text>
+            <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+              {identity.profile?.display_name || "Rider"}
+            </Text>
+            <Text className="text-[11px] font-semibold text-gray-400 shrink-0">#{riderCode}</Text>
           </Pressable>
         </View>
       </View>
@@ -1160,15 +1206,63 @@ export default function MobileRiderMode() {
               <View className="gap-2">
                 {jobStage === "heading_to_store" && (
                   <>
+                    {activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing" ? (
+                      <View className="bg-orange-50 border border-orange-200 p-3 rounded-xl flex-row items-center gap-2">
+                        <Ionicons name="restaurant-outline" size={15} color="#EA5410" />
+                        <Text className="text-xs font-semibold text-gray-800 flex-1">
+                          {activeJob.orderStatus === "preparing"
+                            ? "Kitchen is cooking. Wait for Ready before pickup."
+                            : "Order accepted. Head to store while kitchen prepares."}
+                        </Text>
+                      </View>
+                    ) : null}
+
                     <Pressable
-                      onPress={() => {
+                      disabled={
+                        activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing"
+                      }
+                      onPress={async () => {
+                        if (activeJob.rawOrderId && activeJob.orderStatus === "ready_for_pickup") {
+                          try {
+                            await riderConfirmPickup(activeJob.rawOrderId);
+                          } catch (err: any) {
+                            showError(
+                              "Not Ready Yet",
+                              err?.message || "Wait for the store to mark this order ready."
+                            );
+                            return;
+                          }
+                        }
                         setJobStage("picked_up");
                         showSuccess("Pickup Confirmed", `Deliver to ${activeJob.customerName}.`);
+                        void loadRiderJobs();
                       }}
-                      className="w-full py-3 bg-[#EA5410] active:bg-[#D04508] rounded-xl items-center flex-row justify-center gap-1.5 cursor-pointer"
+                      className={`w-full py-3 rounded-xl items-center flex-row justify-center gap-1.5 ${
+                        activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing"
+                          ? "bg-gray-200"
+                          : "bg-[#EA5410] active:bg-[#D04508] cursor-pointer"
+                      }`}
                     >
-                      <Ionicons name="bag-check-outline" size={15} color="#FFFFFF" />
-                      <Text className="text-xs font-bold text-white">Confirm Pickup</Text>
+                      <Ionicons
+                        name="bag-check-outline"
+                        size={15}
+                        color={
+                          activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing"
+                            ? "#6B7280"
+                            : "#FFFFFF"
+                        }
+                      />
+                      <Text
+                        className={`text-xs font-bold ${
+                          activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing"
+                            ? "text-gray-500"
+                            : "text-white"
+                        }`}
+                      >
+                        {activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing"
+                          ? "Waiting for Store Ready"
+                          : "Confirm Pickup"}
+                      </Text>
                     </Pressable>
 
                     <Pressable
@@ -1368,7 +1462,7 @@ export default function MobileRiderMode() {
                 value={orderQueueFilter}
                 options={orderQueueOptions}
                 onChange={setOrderQueueFilter}
-                minWidth={144}
+                minWidth={148}
               />
             </View>
 
@@ -1422,11 +1516,32 @@ export default function MobileRiderMode() {
 
                       <View className="flex-row justify-between items-start gap-2 pb-2 border-b border-gray-200/70 mb-2">
                         <View className="flex-1 min-w-0">
-                          <View className="flex-row items-center gap-2">
+                          <View className="flex-row items-center gap-1.5 flex-wrap">
                             <Text className="text-sm font-black text-gray-900">#{job.id}</Text>
                             <View className="bg-white border border-orange-200 px-2 py-0.5 rounded-md">
                               <Text className="text-[11px] font-bold text-[#EA5410]">
                                 Fee {job.deliveryFee}
+                              </Text>
+                            </View>
+                            <View
+                              className={`px-2 py-0.5 rounded-md border ${
+                                job.orderStatus === "ready_for_pickup"
+                                  ? "bg-emerald-50 border-emerald-200"
+                                  : "bg-gray-100 border-gray-200"
+                              }`}
+                            >
+                              <Text
+                                className={`text-[10px] font-bold ${
+                                  job.orderStatus === "ready_for_pickup"
+                                    ? "text-emerald-700"
+                                    : "text-gray-600"
+                                }`}
+                              >
+                                {job.orderStatus === "ready_for_pickup"
+                                  ? "Ready"
+                                  : job.orderStatus === "preparing"
+                                  ? "Preparing"
+                                  : "Accepted"}
                               </Text>
                             </View>
                           </View>
@@ -1437,7 +1552,9 @@ export default function MobileRiderMode() {
 
                         <View className="items-end shrink-0">
                           <Text className="text-xs font-bold text-gray-900">{job.distance}</Text>
-                          <Text className="text-[11px] text-gray-500">{job.estTime}</Text>
+                          <Text className="text-[11px] text-gray-500">
+                            {job.estTime} · {job.ageLabel}
+                          </Text>
                         </View>
                       </View>
 
@@ -1569,7 +1686,7 @@ export default function MobileRiderMode() {
                 value={shiftTimeRange}
                 options={SHIFT_PERIOD_OPTIONS}
                 onChange={setShiftTimeRange}
-                minWidth={132}
+                minWidth={138}
               />
             </View>
 
@@ -1664,7 +1781,7 @@ export default function MobileRiderMode() {
                 value={turnoverFilter}
                 options={turnoverFilterOptions}
                 onChange={setTurnoverFilter}
-                minWidth={132}
+                minWidth={138}
               />
             </View>
 
@@ -2207,30 +2324,43 @@ export default function MobileRiderMode() {
       {/* PERSISTENT COURIER BOTTOM NAVIGATION BAR */}
       <View
         className="bg-white border-t border-gray-200"
-        style={{ paddingBottom: Math.max(insets.bottom, 10), paddingTop: 8 }}
+        style={{
+          paddingTop: 6,
+          paddingBottom: insets.bottom > 0 ? insets.bottom + 4 : 8,
+        }}
       >
         <View className="w-full max-w-3xl self-center flex-row justify-around items-center px-4">
           <Pressable
             onPress={() => setActiveTab("deliveries")}
             accessibilityRole="tab"
             accessibilityLabel="Deliveries Tab"
-            className="flex-1 items-center py-1 cursor-pointer"
+            className="flex-1 items-center py-0.5 cursor-pointer"
           >
-            <View className="relative">
+            <View
+              style={{
+                alignItems: "center",
+                justifyContent: "center",
+                width: 44,
+                height: 28,
+                borderRadius: 14,
+                backgroundColor: activeTab === "deliveries" ? "#FEF1E8" : "transparent",
+              }}
+              className="relative"
+            >
               <Ionicons
                 name={activeTab === "deliveries" ? "bicycle" : "bicycle-outline"}
-                size={21}
-                color={activeTab === "deliveries" ? "#EA5410" : "#6B7280"}
+                size={20}
+                color={activeTab === "deliveries" ? "#EA5410" : "#98A2B3"}
               />
               {activeJob && (
-                <View className="absolute -top-0.5 -right-2 w-2 h-2 bg-emerald-500 rounded-full" />
+                <View className="absolute top-0.5 right-1.5 w-2 h-2 bg-emerald-500 rounded-full" />
               )}
             </View>
             <Text
-              className={`text-[10px] mt-0.5 ${
+              className={`text-[11px] mt-0.5 ${
                 activeTab === "deliveries"
                   ? "font-bold text-[#EA5410]"
-                  : "font-medium text-gray-500"
+                  : "font-semibold text-[#98A2B3]"
               }`}
             >
               Deliveries
@@ -2241,21 +2371,33 @@ export default function MobileRiderMode() {
             onPress={() => setActiveTab("earnings")}
             accessibilityRole="tab"
             accessibilityLabel="Earnings Tab"
-            className="flex-1 items-center py-1 cursor-pointer"
+            className="flex-1 items-center py-0.5 cursor-pointer"
           >
-            <View className="relative">
+            <View
+              style={{
+                alignItems: "center",
+                justifyContent: "center",
+                width: 44,
+                height: 28,
+                borderRadius: 14,
+                backgroundColor: activeTab === "earnings" ? "#FEF1E8" : "transparent",
+              }}
+              className="relative"
+            >
               <Ionicons
                 name={activeTab === "earnings" ? "wallet" : "wallet-outline"}
-                size={21}
-                color={activeTab === "earnings" ? "#EA5410" : "#6B7280"}
+                size={20}
+                color={activeTab === "earnings" ? "#EA5410" : "#98A2B3"}
               />
               {pendingRemittance > 0 && (
-                <View className="absolute -top-0.5 -right-2 w-2 h-2 bg-[#EA5410] rounded-full" />
+                <View className="absolute top-0.5 right-1.5 w-2 h-2 bg-[#EA5410] rounded-full" />
               )}
             </View>
             <Text
-              className={`text-[10px] mt-0.5 ${
-                activeTab === "earnings" ? "font-bold text-[#EA5410]" : "font-medium text-gray-500"
+              className={`text-[11px] mt-0.5 ${
+                activeTab === "earnings"
+                  ? "font-bold text-[#EA5410]"
+                  : "font-semibold text-[#98A2B3]"
               }`}
             >
               Earnings
@@ -2266,16 +2408,29 @@ export default function MobileRiderMode() {
             onPress={() => setActiveTab("profile")}
             accessibilityRole="tab"
             accessibilityLabel="Profile Tab"
-            className="flex-1 items-center py-1 cursor-pointer"
+            className="flex-1 items-center py-0.5 cursor-pointer"
           >
-            <Ionicons
-              name={activeTab === "profile" ? "person-circle" : "person-circle-outline"}
-              size={21}
-              color={activeTab === "profile" ? "#EA5410" : "#6B7280"}
-            />
+            <View
+              style={{
+                alignItems: "center",
+                justifyContent: "center",
+                width: 44,
+                height: 28,
+                borderRadius: 14,
+                backgroundColor: activeTab === "profile" ? "#FEF1E8" : "transparent",
+              }}
+            >
+              <Ionicons
+                name={activeTab === "profile" ? "person-circle" : "person-circle-outline"}
+                size={20}
+                color={activeTab === "profile" ? "#EA5410" : "#98A2B3"}
+              />
+            </View>
             <Text
-              className={`text-[10px] mt-0.5 ${
-                activeTab === "profile" ? "font-bold text-[#EA5410]" : "font-medium text-gray-500"
+              className={`text-[11px] mt-0.5 ${
+                activeTab === "profile"
+                  ? "font-bold text-[#EA5410]"
+                  : "font-semibold text-[#98A2B3]"
               }`}
             >
               Profile

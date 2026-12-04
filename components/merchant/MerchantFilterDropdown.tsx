@@ -1,5 +1,14 @@
 import React, { useMemo, useRef, useState } from "react";
-import { Dimensions, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import {
+  Dimensions,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  Text,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 export interface MerchantFilterOption<T extends string = string> {
@@ -58,7 +67,11 @@ export function MerchantFilterDropdown<T extends string = string>({
 
     if (node && typeof node.measureInWindow === "function") {
       node.measureInWindow((x: number, y: number, width: number, height: number) => {
-        setAnchor({ x, y, width, height });
+        // On Android, Modal with statusBarTranslucent starts at physical y=0 (behind status bar),
+        // while measureInWindow reports y relative to the app window below the status bar.
+        const androidStatusBarOffset =
+          Platform.OS === "android" ? StatusBar.currentHeight ?? 0 : 0;
+        setAnchor({ x, y: y + androidStatusBarOffset, width, height });
         setOpen(true);
       });
       return;
@@ -74,8 +87,8 @@ export function MerchantFilterDropdown<T extends string = string>({
         ? { width: window.innerWidth, height: window.innerHeight }
         : Dimensions.get("window");
 
-    const menuWidth = Math.max(minWidth, anchor?.width ?? minWidth, 180);
-    const estimatedHeight = Math.min(260, options.length * 36 + 12);
+    const menuWidth = anchor?.width ? Math.max(anchor.width, minWidth) : minWidth;
+    const estimatedHeight = Math.min(260, options.length * 38 + 12);
 
     if (!anchor) {
       return {
@@ -89,13 +102,13 @@ export function MerchantFilterDropdown<T extends string = string>({
     const spaceBelow = viewport.height - (anchor.y + anchor.height + 6);
     const openAbove = spaceBelow < estimatedHeight && anchor.y > estimatedHeight + 12;
 
-    // Align left-to-left when it fits in viewport; otherwise align right-to-right with trigger
+    // Match the trigger button's exact left & right edges (clamped safely to viewport bounds)
     const fitsLeftAligned = anchor.x + menuWidth <= viewport.width - 12;
     const rawLeft = fitsLeftAligned ? anchor.x : anchor.x + anchor.width - menuWidth;
     const clampedLeft = Math.max(12, Math.min(rawLeft, viewport.width - menuWidth - 12));
     const top = openAbove
-      ? Math.max(12, anchor.y - estimatedHeight - 4)
-      : Math.min(anchor.y + anchor.height + 4, viewport.height - estimatedHeight - 12);
+      ? Math.max(12, anchor.y - estimatedHeight - 6)
+      : Math.min(anchor.y + anchor.height + 6, viewport.height - estimatedHeight - 12);
 
     return {
       position: "absolute" as const,

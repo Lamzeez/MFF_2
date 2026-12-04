@@ -481,3 +481,71 @@ export function estimateDeliveryTimeFromDistance(
     distanceLabel: `${roadDistanceKm.toFixed(1)} km`,
   };
 }
+
+export const DELIVERY_BASE_FEE_PESOS = 35;
+export const DELIVERY_BASE_DISTANCE_KM = 2;
+export const DELIVERY_PER_KM_RATE_PESOS = 10;
+export const DELIVERY_LATE_NIGHT_SURCHARGE_PESOS = 15;
+export const DELIVERY_MAX_FEE_PESOS = 145;
+
+export interface DistanceDeliveryFeeBreakdown {
+  totalFee: number;
+  baseFee: number;
+  distanceFee: number;
+  lateNightFee: number;
+  isLateNight: boolean;
+  roadDistanceKm: number;
+  breakdownLabel: string;
+}
+
+/**
+ * Checks whether the given time falls inside Mati City's late-night rider window
+ * (10:00 PM to 5:00 AM local time, Asia/Manila) when an extra ₱15 rider incentive applies.
+ */
+export function isLateNightDeliveryWindow(refDate?: Date): boolean {
+  const minutesOfDay = refDate
+    ? refDate.getHours() * 60 + refDate.getMinutes()
+    : getMatiLocalMinutesOfDay();
+  return minutesOfDay >= 22 * 60 || minutesOfDay < 5 * 60;
+}
+
+/**
+ * Calculates fair distance-based delivery fees for independent Mati City riders:
+ * - ₱35 base fee for trips up to 2.0 km road distance
+ * - +₱10 per additional km beyond 2.0 km (rounded up)
+ * - +₱15 late-night rider incentive between 10:00 PM and 5:00 AM
+ * - Capped at ₱145 to stay fair to customers while rewarding long coastal trips.
+ */
+export function calculateDistanceDeliveryFee(
+  roadDistanceKm: number,
+  refDate?: Date
+): DistanceDeliveryFeeBreakdown {
+  const safeRoadKm =
+    Number.isFinite(roadDistanceKm) && roadDistanceKm > 0 ? roadDistanceKm : 0;
+  const extraKm = Math.max(0, safeRoadKm - DELIVERY_BASE_DISTANCE_KM);
+  const distanceFee = extraKm > 0 ? Math.ceil(extraKm) * DELIVERY_PER_KM_RATE_PESOS : 0;
+  const isLateNight = isLateNightDeliveryWindow(refDate);
+  const lateNightFee = isLateNight ? DELIVERY_LATE_NIGHT_SURCHARGE_PESOS : 0;
+  const totalFee = Math.min(
+    DELIVERY_MAX_FEE_PESOS,
+    DELIVERY_BASE_FEE_PESOS + distanceFee + lateNightFee
+  );
+
+  const parts: string[] = [`₱${DELIVERY_BASE_FEE_PESOS} base`];
+  if (distanceFee > 0) {
+    parts.push(`+₱${distanceFee} (${safeRoadKm.toFixed(1)} km)`);
+  }
+  if (lateNightFee > 0) {
+    parts.push(`+₱${lateNightFee} late-night`);
+  }
+
+  return {
+    totalFee,
+    baseFee: DELIVERY_BASE_FEE_PESOS,
+    distanceFee,
+    lateNightFee,
+    isLateNight,
+    roadDistanceKm: safeRoadKm,
+    breakdownLabel: parts.join(" "),
+  };
+}
