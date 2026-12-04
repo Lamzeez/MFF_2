@@ -4,6 +4,15 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-04.
 
+## Phase 101: Fix Invisible Android Log Out & Action Success Modal Buttons (2026-12-04)
+
+### Completed Work
+- **Fixed Invisible `Log Out` & `Continue` Buttons Across All Portals (`components/ui/LogoutConfirmModal.tsx`, `components/ui/ActionSuccessModal.tsx`, `app/(web)/dashboard/_layout.tsx`)**:
+  - Replaced function-callback `style={({ pressed }) => [...]}` on `<Pressable>` with static `StyleSheet` objects (`style={styles.cancelButton}`, `style={[styles.confirmButton, isSigningOut && styles.buttonDisabled]}`, `style={styles.actionButton}`), resolving the NativeWind v4 + React Native 0.86 Android Fabric bug that dropped button backgrounds and flex sizing (making the white-text `Log Out` button invisible across Store Admin, Rider/Driver, Customer, and System Admin portals).
+  - Added `120ms` native modal-teardown settling delay in Store Admin `handleLogoutSuccessClose` before `router.replace("/")`.
+- **Verification**:
+  - Added regression guards in `tests/foundation/action-modals.test.ts` and ran `npm run check` (`tsc --noEmit` + 203/203 unit tests passed).
+
 ## Phase 100: Store Admin Menu Manager UI, Distinct Dish Cards, Polished Modals & 2-Decimal Pricing (2026-12-04)
 
 ### Completed Work

@@ -14,6 +14,8 @@ test("ActionSuccessModal component adheres to clean modal contract", () => {
   assert.equal(source.includes("StyleSheet.absoluteFill"), true);
   assert.equal(source.includes("onPress={onClose}"), true);
   assert.equal(source.includes("autoCloseMs"), true);
+  // Static Pressable style avoids NativeWind v4 + RN 0.86 Fabric function-style drop on Android
+  assert.equal(source.includes("style={({ pressed })"), false);
 });
 
 test("LogoutConfirmModal component adheres to clean confirmation contract", () => {
@@ -28,6 +30,8 @@ test("LogoutConfirmModal component adheres to clean confirmation contract", () =
   assert.equal(source.includes("onPress={onCancel}"), true);
   assert.equal(source.includes("onConfirm"), true);
   assert.equal(source.includes("isSigningOut"), true);
+  // Static Pressable style avoids invisible Log Out button on Android Fabric
+  assert.equal(source.includes("style={({ pressed })"), false);
 });
 
 test("Customer portal integrates login success and logout confirmation modals", () => {

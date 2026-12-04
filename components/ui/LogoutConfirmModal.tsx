@@ -54,10 +54,7 @@ export function LogoutConfirmModal({
 
           <View style={styles.buttonRow}>
             <Pressable
-              style={({ pressed }) => [
-                styles.cancelButton,
-                pressed && styles.buttonPressed,
-              ]}
+              style={styles.cancelButton}
               onPress={onCancel}
               disabled={isSigningOut}
               accessibilityRole="button"
@@ -67,9 +64,8 @@ export function LogoutConfirmModal({
             </Pressable>
 
             <Pressable
-              style={({ pressed }) => [
+              style={[
                 styles.confirmButton,
-                pressed && styles.buttonPressed,
                 isSigningOut && styles.buttonDisabled,
               ]}
               onPress={onConfirm}
@@ -150,8 +146,12 @@ const styles = StyleSheet.create({
   },
   cancelButton: {
     flex: 1,
+    minHeight: 42,
     paddingVertical: 11,
+    paddingHorizontal: 14,
     backgroundColor: "#F3F4F6",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
@@ -163,7 +163,9 @@ const styles = StyleSheet.create({
   },
   confirmButton: {
     flex: 1,
+    minHeight: 42,
     paddingVertical: 11,
+    paddingHorizontal: 14,
     backgroundColor: "#EA5410",
     borderRadius: 12,
     alignItems: "center",

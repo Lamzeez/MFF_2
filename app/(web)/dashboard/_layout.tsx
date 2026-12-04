@@ -157,6 +157,9 @@ export default function StoreAdminLayout() {
     setSigningOut(true);
     try {
       await logoutToGuest();
+      if (Platform.OS !== "web") {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      }
     } finally {
       setSigningOut(false);
       router.replace("/");

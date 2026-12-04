@@ -83,10 +83,7 @@ export function ActionSuccessModal({
 
           {hasButton ? (
             <Pressable
-              style={({ pressed }) => [
-                styles.actionButton,
-                pressed && styles.actionButtonPressed,
-              ]}
+              style={styles.actionButton}
               onPress={onClose}
               accessibilityRole="button"
               accessibilityLabel={buttonLabel}
