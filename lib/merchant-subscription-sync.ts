@@ -1,6 +1,7 @@
 import { getSupabaseClient } from "./supabase/client";
 import { normalizeSubscriptionTier } from "./subscription-tiers";
 import type { StoreSubscriptionTier } from "../types/restaurant";
+import type { MerchantNotificationItem } from "../components/merchant/MerchantNotificationsModal";
 
 export interface StoreSubscriptionUpdatePayload {
   storeId: string;
@@ -24,9 +25,104 @@ export type MerchantTabKey =
 
 type SubscriptionListener = (payload: StoreSubscriptionUpdatePayload) => void;
 type MerchantTabListener = (tab: MerchantTabKey) => void;
+type MerchantNotifCountListener = (count: number) => void;
+type MerchantOpenNotifListener = () => void;
+type MerchantNotifSnapshotListener = (items: MerchantNotificationItem[]) => void;
 
 const inMemoryListeners = new Set<SubscriptionListener>();
 const inMemoryTabListeners = new Set<MerchantTabListener>();
+const inMemoryNotifCountListeners = new Set<MerchantNotifCountListener>();
+const inMemoryOpenNotifListeners = new Set<MerchantOpenNotifListener>();
+const inMemoryNotifSnapshotListeners = new Set<MerchantNotifSnapshotListener>();
+
+let latestUnreadNotifCount = 0;
+let pendingOpenNotifications = false;
+let latestNotifSnapshot: MerchantNotificationItem[] | null = null;
+
+export function emitMerchantNotificationsSnapshot(items: MerchantNotificationItem[]): void {
+  latestNotifSnapshot = items;
+  for (const listener of inMemoryNotifSnapshotListeners) {
+    try {
+      listener(items);
+    } catch {
+      // Isolate listener errors
+    }
+  }
+}
+
+export function subscribeMerchantNotificationsSnapshot(
+  onSnapshot: MerchantNotifSnapshotListener
+): () => void {
+  inMemoryNotifSnapshotListeners.add(onSnapshot);
+  if (latestNotifSnapshot) {
+    try {
+      onSnapshot(latestNotifSnapshot);
+    } catch {
+      // Isolate initial sync errors
+    }
+  }
+  return () => {
+    inMemoryNotifSnapshotListeners.delete(onSnapshot);
+  };
+}
+
+export function emitMerchantUnreadNotifCount(count: number): void {
+  const safeCount = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  latestUnreadNotifCount = safeCount;
+  for (const listener of inMemoryNotifCountListeners) {
+    try {
+      listener(safeCount);
+    } catch {
+      // Isolate listener errors
+    }
+  }
+}
+
+export function subscribeMerchantUnreadNotifCount(
+  onCount: MerchantNotifCountListener
+): () => void {
+  inMemoryNotifCountListeners.add(onCount);
+  try {
+    onCount(latestUnreadNotifCount);
+  } catch {
+    // Isolate initial sync errors
+  }
+  return () => {
+    inMemoryNotifCountListeners.delete(onCount);
+  };
+}
+
+export function emitMerchantOpenNotifications(): void {
+  if (inMemoryOpenNotifListeners.size === 0) {
+    pendingOpenNotifications = true;
+    return;
+  }
+  pendingOpenNotifications = false;
+  for (const listener of inMemoryOpenNotifListeners) {
+    try {
+      listener();
+    } catch {
+      // Isolate listener errors
+    }
+  }
+}
+
+export function subscribeMerchantOpenNotifications(
+  onOpen: MerchantOpenNotifListener
+): () => void {
+  inMemoryOpenNotifListeners.add(onOpen);
+  if (pendingOpenNotifications) {
+    pendingOpenNotifications = false;
+    try {
+      onOpen();
+    } catch {
+      // Isolate initial trigger errors
+    }
+  }
+  return () => {
+    inMemoryOpenNotifListeners.delete(onOpen);
+  };
+}
 
 const VALID_MERCHANT_TABS: ReadonlySet<string> = new Set<MerchantTabKey>([
   "overview",

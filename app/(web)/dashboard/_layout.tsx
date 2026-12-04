@@ -1,17 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Redirect, usePathname, useRouter } from "expo-router";
-import { ActivityIndicator, Image, Platform, View, Text, Pressable, ScrollView } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ActivityIndicator, BackHandler, Image, Modal, Platform, View, Text, Pressable, ScrollView } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
 import { fetchMerchantMembershipStatus } from "../../../services/merchant-registration";
 import { fetchStoreById, fetchUserStoreId } from "../../../services/catalog";
-import { canStoreAccessCommunity, normalizeSubscriptionTier } from "../../../lib/subscription-tiers";
+import { fetchStoreOrders } from "../../../services/orders";
+import { fetchStoreReservations } from "../../../services/reservations";
+import { fetchStoreSubscriptionInvoices } from "../../../services/paymongo";
 import {
+  canStoreAccessCommunity,
+  normalizeSubscriptionTier,
+  resolveStoreSubscriptionSummary,
+} from "../../../lib/subscription-tiers";
+import {
+  emitMerchantUnreadNotifCount,
   subscribeMerchantNavigateTab,
+  subscribeMerchantNotificationsSnapshot,
+  subscribeMerchantOpenNotifications,
   subscribeToStoreSubscriptionChanges,
   type MerchantTabKey,
 } from "../../../lib/merchant-subscription-sync";
+import {
+  buildMerchantNotifications,
+  loadMerchantReadNotifIds,
+  saveMerchantReadNotifIds,
+} from "../../../lib/merchant-notifications";
+import { playKitchenChimeAudio } from "../../../lib/kitchen-audio";
+import {
+  MerchantNotificationsModal,
+  type MerchantNotificationItem,
+} from "../../../components/merchant/MerchantNotificationsModal";
 import { isAdminNavItemActive } from "../../../lib/admin-report";
 import StoreDashboardOverview from "./index";
 import StoreRevenue from "./revenue";
@@ -30,7 +50,7 @@ type MerchantTab = MerchantTabKey;
 const BASE_MERCHANT_NAV_ITEMS = [
   {
     tab: "overview" as const,
-    label: "Overview",
+    label: "Dashboard",
     href: "/(web)/dashboard",
     icon: "grid-outline" as const,
     activeIcon: "grid" as const,
@@ -41,13 +61,6 @@ const BASE_MERCHANT_NAV_ITEMS = [
     href: "/(web)/dashboard/menu",
     icon: "restaurant-outline" as const,
     activeIcon: "restaurant" as const,
-  },
-  {
-    tab: "profile" as const,
-    label: "Store Profile",
-    href: "/(web)/dashboard/profile",
-    icon: "storefront-outline" as const,
-    activeIcon: "storefront" as const,
   },
   {
     tab: "revenue" as const,
@@ -71,6 +84,14 @@ const COMMUNITY_NAV_ITEM = {
   href: "/(web)/dashboard/community",
   icon: "chatbubbles-outline" as const,
   activeIcon: "chatbubbles" as const,
+} as const;
+
+const STORE_PROFILE_NAV_ITEM = {
+  tab: "profile" as const,
+  label: "Store Profile",
+  href: "/(web)/dashboard/profile",
+  icon: "storefront-outline" as const,
+  activeIcon: "storefront" as const,
 } as const;
 
 const resolveActiveMerchantTab = (path: string): MerchantTab => {
@@ -148,8 +169,16 @@ export default function StoreAdminLayout() {
   const profileScrollRef = useRef<ScrollView>(null);
   const billingScrollRef = useRef<ScrollView>(null);
   const communityScrollRef = useRef<ScrollView>(null);
+  const insets = useSafeAreaInsets();
   const [merchantStoreId, setMerchantStoreId] = useState<string | null>(null);
+  const [merchantStoreName, setMerchantStoreName] = useState<string | null>(null);
   const [subscriptionTier, setSubscriptionTier] = useState<StoreSubscriptionTier>("basic");
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
+  const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  const [merchantNotifications, setMerchantNotifications] = useState<MerchantNotificationItem[]>([]);
+  const [readNotifIds, setReadNotifIds] = useState<Record<string, boolean>>({});
+  const [notifSoundEnabled, setNotifSoundEnabled] = useState(true);
 
   const currentPath =
     Platform.OS === "web" && typeof window !== "undefined"
@@ -159,11 +188,127 @@ export default function StoreAdminLayout() {
   const [activeTab, setActiveTab] = useState<MerchantTab>(() =>
     resolveActiveMerchantTab(currentPath)
   );
+  const activeTabRef = useRef<MerchantTab>(activeTab);
+  const mobileSidebarOpenRef = useRef(false);
+  const tabHistoryRef = useRef<MerchantTab[]>([]);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    mobileSidebarOpenRef.current = mobileSidebarOpen;
+  }, [mobileSidebarOpen]);
 
   useEffect(() => {
     const resolved = resolveActiveMerchantTab(currentPath);
     setActiveTab(resolved);
   }, [currentPath]);
+
+  // Keep layout-level notifications synced with live updates from Overview
+  useEffect(() => {
+    return subscribeMerchantNotificationsSnapshot((items) => {
+      setMerchantNotifications(items);
+    });
+  }, []);
+
+  // Open layout-level notifications modal when triggered from Desktop Overview button
+  useEffect(() => {
+    return subscribeMerchantOpenNotifications(() => {
+      setShowNotificationsModal(true);
+    });
+  }, []);
+
+  // Load persisted read notification IDs from cross-platform persistent storage (Expo SQLite on native, localStorage on web)
+  useEffect(() => {
+    if (!merchantStoreId) {
+      setReadNotifIds({});
+      return;
+    }
+    setReadNotifIds(loadMerchantReadNotifIds(merchantStoreId));
+  }, [merchantStoreId]);
+
+  // Hydrate notifications on initial login so bell badge & modal work even if user lands on a non-Overview tab
+  useEffect(() => {
+    let active = true;
+    if (!merchantStoreId) {
+      setMerchantNotifications([]);
+      return;
+    }
+    Promise.all([
+      fetchStoreById(merchantStoreId).catch(() => null),
+      fetchStoreOrders(merchantStoreId).catch(() => []),
+      fetchStoreReservations(merchantStoreId).catch(() => []),
+      fetchStoreSubscriptionInvoices(merchantStoreId).catch(() => []),
+    ])
+      .then(([storeData, ordersData, reservationsData, invoicesData]) => {
+        if (!active) return;
+        const latestPaid = invoicesData.find((inv) => inv.status === "paid") ?? null;
+        const subscriptionSummary = resolveStoreSubscriptionSummary({
+          subscriptionTier: storeData?.subscription_tier,
+          subscriptionStatus: storeData?.subscription_status,
+          trialStartedAt: storeData?.trial_started_at,
+          trialEndsAt: storeData?.trial_ends_at,
+          subscribedAt: storeData?.subscribed_at,
+          billingCycleStart: latestPaid?.billing_cycle_start ?? null,
+          billingCycleEnd: latestPaid?.billing_cycle_end ?? null,
+        });
+        const pendingRemittanceOrders = ordersData.filter(
+          (o) =>
+            o.status === "delivered" &&
+            o.fulfillmentType !== "pickup" &&
+            (o.paymentMethod === "cod" || !o.paymentMethod) &&
+            !o.isRemitted
+        );
+        const pendingRemittanceTotal = pendingRemittanceOrders.reduce(
+          (sum, o) => sum + (o.subtotal || Math.max(0, o.total - (o.deliveryFee || 35))),
+          0
+        );
+        const built = buildMerchantNotifications({
+          orders: ordersData,
+          reservations: reservationsData,
+          pendingRemittanceOrders,
+          pendingRemittanceTotal,
+          subscriptionSummary,
+        });
+        setMerchantNotifications((prev) => (prev.length > 0 ? prev : built));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [merchantStoreId]);
+
+  const unreadNotifCount = useMemo(
+    () => merchantNotifications.filter((n) => !readNotifIds[n.id]).length,
+    [merchantNotifications, readNotifIds]
+  );
+
+  useEffect(() => {
+    emitMerchantUnreadNotifCount(unreadNotifCount);
+  }, [unreadNotifCount]);
+
+  const handleMarkNotificationRead = (id: string) => {
+    if (!merchantStoreId) return;
+    setReadNotifIds((prev) => {
+      if (prev[id]) return prev;
+      const next = { ...prev, [id]: true };
+      saveMerchantReadNotifIds(merchantStoreId, next);
+      return next;
+    });
+  };
+
+  const handleMarkAllNotificationsRead = () => {
+    if (!merchantStoreId) return;
+    setReadNotifIds((prev) => {
+      const next = { ...prev };
+      for (const item of merchantNotifications) {
+        next[item.id] = true;
+      }
+      saveMerchantReadNotifIds(merchantStoreId, next);
+      return next;
+    });
+  };
 
   // Allow child merchant views (e.g. Overview notifications / Billing links / Reviews lock)
   // to switch persistent tabs cleanly on BOTH Web and Native (Android/iOS)
@@ -172,6 +317,34 @@ export default function StoreAdminLayout() {
       handleSelectTab(target);
     });
   }, []);
+
+  // Intercept Android hardware back button so pressing Back navigates to the previous portal screen instead of closing the app
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (mobileSidebarOpenRef.current) {
+        setMobileSidebarOpen(false);
+        return true;
+      }
+      if (tabHistoryRef.current.length > 0) {
+        const previousTab = tabHistoryRef.current.pop();
+        if (previousTab) {
+          handleSelectTab(previousTab, { pushHistory: false });
+          return true;
+        }
+      }
+      if (activeTabRef.current !== "overview") {
+        handleSelectTab("overview", { pushHistory: false });
+        return true;
+      }
+      if (router.canGoBack()) {
+        router.back();
+        return true;
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  }, [router]);
 
   // Synchronize browser address bar with the authoritative active tab
   useEffect(() => {
@@ -191,8 +364,20 @@ export default function StoreAdminLayout() {
     }
   }, [activeTab, pathname]);
 
-  const handleSelectTab = (tab: MerchantTab) => {
+  const handleSelectTab = (tab: MerchantTab, options?: { pushHistory?: boolean }) => {
+    const current = activeTabRef.current;
+    if (options?.pushHistory !== false && current !== tab) {
+      const history = tabHistoryRef.current;
+      if (history[history.length - 1] !== current) {
+        history.push(current);
+        if (history.length > 20) {
+          history.shift();
+        }
+      }
+    }
+    activeTabRef.current = tab;
     setActiveTab(tab);
+    setMobileSidebarOpen(false);
     if (Platform.OS === "web" && typeof window !== "undefined") {
       try {
         window.sessionStorage.setItem("mff_merchant_active_tab", tab);
@@ -204,6 +389,11 @@ export default function StoreAdminLayout() {
       } catch {}
     }
     scrollToTabTop(tab);
+  };
+
+  const handleOpenNotifications = () => {
+    setMobileSidebarOpen(false);
+    setShowNotificationsModal(true);
   };
 
   const scrollToTabTop = (tab: MerchantTab) => {
@@ -297,6 +487,7 @@ export default function StoreAdminLayout() {
     let active = true;
     if (status !== "authenticated" || !identityId || !hasMerchantRole) {
       setMerchantStoreId(null);
+      setMerchantStoreName(null);
       setSubscriptionTier("basic");
       return;
     }
@@ -308,6 +499,7 @@ export default function StoreAdminLayout() {
         if (!id) return;
         const store = await fetchStoreById(id);
         if (active && store) {
+          setMerchantStoreName(store.name || null);
           setSubscriptionTier(normalizeSubscriptionTier(store.subscription_tier));
         }
       })
@@ -327,8 +519,15 @@ export default function StoreAdminLayout() {
 
   const hasCommunityAccess = canStoreAccessCommunity(subscriptionTier);
   const merchantNavItems = useMemo(
-    () => (hasCommunityAccess ? [...BASE_MERCHANT_NAV_ITEMS, COMMUNITY_NAV_ITEM] : [...BASE_MERCHANT_NAV_ITEMS]),
+    () =>
+      hasCommunityAccess
+        ? [...BASE_MERCHANT_NAV_ITEMS, COMMUNITY_NAV_ITEM, STORE_PROFILE_NAV_ITEM]
+        : [...BASE_MERCHANT_NAV_ITEMS, STORE_PROFILE_NAV_ITEM],
     [hasCommunityAccess]
+  );
+  const activeNavItem = useMemo(
+    () => merchantNavItems.find((item) => item.tab === activeTab) ?? merchantNavItems[0],
+    [merchantNavItems, activeTab]
   );
 
   if (
@@ -357,31 +556,60 @@ export default function StoreAdminLayout() {
     <View
       className={`flex-1 flex-row bg-[#F8FAFC] w-full ${Platform.OS === "web" ? "h-screen" : "h-full"}`}
     >
-      {/* Sidebar Navigation (Desktop) — Lively Light Theme matching System Admin scale & pill highlight */}
-      <View className="w-56 bg-white border-r border-gray-200/90 h-full flex-col justify-between hidden md:flex shadow-2xs">
+      {/* Collapsible Sidebar Navigation (Desktop) */}
+      <View
+        className={`${
+          desktopSidebarCollapsed ? "w-[72px] bg-white" : "w-56 bg-white"
+        } border-r border-gray-200/90 h-full flex-col justify-between hidden md:flex shadow-2xs`}
+      >
         <View>
-          {/* Logo & Store Branding */}
-          <View className="p-4 border-b border-gray-100 flex-row items-center gap-2.5">
-            <View className="w-8 h-8 bg-white rounded-xl items-center justify-center border border-gray-200 p-0.5 overflow-hidden shadow-2xs">
-              <Image
-                source={mffLogo}
-                style={{ width: 26, height: 26, borderRadius: 6 }}
-                resizeMode="contain"
-                accessibilityLabel="Mati FoodFinder logo"
+          {/* Logo & Store Branding + Collapse Toggle */}
+          <View
+            className={`p-3.5 border-b border-gray-100 flex-row items-center ${
+              desktopSidebarCollapsed ? "justify-center" : "justify-between gap-2"
+            }`}
+          >
+            <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+              <View className="w-8 h-8 bg-white rounded-xl items-center justify-center border border-gray-200 p-0.5 overflow-hidden shadow-2xs shrink-0">
+                <Image
+                  source={mffLogo}
+                  style={{ width: 26, height: 26, borderRadius: 6 }}
+                  resizeMode="contain"
+                  accessibilityLabel="Mati FoodFinder logo"
+                />
+              </View>
+              {!desktopSidebarCollapsed ? (
+                <View className="flex-1 min-w-0">
+                  <Text className="text-gray-900 text-sm font-bold tracking-tight leading-tight" numberOfLines={1}>
+                    Mati FoodFinder
+                  </Text>
+                  <Text className="text-gray-400 text-[11px] font-medium mt-0.5" numberOfLines={1}>
+                    Merchant Portal
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <Pressable
+              onPress={() => setDesktopSidebarCollapsed((prev) => !prev)}
+              accessibilityRole="button"
+              accessibilityLabel={desktopSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              className="w-7 h-7 rounded-lg bg-gray-50 border border-gray-200 items-center justify-center hover:bg-gray-100 cursor-pointer shrink-0"
+            >
+              <Ionicons
+                name={desktopSidebarCollapsed ? "chevron-forward" : "chevron-back"}
+                size={14}
+                color="#4B5563"
               />
-            </View>
-            <View className="flex-1 min-w-0">
-              <Text className="text-gray-900 text-sm font-bold tracking-tight leading-tight">
-                Mati FoodFinder
-              </Text>
-              <Text className="text-gray-400 text-[11px] font-medium mt-0.5">
-                Merchant Portal
-              </Text>
-            </View>
+            </Pressable>
           </View>
 
           {/* Navigation Links */}
-          <ScrollView className="px-3 py-4">
+          <ScrollView className="px-2.5 py-3.5">
+            {!desktopSidebarCollapsed ? (
+              <Text className="px-2.5 mb-2 text-[10px] font-bold uppercase tracking-widest text-gray-400">
+                Workspace
+              </Text>
+            ) : null}
             <View className="gap-1">
               {merchantNavItems.map((item) => {
                 const targetTab: MerchantTab = item.tab;
@@ -393,8 +621,11 @@ export default function StoreAdminLayout() {
                     key={item.label}
                     onPress={() => handleSelectTab(targetTab)}
                     accessibilityRole="tab"
+                    accessibilityLabel={item.label}
                     accessibilityState={{ selected: isActive }}
-                    className={`px-3 py-2.5 rounded-lg flex-row items-center gap-2.5 border transition-colors ${
+                    className={`${
+                      desktopSidebarCollapsed ? "px-0 justify-center" : "px-3"
+                    } py-2.5 rounded-xl flex-row items-center gap-2.5 border transition-colors cursor-pointer ${
                       isActive
                         ? "bg-orange-50/90 border-orange-200/90"
                         : "border-transparent hover:bg-gray-100/70 active:bg-gray-100"
@@ -402,16 +633,19 @@ export default function StoreAdminLayout() {
                   >
                     <Ionicons
                       name={isActive ? item.activeIcon : item.icon}
-                      size={15}
+                      size={16}
                       color={isActive ? "#EA5410" : "#6B7280"}
                     />
-                    <Text
-                      className={`text-xs ${
-                        isActive ? "text-gray-900 font-semibold" : "text-gray-500 font-medium"
-                      }`}
-                    >
-                      {item.label}
-                    </Text>
+                    {!desktopSidebarCollapsed ? (
+                      <Text
+                        className={`text-xs ${
+                          isActive ? "text-gray-900 font-semibold" : "text-gray-500 font-medium"
+                        }`}
+                        numberOfLines={1}
+                      >
+                        {item.label}
+                      </Text>
+                    ) : null}
                   </Pressable>
                 );
               })}
@@ -421,28 +655,34 @@ export default function StoreAdminLayout() {
 
         {/* Footer Account Card */}
         <View className="p-3 border-t border-gray-100 bg-gray-50/60">
-          <View className="flex-row items-center gap-2.5 mb-2 p-2 rounded-lg bg-white border border-gray-200/80 shadow-2xs">
-            <View className="w-7 h-7 rounded-md bg-orange-50 border border-orange-100 items-center justify-center">
-              <Ionicons name="person-outline" size={13} color="#EA5410" />
-            </View>
-            <View className="flex-1 min-w-0">
-              <Text className="text-[11px] font-bold text-gray-900" numberOfLines={1}>
-                {identity?.profile.display_name || "Store Owner"}
-              </Text>
-              {identity?.email ? (
-                <Text className="text-[10px] text-gray-400 font-medium" numberOfLines={1}>
-                  {identity.email}
+          {!desktopSidebarCollapsed ? (
+            <View className="flex-row items-center gap-2.5 mb-2 p-2 rounded-xl bg-white border border-gray-200/80 shadow-2xs">
+              <View className="w-7 h-7 rounded-lg bg-orange-50 border border-orange-100 items-center justify-center shrink-0">
+                <Ionicons name="person-outline" size={13} color="#EA5410" />
+              </View>
+              <View className="flex-1 min-w-0">
+                <Text className="text-[11px] font-bold text-gray-900" numberOfLines={1}>
+                  {identity?.profile.display_name || "Store Owner"}
                 </Text>
-              ) : null}
+                {identity?.email ? (
+                  <Text className="text-[10px] text-gray-400 font-medium" numberOfLines={1}>
+                    {identity.email}
+                  </Text>
+                ) : null}
+              </View>
             </View>
-          </View>
+          ) : null}
 
           <Pressable
             onPress={() => setShowLogoutConfirm(true)}
-            className="px-3 py-2 rounded-lg hover:bg-red-50 flex-row items-center justify-center gap-1.5 border border-transparent hover:border-red-100 transition-colors cursor-pointer"
+            accessibilityRole="button"
+            accessibilityLabel="Sign Out"
+            className="px-3 py-2 rounded-xl hover:bg-red-50 flex-row items-center justify-center gap-1.5 border border-transparent hover:border-red-100 transition-colors cursor-pointer"
           >
-            <Ionicons name="log-out-outline" size={14} color="#DC2626" />
-            <Text className="text-red-600 font-semibold text-xs">Sign Out</Text>
+            <Ionicons name="log-out-outline" size={15} color="#DC2626" />
+            {!desktopSidebarCollapsed ? (
+              <Text className="text-red-600 font-semibold text-xs">Sign Out</Text>
+            ) : null}
           </Pressable>
         </View>
       </View>
@@ -451,65 +691,210 @@ export default function StoreAdminLayout() {
       <View
         className={`flex-1 min-w-0 overflow-hidden flex-col ${Platform.OS === "web" ? "h-screen" : "h-full"}`}
       >
-        {/* Mobile Header (Only visible on small screens / Android APK) */}
-        <SafeAreaView edges={["top"]} className="md:hidden bg-white z-20 border-b border-gray-200 shadow-2xs">
-          <View className="px-4 py-2.5 flex-row justify-between items-center">
-            <View className="flex-row items-center gap-2">
-              <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
+        {/* Mobile Top App Bar (Clean single row — navigation lives in collapsible left sidebar) */}
+        <SafeAreaView edges={["top"]} className="md:hidden bg-white z-20 border-b border-gray-200/90">
+          <View className="px-3.5 py-2.5 flex-row items-center justify-between gap-2.5">
+            <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+              <Pressable
+                onPress={() => setMobileSidebarOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Open navigation menu"
+                className="w-9 h-9 rounded-xl bg-white border border-gray-200/90 items-center justify-center active:bg-gray-50 shrink-0"
+              >
+                <View className="gap-[4.5px] items-center justify-center">
+                  <View style={{ width: 16, height: 1.8, borderRadius: 999, backgroundColor: "#374151" }} />
+                  <View style={{ width: 16, height: 1.8, borderRadius: 999, backgroundColor: "#374151" }} />
+                  <View style={{ width: 16, height: 1.8, borderRadius: 999, backgroundColor: "#374151" }} />
+                </View>
+              </Pressable>
+
+              <View className="w-8 h-8 rounded-xl bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shrink-0">
                 <Image
                   source={mffLogo}
-                  style={{ width: 22, height: 22, borderRadius: 4 }}
+                  style={{ width: 26, height: 26, borderRadius: 6 }}
                   resizeMode="contain"
                   accessibilityLabel="Mati FoodFinder logo"
                 />
               </View>
-              <Text className="text-gray-900 font-bold text-sm">Mati FoodFinder</Text>
+
+              <View className="flex-1 min-w-0">
+                <Text className="text-[14px] font-bold text-gray-900 leading-tight" numberOfLines={1}>
+                  {activeNavItem?.label || "Dashboard"}
+                </Text>
+                <Text className="text-[11px] font-medium text-gray-500 leading-tight mt-0.5" numberOfLines={1}>
+                  {merchantStoreName || "Mati FoodFinder · Store Admin"}
+                </Text>
+              </View>
             </View>
-            <Pressable onPress={() => setShowLogoutConfirm(true)} className="px-2.5 py-1 bg-gray-100 rounded-lg active:bg-gray-200">
-              <Text className="text-gray-700 text-[11px] font-bold">Sign Out</Text>
+
+            <Pressable
+              onPress={handleOpenNotifications}
+              accessibilityRole="button"
+              accessibilityLabel="Open store notifications"
+              className="w-9 h-9 rounded-xl bg-white border border-gray-200/90 items-center justify-center active:bg-gray-50 shrink-0 relative"
+            >
+              <Ionicons name="notifications-outline" size={18} color="#374151" />
+              {unreadNotifCount > 0 ? (
+                <View className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#EA5410] border-2 border-white items-center justify-center">
+                  <Text className="text-[9px] font-bold text-white leading-none">
+                    {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
+                  </Text>
+                </View>
+              ) : null}
             </Pressable>
           </View>
-
-          {/* Mobile Sub-Navigation Pills */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 10, gap: 6 }}
-          >
-            {merchantNavItems.map((item) => {
-              const targetTab: MerchantTab = item.tab;
-              // Single authoritative active tab check to prevent dual highlights on reload
-              const isActive = targetTab === activeTab;
-              void isAdminNavItemActive;
-              return (
-                <Pressable
-                  key={item.label}
-                  onPress={() => handleSelectTab(targetTab)}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: isActive }}
-                  className={`px-3 py-1.5 rounded-lg flex-row items-center gap-1.5 border ${
-                    isActive
-                      ? "bg-orange-50 border-orange-200"
-                      : "bg-gray-50 border-gray-200"
-                  }`}
-                >
-                  <Ionicons
-                    name={isActive ? item.activeIcon : item.icon}
-                    size={13}
-                    color={isActive ? "#EA5410" : "#6B7280"}
-                  />
-                  <Text
-                    className={`text-[11px] ${
-                      isActive ? "text-gray-900 font-semibold" : "text-gray-600 font-medium"
-                    }`}
-                  >
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
         </SafeAreaView>
+
+        {/* Collapsible Left Sidebar Drawer (Mobile / Compact Screens) */}
+        <Modal
+          visible={mobileSidebarOpen}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setMobileSidebarOpen(false)}
+        >
+          <View className="flex-1 flex-row">
+            {/* Sidebar Panel */}
+            <View
+              className="w-[276px] max-w-[82%] bg-white h-full border-r border-gray-200 flex-col justify-between"
+              style={{
+                paddingTop: Platform.OS === "ios" ? Math.max(insets.top, 12) : 0,
+                paddingBottom: Platform.OS === "ios" ? Math.max(insets.bottom, 8) : 0,
+                shadowColor: "#0F172A",
+                shadowOffset: { width: 6, height: 0 },
+                shadowOpacity: 0.14,
+                shadowRadius: 18,
+                elevation: 16,
+              }}
+            >
+              <View className="flex-1">
+                {/* Drawer Brand Header + Collapse Button */}
+                <View className="px-4 py-3.5 border-b border-gray-100 flex-row items-center justify-between gap-2.5">
+                  <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+                    <View className="w-9 h-9 bg-white rounded-xl items-center justify-center border border-gray-200 p-0.5 overflow-hidden shrink-0">
+                      <Image
+                        source={mffLogo}
+                        style={{ width: 28, height: 28, borderRadius: 6 }}
+                        resizeMode="contain"
+                        accessibilityLabel="Mati FoodFinder logo"
+                      />
+                    </View>
+                    <View className="flex-1 min-w-0">
+                      <Text className="text-gray-900 text-sm font-bold tracking-tight" numberOfLines={1}>
+                        Mati FoodFinder
+                      </Text>
+                      <Text className="text-gray-500 text-[11px] font-medium mt-0.5" numberOfLines={1}>
+                        {merchantStoreName || "Store Admin"}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Pressable
+                    onPress={() => setMobileSidebarOpen(false)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Collapse sidebar"
+                    className="w-8 h-8 rounded-xl bg-gray-50 border border-gray-200 items-center justify-center active:bg-gray-100 shrink-0"
+                  >
+                    <Ionicons name="chevron-back" size={17} color="#374151" />
+                  </Pressable>
+                </View>
+
+                {/* Navigation List */}
+                <ScrollView className="flex-1 px-3 py-4" showsVerticalScrollIndicator={false}>
+                  <Text className="px-3 mb-2 text-[10px] font-bold uppercase tracking-widest text-gray-400">
+                    Store Workspace
+                  </Text>
+                  <View className="gap-1.5">
+                    {merchantNavItems.map((item) => {
+                      const targetTab: MerchantTab = item.tab;
+                      const isActive = targetTab === activeTab;
+                      void isAdminNavItemActive;
+                      return (
+                        <Pressable
+                          key={item.label}
+                          onPress={() => handleSelectTab(targetTab)}
+                          accessibilityRole="tab"
+                          accessibilityState={{ selected: isActive }}
+                          className={`px-3 py-3 rounded-xl flex-row items-center justify-between border ${
+                            isActive
+                              ? "bg-orange-50/90 border-orange-200/90"
+                              : "border-transparent active:bg-gray-100"
+                          }`}
+                        >
+                          <View className="flex-row items-center gap-3 flex-1 min-w-0">
+                            <View
+                              className={`w-8 h-8 rounded-lg items-center justify-center ${
+                                isActive ? "bg-white border border-orange-200/80" : "bg-gray-50"
+                              }`}
+                            >
+                              <Ionicons
+                                name={isActive ? item.activeIcon : item.icon}
+                                size={16}
+                                color={isActive ? "#EA5410" : "#6B7280"}
+                              />
+                            </View>
+                            <Text
+                              className={`text-[13px] ${
+                                isActive ? "text-gray-900 font-bold" : "text-gray-700 font-medium"
+                              }`}
+                              numberOfLines={1}
+                            >
+                              {item.label}
+                            </Text>
+                          </View>
+                          {isActive ? (
+                            <View className="w-1.5 h-5 rounded-full bg-[#EA5410]" />
+                          ) : (
+                            <Ionicons name="chevron-forward" size={14} color="#CBD5E1" />
+                          )}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              </View>
+
+              {/* Drawer Footer: Account & Sign Out (Anchored Flush to Very Bottom) */}
+              <View className="px-3.5 py-3 border-t border-gray-100 bg-gray-50/70">
+                <View className="flex-row items-center gap-2.5 mb-2.5 p-2.5 rounded-xl bg-white border border-gray-200/80">
+                  <View className="w-8 h-8 rounded-lg bg-orange-50 border border-orange-100 items-center justify-center shrink-0">
+                    <Ionicons name="storefront-outline" size={15} color="#EA5410" />
+                  </View>
+                  <View className="flex-1 min-w-0">
+                    <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                      {identity?.profile.display_name || "Store Owner"}
+                    </Text>
+                    {identity?.email ? (
+                      <Text className="text-[11px] text-gray-500 font-medium mt-0.5" numberOfLines={1}>
+                        {identity.email}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+
+                <Pressable
+                  onPress={() => {
+                    setMobileSidebarOpen(false);
+                    setShowLogoutConfirm(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Sign Out"
+                  className="h-10 rounded-xl bg-white border border-rose-200 flex-row items-center justify-center gap-2 active:bg-rose-50"
+                >
+                  <Ionicons name="log-out-outline" size={16} color="#DC2626" />
+                  <Text className="text-rose-600 font-bold text-xs">Sign Out</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            {/* Tap Outside Backdrop to Collapse Sidebar */}
+            <Pressable
+              onPress={() => setMobileSidebarOpen(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Close navigation menu"
+              className="flex-1 bg-slate-900/45"
+            />
+          </View>
+        </Modal>
 
         {/* Tab Container — Web keeps all 6 tabs warm; Native Android/iOS mounts only the active tab to prevent OOM on mobile devices */}
         <View className="flex-1 relative">
@@ -598,6 +983,23 @@ export default function StoreAdminLayout() {
           )}
         </View>
       </View>
+
+      {/* Shared Cross-Tab Merchant Notifications Modal (Opens in-place on any tab without redirecting) */}
+      <MerchantNotificationsModal
+        visible={showNotificationsModal}
+        notifications={merchantNotifications}
+        readIds={readNotifIds}
+        soundEnabled={notifSoundEnabled}
+        onToggleSound={() => {
+          const next = !notifSoundEnabled;
+          setNotifSoundEnabled(next);
+          if (next) playKitchenChimeAudio();
+        }}
+        onMarkRead={handleMarkNotificationRead}
+        onMarkAllRead={handleMarkAllNotificationsRead}
+        onNavigateTab={(tab) => handleSelectTab(tab)}
+        onClose={() => setShowNotificationsModal(false)}
+      />
 
       {/* Merchant Logout Confirmation Modal */}
       <LogoutConfirmModal

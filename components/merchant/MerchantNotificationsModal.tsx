@@ -39,6 +39,12 @@ function formatShortTime(iso: string): string {
   return date.toLocaleDateString("en-PH", { month: "short", day: "numeric" });
 }
 
+function getCategoryIcon(category: MerchantNotificationItem["category"]): keyof typeof Ionicons.glyphMap {
+  if (category === "orders") return "receipt-outline";
+  if (category === "bookings") return "calendar-outline";
+  return "card-outline";
+}
+
 export function MerchantNotificationsModal({
   visible,
   notifications,
@@ -70,9 +76,8 @@ export function MerchantNotificationsModal({
       transparent
       animationType="fade"
       onRequestClose={onClose}
-      statusBarTranslucent
     >
-      <View className="flex-1 bg-black/45 items-center justify-start pt-14 px-4">
+      <View className="flex-1 bg-slate-900/45 items-center justify-center px-4 py-6">
         <Pressable
           onPress={onClose}
           accessibilityRole="button"
@@ -80,84 +85,115 @@ export function MerchantNotificationsModal({
           className="absolute inset-0"
         />
 
-        <View className="w-full max-w-md bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-lg">
-          {/* Header */}
+        <View
+          className="w-full max-w-md bg-white rounded-2xl border border-gray-200 overflow-hidden"
+          style={{
+            shadowColor: "#0F172A",
+            shadowOffset: { width: 0, height: 12 },
+            shadowOpacity: 0.16,
+            shadowRadius: 24,
+            elevation: 18,
+          }}
+        >
+          {/* Row 1: Clean Title + Unread Pill + Always-Visible Close Button */}
           <View className="px-4 py-3.5 border-b border-gray-100 flex-row items-center justify-between gap-2">
-            <View className="flex-row items-center gap-2">
-              <Text className="text-sm font-bold text-gray-900">Notifications</Text>
-              {unreadCount > 0 && (
-                <View className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200">
-                  <Text className="text-[10px] font-bold text-[#EA5410]">{unreadCount} unread</Text>
-                </View>
-              )}
-            </View>
-
-            <View className="flex-row items-center gap-1.5">
-              <Pressable
-                onPress={onToggleSound}
-                accessibilityRole="button"
-                accessibilityLabel={soundEnabled ? "Mute notification sound" : "Enable notification sound"}
-                className="h-7 px-2 rounded-lg border border-gray-200 bg-gray-50 flex-row items-center gap-1 cursor-pointer"
-              >
-                <Ionicons
-                  name={soundEnabled ? "volume-high-outline" : "volume-mute-outline"}
-                  size={13}
-                  color={soundEnabled ? "#374151" : "#9CA3AF"}
-                />
-                <Text className="text-[10px] font-semibold text-gray-600">
-                  {soundEnabled ? "Sound On" : "Muted"}
+            <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+              <View className="w-8 h-8 rounded-xl bg-orange-50 border border-orange-100 items-center justify-center shrink-0">
+                <Ionicons name="notifications-outline" size={16} color="#EA5410" />
+              </View>
+              <View className="flex-row items-center gap-2 flex-1 min-w-0">
+                <Text className="text-[15px] font-bold text-gray-900" numberOfLines={1}>
+                  Notifications
                 </Text>
-              </Pressable>
-
-              {unreadCount > 0 && (
-                <Pressable
-                  onPress={onMarkAllRead}
-                  className="h-7 px-2 rounded-lg bg-orange-50 border border-orange-200 items-center justify-center cursor-pointer"
-                >
-                  <Text className="text-[10px] font-bold text-[#EA5410]">Mark all read</Text>
-                </Pressable>
-              )}
-
-              <Pressable
-                onPress={onClose}
-                accessibilityRole="button"
-                accessibilityLabel="Close"
-                className="w-7 h-7 rounded-lg bg-gray-100 items-center justify-center cursor-pointer"
-              >
-                <Ionicons name="close" size={15} color="#4B5563" />
-              </Pressable>
+                {unreadCount > 0 ? (
+                  <View className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200/80 shrink-0">
+                    <Text className="text-[10px] font-bold text-[#EA5410]">
+                      {unreadCount} unread
+                    </Text>
+                  </View>
+                ) : (
+                  <View className="px-2 py-0.5 rounded-full bg-gray-100 shrink-0">
+                    <Text className="text-[10px] font-semibold text-gray-500">All read</Text>
+                  </View>
+                )}
+              </View>
             </View>
+
+            <Pressable
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              className="w-8 h-8 rounded-xl bg-gray-100 active:bg-gray-200 items-center justify-center cursor-pointer shrink-0"
+            >
+              <Ionicons name="close" size={16} color="#374151" />
+            </Pressable>
           </View>
 
-          {/* Dropdown Filter Bar */}
-          <View className="px-4 py-2.5 border-b border-gray-100 flex-row items-center justify-between bg-gray-50/60">
+          {/* Row 2: Category Filter (Left) + Sound & Mark All Read Controls (Right) */}
+          <View className="px-4 py-2.5 border-b border-gray-100 bg-gray-50/70 flex-row items-center justify-between gap-2">
             <MerchantFilterDropdown
-              label="Category"
               value={filter}
               options={[
-                { value: "all", label: "All" },
+                { value: "all", label: `All (${notifications.length})` },
                 { value: "orders", label: "Orders" },
                 { value: "bookings", label: "Bookings" },
                 { value: "billing", label: "Billing" },
               ]}
               onChange={setFilter}
-              minWidth={150}
+              minWidth={118}
             />
-            <Text className="text-[11px] text-gray-400">{filtered.length} items</Text>
+
+            <View className="flex-row items-center gap-1.5 shrink-0">
+              <Pressable
+                onPress={onToggleSound}
+                accessibilityRole="button"
+                accessibilityLabel={soundEnabled ? "Mute notification sound" : "Enable notification sound"}
+                className="h-8 px-2.5 rounded-lg border border-gray-200 bg-white active:bg-gray-100 flex-row items-center gap-1 cursor-pointer"
+              >
+                <Ionicons
+                  name={soundEnabled ? "volume-high-outline" : "volume-mute-outline"}
+                  size={14}
+                  color={soundEnabled ? "#374151" : "#9CA3AF"}
+                />
+                <Text className="text-[11px] font-semibold text-gray-700">
+                  {soundEnabled ? "Sound" : "Muted"}
+                </Text>
+              </Pressable>
+
+              {unreadCount > 0 ? (
+                <Pressable
+                  onPress={onMarkAllRead}
+                  className="h-8 px-2.5 rounded-lg bg-orange-50 border border-orange-200 active:bg-orange-100 items-center justify-center cursor-pointer"
+                >
+                  <Text className="text-[11px] font-bold text-[#EA5410]">Mark all read</Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
 
-          {/* True Fixed-Height Scrollable Notification Feed */}
-          <View style={{ height: 360 }}>
+          {/* Adaptive-to-Fixed Scrollable Notification Feed */}
+          <View
+            style={
+              filtered.length === 0
+                ? { height: 150 }
+                : filtered.length >= 4
+                  ? { height: 360 }
+                  : { maxHeight: 360 }
+            }
+          >
             {filtered.length === 0 ? (
               <View className="flex-1 items-center justify-center px-4">
-                <Ionicons name="notifications-off-outline" size={24} color="#9CA3AF" />
-                <Text className="text-xs font-semibold text-gray-600 mt-2">
-                  No notifications
+                <View className="w-10 h-10 rounded-full bg-gray-100 items-center justify-center mb-2">
+                  <Ionicons name="notifications-off-outline" size={18} color="#9CA3AF" />
+                </View>
+                <Text className="text-xs font-semibold text-gray-600">
+                  No notifications in this category
                 </Text>
               </View>
             ) : (
               <ScrollView
-                className="flex-1"
+                className={filtered.length >= 4 ? "flex-1" : undefined}
+                nestedScrollEnabled
                 contentContainerStyle={{ padding: 12, gap: 8 }}
                 showsVerticalScrollIndicator
               >
@@ -178,33 +214,65 @@ export function MerchantNotificationsModal({
                         isWarning
                           ? "bg-amber-50/70 border-amber-200"
                           : isUnread
-                            ? "bg-orange-50/40 border-orange-200/80"
-                            : "bg-white border-gray-200"
+                            ? "bg-orange-50/45 border-orange-200/80"
+                            : "bg-white border-gray-200/90"
                       }`}
                     >
-                      <View className="flex-row items-start justify-between gap-2">
-                        <Text
-                          className={`text-xs flex-1 ${
-                            isUnread ? "font-bold text-gray-900" : "font-semibold text-gray-700"
+                      <View className="flex-row items-start gap-2.5">
+                        <View
+                          className={`w-8 h-8 rounded-lg items-center justify-center shrink-0 mt-0.5 ${
+                            isWarning
+                              ? "bg-amber-100"
+                              : isUnread
+                                ? "bg-white border border-orange-200/80"
+                                : "bg-gray-50 border border-gray-200/70"
                           }`}
-                          numberOfLines={1}
                         >
-                          {item.title}
-                        </Text>
-                        <Text className="text-[10px] text-gray-400 shrink-0">
-                          {formatShortTime(item.timestamp)}
-                        </Text>
-                      </View>
-
-                      <Text className="text-[11px] text-gray-600 leading-4 mt-1">{item.body}</Text>
-
-                      {item.actionLabel && item.actionTab && onNavigateTab ? (
-                        <View className="mt-2 self-start">
-                          <Text className="text-[11px] font-bold text-[#EA5410]">
-                            {item.actionLabel}
-                          </Text>
+                          <Ionicons
+                            name={getCategoryIcon(item.category)}
+                            size={14}
+                            color={isWarning ? "#B45309" : isUnread ? "#EA5410" : "#6B7280"}
+                          />
                         </View>
-                      ) : null}
+
+                        <View className="flex-1 min-w-0">
+                          <View className="flex-row items-center justify-between gap-2">
+                            <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
+                              {isUnread ? (
+                                <View className="w-1.5 h-1.5 rounded-full bg-[#EA5410] shrink-0" />
+                              ) : null}
+                              <Text
+                                className={`text-xs flex-1 ${
+                                  isUnread ? "font-bold text-gray-900" : "font-semibold text-gray-600"
+                                }`}
+                                numberOfLines={1}
+                              >
+                                {item.title}
+                              </Text>
+                            </View>
+                            <Text className="text-[10px] font-medium text-gray-400 shrink-0">
+                              {formatShortTime(item.timestamp)}
+                            </Text>
+                          </View>
+
+                          <Text
+                            className={`text-[11px] leading-4 mt-1 ${
+                              isUnread ? "text-gray-700" : "text-gray-500"
+                            }`}
+                          >
+                            {item.body}
+                          </Text>
+
+                          {item.actionLabel && item.actionTab && onNavigateTab ? (
+                            <View className="mt-2 flex-row items-center gap-0.5 self-start">
+                              <Text className="text-[11px] font-bold text-[#EA5410]">
+                                {item.actionLabel}
+                              </Text>
+                              <Ionicons name="chevron-forward" size={12} color="#EA5410" />
+                            </View>
+                          ) : null}
+                        </View>
+                      </View>
                     </Pressable>
                   );
                 })}

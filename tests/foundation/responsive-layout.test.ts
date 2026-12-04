@@ -238,7 +238,7 @@ test("Merchant web dashboard layout includes mobile horizontal sub-navigation, l
   const dashboardProfile = readSource("app/(web)/dashboard/profile.tsx");
 
   assert.equal(source.includes("md:hidden"), true);
-  assert.equal(source.includes("Overview"), true);
+  assert.equal(source.includes("Dashboard"), true);
   assert.equal(source.includes("Menu Manager"), true);
   assert.equal(source.includes("Store Profile"), true);
   assert.equal(source.includes("Billing & Plans"), true);

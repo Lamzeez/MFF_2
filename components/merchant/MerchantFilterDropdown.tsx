@@ -22,6 +22,7 @@ interface MerchantFilterDropdownProps<T extends string = string> {
   options: readonly MerchantFilterOption<T>[];
   onChange: (nextValue: T) => void;
   minWidth?: number;
+  fullWidth?: boolean;
 }
 
 interface AnchorRect {
@@ -41,6 +42,7 @@ export function MerchantFilterDropdown<T extends string = string>({
   options,
   onChange,
   minWidth = 148,
+  fullWidth = false,
 }: MerchantFilterDropdownProps<T>) {
   const triggerRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
@@ -126,8 +128,8 @@ export function MerchantFilterDropdown<T extends string = string>({
         accessibilityLabel={
           label ? `${label}: ${selectedOption?.label || value}` : selectedOption?.label || value
         }
-        style={{ minWidth }}
-        className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:border-gray-300 flex-row items-center justify-between gap-2 cursor-pointer"
+        style={fullWidth ? { width: "100%" } : { minWidth }}
+        className="h-9 px-3 rounded-xl bg-white border border-gray-200 hover:border-gray-300 flex-row items-center justify-between gap-2 cursor-pointer"
       >
         <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
           {label ? (

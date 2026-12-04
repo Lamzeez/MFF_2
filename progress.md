@@ -4,6 +4,37 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-04.
 
+## Phase 100: Store Admin Menu Manager UI, Distinct Dish Cards, Polished Modals & 2-Decimal Pricing (2026-12-04)
+
+### Completed Work
+- **Menu Manager Unified Container, Aligned Controls & Dish Cards (`app/(web)/dashboard/menu.tsx`, `components/merchant/MerchantFilterDropdown.tsx`)**:
+  - Anchored the **Add New Item** button cleanly to the right side of the header opposite the compact plan/quota pill (avoiding duplicate `"Menu Manager"` headings on mobile).
+  - Merged Search, Status & Category filters (`fullWidth` dropdowns with concise `Category: All`), and the Menu Items list into **one single unified container** with Android `paddingVertical: 0` fixing clipped search text.
+  - Rendered each mobile dish in its own clearly bounded rounded card and applied adaptive-to-fixed container height (`150px` empty/loading, snug `maxHeight: 460` for 1–3 items, fixed scrollable `460px` for 4+ items).
+- **Fixed Menu Item Update/Add/Delete Bugs (`supabase/migrations/20261204000200_fix_menu_items_column_grants.sql`, `services/catalog.ts`, `services/storage.ts`)**:
+  - Pushed remote Supabase migration granting `INSERT`/`UPDATE` on `public.menu_items.modifiers` (and reaffirming `image_url`, `category`, `archived_at`, etc.) to `authenticated`, resolving `permission denied for table menu_items`, and updated `services/catalog.ts` to omit empty modifiers and safely fall back if needed.
+  - Fixed Android `mime type text/plain is not supported` and `"File not found"` 14-byte image upload bugs in `components/merchant/ImageUploadDropzone.tsx` and `services/storage.ts` by requesting `base64: true` from `expo-image-picker`, decoding verified binary `Uint8Array` bytes (`decodeBase64ToUint8Array`), validating real image magic-byte headers (`hasValidImageSignature`), and normalizing `image/*` MIME (`resolveSafeImageMimeType`).
+- **Polished Item Preview, Add/Edit & Delete Modals (`app/(web)/dashboard/menu.tsx`)**:
+  - Redesigned the **View Item** modal (hero photo with status overlay, highlighted price badge, structured description panel, inline live availability toggle, balanced footer), redesigned the **Delete Menu Item** modal (header + dish summary preview pill + 50/50 Cancel/Delete footer), removed **Dish Customizations & Add-ons**, and enforced 2-decimal double price formatting (`formatMenuPriceDouble`, `90.00` on edit, auto-format on blur).
+- **Verification**:
+  - Added Phase 100 regression tests in `tests/foundation/merchant-ops.test.ts` and ran `npm run check` (`tsc --noEmit` + 203/203 unit tests passed).
+
+## Phase 99: Store Admin Collapsible Left Sidebar & Modern International Mobile Overview Layout (2026-12-04)
+
+### Completed Work
+- **Collapsible Left Sidebar Navigation, Equal-Length Pill Burger Icon, Cross-Tab Persistent Notifications & Back Navigation (`app/(web)/dashboard/_layout.tsx`, `lib/merchant-notifications.ts`, `lib/merchant-subscription-sync.ts`, `components/merchant/MerchantNotificationsModal.tsx`)**:
+  - Replaced the cramped horizontal scrolling mobile pill bar with a sleek single-row mobile top bar featuring equal-length rounded pill-bar burger lines (`16px × 1.8px`, `borderRadius: 999`), active section/store header (`Dashboard` replacing `Overview`), and a top-right Notification Bell icon with a floating unread count badge.
+  - Ordered the sidebar so **Store Profile** is always the very last item across all subscription tiers (`Dashboard` → `Menu Manager` → `Revenue` → `Billing & Plans` → `[Foodie Community]` → `Store Profile`).
+  - Lifted `<MerchantNotificationsModal />` to `_layout.tsx` and backed read status with cross-platform persistent storage (`loadMerchantReadNotifIds` / `saveMerchantReadNotifIds` via `globalThis.localStorage`, which uses Expo SQLite on Android/iOS and browser storage on Web) — fixing read notifications resetting on tab switches or app restarts AND letting merchants open notifications directly from any Store Admin tab without redirecting back to Dashboard.
+  - Polished `MerchantNotificationsModal` into a clean two-row header (never clipping the `×` Close button on narrow Android screens), category icon badges, unread indicator dots, and adaptive-to-fixed feed height.
+  - Built a collapsible left sidebar drawer (`mobileSidebarOpen`) starting cleanly below Android's status bar (no `statusBarTranslucent`), anchored Account & Sign Out flush to the very bottom of the navbar (`paddingBottom: 0` on Android non-translucent Modal), added desktop rail collapse toggle (`desktopSidebarCollapsed`), and added Android `BackHandler` + `tabHistoryRef` stack so Back returns to the previous Store Admin screen instead of closing the app.
+- **Modern International Store Admin Dashboard & Clamped Profile Table Capacity (`app/(web)/dashboard/index.tsx`, `app/(web)/dashboard/profile.tsx`)**:
+  - Consolidated the header into a clean Store Header card with inline **Open/Closed** pill switch and **Manage Menu** action (removing redundant location/hours subtitle and duplicate Community button), upgraded KPIs to a crisp **2×2 mobile grid** + slim 1-row **Menu Availability** bar, and added a mobile **Segmented Workspace Switcher** (`Kitchen Queue` | `Table Bookings`).
+  - Switched Search (left) and Filter dropdown (right) across both **Live Kitchen Queue** and **Table Bookings**, changed list containers to start compact when empty/short (`height: 150/140`, snug `maxHeight: 420/380`) and lock to fixed scrollable height (`420`/`380`) when populated, and redesigned Kitchen Queue order cards (stripping internal `[Merchant Re-broadcasted ...]` audit tags via `extractCustomerOrderNote`, adding a unified Status + Receipt strip and balanced 1-row action buttons).
+  - Removed the duplicate **Dining Tables** input from Overview Table Bookings and hardened Store Profile's **Table Capacity** input (`app/(web)/dashboard/profile.tsx`) to immediately clamp values > `200` (preventing `999`), restore valid capacity on blur, and remove Android vertical text clipping.
+- **Verification**:
+  - Updated `tests/foundation/merchant-ops.test.ts` (Phase 92 & Phase 99) and ran `npm run check` (`tsc --noEmit` + 202/202 unit tests passed).
+
 ## Phase 98: 5-Layer Independent Rider Dispatch & 24-Hour Store Fulfillment System (2026-12-04)
 
 ### Completed Work

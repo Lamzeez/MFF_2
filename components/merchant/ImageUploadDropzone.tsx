@@ -22,6 +22,7 @@ export interface SelectedMerchantImageAsset {
   mimeType: string;
   sizeBytes?: number;
   isObjectUrl?: boolean;
+  base64?: string;
 }
 
 interface ImageUploadDropzoneProps {
@@ -178,6 +179,7 @@ export function ImageUploadDropzone({
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
         quality: 0.85,
+        base64: true,
       });
       if (result.canceled || !result.assets?.[0]) return;
 
@@ -205,6 +207,7 @@ export function ImageUploadDropzone({
         fileName: picked.fileName || "image.jpg",
         mimeType: mimeType || "image/jpeg",
         sizeBytes: picked.fileSize,
+        base64: picked.base64 ?? undefined,
       });
     } catch {
       reportError("Could not open your photo library. Please try again.");

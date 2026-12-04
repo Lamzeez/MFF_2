@@ -7,6 +7,7 @@ import {
   ScrollView,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -41,18 +42,21 @@ import {
   parseAndValidateMenuItemPrice,
   validateMenuItemForm,
 } from "../../../lib/merchant-validation";
-import type {
-  FoodItem,
-  StoreSubscriptionTier,
-  DishModifierGroup,
-  DishModifierOption,
-} from "../../../types/restaurant";
+import type { FoodItem, StoreSubscriptionTier } from "../../../types/restaurant";
 
 const ITEM_CATEGORY_OPTIONS = [...MENU_ITEM_CATEGORIES];
+
+export function formatMenuPriceDouble(raw: string | number): string {
+  const numeric = typeof raw === "number" ? raw : Number.parseFloat(String(raw).trim());
+  if (!Number.isFinite(numeric) || numeric < 0) return "";
+  return numeric.toFixed(2);
+}
 
 export default function MenuManager() {
   const { identity } = useSession("merchant");
   const { showError, showSuccess } = usePrompt();
+  const { width: viewportWidth } = useWindowDimensions();
+  const isCompactScreen = viewportWidth < 1024;
   const [storeId, setStoreId] = useState<string | null>(null);
   const [subscriptionTier, setSubscriptionTier] = useState<StoreSubscriptionTier>("basic");
   const [isTemporarilyOffline, setIsTemporarilyOffline] = useState(false);
@@ -68,7 +72,6 @@ export default function MenuManager() {
   const [itemName, setItemName] = useState("");
   const [itemDescription, setItemDescription] = useState("");
   const [itemCategory, setItemCategory] = useState<string>(ITEM_CATEGORY_OPTIONS[0]);
-  const [itemModifiers, setItemModifiers] = useState<DishModifierGroup[]>([]);
   const [itemPrice, setItemPrice] = useState("");
   const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
   const [itemImageAsset, setItemImageAsset] = useState<SelectedMerchantImageAsset | null>(null);
@@ -175,131 +178,12 @@ export default function MenuManager() {
     return [...MENU_ITEM_CATEGORIES];
   }, []);
 
-  const MODIFIER_PRESETS = [
-    {
-      label: "+ Spice Level",
-      name: "Spice Level",
-      required: true,
-      options: [
-        { id: "mild", name: "Mild", priceAdjustment: 0 },
-        { id: "medium", name: "Medium", priceAdjustment: 0 },
-        { id: "extra_spicy", name: "Extra Spicy", priceAdjustment: 15 },
-      ],
-    },
-    {
-      label: "+ Extra Rice",
-      name: "Rice Add-on",
-      required: false,
-      options: [
-        { id: "plain_rice", name: "Extra Plain Rice", priceAdjustment: 15 },
-        { id: "garlic_rice", name: "Extra Garlic Rice", priceAdjustment: 20 },
-      ],
-    },
-    {
-      label: "+ Portion Size",
-      name: "Portion Size",
-      required: true,
-      options: [
-        { id: "solo", name: "Solo / Regular", priceAdjustment: 0 },
-        { id: "sharing", name: "Large / Sharing", priceAdjustment: 50 },
-      ],
-    },
-    {
-      label: "+ Egg Add-on",
-      name: "Egg Choice",
-      required: false,
-      options: [
-        { id: "sunny_egg", name: "Sunny-Side Up Egg", priceAdjustment: 15 },
-        { id: "boiled_egg", name: "Hard-Boiled Egg", priceAdjustment: 15 },
-      ],
-    },
-  ];
-
-  const handleAddModifierGroup = (
-    presetName = "Customization Group",
-    presetOptions: DishModifierOption[] = [],
-    required = false
-  ) => {
-    const newGroup: DishModifierGroup = {
-      id: "mod_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-      name: presetName,
-      required,
-      options:
-        presetOptions.length > 0
-          ? presetOptions
-          : [{ id: "opt_" + Date.now(), name: "Standard Choice", priceAdjustment: 0 }],
-    };
-    setItemModifiers((prev) => [...prev, newGroup]);
-  };
-
-  const handleRemoveModifierGroup = (groupId: string) => {
-    setItemModifiers((prev) => prev.filter((g) => g.id !== groupId));
-  };
-
-  const handleUpdateModifierGroupName = (groupId: string, name: string) => {
-    setItemModifiers((prev) =>
-      prev.map((g) => (g.id === groupId ? { ...g, name } : g))
-    );
-  };
-
-  const handleToggleModifierGroupRequired = (groupId: string) => {
-    setItemModifiers((prev) =>
-      prev.map((g) => (g.id === groupId ? { ...g, required: !g.required } : g))
-    );
-  };
-
-  const handleAddModifierOption = (groupId: string) => {
-    setItemModifiers((prev) =>
-      prev.map((g) => {
-        if (g.id !== groupId) return g;
-        const newOpt: DishModifierOption = {
-          id: "opt_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-          name: "Add-on Choice",
-          priceAdjustment: 0,
-        };
-        return { ...g, options: [...g.options, newOpt] };
-      })
-    );
-  };
-
-  const handleUpdateModifierOption = (
-    groupId: string,
-    optionId: string,
-    name: string,
-    priceAdjustment: number
-  ) => {
-    setItemModifiers((prev) =>
-      prev.map((g) => {
-        if (g.id !== groupId) return g;
-        return {
-          ...g,
-          options: g.options.map((opt) =>
-            opt.id === optionId ? { ...opt, name, priceAdjustment } : opt
-          ),
-        };
-      })
-    );
-  };
-
-  const handleRemoveModifierOption = (groupId: string, optionId: string) => {
-    setItemModifiers((prev) =>
-      prev.map((g) => {
-        if (g.id !== groupId) return g;
-        return {
-          ...g,
-          options: g.options.filter((opt) => opt.id !== optionId),
-        };
-      })
-    );
-  };
-
   const resetItemModal = useCallback(() => {
     revokeObjectUrl();
     setEditingItem(null);
     setItemName("");
     setItemDescription("");
     setItemCategory(ITEM_CATEGORY_OPTIONS[0]);
-    setItemModifiers([]);
     setItemPrice("");
     setExistingImageUrl(null);
     setItemImageAsset(null);
@@ -348,12 +232,7 @@ export default function MenuManager() {
         ? item.category
         : ITEM_CATEGORY_OPTIONS[0]
     );
-    setItemModifiers(
-      Array.isArray(item.modifiers)
-        ? JSON.parse(JSON.stringify(item.modifiers))
-        : []
-    );
-    setItemPrice(String(item.price));
+    setItemPrice(formatMenuPriceDouble(item.price));
     setExistingImageUrl(item.imageUrl || null);
     setItemImageAsset(null);
     setFieldErrors({});
@@ -365,6 +244,15 @@ export default function MenuManager() {
     if (savingItem) return;
     setShowItemModal(false);
     resetItemModal();
+  };
+
+  const handleItemPriceBlur = () => {
+    if (!itemPrice.trim()) return;
+    const parsed = parseAndValidateMenuItemPrice(itemPrice);
+    if (parsed.value !== null) {
+      setItemPrice(formatMenuPriceDouble(parsed.value));
+      setFieldErrors((prev) => ({ ...prev, price: undefined }));
+    }
   };
 
   const handleSelectItemImage = useCallback(
@@ -404,6 +292,7 @@ export default function MenuManager() {
     setMenuItems((prev) =>
       prev.map((item) => (item.id === id ? { ...item, available: newStatus } : item))
     );
+    setViewingItem((prev) => (prev && prev.id === id ? { ...prev, available: newStatus } : prev));
 
     if (target.menuItemId) {
       const res = await updateMenuItemAvailability(target.menuItemId, newStatus);
@@ -411,6 +300,9 @@ export default function MenuManager() {
         console.warn("Failed to persist availability:", res.error);
         setMenuItems((prev) =>
           prev.map((item) => (item.id === id ? { ...item, available: !newStatus } : item))
+        );
+        setViewingItem((prev) =>
+          prev && prev.id === id ? { ...prev, available: !newStatus } : prev
         );
         showError("Update Failed", `Could not update "${target.name}" availability.`);
       }
@@ -447,12 +339,16 @@ export default function MenuManager() {
       return;
     }
 
+    const normalizedPrice = Number(priceResult.value.toFixed(2));
+    setItemPrice(normalizedPrice.toFixed(2));
+
     setSavingItem(true);
     try {
       let resolvedImageUrl: string | null | undefined = existingImageUrl;
       if (itemImageAsset) {
         const uploadRes = await uploadMenuItemPhoto(itemImageAsset.blobOrUri, storeId, {
           mimeType: itemImageAsset.mimeType,
+          base64: itemImageAsset.base64,
         });
         if (!uploadRes.publicUrl) {
           const uploadErr = uploadRes.error || "Could not upload item overview image.";
@@ -470,11 +366,10 @@ export default function MenuManager() {
       if (editingItem?.menuItemId) {
         const res = await updateStoreMenuItem(editingItem.menuItemId, {
           name: cleanName,
-          price: priceResult.value,
+          price: normalizedPrice,
           category: finalCategory,
           description: cleanDescription || `${finalCategory} special in Mati City`,
           imageUrl: resolvedImageUrl ?? null,
-          modifiers: itemModifiers,
         });
 
         if (res.success && res.data) {
@@ -495,12 +390,11 @@ export default function MenuManager() {
       } else {
         const res = await createStoreMenuItem(storeId, {
           name: cleanName,
-          price: priceResult.value,
+          price: normalizedPrice,
           category: finalCategory,
           description: cleanDescription || `${finalCategory} special in Mati City`,
           imageUrl: resolvedImageUrl || undefined,
           isAvailable: true,
-          modifiers: itemModifiers,
         });
 
         if (res.success && res.data) {
@@ -566,85 +460,96 @@ export default function MenuManager() {
   const activeModalPreviewUrl = itemImageAsset?.previewUri || existingImageUrl;
 
   return (
-    <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
-      {/* Page Header */}
-      <View className="mb-5 flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-        <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-          Menu Manager
-        </Text>
-
-        <View className="flex-row items-center gap-2">
-          <View className="px-2.5 py-1 rounded-lg border bg-white border-gray-200">
-            <Text className="text-[11px] font-semibold text-gray-600">
-              {menuItems.length}/{maxMenuItems} Items ({tierDef.name})
+    <View className="flex-1 p-3.5 sm:p-5 lg:p-6 w-full max-w-6xl self-center">
+      {/* Unified Header Row: Quota Pill (Left) + Add New Item (Right) */}
+      <View className="mb-3.5 flex-row items-center justify-between gap-2.5">
+        <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+          <Text className="hidden md:flex text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
+            Menu Manager
+          </Text>
+          <View className="px-2.5 py-1.5 rounded-xl border bg-white border-gray-200/90 flex-row items-center gap-1.5">
+            <Ionicons name="restaurant-outline" size={13} color="#EA5410" />
+            <Text className="text-[11px] font-semibold text-gray-700 tabular-nums" numberOfLines={1}>
+              {menuItems.length}/{maxMenuItems} Items · {tierDef.name}
             </Text>
           </View>
-
-          <Pressable
-            disabled={!storeId}
-            onPress={openAddModal}
-            className="h-8 bg-[#EA5410] px-3.5 rounded-lg hover:bg-[#D04508] transition-colors flex-row items-center gap-1.5 cursor-pointer"
-          >
-            <Ionicons name="add" size={14} color="white" />
-            <Text className="text-white font-bold text-xs">Add New Item</Text>
-          </Pressable>
         </View>
+
+        <Pressable
+          disabled={!storeId}
+          onPress={openAddModal}
+          className="h-9 bg-[#EA5410] px-3.5 rounded-xl hover:bg-[#D04508] active:bg-[#C73F06] transition-colors flex-row items-center gap-1.5 cursor-pointer shrink-0"
+        >
+          <Ionicons name="add" size={15} color="white" />
+          <Text className="text-white font-bold text-xs">Add New Item</Text>
+        </Pressable>
       </View>
 
-      {/* Search & Dropdown Filters */}
-      <View className="flex-col lg:flex-row justify-between items-stretch lg:items-center gap-2.5 mb-4">
-        <View className="flex-row items-center gap-3 flex-1">
-          <View className="flex-1 lg:max-w-xs h-8 bg-white border border-gray-200 rounded-lg px-2.5 flex-row items-center gap-2">
-            <Ionicons name="search-outline" size={13} color="#9CA3AF" />
-            <TextInput
-              placeholder="Search menu items..."
-              value={search}
-              onChangeText={(text) => setSearch(filterMenuSearchInput(text))}
-              maxLength={100}
-              className="flex-1 text-xs text-gray-900 outline-none"
-              placeholderTextColor="#9ca3af"
-            />
-            {search ? (
-              <Pressable onPress={() => setSearch("")}>
-                <Ionicons name="close-circle" size={13} color="#9CA3AF" />
-              </Pressable>
-            ) : null}
+      {/* Unified Menu Manager Container: Search + Filters + Menu Items List */}
+      <View className="bg-white rounded-2xl border border-gray-200/90 overflow-hidden mb-6">
+        {/* Search & Aligned Filters Header */}
+        <View className="p-3.5 sm:px-5 sm:py-3.5 border-b border-gray-100">
+          <View className="flex-col lg:flex-row items-stretch lg:items-center gap-2.5">
+            {/* Search Input */}
+            <View className="flex-row items-center gap-2 flex-1">
+              <View className="flex-1 lg:max-w-xs h-9 bg-gray-50 border border-gray-200 rounded-xl px-3 flex-row items-center gap-2">
+                <Ionicons name="search-outline" size={14} color="#9CA3AF" />
+                <TextInput
+                  placeholder="Search menu items..."
+                  value={search}
+                  onChangeText={(text) => setSearch(filterMenuSearchInput(text))}
+                  maxLength={100}
+                  style={{ paddingVertical: 0, textAlignVertical: "center" }}
+                  className="flex-1 text-xs text-gray-900 outline-none"
+                  placeholderTextColor="#9CA3AF"
+                />
+                {search ? (
+                  <Pressable onPress={() => setSearch("")} className="cursor-pointer">
+                    <Ionicons name="close-circle" size={14} color="#9CA3AF" />
+                  </Pressable>
+                ) : null}
+              </View>
+              {!loading && (
+                <Text className="text-[11px] font-medium text-gray-400 hidden sm:flex tabular-nums">
+                  {filteredItems.length} of {menuItems.length}
+                </Text>
+              )}
+            </View>
+
+            {/* Evenly Aligned Dropdown Filters */}
+            <View className="flex-row items-center gap-2">
+              <View className={isCompactScreen ? "flex-1" : undefined}>
+                <MerchantFilterDropdown
+                  label="Status"
+                  value={selectedFilter}
+                  options={[
+                    { value: "All", label: "All" },
+                    { value: "Available", label: "Available" },
+                    { value: "Sold Out", label: "Sold Out" },
+                  ]}
+                  onChange={setSelectedFilter}
+                  minWidth={145}
+                  fullWidth={isCompactScreen}
+                />
+              </View>
+
+              <View className={isCompactScreen ? "flex-1" : undefined}>
+                <MerchantFilterDropdown
+                  label="Category"
+                  value={selectedCategoryFilter}
+                  options={[
+                    { value: "All", label: "All" },
+                    ...availableCategories.map((cat) => ({ value: cat, label: cat })),
+                  ]}
+                  onChange={setSelectedCategoryFilter}
+                  minWidth={160}
+                  fullWidth={isCompactScreen}
+                />
+              </View>
+            </View>
           </View>
-          {!loading && (
-            <Text className="text-[11px] font-medium text-gray-400 hidden sm:flex tabular-nums">
-              {filteredItems.length} of {menuItems.length}
-            </Text>
-          )}
         </View>
 
-        <View className="flex-row flex-wrap items-center gap-2">
-          <MerchantFilterDropdown
-            label="Status"
-            value={selectedFilter}
-            options={[
-              { value: "All", label: "All" },
-              { value: "Available", label: "Available" },
-              { value: "Sold Out", label: "Sold Out" },
-            ]}
-            onChange={setSelectedFilter}
-            minWidth={145}
-          />
-
-          <MerchantFilterDropdown
-            label="Category"
-            value={selectedCategoryFilter}
-            options={[
-              { value: "All", label: "All Categories" },
-              ...availableCategories.map((cat) => ({ value: cat, label: cat })),
-            ]}
-            onChange={setSelectedCategoryFilter}
-            minWidth={165}
-          />
-        </View>
-      </View>
-
-      {/* Menu Table Card (True Fixed-Height Container) */}
-      <View className="bg-white rounded-2xl border border-gray-200 overflow-hidden mb-6">
         <View className="hidden lg:flex flex-row bg-gray-50 px-5 py-3 border-b border-gray-200 gap-4">
           <Text className="flex-1 min-w-[200px] font-semibold text-[11px] text-gray-400 uppercase tracking-wider">
             Item
@@ -655,12 +560,21 @@ export default function MenuManager() {
           <Text className="w-[155px] shrink-0 font-semibold text-[11px] text-gray-400 uppercase tracking-wider">
             Sold Out Toggle
           </Text>
-          <Text className="w-[100px] shrink-0 font-semibold text-[11px] text-gray-400 uppercase tracking-wider text-right">
+          <Text className="w-[110px] shrink-0 font-semibold text-[11px] text-gray-400 uppercase tracking-wider text-right">
             Actions
           </Text>
         </View>
 
-        <View style={{ height: 460 }}>
+        <View
+          className={isCompactScreen ? "bg-gray-50/50" : "bg-white"}
+          style={
+            loading || filteredItems.length === 0
+              ? { height: 150 }
+              : filteredItems.length >= 4
+                ? { height: 460 }
+                : { maxHeight: 460 }
+          }
+        >
           {loading ? (
             <View className="flex-1 items-center justify-center">
               <ActivityIndicator size="small" color="#EA5410" />
@@ -668,611 +582,659 @@ export default function MenuManager() {
             </View>
           ) : filteredItems.length === 0 ? (
             <View className="flex-1 items-center justify-center px-4">
-              <Ionicons name="restaurant-outline" size={26} color="#CBD5E1" />
-              <Text className="text-gray-600 font-semibold text-xs mt-2">
+              <View className="w-10 h-10 rounded-full bg-gray-100 items-center justify-center mb-2">
+                <Ionicons name="restaurant-outline" size={18} color="#9CA3AF" />
+              </View>
+              <Text className="text-gray-600 font-semibold text-xs">
                 {menuItems.length === 0 ? "No menu items yet" : "No matching menu items"}
               </Text>
             </View>
           ) : (
-            <ScrollView className="flex-1" showsVerticalScrollIndicator>
+            <ScrollView
+              className={filteredItems.length >= 4 ? "flex-1" : undefined}
+              nestedScrollEnabled
+              contentContainerStyle={
+                isCompactScreen ? { padding: 12, gap: 10 } : { paddingVertical: 4 }
+              }
+              showsVerticalScrollIndicator
+            >
               {filteredItems.map((item, idx) => {
-              const isLast = idx === filteredItems.length - 1;
-              return (
-                <View
-                  key={item.id}
-                  className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-orange-50/30 transition-colors ${
-                    isLast ? "" : "border-b border-gray-100"
-                  }`}
-                >
-                  {/* Clickable Item Container (opens View modal) */}
-                  <Pressable
-                    onPress={() => setViewingItem(item)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`View details for ${item.name}`}
-                    className="w-full lg:w-auto lg:flex-1 min-w-0 flex-col lg:flex-row lg:items-center gap-3 lg:gap-4 cursor-pointer"
-                  >
-                    {/* Item Info */}
-                    <View className="w-full lg:w-auto lg:flex-1 lg:min-w-[200px] min-w-0 flex-row items-center gap-3">
-                      <Image
-                        source={
-                          item.imageUrl
-                            ? { uri: item.imageUrl }
-                            : require("../../../assets/food/welcome-feast.jpg")
-                        }
-                        className="w-10 h-10 rounded-xl bg-gray-100 shrink-0 border border-gray-200/70"
-                        resizeMode="cover"
-                      />
-                      <View className="flex-1 min-w-0">
-                        <View className="flex-row items-center gap-1.5 flex-wrap">
-                          <Text className="font-bold text-gray-900 text-xs sm:text-sm" numberOfLines={1}>
-                            {item.name}
-                          </Text>
+                const isLast = idx === filteredItems.length - 1;
+
+                if (isCompactScreen) {
+                  return (
+                    <View
+                      key={item.id}
+                      className="bg-white rounded-xl border border-gray-200/90 p-3.5"
+                      style={{
+                        shadowColor: "#0F172A",
+                        shadowOffset: { width: 0, height: 1 },
+                        shadowOpacity: 0.04,
+                        shadowRadius: 4,
+                        elevation: 1,
+                      }}
+                    >
+                      {/* Top Dish Info Row (Tap to Preview) */}
+                      <Pressable
+                        onPress={() => setViewingItem(item)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`View details for ${item.name}`}
+                        className="flex-row items-start gap-3 cursor-pointer"
+                      >
+                        <Image
+                          source={
+                            item.imageUrl
+                              ? { uri: item.imageUrl }
+                              : require("../../../assets/food/welcome-feast.jpg")
+                          }
+                          className="w-14 h-14 rounded-xl bg-gray-100 shrink-0 border border-gray-200/80"
+                          resizeMode="cover"
+                        />
+
+                        <View className="flex-1 min-w-0">
+                          <View className="flex-row items-start justify-between gap-2">
+                            <Text
+                              className="font-bold text-gray-900 text-sm flex-1 leading-tight"
+                              numberOfLines={1}
+                            >
+                              {item.name}
+                            </Text>
+                            <Text className="font-bold text-[#EA5410] text-sm tabular-nums shrink-0">
+                              ₱{item.price.toFixed(2)}
+                            </Text>
+                          </View>
+
                           {item.category ? (
-                            <View className="px-1.5 py-0.5 rounded bg-gray-100 border border-gray-200/80">
-                              <Text className="text-[9px] font-semibold text-gray-600">
+                            <View className="self-start mt-1 px-2 py-0.5 rounded-md bg-gray-100 border border-gray-200/70">
+                              <Text className="text-[10px] font-semibold text-gray-600">
                                 {item.category}
                               </Text>
                             </View>
                           ) : null}
-                          {item.modifiers && item.modifiers.length > 0 ? (
-                            <View className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200/80 flex-row items-center gap-0.5">
-                              <Ionicons name="sparkles" size={9} color="#D97706" />
-                              <Text className="text-[9px] font-bold text-amber-700">
-                                {item.modifiers.length} Customization{item.modifiers.length === 1 ? "" : "s"}
-                              </Text>
-                            </View>
+
+                          {item.description ? (
+                            <Text className="text-[11px] text-gray-500 mt-1.5 leading-4" numberOfLines={2}>
+                              {item.description}
+                            </Text>
                           ) : null}
                         </View>
-                        {item.description ? (
-                          <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
-                            {item.description}
+                      </Pressable>
+
+                      {/* Bottom Controls Row: Availability Switch (Left) + Edit & Delete (Right) */}
+                      <View className="mt-3 pt-2.5 border-t border-gray-100 flex-row items-center justify-between gap-2">
+                        <Pressable
+                          accessibilityRole="switch"
+                          accessibilityLabel={`Toggle ${item.name} availability`}
+                          accessibilityState={{ checked: item.available }}
+                          onPress={() => toggleAvailability(item.id)}
+                          className={`h-8 pl-2 pr-2.5 rounded-full border flex-row items-center gap-1.5 cursor-pointer ${
+                            item.available
+                              ? "bg-emerald-50/70 border-emerald-200 active:bg-emerald-100"
+                              : "bg-gray-100 border-gray-200 active:bg-gray-200"
+                          }`}
+                        >
+                          <View
+                            className={`w-7 h-4 rounded-full p-0.5 flex-row items-center ${
+                              item.available
+                                ? "bg-emerald-600 justify-end"
+                                : "bg-gray-400 justify-start"
+                            }`}
+                          >
+                            <View className="w-3 h-3 rounded-full bg-white" />
+                          </View>
+                          <Text
+                            className={`font-bold text-[10px] uppercase tracking-wide ${
+                              item.available ? "text-emerald-700" : "text-gray-600"
+                            }`}
+                          >
+                            {item.available ? "Available" : "Sold Out"}
                           </Text>
-                        ) : null}
+                        </Pressable>
+
+                        <View className="flex-row items-center gap-1.5 shrink-0">
+                          <Pressable
+                            onPress={() => openEditModal(item)}
+                            accessibilityLabel={`Edit ${item.name}`}
+                            className="h-8 px-3 rounded-lg bg-white border border-gray-200 active:bg-orange-50 flex-row items-center gap-1 cursor-pointer"
+                          >
+                            <Ionicons name="create-outline" size={13} color="#EA5410" />
+                            <Text className="text-[11px] font-semibold text-gray-700">Edit</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => setDeletingItem(item)}
+                            accessibilityLabel={`Delete ${item.name}`}
+                            className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-200 active:bg-rose-100 items-center justify-center cursor-pointer"
+                          >
+                            <Ionicons name="trash-outline" size={14} color="#E11D48" />
+                          </Pressable>
+                        </View>
                       </View>
                     </View>
+                  );
+                }
 
-                    {/* Price */}
-                    <View className="lg:w-[100px] lg:shrink-0">
-                      <Text className="font-bold text-[#EA5410] text-xs sm:text-sm tabular-nums">
-                        ₱{item.price.toFixed(2)}
-                      </Text>
-                    </View>
-                  </Pressable>
-
-                  {/* Explicit Switch Toggle for Available / Sold Out */}
-                  <View className="lg:w-[155px] lg:shrink-0">
+                // Desktop table row
+                return (
+                  <View
+                    key={item.id}
+                    className={`flex-row px-5 py-3.5 items-center gap-4 hover:bg-orange-50/30 transition-colors ${
+                      isLast ? "" : "border-b border-gray-100"
+                    }`}
+                  >
                     <Pressable
-                      accessibilityRole="switch"
-                      accessibilityLabel={`Toggle ${item.name} availability`}
-                      accessibilityState={{ checked: item.available }}
-                      onPress={() => toggleAvailability(item.id)}
-                      className={`self-start h-8 pl-2 pr-3 rounded-lg border flex-row items-center gap-2 transition-colors cursor-pointer ${
-                        item.available
-                          ? "bg-emerald-50/80 border-emerald-200 hover:bg-emerald-100/80"
-                          : "bg-gray-100 border-gray-300 hover:bg-gray-200/80"
-                      }`}
+                      onPress={() => setViewingItem(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`View details for ${item.name}`}
+                      className="flex-1 min-w-0 flex-row items-center gap-4 cursor-pointer"
                     >
-                      <View
-                        className={`w-8 h-4 rounded-full p-0.5 flex-row items-center ${
-                          item.available ? "bg-emerald-500 justify-end" : "bg-gray-400 justify-start"
-                        }`}
-                      >
-                        <View className="w-3 h-3 rounded-full bg-white shadow-2xs" />
+                      <View className="flex-1 min-w-[200px] flex-row items-center gap-3">
+                        <Image
+                          source={
+                            item.imageUrl
+                              ? { uri: item.imageUrl }
+                              : require("../../../assets/food/welcome-feast.jpg")
+                          }
+                          className="w-11 h-11 rounded-xl bg-gray-100 shrink-0 border border-gray-200/70"
+                          resizeMode="cover"
+                        />
+                        <View className="flex-1 min-w-0">
+                          <View className="flex-row items-center gap-1.5 flex-wrap">
+                            <Text className="font-bold text-gray-900 text-sm" numberOfLines={1}>
+                              {item.name}
+                            </Text>
+                            {item.category ? (
+                              <View className="px-1.5 py-0.5 rounded bg-gray-100 border border-gray-200/80">
+                                <Text className="text-[10px] font-semibold text-gray-600">
+                                  {item.category}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                          {item.description ? (
+                            <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                              {item.description}
+                            </Text>
+                          ) : null}
+                        </View>
                       </View>
-                      <Text
-                        className={`font-bold text-[10px] uppercase ${
-                          item.available ? "text-emerald-800" : "text-gray-600"
+
+                      <View className="w-[100px] shrink-0">
+                        <Text className="font-bold text-[#EA5410] text-sm tabular-nums">
+                          ₱{item.price.toFixed(2)}
+                        </Text>
+                      </View>
+                    </Pressable>
+
+                    <View className="w-[155px] shrink-0">
+                      <Pressable
+                        accessibilityRole="switch"
+                        accessibilityLabel={`Toggle ${item.name} availability`}
+                        accessibilityState={{ checked: item.available }}
+                        onPress={() => toggleAvailability(item.id)}
+                        className={`self-start h-8 pl-2 pr-3 rounded-full border flex-row items-center gap-2 transition-colors cursor-pointer ${
+                          item.available
+                            ? "bg-emerald-50/80 border-emerald-200 hover:bg-emerald-100/80"
+                            : "bg-gray-100 border-gray-300 hover:bg-gray-200/80"
                         }`}
                       >
-                        {item.available ? "Available" : "Sold Out"}
-                      </Text>
-                    </Pressable>
-                  </View>
+                        <View
+                          className={`w-7 h-4 rounded-full p-0.5 flex-row items-center ${
+                            item.available
+                              ? "bg-emerald-600 justify-end"
+                              : "bg-gray-400 justify-start"
+                          }`}
+                        >
+                          <View className="w-3 h-3 rounded-full bg-white" />
+                        </View>
+                        <Text
+                          className={`font-bold text-[10px] uppercase ${
+                            item.available ? "text-emerald-800" : "text-gray-600"
+                          }`}
+                        >
+                          {item.available ? "Available" : "Sold Out"}
+                        </Text>
+                      </Pressable>
+                    </View>
 
-                  {/* Edit / Delete Actions */}
-                  <View className="lg:w-[100px] lg:shrink-0 flex-row items-center lg:justify-end gap-1.5">
-                    <Pressable
-                      onPress={() => openEditModal(item)}
-                      accessibilityLabel={`Edit ${item.name}`}
-                      className="h-7 px-2.5 rounded-lg bg-white border border-gray-200 hover:bg-orange-50 hover:border-orange-200 flex-row items-center gap-1 cursor-pointer"
-                    >
-                      <Ionicons name="create-outline" size={12} color="#EA5410" />
-                      <Text className="text-[11px] font-semibold text-gray-700">Edit</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => setDeletingItem(item)}
-                      accessibilityLabel={`Delete ${item.name}`}
-                      className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 items-center justify-center cursor-pointer"
-                    >
-                      <Ionicons name="trash-outline" size={13} color="#e11d48" />
-                    </Pressable>
+                    <View className="w-[110px] shrink-0 flex-row items-center justify-end gap-1.5">
+                      <Pressable
+                        onPress={() => openEditModal(item)}
+                        accessibilityLabel={`Edit ${item.name}`}
+                        className="h-8 px-2.5 rounded-lg bg-white border border-gray-200 hover:bg-orange-50 hover:border-orange-200 flex-row items-center gap-1 cursor-pointer"
+                      >
+                        <Ionicons name="create-outline" size={12} color="#EA5410" />
+                        <Text className="text-[11px] font-semibold text-gray-700">Edit</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setDeletingItem(item)}
+                        accessibilityLabel={`Delete ${item.name}`}
+                        className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 items-center justify-center cursor-pointer"
+                      >
+                        <Ionicons name="trash-outline" size={13} color="#E11D48" />
+                      </Pressable>
+                    </View>
                   </View>
-                </View>
-              );
-            })}
+                );
+              })}
             </ScrollView>
           )}
         </View>
       </View>
 
-      {/* Add / Edit Item Interactive Modal */}
+      {/* Add / Edit Menu Item Modal (Clean POS-Style Form — No Modifiers, 2-Decimal PHP Price) */}
       <Modal
         visible={showItemModal}
-        transparent={true}
+        transparent
         animationType="fade"
         onRequestClose={handleCloseModal}
       >
-        <Pressable
-          onPress={handleCloseModal}
-          className="flex-1 bg-black/55 justify-center items-center p-4 cursor-pointer"
-        >
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            className="max-w-md w-full max-h-[92%]"
-            contentContainerStyle={{ flexGrow: 1, justifyContent: "center" }}
+        <View className="flex-1 bg-slate-900/50 justify-center items-center p-4">
+          <Pressable
+            onPress={handleCloseModal}
+            accessibilityRole="button"
+            accessibilityLabel="Close item form"
+            className="absolute inset-0"
+          />
+
+          <View
+            className="bg-white rounded-2xl w-full max-w-md border border-gray-200 overflow-hidden"
+            style={{
+              maxHeight: "90%",
+              shadowColor: "#0F172A",
+              shadowOffset: { width: 0, height: 14 },
+              shadowOpacity: 0.18,
+              shadowRadius: 24,
+              elevation: 20,
+            }}
           >
-            <Pressable
-              onPress={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl p-5 w-full shadow-2xl border border-gray-200 cursor-default"
-            >
-              <View className="flex-row justify-between items-center pb-3 border-b border-gray-100 mb-4">
-                <View>
-                  <Text className="text-base font-bold text-gray-900">
+            {/* Modal Header */}
+            <View className="px-5 py-4 border-b border-gray-100 flex-row items-center justify-between gap-2.5 bg-white">
+              <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+                <View className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-100 items-center justify-center shrink-0">
+                  <Ionicons
+                    name={editingItem ? "create-outline" : "add-circle-outline"}
+                    size={18}
+                    color="#EA5410"
+                  />
+                </View>
+                <View className="flex-1 min-w-0">
+                  <Text className="text-[15px] font-bold text-gray-900" numberOfLines={1}>
                     {editingItem ? "Edit Menu Item" : "Add New Item"}
                   </Text>
-                  <Text className="text-[11px] text-gray-400">
+                  <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
                     {editingItem
-                      ? "Update details shown to diners across Mati City"
-                      : "Publish a food or beverage item to your live menu"}
+                      ? "Update photo, category, and pricing"
+                      : "Publish a dish or drink to your store menu"}
                   </Text>
                 </View>
-                <Pressable
-                  disabled={savingItem}
-                  onPress={handleCloseModal}
-                  className="w-7 h-7 rounded-lg bg-gray-100 items-center justify-center cursor-pointer"
-                >
-                  <Ionicons name="close" size={16} color="#6B7280" />
-                </Pressable>
               </View>
 
-              {modalError && (
-                <View className="mb-3 bg-rose-50 border border-rose-200 rounded-xl p-2.5 flex-row items-center gap-2">
-                  <Ionicons name="alert-circle" size={15} color="#e11d48" />
-                  <Text className="text-[11px] font-semibold text-rose-800 flex-1">{modalError}</Text>
-                </View>
-              )}
+              <Pressable
+                disabled={savingItem}
+                onPress={handleCloseModal}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                className="w-8 h-8 rounded-xl bg-gray-100 active:bg-gray-200 items-center justify-center cursor-pointer shrink-0"
+              >
+                <Ionicons name="close" size={16} color="#374151" />
+              </Pressable>
+            </View>
 
-              <View className="gap-3.5">
-                {/* 1. Overview Image */}
-                <View>
-                  <Text className="text-[11px] font-semibold text-gray-700 mb-1">
-                    Overview Image
+            {/* Scrollable Form Fields */}
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ padding: 20, gap: 16 }}
+            >
+              {modalError ? (
+                <View className="bg-rose-50 border border-rose-200 rounded-xl p-3 flex-row items-center gap-2">
+                  <Ionicons name="alert-circle" size={16} color="#E11D48" />
+                  <Text className="text-xs font-semibold text-rose-800 flex-1">{modalError}</Text>
+                </View>
+              ) : null}
+
+              {/* 1. Overview Image */}
+              <View>
+                <Text className="text-xs font-semibold text-gray-700 mb-1.5">Overview Image</Text>
+                <ImageUploadDropzone
+                  title="Upload Item Photo"
+                  subtitle="Shown in menu cards & customer search"
+                  previewUrl={activeModalPreviewUrl}
+                  variant="compact"
+                  maxSizeBytes={MAX_MENU_ITEM_IMAGE_BYTES}
+                  disabled={savingItem}
+                  error={fieldErrors.image || null}
+                  onSelectAsset={handleSelectItemImage}
+                  onRemoveAsset={handleRemoveItemImage}
+                  onValidationError={(msg) =>
+                    setFieldErrors((prev) => ({ ...prev, image: msg }))
+                  }
+                />
+              </View>
+
+              {/* 2. Item Name */}
+              <View>
+                <Text className="text-xs font-semibold text-gray-700 mb-1.5">Item Name *</Text>
+                <TextInput
+                  value={itemName}
+                  onChangeText={(text) => {
+                    setItemName(filterMenuItemNameInput(text));
+                    setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                  }}
+                  maxLength={120}
+                  placeholder="e.g. Special Pork Humba, Iced Calamansi"
+                  placeholderTextColor="#9CA3AF"
+                  style={{ paddingVertical: 0, textAlignVertical: "center" }}
+                  className={`h-10 bg-gray-50 border rounded-xl px-3.5 text-xs font-medium text-gray-900 outline-none ${
+                    fieldErrors.name ? "border-rose-400 bg-rose-50/40" : "border-gray-200"
+                  }`}
+                />
+                {fieldErrors.name ? (
+                  <Text className="text-[11px] font-semibold text-rose-600 mt-1">
+                    {fieldErrors.name}
                   </Text>
-                  <ImageUploadDropzone
-                    title="Upload Item Photo"
-                    subtitle="Shown in menu cards & customer search"
-                    previewUrl={activeModalPreviewUrl}
-                    variant="compact"
-                    maxSizeBytes={MAX_MENU_ITEM_IMAGE_BYTES}
-                    disabled={savingItem}
-                    error={fieldErrors.image || null}
-                    onSelectAsset={handleSelectItemImage}
-                    onRemoveAsset={handleRemoveItemImage}
-                    onValidationError={(msg) =>
-                      setFieldErrors((prev) => ({ ...prev, image: msg }))
-                    }
-                  />
-                </View>
+                ) : null}
+              </View>
 
-                {/* 2. Item Name */}
-                <View>
-                  <Text className="text-[11px] font-semibold text-gray-700 mb-1">Item Name *</Text>
-                  <TextInput
-                    value={itemName}
-                    onChangeText={(text) => {
-                      setItemName(filterMenuItemNameInput(text));
-                      setFieldErrors((prev) => ({ ...prev, name: undefined }));
-                    }}
-                    maxLength={120}
-                    placeholder="e.g. Special Pork Humba, Iced Calamansi"
-                    placeholderTextColor="#9CA3AF"
-                    className={`bg-gray-50 border rounded-lg px-3 py-2 text-xs text-gray-900 outline-none ${
-                      fieldErrors.name ? "border-rose-400 bg-rose-50/30" : "border-gray-200"
-                    }`}
-                  />
-                  {fieldErrors.name ? (
-                    <Text className="text-[11px] font-semibold text-rose-600 mt-1">
-                      {fieldErrors.name}
-                    </Text>
-                  ) : null}
+              {/* 3. Description (immediately after Item Name) */}
+              <View>
+                <View className="flex-row items-center justify-between mb-1.5">
+                  <Text className="text-xs font-semibold text-gray-700">Description</Text>
+                  <Text className="text-[10px] text-gray-400 tabular-nums">
+                    {itemDescription.length}/300
+                  </Text>
                 </View>
+                <TextInput
+                  value={itemDescription}
+                  onChangeText={(text) => {
+                    setItemDescription(filterMenuItemDescriptionInput(text));
+                    setFieldErrors((prev) => ({ ...prev, description: undefined }));
+                  }}
+                  maxLength={300}
+                  placeholder="Describe ingredients, taste, or serving size..."
+                  placeholderTextColor="#9CA3AF"
+                  multiline
+                  numberOfLines={3}
+                  textAlignVertical="top"
+                  className={`min-h-[76px] bg-gray-50 border rounded-xl px-3.5 py-2.5 text-xs text-gray-900 outline-none ${
+                    fieldErrors.description ? "border-rose-400 bg-rose-50/40" : "border-gray-200"
+                  }`}
+                />
+                {fieldErrors.description ? (
+                  <Text className="text-[11px] font-semibold text-rose-600 mt-1">
+                    {fieldErrors.description}
+                  </Text>
+                ) : null}
+              </View>
 
-                {/* 3. Description (immediately after Item Name) */}
-                <View>
-                  <View className="flex-row items-center justify-between mb-1">
-                    <Text className="text-[11px] font-semibold text-gray-700">Description</Text>
-                    <Text className="text-[10px] text-gray-400 tabular-nums">
-                      {itemDescription.length}/300
-                    </Text>
-                  </View>
-                  <TextInput
-                    value={itemDescription}
-                    onChangeText={(text) => {
-                      setItemDescription(filterMenuItemDescriptionInput(text));
-                      setFieldErrors((prev) => ({ ...prev, description: undefined }));
-                    }}
-                    maxLength={300}
-                    placeholder="Slow-braised specialty, chilled fresh juice..."
-                    placeholderTextColor="#9CA3AF"
-                    multiline
-                    numberOfLines={2}
-                    className={`bg-gray-50 border rounded-lg px-3 py-2 text-xs text-gray-900 outline-none ${
-                      fieldErrors.description ? "border-rose-400 bg-rose-50/30" : "border-gray-200"
-                    }`}
-                  />
-                  {fieldErrors.description ? (
-                    <Text className="text-[11px] font-semibold text-rose-600 mt-1">
-                      {fieldErrors.description}
-                    </Text>
-                  ) : null}
-                </View>
-
-                {/* 4. Item Category */}
-                <View>
-                  <Text className="text-[11px] font-semibold text-gray-700 mb-1">Category</Text>
-                  <View className="flex-row flex-wrap gap-1.5 mb-2">
-                    {ITEM_CATEGORY_OPTIONS.map((cat: string) => (
+              {/* 4. Item Category */}
+              <View>
+                <Text className="text-xs font-semibold text-gray-700 mb-1.5">Category</Text>
+                <View className="flex-row flex-wrap gap-2">
+                  {ITEM_CATEGORY_OPTIONS.map((cat: string) => {
+                    const selected = itemCategory === cat;
+                    return (
                       <Pressable
                         key={cat}
                         onPress={() => {
                           setItemCategory(cat);
                           setFieldErrors((prev) => ({ ...prev, category: undefined }));
                         }}
-                        className={`px-3 py-1.5 rounded-lg border cursor-pointer ${
-                          itemCategory === cat
+                        className={`px-3 py-2 rounded-xl border cursor-pointer ${
+                          selected
                             ? "bg-orange-50 border-[#EA5410]"
                             : "bg-gray-50 border-gray-200 hover:bg-gray-100"
                         }`}
                       >
                         <Text
-                          className={`text-[11px] font-semibold ${
-                            itemCategory === cat ? "text-[#EA5410]" : "text-gray-600"
+                          className={`text-xs font-semibold ${
+                            selected ? "text-[#EA5410]" : "text-gray-600"
                           }`}
                         >
                           {cat}
                         </Text>
                       </Pressable>
-                    ))}
-                  </View>
-
-                  {fieldErrors.category ? (
-                    <Text className="text-[11px] font-semibold text-rose-600 mt-1">
-                      {fieldErrors.category}
-                    </Text>
-                  ) : null}
+                    );
+                  })}
                 </View>
 
-                {/* 5. Price */}
-                <View>
-                  <Text className="text-[11px] font-semibold text-gray-700 mb-1">
-                    Price (₱ PHP) *
+                {fieldErrors.category ? (
+                  <Text className="text-[11px] font-semibold text-rose-600 mt-1">
+                    {fieldErrors.category}
                   </Text>
+                ) : null}
+              </View>
+
+              {/* 5. Price (Double Format with 2 Decimal Points) */}
+              <View>
+                <Text className="text-xs font-semibold text-gray-700 mb-1.5">Price (₱ PHP) *</Text>
+                <View
+                  className={`h-10 bg-gray-50 border rounded-xl px-3.5 flex-row items-center gap-2 ${
+                    fieldErrors.price ? "border-rose-400 bg-rose-50/40" : "border-gray-200"
+                  }`}
+                >
+                  <Text className="text-sm font-bold text-gray-500">₱</Text>
                   <TextInput
                     value={itemPrice}
                     onChangeText={(text) => {
                       setItemPrice(filterMenuItemPriceInput(text));
                       setFieldErrors((prev) => ({ ...prev, price: undefined }));
                     }}
-                    placeholder="e.g. 120.00"
+                    onBlur={handleItemPriceBlur}
+                    placeholder="0.00"
                     placeholderTextColor="#9CA3AF"
                     keyboardType="decimal-pad"
                     maxLength={9}
-                    className={`bg-gray-50 border rounded-lg px-3 py-2 text-xs text-gray-900 outline-none ${
-                      fieldErrors.price ? "border-rose-400 bg-rose-50/30" : "border-gray-200"
-                    }`}
+                    style={{ paddingVertical: 0, textAlignVertical: "center" }}
+                    className="flex-1 text-sm font-bold text-gray-900 outline-none tabular-nums"
                   />
-                  {fieldErrors.price ? (
-                    <Text className="text-[11px] font-semibold text-rose-600 mt-1">
-                      {fieldErrors.price}
-                    </Text>
-                  ) : null}
+                  <Text className="text-[11px] font-semibold text-gray-400">PHP</Text>
                 </View>
-
-                {/* 6. Dish Customizations & Modifiers */}
-                <View className="pt-2 border-t border-gray-100">
-                  <View className="flex-row items-center justify-between mb-1.5">
-                    <View>
-                      <Text className="text-[11px] font-semibold text-gray-700">
-                        Dish Customizations & Add-ons (Modifiers)
-                      </Text>
-                      <Text className="text-[10px] text-gray-400">
-                        Optional choices or paid add-ons (e.g. Spice Level, Extra Rice, Sizes)
-                      </Text>
-                    </View>
-                    <Pressable
-                      onPress={() => handleAddModifierGroup()}
-                      className="px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 border border-orange-200 flex-row items-center gap-1 cursor-pointer active:scale-95"
-                    >
-                      <Ionicons name="add" size={12} color="#EA5410" />
-                      <Text className="text-[10px] font-bold text-[#EA5410]">+ Add Group</Text>
-                    </Pressable>
-                  </View>
-
-                  {/* Quick Presets */}
-                  <View className="flex-row flex-wrap items-center gap-1.5 mb-2.5">
-                    <Text className="text-[10px] text-gray-400 font-medium mr-1">Presets:</Text>
-                    {MODIFIER_PRESETS.map((preset) => (
-                      <Pressable
-                        key={preset.label}
-                        onPress={() => handleAddModifierGroup(preset.name, preset.options, preset.required)}
-                        className="px-2 py-0.5 rounded-md bg-gray-50 hover:bg-orange-50/60 border border-gray-200 hover:border-orange-200 flex-row items-center gap-1 cursor-pointer"
-                      >
-                        <Text className="text-[10px] font-semibold text-gray-600 hover:text-[#EA5410]">
-                          {preset.label}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-
-                  {/* Group Cards List */}
-                  {itemModifiers.length === 0 ? (
-                    <View className="bg-gray-50 border border-dashed border-gray-200 rounded-xl p-3 items-center justify-center">
-                      <Text className="text-[11px] text-gray-400 text-center">
-                        No customizations added yet. Click "+ Add Group" or choose a preset above.
-                      </Text>
-                    </View>
-                  ) : (
-                    <View className="gap-2.5">
-                      {itemModifiers.map((group) => (
-                        <View
-                          key={group.id}
-                          className="bg-gray-50/80 border border-gray-200 rounded-xl p-3"
-                        >
-                          {/* Group Header */}
-                          <View className="flex-row items-center justify-between gap-2 mb-2">
-                            <TextInput
-                              value={group.name}
-                              onChangeText={(val) => handleUpdateModifierGroupName(group.id, val)}
-                              placeholder="Group Name (e.g. Spice Level)"
-                              placeholderTextColor="#9CA3AF"
-                              className="bg-white border border-gray-200 rounded-lg px-2.5 py-1 text-xs font-bold text-gray-800 flex-1 outline-none focus:border-[#EA5410]"
-                            />
-                            <Pressable
-                              onPress={() => handleToggleModifierGroupRequired(group.id)}
-                              className={`px-2 py-1 rounded-md border flex-row items-center gap-1 cursor-pointer ${
-                                group.required
-                                  ? "bg-amber-50 border-amber-300"
-                                  : "bg-gray-100 border-gray-200"
-                              }`}
-                            >
-                              <Ionicons
-                                name={group.required ? "checkbox" : "square-outline"}
-                                size={12}
-                                color={group.required ? "#D97706" : "#6B7280"}
-                              />
-                              <Text
-                                className={`text-[10px] font-bold ${
-                                  group.required ? "text-amber-800" : "text-gray-600"
-                                }`}
-                              >
-                                {group.required ? "Required" : "Optional"}
-                              </Text>
-                            </Pressable>
-                            <Pressable
-                              onPress={() => handleRemoveModifierGroup(group.id)}
-                              className="w-6 h-6 rounded-md bg-rose-50 hover:bg-rose-100 items-center justify-center cursor-pointer"
-                            >
-                              <Ionicons name="trash-outline" size={13} color="#E11D48" />
-                            </Pressable>
-                          </View>
-
-                          {/* Options Inside Group */}
-                          <View className="gap-1.5 pl-2 border-l-2 border-orange-200 ml-1">
-                            {group.options.map((opt) => (
-                              <View key={opt.id} className="flex-row items-center gap-2">
-                                <TextInput
-                                  value={opt.name}
-                                  onChangeText={(val) =>
-                                    handleUpdateModifierOption(group.id, opt.id, val, opt.priceAdjustment)
-                                  }
-                                  placeholder="Option name (e.g. Extra Rice)"
-                                  placeholderTextColor="#9CA3AF"
-                                  className="bg-white border border-gray-200 rounded-lg px-2.5 py-1 text-xs text-gray-800 flex-1 outline-none focus:border-[#EA5410]"
-                                />
-                                <View className="flex-row items-center bg-white border border-gray-200 rounded-lg px-2 py-1 w-24">
-                                  <Text className="text-[11px] font-bold text-gray-500 mr-1">+₱</Text>
-                                  <TextInput
-                                    value={opt.priceAdjustment === 0 ? "0" : String(opt.priceAdjustment || "")}
-                                    onChangeText={(val) => {
-                                      const num = parseFloat(val.replace(/[^0-9.]/g, "")) || 0;
-                                      handleUpdateModifierOption(group.id, opt.id, opt.name, num);
-                                    }}
-                                    placeholder="0"
-                                    placeholderTextColor="#9CA3AF"
-                                    keyboardType="decimal-pad"
-                                    className="text-xs font-semibold text-gray-800 flex-1 outline-none tabular-nums"
-                                  />
-                                </View>
-                                {group.options.length > 1 ? (
-                                  <Pressable
-                                    onPress={() => handleRemoveModifierOption(group.id, opt.id)}
-                                    className="w-5 h-5 items-center justify-center cursor-pointer text-gray-400 hover:text-rose-600"
-                                  >
-                                    <Ionicons name="close" size={14} color="#9CA3AF" />
-                                  </Pressable>
-                                ) : null}
-                              </View>
-                            ))}
-
-                            <Pressable
-                              onPress={() => handleAddModifierOption(group.id)}
-                              className="self-start mt-1 px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 flex-row items-center gap-1 cursor-pointer"
-                            >
-                              <Ionicons name="add" size={11} color="#4B5563" />
-                              <Text className="text-[10px] font-semibold text-gray-600">+ Add Choice</Text>
-                            </Pressable>
-                          </View>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-                </View>
-              </View>
-
-              <View className="flex-row justify-end gap-2 mt-5 pt-3 border-t border-gray-100">
-                <Pressable
-                  disabled={savingItem}
-                  onPress={handleCloseModal}
-                  className="h-8 px-3.5 rounded-lg bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer"
-                >
-                  <Text className="text-xs font-semibold text-gray-700">Cancel</Text>
-                </Pressable>
-                <Pressable
-                  disabled={savingItem}
-                  onPress={handleSaveItem}
-                  className="h-8 px-4 rounded-lg bg-[#EA5410] hover:bg-[#D04508] shadow-2xs flex-row items-center gap-1.5 cursor-pointer"
-                >
-                  {savingItem ? (
-                    <ActivityIndicator size="small" color="white" />
-                  ) : (
-                    <Ionicons name="checkmark-circle" size={14} color="white" />
-                  )}
-                  <Text className="text-xs font-bold text-white">
-                    {savingItem
-                      ? "Saving..."
-                      : editingItem
-                        ? "Save Changes"
-                        : "Save to Menu"}
+                {fieldErrors.price ? (
+                  <Text className="text-[11px] font-semibold text-rose-600 mt-1">
+                    {fieldErrors.price}
                   </Text>
-                </Pressable>
+                ) : null}
               </View>
-            </Pressable>
-          </ScrollView>
-        </Pressable>
+            </ScrollView>
+
+            {/* Modal Footer */}
+            <View className="px-5 py-3.5 bg-gray-50/80 border-t border-gray-100 flex-row items-center gap-2.5">
+              <Pressable
+                disabled={savingItem}
+                onPress={handleCloseModal}
+                className="h-10 px-4 rounded-xl bg-white border border-gray-200 active:bg-gray-100 items-center justify-center cursor-pointer"
+              >
+                <Text className="text-xs font-semibold text-gray-700">Cancel</Text>
+              </Pressable>
+              <Pressable
+                disabled={savingItem}
+                onPress={handleSaveItem}
+                className="flex-1 h-10 px-4 rounded-xl bg-[#EA5410] hover:bg-[#D04508] active:bg-[#C73F06] flex-row items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {savingItem ? (
+                  <ActivityIndicator size="small" color="white" />
+                ) : (
+                  <Ionicons name="checkmark-circle" size={15} color="white" />
+                )}
+                <Text className="text-xs font-bold text-white">
+                  {savingItem
+                    ? "Saving..."
+                    : editingItem
+                      ? "Save Changes"
+                      : "Save to Menu"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
       </Modal>
 
-      {/* View Item Overview Modal */}
+      {/* View Item Detail Modal (Rich Editorial Card Layout) */}
       <Modal
         visible={viewingItem !== null}
         transparent
         animationType="fade"
         onRequestClose={() => setViewingItem(null)}
       >
-        <Pressable
-          onPress={() => setViewingItem(null)}
-          className="flex-1 bg-black/55 justify-center items-center p-4 cursor-pointer"
-        >
+        <View className="flex-1 bg-slate-900/50 justify-center items-center p-4">
+          <Pressable
+            onPress={() => setViewingItem(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Close item preview"
+            className="absolute inset-0"
+          />
+
           {viewingItem ? (
-            <Pressable
-              onPress={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl w-full max-w-sm border border-gray-200 shadow-2xl overflow-hidden cursor-default"
+            <View
+              className="bg-white rounded-2xl w-full max-w-sm border border-gray-200 overflow-hidden"
+              style={{
+                shadowColor: "#0F172A",
+                shadowOffset: { width: 0, height: 14 },
+                shadowOpacity: 0.2,
+                shadowRadius: 24,
+                elevation: 20,
+              }}
             >
-              <Image
-                source={
-                  viewingItem.imageUrl
-                    ? { uri: viewingItem.imageUrl }
-                    : require("../../../assets/food/welcome-feast.jpg")
-                }
-                className="w-full h-44 bg-gray-100"
-                resizeMode="cover"
-              />
-              <View className="p-5">
-                <View className="flex-row items-center justify-between gap-2 mb-1">
-                  <View className="px-2 py-0.5 rounded bg-orange-50 border border-orange-200">
-                    <Text className="text-[10px] font-bold text-[#EA5410]">
-                      {viewingItem.category || "Meals"}
+              {/* Hero Photo with Floating Status & Close Controls */}
+              <View className="relative">
+                <Image
+                  source={
+                    viewingItem.imageUrl
+                      ? { uri: viewingItem.imageUrl }
+                      : require("../../../assets/food/welcome-feast.jpg")
+                  }
+                  className="w-full h-48 bg-gray-100"
+                  resizeMode="cover"
+                />
+
+                <View
+                  className={`absolute top-3 left-3 px-2.5 py-1 rounded-full border ${
+                    viewingItem.available
+                      ? "bg-emerald-600/95 border-emerald-500"
+                      : "bg-slate-800/90 border-slate-700"
+                  }`}
+                >
+                  <Text className="text-[10px] font-bold uppercase tracking-wider text-white">
+                    {viewingItem.available ? "Available" : "Sold Out"}
+                  </Text>
+                </View>
+
+                <Pressable
+                  onPress={() => setViewingItem(null)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close"
+                  className="absolute top-3 right-3 w-8 h-8 rounded-full bg-slate-900/65 items-center justify-center active:bg-slate-900/80 cursor-pointer"
+                >
+                  <Ionicons name="close" size={16} color="white" />
+                </Pressable>
+              </View>
+
+              {/* Structured Dish Details */}
+              <View className="p-4 gap-3">
+                <View className="flex-row items-start justify-between gap-2.5">
+                  <View className="flex-1 min-w-0">
+                    <Text className="text-lg font-bold text-gray-900 leading-tight">
+                      {viewingItem.name}
+                    </Text>
+                    <View className="self-start mt-1.5 px-2 py-0.5 rounded-md bg-orange-50 border border-orange-200/80">
+                      <Text className="text-[10px] font-semibold text-[#EA5410]">
+                        {viewingItem.category || "Meals"}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View className="px-3 py-1.5 rounded-xl bg-orange-50 border border-orange-200/80 shrink-0">
+                    <Text className="text-base font-extrabold text-[#EA5410] tabular-nums">
+                      ₱{viewingItem.price.toFixed(2)}
                     </Text>
                   </View>
-                  <View
-                    className={`px-2 py-0.5 rounded-full ${
-                      viewingItem.available ? "bg-emerald-50" : "bg-gray-100"
+                </View>
+
+                <View className="bg-gray-50 border border-gray-200/80 rounded-xl p-3">
+                  <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1">
+                    Description
+                  </Text>
+                  <Text className="text-xs text-gray-700 leading-5">
+                    {viewingItem.description || "No description provided."}
+                  </Text>
+                </View>
+
+                {/* Quick Availability Toggle Strip */}
+                <View className="bg-gray-50 border border-gray-200/80 rounded-xl px-3 py-2.5 flex-row items-center justify-between gap-2">
+                  <View className="flex-1 min-w-0">
+                    <Text className="text-xs font-semibold text-gray-800">Menu Availability</Text>
+                    <Text className="text-[10px] text-gray-500">
+                      {viewingItem.available
+                        ? "Visible and orderable by customers"
+                        : "Hidden from new orders as Sold Out"}
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="switch"
+                    accessibilityLabel={`Toggle ${viewingItem.name} availability`}
+                    accessibilityState={{ checked: viewingItem.available }}
+                    onPress={() => toggleAvailability(viewingItem.id)}
+                    className={`h-8 pl-2 pr-2.5 rounded-full border flex-row items-center gap-1.5 cursor-pointer shrink-0 ${
+                      viewingItem.available
+                        ? "bg-emerald-50 border-emerald-200"
+                        : "bg-white border-gray-300"
                     }`}
                   >
+                    <View
+                      className={`w-7 h-4 rounded-full p-0.5 flex-row items-center ${
+                        viewingItem.available
+                          ? "bg-emerald-600 justify-end"
+                          : "bg-gray-400 justify-start"
+                      }`}
+                    >
+                      <View className="w-3 h-3 rounded-full bg-white" />
+                    </View>
                     <Text
                       className={`text-[10px] font-bold uppercase ${
                         viewingItem.available ? "text-emerald-700" : "text-gray-600"
                       }`}
                     >
-                      {viewingItem.available ? "Available" : "Sold Out"}
+                      {viewingItem.available ? "Live" : "Off"}
                     </Text>
-                  </View>
-                </View>
-
-                <Text className="text-base font-bold text-gray-900 mt-1">
-                  {viewingItem.name}
-                </Text>
-                <Text className="text-base font-bold text-[#EA5410] mt-0.5 tabular-nums">
-                  ₱{viewingItem.price.toFixed(2)}
-                </Text>
-
-                <Text className="text-xs text-gray-600 mt-2.5 leading-relaxed">
-                  {viewingItem.description || "No description provided."}
-                </Text>
-
-                {viewingItem.modifiers && viewingItem.modifiers.length > 0 ? (
-                  <View className="mt-3 bg-gray-50 p-3 rounded-xl border border-gray-100">
-                    <Text className="text-[11px] font-bold text-gray-800 mb-1.5">
-                      Customizations & Add-ons
-                    </Text>
-                    <View className="gap-2">
-                      {viewingItem.modifiers.map((group) => (
-                        <View key={group.id}>
-                          <View className="flex-row items-center gap-1.5">
-                            <Text className="text-[10px] font-bold text-gray-700">
-                              {group.name}
-                            </Text>
-                            {group.required ? (
-                              <Text className="text-[9px] font-bold text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200">
-                                Required
-                              </Text>
-                            ) : null}
-                          </View>
-                          <View className="flex-row flex-wrap gap-1 mt-1">
-                            {group.options.map((opt) => (
-                              <View
-                                key={opt.id}
-                                className="bg-white border border-gray-200 rounded px-1.5 py-0.5 flex-row items-center gap-1"
-                              >
-                                <Text className="text-[10px] text-gray-700">{opt.name}</Text>
-                                {opt.priceAdjustment > 0 ? (
-                                  <Text className="text-[10px] font-bold text-[#EA5410]">
-                                    +₱{opt.priceAdjustment}
-                                  </Text>
-                                ) : (
-                                  <Text className="text-[10px] text-gray-400">Free</Text>
-                                )}
-                              </View>
-                            ))}
-                          </View>
-                        </View>
-                      ))}
-                    </View>
-                  </View>
-                ) : null}
-
-                <View className="flex-row justify-end gap-2 mt-5 pt-3 border-t border-gray-100">
-                  <Pressable
-                    onPress={() => setViewingItem(null)}
-                    className="h-8 px-3.5 rounded-lg bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer"
-                  >
-                    <Text className="text-xs font-semibold text-gray-700">Close</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      const target = viewingItem;
-                      setViewingItem(null);
-                      openEditModal(target);
-                    }}
-                    className="h-8 px-3.5 rounded-lg bg-[#EA5410] hover:bg-[#D04508] flex-row items-center gap-1.5 cursor-pointer"
-                  >
-                    <Ionicons name="create-outline" size={13} color="white" />
-                    <Text className="text-xs font-bold text-white">Edit Item</Text>
                   </Pressable>
                 </View>
               </View>
-            </Pressable>
+
+              {/* Balanced Action Footer */}
+              <View className="px-4 py-3 bg-gray-50/80 border-t border-gray-100 flex-row items-center gap-2">
+                <Pressable
+                  onPress={() => {
+                    const target = viewingItem;
+                    setViewingItem(null);
+                    setDeletingItem(target);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Delete ${viewingItem.name}`}
+                  className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200 active:bg-rose-100 items-center justify-center cursor-pointer shrink-0"
+                >
+                  <Ionicons name="trash-outline" size={15} color="#E11D48" />
+                </Pressable>
+                <Pressable
+                  onPress={() => setViewingItem(null)}
+                  className="h-9 px-3.5 rounded-xl bg-white border border-gray-200 active:bg-gray-100 items-center justify-center cursor-pointer"
+                >
+                  <Text className="text-xs font-semibold text-gray-700">Close</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    const target = viewingItem;
+                    setViewingItem(null);
+                    openEditModal(target);
+                  }}
+                  className="flex-1 h-9 px-3.5 rounded-xl bg-[#EA5410] hover:bg-[#D04508] active:bg-[#C73F06] flex-row items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Ionicons name="create-outline" size={14} color="white" />
+                  <Text className="text-xs font-bold text-white">Edit Item</Text>
+                </Pressable>
+              </View>
+            </View>
           ) : null}
-        </Pressable>
+        </View>
       </Modal>
 
       {/* Delete Item Confirmation Modal */}
@@ -1284,52 +1246,110 @@ export default function MenuManager() {
           if (!deletingInProgress) setDeletingItem(null);
         }}
       >
-        <Pressable
-          onPress={() => {
-            if (!deletingInProgress) setDeletingItem(null);
-          }}
-          className="flex-1 bg-black/55 justify-center items-center p-4 cursor-pointer"
-        >
+        <View className="flex-1 bg-slate-900/50 justify-center items-center p-4">
+          <Pressable
+            onPress={() => {
+              if (!deletingInProgress) setDeletingItem(null);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel delete"
+            className="absolute inset-0"
+          />
+
           {deletingItem ? (
-            <Pressable
-              onPress={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl w-full max-w-sm border border-gray-200 shadow-2xl p-5 cursor-default"
+            <View
+              className="bg-white rounded-2xl w-full max-w-sm border border-gray-200 overflow-hidden"
+              style={{
+                shadowColor: "#0F172A",
+                shadowOffset: { width: 0, height: 14 },
+                shadowOpacity: 0.2,
+                shadowRadius: 24,
+                elevation: 20,
+              }}
             >
-              <View className="w-10 h-10 rounded-full bg-rose-50 border border-rose-200 items-center justify-center mb-3">
-                <Ionicons name="trash-outline" size={18} color="#e11d48" />
-              </View>
-              <Text className="text-base font-bold text-gray-900">
-                Delete "{deletingItem.name}"?
-              </Text>
-              <Text className="text-xs text-gray-500 mt-1 leading-relaxed">
-                This will remove the item from your Store Menu Manager and hide it from customers in Mati FoodFinder. Past order history remains intact.
-              </Text>
-              <View className="flex-row justify-end gap-2 mt-5">
+              {/* Header */}
+              <View className="px-5 py-4 border-b border-gray-100 flex-row items-center justify-between gap-2.5">
+                <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+                  <View className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200/80 items-center justify-center shrink-0">
+                    <Ionicons name="trash-outline" size={17} color="#E11D48" />
+                  </View>
+                  <View className="flex-1 min-w-0">
+                    <Text className="text-[15px] font-bold text-gray-900" numberOfLines={1}>
+                      Delete Menu Item
+                    </Text>
+                    <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                      Confirm removal from live menu
+                    </Text>
+                  </View>
+                </View>
+
                 <Pressable
                   disabled={deletingInProgress}
                   onPress={() => setDeletingItem(null)}
-                  className="h-8 px-3.5 rounded-lg bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer"
+                  accessibilityRole="button"
+                  accessibilityLabel="Close"
+                  className="w-8 h-8 rounded-xl bg-gray-100 active:bg-gray-200 items-center justify-center cursor-pointer shrink-0"
+                >
+                  <Ionicons name="close" size={16} color="#374151" />
+                </Pressable>
+              </View>
+
+              {/* Dish Summary + Clear Warning */}
+              <View className="p-5 gap-3.5">
+                <View className="flex-row items-center gap-3 p-2.5 rounded-xl bg-gray-50 border border-gray-200/80">
+                  <Image
+                    source={
+                      deletingItem.imageUrl
+                        ? { uri: deletingItem.imageUrl }
+                        : require("../../../assets/food/welcome-feast.jpg")
+                    }
+                    className="w-11 h-11 rounded-lg bg-gray-100 border border-gray-200/70 shrink-0"
+                    resizeMode="cover"
+                  />
+                  <View className="flex-1 min-w-0">
+                    <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                      {deletingItem.name}
+                    </Text>
+                    <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                      {deletingItem.category || "Meals"} · ₱{deletingItem.price.toFixed(2)}
+                    </Text>
+                  </View>
+                </View>
+
+                <Text className="text-xs text-gray-600 leading-5">
+                  This removes{" "}
+                  <Text className="font-semibold text-gray-900">{deletingItem.name}</Text> from your
+                  menu and hides it from customers. Past order records remain intact.
+                </Text>
+              </View>
+
+              {/* Balanced 50/50 Action Footer */}
+              <View className="px-5 py-3.5 bg-gray-50/80 border-t border-gray-100 flex-row items-center gap-2.5">
+                <Pressable
+                  disabled={deletingInProgress}
+                  onPress={() => setDeletingItem(null)}
+                  className="flex-1 h-10 rounded-xl bg-white border border-gray-200 active:bg-gray-100 items-center justify-center cursor-pointer"
                 >
                   <Text className="text-xs font-semibold text-gray-700">Cancel</Text>
                 </Pressable>
                 <Pressable
                   disabled={deletingInProgress}
                   onPress={() => void handleConfirmDelete()}
-                  className="h-8 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 flex-row items-center gap-1.5 cursor-pointer"
+                  className="flex-1 h-10 rounded-xl bg-rose-600 hover:bg-rose-700 active:bg-rose-800 flex-row items-center justify-center gap-1.5 cursor-pointer"
                 >
                   {deletingInProgress ? (
                     <ActivityIndicator size="small" color="white" />
                   ) : (
-                    <Ionicons name="trash-outline" size={13} color="white" />
+                    <Ionicons name="trash-outline" size={14} color="white" />
                   )}
                   <Text className="text-xs font-bold text-white">
                     {deletingInProgress ? "Deleting..." : "Delete Item"}
                   </Text>
                 </Pressable>
               </View>
-            </Pressable>
+            </View>
           ) : null}
-        </Pressable>
+        </View>
       </Modal>
     </View>
   );

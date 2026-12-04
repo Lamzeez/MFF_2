@@ -245,6 +245,7 @@ export default function StoreProfile() {
       const uploader = isLogo ? uploadStoreProfilePhoto : uploadStoreCoverPhoto;
       const res = await uploader(asset.blobOrUri, storeId, {
         mimeType: asset.mimeType || "image/jpeg",
+        base64: asset.base64,
       });
       if (res.publicUrl) {
         if (isLogo) setLogoUrl(res.publicUrl);
@@ -452,7 +453,22 @@ export default function StoreProfile() {
   };
 
   const handleTableCapacityTextChange = (raw: string) => {
-    const cleaned = filterTableCapacityInput(raw);
+    const cleaned = filterTableCapacityInput(raw).replace(/^0+/, "");
+    if (!cleaned) {
+      setTableCapacityInput("");
+      setTableCapacityError(`Enter between ${MIN_TABLE_CAPACITY} and ${MAX_TABLE_CAPACITY} tables.`);
+      return;
+    }
+
+    const numeric = Number.parseInt(cleaned, 10);
+    if (Number.isFinite(numeric) && numeric > MAX_TABLE_CAPACITY) {
+      setTableCapacityInput(String(MAX_TABLE_CAPACITY));
+      setTableCapacity(MAX_TABLE_CAPACITY);
+      setTableCapacityError(`Maximum capacity is ${MAX_TABLE_CAPACITY} tables.`);
+      persistTableCapacityLive(MAX_TABLE_CAPACITY);
+      return;
+    }
+
     setTableCapacityInput(cleaned);
     const validation = validateTableCapacityInput(cleaned);
     if (validation.value === null) {
@@ -462,6 +478,14 @@ export default function StoreProfile() {
     setTableCapacityError(null);
     setTableCapacity(validation.value);
     persistTableCapacityLive(validation.value);
+  };
+
+  const handleTableCapacityBlur = () => {
+    const validation = validateTableCapacityInput(tableCapacityInput);
+    if (validation.value === null) {
+      setTableCapacityInput(String(tableCapacity));
+    }
+    setTableCapacityError(null);
   };
 
   const handleStepTableCapacity = (delta: number) => {
@@ -1019,9 +1043,11 @@ export default function StoreProfile() {
                     <TextInput
                       value={tableCapacityInput}
                       onChangeText={handleTableCapacityTextChange}
+                      onBlur={handleTableCapacityBlur}
                       keyboardType="number-pad"
                       maxLength={3}
                       accessibilityLabel="Dining table capacity"
+                      style={{ paddingVertical: 0, textAlignVertical: "center" }}
                       className={`w-14 h-7 text-center text-xs font-bold rounded border outline-none ${
                         tableCapacityError
                           ? "border-rose-400 bg-rose-50 text-rose-700"

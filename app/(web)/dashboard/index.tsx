@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  BackHandler,
   Modal,
   Platform,
   Pressable,
@@ -8,6 +9,7 @@ import {
   Share,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -67,27 +69,27 @@ import {
 } from "../../../lib/merchant-validation";
 import {
   MAX_CANCELLATIONS_PER_HOUR,
-  MAX_TABLE_CAPACITY,
-  MIN_TABLE_CAPACITY,
   canMerchantMarkNoShow,
   computeMerchantRevenueSummary,
   evaluateCancellationRateLimit,
-  filterTableCapacityInput,
   formatReservationNoteDisplay,
   loadActorCancellationTimestamps,
   recordActorCancellationTimestamp,
-  validateTableCapacityInput,
 } from "../../../lib/merchant-ops";
 import { PrintableTableQrModal } from "../../../components/merchant/PrintableTableQrModal";
-import {
-  MerchantNotificationsModal,
-  type MerchantNotificationItem,
-} from "../../../components/merchant/MerchantNotificationsModal";
+import type { MerchantNotificationItem } from "../../../components/merchant/MerchantNotificationsModal";
 import {
   emitMerchantNavigateTab,
+  emitMerchantNotificationsSnapshot,
+  emitMerchantOpenNotifications,
+  subscribeMerchantUnreadNotifCount,
   subscribeToStoreSubscriptionChanges,
   type MerchantTabKey,
 } from "../../../lib/merchant-subscription-sync";
+import {
+  buildMerchantNotifications,
+  extractCustomerOrderNote,
+} from "../../../lib/merchant-notifications";
 import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
 import { playKitchenChimeAudio } from "../../../lib/kitchen-audio";
 import type { FoodItem } from "../../../types/restaurant";
@@ -105,6 +107,9 @@ export const ORDER_DECLINE_REASONS = [
 export default function StoreDashboardOverview() {
   const { identity } = useSession("merchant");
   const { showError, showSuccess, showPrompt } = usePrompt();
+  const { width: viewportWidth } = useWindowDimensions();
+  const isCompactScreen = viewportWidth < 768;
+  const [mobileWorkspaceTab, setMobileWorkspaceTab] = useState<"orders" | "bookings">("orders");
   const [storeId, setStoreId] = useState<string | null>(null);
 
   const [isOpen, setIsOpen] = useState(true);
@@ -123,18 +128,10 @@ export default function StoreDashboardOverview() {
   const [declineReasonError, setDeclineReasonError] = useState<string | null>(null);
   const [qrModalVisible, setQrModalVisible] = useState(false);
 
-  // Real-time Notifications Pop-up + Audio Chime State
-  const [showNotificationsModal, setShowNotificationsModal] = useState(false);
-  const [readNotifIds, setReadNotifIds] = useState<Record<string, boolean>>({});
-  const [chimeEnabled, setChimeEnabled] = useState(true);
+  // Real-time Notifications badge count (modal & persistent read state live in _layout.tsx)
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const chimeEnabledRef = useRef(true);
   const knownPlacedOrderIdsRef = useRef<Set<string>>(new Set());
-
-  // Live Editable Table Capacity
-  const [tableCapacityInput, setTableCapacityInput] = useState<string>("8");
-  const [tableCapacityError, setTableCapacityError] = useState<string | null>(null);
-  const [savingTableCapacity, setSavingTableCapacity] = useState(false);
-  const tableCapacityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Live 1s clock for the 5-minute No-Show lock countdown
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -227,8 +224,6 @@ export default function StoreDashboardOverview() {
         if (storeData) {
           setStore(storeData);
           setIsOpen(storeData.isOpen ?? true);
-          const cap = storeData.tableCapacity ?? storeData.table_capacity ?? 8;
-          setTableCapacityInput(String(cap));
         }
         if (metricsData) setMetrics(metricsData);
         setOrders(ordersData);
@@ -470,19 +465,12 @@ export default function StoreDashboardOverview() {
     });
   }, [reviews, reviewFilterTab, reviewSearchQuery]);
 
-  // Load persisted read notification IDs for this store
+  // Sync unread notification count from the shared cross-tab layout modal
   useEffect(() => {
-    if (!storeId || Platform.OS !== "web" || typeof window === "undefined") return;
-    try {
-      const raw = window.localStorage.getItem(`mff_merchant_read_notifs_${storeId}`);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") {
-          setReadNotifIds(parsed);
-        }
-      }
-    } catch {}
-  }, [storeId]);
+    return subscribeMerchantUnreadNotifCount((count) => {
+      setUnreadNotifCount(count);
+    });
+  }, []);
 
   // Live 1s countdown ticker whenever any confirmed booking is within the 5-minute No-Show lock
   useEffect(() => {
@@ -528,148 +516,33 @@ export default function StoreDashboardOverview() {
 
   const hasCommunityAccess = canStoreAccessCommunity(store?.subscription_tier);
 
-  // Build real-time store admin notification feed with accurate wording
-  const merchantNotifications = useMemo<MerchantNotificationItem[]>(() => {
-    const list: MerchantNotificationItem[] = [];
-
-    if (
-      (subscriptionSummary.isExpiringSoon ||
-        subscriptionSummary.isGracePeriod ||
-        subscriptionSummary.isTemporarilyOffline) &&
-      subscriptionSummary.expiryWarningMessage
-    ) {
-      list.push({
-        id: `sub-expiry-${subscriptionSummary.endDateLabel}-${subscriptionSummary.daysRemaining ?? 0}`,
-        category: "billing",
-        title: subscriptionSummary.isTemporarilyOffline
-          ? "Subscription Expired"
-          : "Subscription Ending Soon",
-        body: subscriptionSummary.expiryWarningMessage,
-        timestamp: new Date().toISOString(),
-        priority: "warning",
-        actionTab: "billing",
-        actionLabel: "Open Billing & Plans",
-      });
-    }
-
-    for (const order of orders) {
-      if (order.status === "placed") {
-        list.push({
-          id: `order-placed-${order.id}`,
-          category: "orders",
-          title: `New Order ${order.orderNumber}`,
-          body: `${order.customerName} placed a ${order.fulfillmentType === "pickup" ? "self-pickup" : "delivery"} order (₱${order.total.toFixed(2)}).`,
-          timestamp: order.createdAt,
-        });
-      } else if (order.status === "cancelled") {
-        const isStoreDecline = Boolean(order.notes?.startsWith("[Store Declined:"));
-        list.push({
-          id: `order-cancelled-${order.id}-${order.updatedAt}`,
-          category: "orders",
-          title: isStoreDecline
-            ? `Order ${order.orderNumber} Declined`
-            : `Order ${order.orderNumber} Cancelled by Customer`,
-          body: isStoreDecline
-            ? order.notes.replace("[Store Declined:", "Reason:").replace(/\]$/, "")
-            : `${order.customerName} cancelled this order.`,
-          timestamp: order.updatedAt || order.createdAt,
-        });
-      }
-    }
-
-    if (pendingRemittanceOrders.length > 0) {
-      list.push({
-        id: `rider-cash-${pendingRemittanceOrders.length}-${pendingRemittanceTotal.toFixed(0)}`,
-        category: "billing",
-        title: "Rider Cash Settlement Pending",
-        body: `${pendingRemittanceOrders.length} completed COD ${pendingRemittanceOrders.length === 1 ? "delivery has" : "deliveries have"} ₱${pendingRemittanceTotal.toFixed(2)} awaiting confirmation.`,
-        timestamp: pendingRemittanceOrders[0]?.updatedAt || new Date().toISOString(),
-        actionTab: "revenue",
-        actionLabel: "Open Revenue",
-      });
-    }
-
-    for (const res of reservations) {
-      if (res.status === "pending") {
-        list.push({
-          id: `res-pending-${res.id}`,
-          category: "bookings",
-          title: `Table Booking Request (${res.party_size} guests)`,
-          body: `${res.customer_name || "Guest"} requested ${formatReservationDate(res.reservation_date)} at ${res.reservation_time}.`,
-          timestamp: res.created_at,
-        });
-      } else if (res.status === "cancelled") {
-        const noteDisplay = formatReservationNoteDisplay(res.status, res.store_notes);
-        list.push({
-          id: `res-cancelled-${res.id}-${res.updated_at}`,
-          category: "bookings",
-          title: "Table Booking Cancelled by Customer",
-          body: `${res.customer_name || "Guest"} (${formatReservationDate(res.reservation_date)} at ${res.reservation_time})${noteDisplay ? ` · ${noteDisplay.body}` : ""}`,
-          timestamp: res.updated_at || res.created_at,
-        });
-      }
-    }
-
-    return list.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)).slice(0, 40);
-  }, [orders, reservations, pendingRemittanceOrders, pendingRemittanceTotal, subscriptionSummary]);
-
-  const unreadNotifCount = useMemo(
-    () => merchantNotifications.filter((n) => !readNotifIds[n.id]).length,
-    [merchantNotifications, readNotifIds]
+  // Build real-time store admin notification feed and broadcast to the shared layout modal
+  const merchantNotifications = useMemo<MerchantNotificationItem[]>(
+    () =>
+      buildMerchantNotifications({
+        orders,
+        reservations,
+        pendingRemittanceOrders,
+        pendingRemittanceTotal,
+        subscriptionSummary,
+      }),
+    [orders, reservations, pendingRemittanceOrders, pendingRemittanceTotal, subscriptionSummary]
   );
 
-  const persistReadNotifs = (next: Record<string, boolean>) => {
-    setReadNotifIds(next);
-    if (storeId && Platform.OS === "web" && typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(`mff_merchant_read_notifs_${storeId}`, JSON.stringify(next));
-      } catch {}
-    }
-  };
+  useEffect(() => {
+    if (!storeId || loading) return;
+    emitMerchantNotificationsSnapshot(merchantNotifications);
+  }, [storeId, loading, merchantNotifications]);
 
-  const handleMarkNotificationRead = (id: string) => {
-    if (readNotifIds[id]) return;
-    persistReadNotifs({ ...readNotifIds, [id]: true });
-  };
-
-  const handleMarkAllNotificationsRead = () => {
-    const next = { ...readNotifIds };
-    for (const item of merchantNotifications) {
-      next[item.id] = true;
-    }
-    persistReadNotifs(next);
-  };
-
-  const handleTableCapacityInputChange = (raw: string) => {
-    const cleaned = filterTableCapacityInput(raw);
-    setTableCapacityInput(cleaned);
-    const validation = validateTableCapacityInput(cleaned);
-    if (validation.value === null) {
-      setTableCapacityError(validation.error);
-      return;
-    }
-    setTableCapacityError(null);
-    const nextCap = validation.value;
-    setStore((prev) =>
-      prev ? { ...prev, tableCapacity: nextCap, table_capacity: nextCap } : prev
-    );
-
-    if (!storeId) return;
-    if (tableCapacityTimerRef.current) {
-      clearTimeout(tableCapacityTimerRef.current);
-    }
-    tableCapacityTimerRef.current = setTimeout(async () => {
-      setSavingTableCapacity(true);
-      try {
-        const res = await updateStoreProfile(storeId, { table_capacity: nextCap });
-        if (!res.success) {
-          showError("Update Failed", res.error || "Could not update table capacity.");
-        }
-      } finally {
-        setSavingTableCapacity(false);
-      }
-    }, 450);
-  };
+  // On compact mobile screens, pressing Android Back while on Table Bookings returns to Kitchen Queue
+  useEffect(() => {
+    if (Platform.OS === "web" || !isCompactScreen || mobileWorkspaceTab !== "bookings") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setMobileWorkspaceTab("orders");
+      return true;
+    });
+    return () => sub.remove();
+  }, [isCompactScreen, mobileWorkspaceTab]);
 
   const handleToggleOpen = async () => {
     if (!storeId) return;
@@ -916,110 +789,100 @@ export default function StoreDashboardOverview() {
   };
 
   return (
-    <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
-      {/* Header */}
-      <View className="mb-5 flex-col md:flex-row justify-between items-start md:items-center gap-3">
-        <View>
-          <View className="flex-row items-center gap-2 flex-wrap">
-            <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-              {store?.name || "Store Dashboard"}
-            </Text>
-            <Pressable
-              onPress={() => navigateMerchantTab("billing")}
-              className={`px-2 py-0.5 rounded-md border cursor-pointer ${
-                subscriptionSummary.isTrialExpired
-                  ? "bg-rose-50 border-rose-200"
-                  : "bg-gray-100 border-gray-200"
-              }`}
-            >
-              <Text
-                className={`text-[10px] font-semibold uppercase tracking-wider ${
-                  subscriptionSummary.isTrialExpired ? "text-rose-700" : "text-gray-700"
+    <View className="flex-1 p-3.5 sm:p-5 lg:p-6 w-full max-w-6xl self-center">
+      {/* Unified Modern Store Header Card */}
+      <View className="bg-white rounded-2xl border border-gray-200/90 p-3.5 sm:p-4 mb-3.5">
+        <View className="flex-row items-start justify-between gap-2.5">
+          <View className="flex-1 min-w-0">
+            <View className="flex-row items-center gap-2 flex-wrap">
+              <Text className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight" numberOfLines={1}>
+                {store?.name || "Store Dashboard"}
+              </Text>
+              <Pressable
+                onPress={() => navigateMerchantTab("billing")}
+                className={`px-2 py-0.5 rounded-md border cursor-pointer ${
+                  subscriptionSummary.isTrialExpired
+                    ? "bg-rose-50 border-rose-200"
+                    : "bg-gray-50 border-gray-200"
                 }`}
               >
-                {subscriptionSummary.shortBadgeLabel}
-              </Text>
-            </Pressable>
+                <Text
+                  className={`text-[10px] font-semibold uppercase tracking-wider ${
+                    subscriptionSummary.isTrialExpired ? "text-rose-700" : "text-gray-600"
+                  }`}
+                >
+                  {subscriptionSummary.shortBadgeLabel}
+                </Text>
+              </Pressable>
+            </View>
           </View>
-          <Text className="text-gray-500 text-xs mt-0.5">
-            {store?.barangay ? `${store.barangay}, Mati City` : "Mati City"} ·{" "}
-            {store?.operating_hours || store?.hours || "07:00 AM – 08:00 PM"}
-          </Text>
-        </View>
 
-        <View className="flex-row flex-wrap items-center gap-2">
+          {/* Store Open / Closed Status Switch */}
           <Pressable
             accessibilityRole="switch"
             accessibilityLabel="Toggle store open or closed status"
             accessibilityState={{ checked: isOpen }}
             onPress={handleToggleOpen}
             disabled={togglingOpen || !storeId || subscriptionSummary.isTemporarilyOffline}
-            className={`h-9 pl-2.5 pr-3 rounded-lg flex-row items-center gap-2 border transition-colors cursor-pointer ${
+            className={`h-8 pl-2 pr-2.5 rounded-full flex-row items-center gap-1.5 border transition-colors cursor-pointer shrink-0 ${
               subscriptionSummary.isTemporarilyOffline
                 ? "bg-gray-100 border-gray-200 opacity-60"
                 : isOpen
-                  ? "bg-white border-emerald-300 hover:bg-emerald-50/40"
-                  : "bg-white border-rose-300 hover:bg-rose-50/40"
+                  ? "bg-emerald-50/70 border-emerald-200 hover:bg-emerald-50"
+                  : "bg-rose-50/70 border-rose-200 hover:bg-rose-50"
             }`}
           >
             <View
-              className={`w-8 h-4 rounded-full p-0.5 flex-row items-center ${
+              className={`w-7 h-4 rounded-full p-0.5 flex-row items-center ${
                 subscriptionSummary.isTemporarilyOffline
                   ? "bg-gray-400 justify-start"
-                  : isOpen ? "bg-emerald-600 justify-end" : "bg-rose-400 justify-start"
+                  : isOpen ? "bg-emerald-600 justify-end" : "bg-rose-500 justify-start"
               }`}
             >
               <View className="w-3 h-3 rounded-full bg-white" />
             </View>
             <Text
-              className={`text-xs font-semibold ${
+              className={`text-[11px] font-bold ${
                 subscriptionSummary.isTemporarilyOffline
                   ? "text-gray-600"
                   : isOpen ? "text-emerald-700" : "text-rose-700"
               }`}
             >
               {togglingOpen
-                ? "Updating..."
+                ? "..."
                 : subscriptionSummary.isTemporarilyOffline
                   ? "Offline"
                   : isOpen ? "Open" : "Closed"}
             </Text>
           </Pressable>
+        </View>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Open store notifications"
-            onPress={() => setShowNotificationsModal(true)}
-            className="h-9 px-3 rounded-xl flex-row items-center gap-1.5 border border-gray-200 bg-white hover:bg-gray-50 transition-colors cursor-pointer"
-          >
-            <Ionicons name="notifications-outline" size={15} color="#374151" />
-            <Text className="text-[11px] font-bold text-gray-800">Notifications</Text>
-            {unreadNotifCount > 0 ? (
-              <View className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#EA5410] items-center justify-center">
-                <Text className="text-[10px] font-bold text-white">
-                  {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
-                </Text>
-              </View>
-            ) : null}
-          </Pressable>
-
-          {hasCommunityAccess && (
+        {/* Quick Actions Strip */}
+        <View className="flex-row items-center gap-2 mt-3 pt-3 border-t border-gray-100">
+          {!isCompactScreen && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Open Foodie Community"
-              onPress={() => navigateMerchantTab("community")}
-              className="h-9 px-3 rounded-xl flex-row items-center gap-1.5 border border-orange-200 bg-orange-50 hover:bg-orange-100 cursor-pointer"
+              accessibilityLabel="Open store notifications"
+              onPress={() => emitMerchantOpenNotifications()}
+              className="h-9 px-3 rounded-xl flex-row items-center justify-center gap-1.5 border border-gray-200 bg-gray-50/70 hover:bg-gray-100 transition-colors cursor-pointer"
             >
-              <Ionicons name="chatbubbles-outline" size={14} color="#EA5410" />
-              <Text className="text-[11px] font-bold text-[#EA5410]">Foodie Community</Text>
+              <Ionicons name="notifications-outline" size={15} color="#374151" />
+              <Text className="text-[11px] font-semibold text-gray-800">Notifications</Text>
+              {unreadNotifCount > 0 ? (
+                <View className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#EA5410] items-center justify-center">
+                  <Text className="text-[10px] font-bold text-white">
+                    {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
+                  </Text>
+                </View>
+              ) : null}
             </Pressable>
           )}
 
           <Pressable
             onPress={() => navigateMerchantTab("menu")}
-            className="h-9 bg-[#EA5410] px-3.5 rounded-xl hover:bg-[#D04508] transition-colors flex-row items-center gap-1.5 cursor-pointer"
+            className="flex-1 sm:flex-none sm:ml-auto h-9 bg-[#EA5410] px-3.5 rounded-xl hover:bg-[#D04508] transition-colors flex-row items-center justify-center gap-1.5 cursor-pointer"
           >
-            <Ionicons name="add" size={14} color="white" />
+            <Ionicons name="add" size={15} color="white" />
             <Text className="text-white font-bold text-[11px]">Manage Menu</Text>
           </Pressable>
         </View>
@@ -1030,7 +893,7 @@ export default function StoreDashboardOverview() {
         subscriptionSummary.isGracePeriod ||
         subscriptionSummary.isTemporarilyOffline) && (
         <View
-          className={`mb-4 p-3.5 rounded-xl border flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+          className={`mb-3.5 p-3.5 rounded-xl border flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
             subscriptionSummary.isTemporarilyOffline
               ? "bg-rose-50 border-rose-200"
               : "bg-amber-50 border-amber-200"
@@ -1081,16 +944,16 @@ export default function StoreDashboardOverview() {
 
       {/* Realtime Action Needed Banner */}
       {totalActionCount > 0 && (
-        <View className="mb-4 px-4 py-3 rounded-xl border border-orange-200 bg-orange-50/70 flex-row items-center justify-between gap-3">
-          <View className="flex-row items-center gap-2.5 flex-1">
-            <Ionicons name="notifications-outline" size={16} color="#EA5410" />
+        <View className="mb-3.5 px-3.5 py-2.5 rounded-xl border border-orange-200 bg-orange-50/70 flex-row items-center justify-between gap-2.5">
+          <View className="flex-row items-center gap-2 flex-1">
+            <Ionicons name="notifications-outline" size={15} color="#EA5410" />
             <Text className="text-xs font-semibold text-gray-900 flex-1">
               {pendingOrdersCount > 0
                 ? `${pendingOrdersCount} new order${pendingOrdersCount === 1 ? "" : "s"}`
                 : ""}
               {pendingOrdersCount > 0 && pendingReservationsCount > 0 ? " · " : ""}
               {pendingReservationsCount > 0
-                ? `${pendingReservationsCount} pending table booking${pendingReservationsCount === 1 ? "" : "s"}`
+                ? `${pendingReservationsCount} pending booking${pendingReservationsCount === 1 ? "" : "s"}`
                 : ""}{" "}
               awaiting response.
             </Text>
@@ -1098,124 +961,247 @@ export default function StoreDashboardOverview() {
         </View>
       )}
 
-      {/* KPI Stats Grid (Decluttered, Real-Time Completed-Only Gross Sales, Zero Fake Ratings) */}
-      <View className="flex-row flex-wrap gap-3.5 mb-5">
-        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200">
-          <View className="flex-row justify-between items-center mb-1.5">
-            <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
-              Today's Orders
+      {/* KPI Metrics Grid — Compact 2x2 + Slim Menu Bar on Mobile, Clean 5-Column Row on Desktop */}
+      <View className="mb-4">
+        <View className="flex-row flex-wrap justify-between md:flex-nowrap md:gap-3 gap-y-2.5">
+          <Pressable
+            onPress={() => {
+              if (isCompactScreen) setMobileWorkspaceTab("orders");
+            }}
+            style={isCompactScreen ? { width: "48.6%" } : undefined}
+            className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90"
+          >
+            <View className="flex-row justify-between items-center mb-1.5">
+              <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
+                Today's Orders
+              </Text>
+              <View className="w-6 h-6 rounded-lg bg-gray-50 border border-gray-100 items-center justify-center">
+                <Ionicons name="receipt-outline" size={13} color="#4B5563" />
+              </View>
+            </View>
+            <Text className="text-lg sm:text-xl font-bold text-gray-900 tabular-nums">
+              {metrics?.orders_today ?? orders.length}
             </Text>
-            <Ionicons name="receipt-outline" size={15} color="#6B7280" />
-          </View>
-          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tabular-nums">
-            {metrics?.orders_today ?? orders.length}
-          </Text>
-          <Text className="text-gray-500 font-medium text-[11px] mt-1">
-            {activeOrders.length} active in kitchen
-          </Text>
-        </View>
+            <Text className="text-gray-500 font-medium text-[11px] mt-0.5" numberOfLines={1}>
+              {activeOrders.length} active in kitchen
+            </Text>
+          </Pressable>
 
-        <Pressable
-          onPress={() => navigateMerchantTab("revenue")}
-          className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200 hover:border-[#EA5410] cursor-pointer"
-        >
-          <View className="flex-row justify-between items-center mb-1.5">
-            <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
-              Today's Gross Sales
+          <Pressable
+            onPress={() => navigateMerchantTab("revenue")}
+            style={isCompactScreen ? { width: "48.6%" } : undefined}
+            className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90 hover:border-[#EA5410] cursor-pointer"
+          >
+            <View className="flex-row justify-between items-center mb-1.5">
+              <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
+                Gross Sales
+              </Text>
+              <View className="w-6 h-6 rounded-lg bg-orange-50 border border-orange-100 items-center justify-center">
+                <Ionicons name="cash-outline" size={13} color="#EA5410" />
+              </View>
+            </View>
+            <Text className="text-lg sm:text-xl font-bold text-gray-900 tabular-nums" numberOfLines={1}>
+              ₱{revenueSummary.todayGrossSales.toLocaleString("en-PH", {
+                minimumFractionDigits: 2,
+              })}
             </Text>
-            <Ionicons name="cash-outline" size={15} color="#EA5410" />
-          </View>
-          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tabular-nums">
-            ₱{revenueSummary.todayGrossSales.toLocaleString("en-PH", {
-              minimumFractionDigits: 2,
-            })}
-          </Text>
-          <Text className="text-[#EA5410] font-semibold text-[11px] mt-1">
-            {revenueSummary.todayCompletedOrders} completed · View Revenue
-          </Text>
-        </Pressable>
+            <Text className="text-[#EA5410] font-semibold text-[11px] mt-0.5" numberOfLines={1}>
+              {revenueSummary.todayCompletedOrders} completed · Revenue
+            </Text>
+          </Pressable>
 
-        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200">
-          <View className="flex-row justify-between items-center mb-1.5">
-            <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
-              Table Bookings
+          <Pressable
+            onPress={() => {
+              if (isCompactScreen) setMobileWorkspaceTab("bookings");
+            }}
+            style={isCompactScreen ? { width: "48.6%" } : undefined}
+            className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90"
+          >
+            <View className="flex-row justify-between items-center mb-1.5">
+              <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
+                Table Bookings
+              </Text>
+              <View className="w-6 h-6 rounded-lg bg-gray-50 border border-gray-100 items-center justify-center">
+                <Ionicons name="calendar-outline" size={13} color="#4B5563" />
+              </View>
+            </View>
+            <Text className="text-lg sm:text-xl font-bold text-gray-900 tabular-nums">
+              {reservations.length}
             </Text>
-            <Ionicons name="calendar-outline" size={15} color="#6B7280" />
-          </View>
-          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tabular-nums">
-            {reservations.length}
-          </Text>
-          <Text className="text-gray-500 font-medium text-[11px] mt-1">
-            {occupiedTables}/{totalTables} tables occupied ({availableTables} free)
-          </Text>
-        </View>
+            <Text className="text-gray-500 font-medium text-[11px] mt-0.5" numberOfLines={1}>
+              {occupiedTables}/{totalTables} occupied ({availableTables} free)
+            </Text>
+          </Pressable>
 
-        <Pressable
-          onPress={() => navigateMerchantTab("profile")}
-          className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200 hover:border-[#EA5410] cursor-pointer"
-        >
-          <View className="flex-row justify-between items-center mb-1.5">
-            <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
-              Customer Rating
-            </Text>
-            <Ionicons name="star-outline" size={15} color="#6B7280" />
-          </View>
-          <View className="flex-row items-baseline gap-1.5">
-            <Text className="text-xl lg:text-2xl font-bold text-gray-900 tabular-nums">
+          <Pressable
+            onPress={() => navigateMerchantTab("profile")}
+            style={isCompactScreen ? { width: "48.6%" } : undefined}
+            className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90 hover:border-[#EA5410] cursor-pointer"
+          >
+            <View className="flex-row justify-between items-center mb-1.5">
+              <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
+                Customer Rating
+              </Text>
+              <View className="w-6 h-6 rounded-lg bg-gray-50 border border-gray-100 items-center justify-center">
+                <Ionicons name="star-outline" size={13} color="#4B5563" />
+              </View>
+            </View>
+            <Text className="text-lg sm:text-xl font-bold text-gray-900 tabular-nums" numberOfLines={1}>
               {detailedRating.totalReviews > 0
                 ? detailedRating.averageRating.toFixed(1)
                 : "No ratings"}
             </Text>
-          </View>
-          <Text className="text-gray-500 font-medium text-[11px] mt-1">
-            {detailedRating.totalReviews} {detailedRating.totalReviews === 1 ? "review" : "reviews"}
-          </Text>
-        </Pressable>
-
-        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200">
-          <View className="flex-row justify-between items-center mb-1.5">
-            <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
-              Menu Availability
+            <Text className="text-gray-500 font-medium text-[11px] mt-0.5" numberOfLines={1}>
+              {detailedRating.totalReviews} {detailedRating.totalReviews === 1 ? "review" : "reviews"}
             </Text>
-            <Ionicons name="restaurant-outline" size={15} color="#6B7280" />
-          </View>
-          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tabular-nums">
-            {menuItems.length} {menuItems.length === 1 ? "Item" : "Items"}
-          </Text>
-          <Text className="text-gray-500 font-medium text-[11px] mt-1">
-            {availableMenuItemsCount} available · {soldOutMenuItemsCount} sold out
-          </Text>
+          </Pressable>
+
+          {!isCompactScreen ? (
+            <Pressable
+              onPress={() => navigateMerchantTab("menu")}
+              className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90 hover:border-[#EA5410] cursor-pointer"
+            >
+              <View className="flex-row justify-between items-center mb-1.5">
+                <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
+                  Menu Availability
+                </Text>
+                <View className="w-6 h-6 rounded-lg bg-gray-50 border border-gray-100 items-center justify-center">
+                  <Ionicons name="restaurant-outline" size={13} color="#4B5563" />
+                </View>
+              </View>
+              <Text className="text-lg sm:text-xl font-bold text-gray-900 tabular-nums">
+                {menuItems.length} {menuItems.length === 1 ? "Item" : "Items"}
+              </Text>
+              <Text className="text-gray-500 font-medium text-[11px] mt-0.5" numberOfLines={1}>
+                {availableMenuItemsCount} available · {soldOutMenuItemsCount} sold out
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
+
+        {/* Compact 1-Row Menu Availability Strip on Mobile */}
+        {isCompactScreen ? (
+          <Pressable
+            onPress={() => navigateMerchantTab("menu")}
+            className="mt-2.5 bg-white px-3.5 py-2.5 rounded-xl border border-gray-200/90 flex-row items-center justify-between active:bg-gray-50"
+          >
+            <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+              <View className="w-7 h-7 rounded-lg bg-gray-50 border border-gray-100 items-center justify-center shrink-0">
+                <Ionicons name="restaurant-outline" size={14} color="#4B5563" />
+              </View>
+              <View className="flex-1 min-w-0">
+                <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                  Menu Availability · {menuItems.length} {menuItems.length === 1 ? "Item" : "Items"}
+                </Text>
+                <Text className="text-[11px] text-gray-500" numberOfLines={1}>
+                  {availableMenuItemsCount} available · {soldOutMenuItemsCount} sold out
+                </Text>
+              </View>
+            </View>
+            <View className="flex-row items-center gap-0.5 shrink-0 ml-2">
+              <Text className="text-[11px] font-semibold text-[#EA5410]">Manage</Text>
+              <Ionicons name="chevron-forward" size={13} color="#EA5410" />
+            </View>
+          </Pressable>
+        ) : null}
       </View>
 
-      {/* Live Kitchen Queue Widget (Full-Width Fixed-Height Container + Dropdown Filter) */}
-      <View className="w-full mb-5">
-        <View className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
-          <View className="px-5 py-3.5 border-b border-gray-100">
-            <View className="flex-row flex-wrap justify-between items-center gap-2 mb-3">
-              <Text className="text-sm font-bold text-gray-900">Live Kitchen Queue</Text>
-              <Text className="text-xs font-semibold text-[#EA5410]">
-                {activeOrders.length} Active
+      {/* Mobile Operational Workspace Switcher (Prevents cramming Kitchen Queue + Table Bookings onto 1 small screen) */}
+      {isCompactScreen ? (
+        <View className="bg-gray-100/90 p-1 rounded-xl border border-gray-200/80 flex-row items-center mb-3.5">
+          <Pressable
+            onPress={() => setMobileWorkspaceTab("orders")}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: mobileWorkspaceTab === "orders" }}
+            className={`flex-1 py-2 px-3 rounded-lg flex-row items-center justify-center gap-1.5 ${
+              mobileWorkspaceTab === "orders" ? "bg-white border border-gray-200/80" : ""
+            }`}
+          >
+            <Ionicons
+              name="receipt-outline"
+              size={14}
+              color={mobileWorkspaceTab === "orders" ? "#EA5410" : "#6B7280"}
+            />
+            <Text
+              className={`text-xs ${
+                mobileWorkspaceTab === "orders" ? "font-bold text-gray-900" : "font-medium text-gray-600"
+              }`}
+            >
+              Kitchen Queue
+            </Text>
+            <View
+              className={`px-1.5 py-0.5 rounded-full ${
+                mobileWorkspaceTab === "orders" ? "bg-orange-50" : "bg-gray-200/80"
+              }`}
+            >
+              <Text
+                className={`text-[10px] font-bold tabular-nums ${
+                  mobileWorkspaceTab === "orders" ? "text-[#EA5410]" : "text-gray-600"
+                }`}
+              >
+                {activeOrders.length}
               </Text>
             </View>
+          </Pressable>
 
-            {/* Dropdown Filter & Search */}
-            <View className="flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-              <MerchantFilterDropdown
-                label="Status"
-                value={orderFilterTab}
-                options={[
-                  { value: "active", label: `Active (${activeOrders.length})` },
-                  { value: "completed", label: `Completed (${completedOrders.length})` },
-                  { value: "remittance", label: `Pending Cash (${pendingRemittanceOrders.length})` },
-                  { value: "cancelled", label: `Cancelled (${cancelledOrders.length})` },
-                  { value: "all", label: `All (${orders.length})` },
-                ]}
-                onChange={setOrderFilterTab}
-                minWidth={175}
-              />
+          <Pressable
+            onPress={() => setMobileWorkspaceTab("bookings")}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: mobileWorkspaceTab === "bookings" }}
+            className={`flex-1 py-2 px-3 rounded-lg flex-row items-center justify-center gap-1.5 ${
+              mobileWorkspaceTab === "bookings" ? "bg-white border border-gray-200/80" : ""
+            }`}
+          >
+            <Ionicons
+              name="calendar-outline"
+              size={14}
+              color={mobileWorkspaceTab === "bookings" ? "#EA5410" : "#6B7280"}
+            />
+            <Text
+              className={`text-xs ${
+                mobileWorkspaceTab === "bookings" ? "font-bold text-gray-900" : "font-medium text-gray-600"
+              }`}
+            >
+              Table Bookings
+            </Text>
+            <View
+              className={`px-1.5 py-0.5 rounded-full ${
+                pendingReservationsCount > 0 || mobileWorkspaceTab === "bookings"
+                  ? "bg-orange-50"
+                  : "bg-gray-200/80"
+              }`}
+            >
+              <Text
+                className={`text-[10px] font-bold tabular-nums ${
+                  pendingReservationsCount > 0 || mobileWorkspaceTab === "bookings"
+                    ? "text-[#EA5410]"
+                    : "text-gray-600"
+                }`}
+              >
+                {reservations.length}
+              </Text>
+            </View>
+          </Pressable>
+        </View>
+      ) : null}
 
-              <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-lg px-2.5 h-8 sm:w-52">
+      {/* Live Kitchen Queue Widget (Full-Width Fixed-Height Container + Dropdown Filter) */}
+      {(!isCompactScreen || mobileWorkspaceTab === "orders") && (
+      <View className="w-full mb-5">
+        <View className="bg-white rounded-2xl border border-gray-200/90 overflow-hidden">
+          <View className="px-4 py-3.5 border-b border-gray-100">
+            <View className="flex-row justify-between items-center gap-2 mb-2.5">
+              <Text className="text-sm font-bold text-gray-900">Live Kitchen Queue</Text>
+              <View className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-100">
+                <Text className="text-[11px] font-semibold text-[#EA5410] tabular-nums">
+                  {activeOrders.length} Active
+                </Text>
+              </View>
+            </View>
+
+            {/* Compact Single-Row Search (Left) & Filter (Right) */}
+            <View className="flex-row items-center gap-2">
+              <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-lg px-2.5 h-8 flex-1 sm:flex-none sm:w-56">
                 <Ionicons name="search-outline" size={13} color="#9CA3AF" />
                 <TextInput
                   value={orderSearchQuery}
@@ -1229,6 +1215,22 @@ export default function StoreDashboardOverview() {
                     <Ionicons name="close-circle" size={12} color="#9CA3AF" />
                   </Pressable>
                 ) : null}
+              </View>
+
+              <View className="sm:ml-auto shrink-0">
+                <MerchantFilterDropdown
+                  label={isCompactScreen ? undefined : "Status"}
+                  value={orderFilterTab}
+                  options={[
+                    { value: "active", label: `Active (${activeOrders.length})` },
+                    { value: "completed", label: `Completed (${completedOrders.length})` },
+                    { value: "remittance", label: `Pending Cash (${pendingRemittanceOrders.length})` },
+                    { value: "cancelled", label: `Cancelled (${cancelledOrders.length})` },
+                    { value: "all", label: `All (${orders.length})` },
+                  ]}
+                  onChange={setOrderFilterTab}
+                  minWidth={isCompactScreen ? 132 : 175}
+                />
               </View>
             </View>
 
@@ -1249,7 +1251,15 @@ export default function StoreDashboardOverview() {
             )}
           </View>
 
-          <View style={{ height: 420 }}>
+          <View
+            style={
+              loading || filteredOrders.length === 0
+                ? { height: 150 }
+                : filteredOrders.length >= 3
+                  ? { height: 420 }
+                  : { maxHeight: 420 }
+            }
+          >
             {loading ? (
               <View className="flex-1 items-center justify-center">
                 <ActivityIndicator size="small" color="#EA5410" />
@@ -1264,7 +1274,8 @@ export default function StoreDashboardOverview() {
               </View>
             ) : (
               <ScrollView
-                className="flex-1"
+                className={filteredOrders.length >= 3 ? "flex-1" : undefined}
+                nestedScrollEnabled
                 contentContainerStyle={{ padding: 14, gap: 10 }}
                 showsVerticalScrollIndicator
               >
@@ -1274,305 +1285,323 @@ export default function StoreDashboardOverview() {
                   order.items?.map((i: LiveOrderItem) => `${i.quantity}x ${i.name}`).join(", ") ||
                   "Order items";
                 const isProcessing = processingOrderId === order.id;
+                const isActiveTicket = order.status !== "delivered" && order.status !== "cancelled";
+                const customerNote = extractCustomerOrderNote(order.notes);
+                const orderTime = new Date(order.createdAt).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                });
+                const dispatchSummary =
+                  order.status === "ready_for_pickup"
+                    ? order.fulfillmentType === "pickup"
+                      ? "Ready at counter for self-pickup"
+                      : order.riderId
+                        ? `Rider Ready: ${order.riderName || "Assigned"}`
+                        : order.isRebroadcast
+                          ? "Waiting for Rider · Re-broadcasted"
+                          : "Waiting for Rider"
+                    : order.status === "out_for_delivery"
+                      ? order.isStoreSelfDelivery
+                        ? "Store Staff Delivering"
+                        : `With ${order.riderName || "rider"}`
+                      : order.status === "accepted" || order.status === "preparing"
+                        ? order.fulfillmentType === "pickup"
+                          ? "Self-Pickup Order"
+                          : order.riderId
+                            ? `Rider: ${order.riderName || "Assigned"}`
+                            : "Finding independent rider"
+                        : order.status === "delivered"
+                          ? order.fulfillmentType === "pickup"
+                            ? "Picked Up"
+                            : order.isRemitted
+                              ? "Completed · Cash Settled"
+                              : "Completed · COD Pending"
+                          : order.status === "cancelled"
+                            ? "Order Cancelled"
+                            : "New Order · Needs Confirmation";
+
+                const showDispatchEscalated =
+                  order.status === "accepted" &&
+                  order.fulfillmentType !== "pickup" &&
+                  !order.riderId &&
+                  isDeliveryUnclaimedEscalated(
+                    order.status,
+                    order.updatedAt,
+                    order.riderId,
+                    order.fulfillmentType,
+                    15,
+                    nowTick
+                  );
 
                 return (
                   <View
                     key={order.id}
-                    className="p-3.5 rounded-xl bg-white border border-orange-200/90 hover:border-[#EA5410] transition-colors"
+                    className={`p-3.5 rounded-2xl transition-colors ${
+                      isActiveTicket
+                        ? "bg-white border border-orange-200/90 hover:border-[#EA5410]"
+                        : "bg-gray-50/50 border border-gray-200 hover:border-gray-300"
+                    }`}
                   >
                     <Pressable
                       onPress={() => setViewingTicketOrder(order)}
                       className="cursor-pointer"
                     >
-                      <View className="flex-row items-start justify-between">
-                        <View className="flex-1 pr-3 min-w-0">
-                          <View className="flex-row items-center gap-2 mb-0.5 flex-wrap">
-                            <Text className="font-bold text-gray-900 text-xs">{order.orderNumber}</Text>
-                            <Text className="text-[10px] text-gray-400 font-medium">
-                              •{" "}
-                              {new Date(order.createdAt).toLocaleTimeString([], {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
-                            </Text>
-                            {order.isRebroadcast && (
-                              <View className="bg-amber-100 px-1.5 py-0.5 rounded">
-                                <Text className="text-[9px] font-bold text-amber-900 uppercase">
-                                  Re-broadcast
-                                </Text>
-                              </View>
-                            )}
-                          </View>
-                          <Text className="text-xs font-semibold text-gray-800" numberOfLines={2}>
+                      {/* Top Header: Order Number + Timestamp + Price */}
+                      <View className="flex-row items-center justify-between gap-2 mb-1.5">
+                        <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
+                          <Text className="font-bold text-gray-900 text-[13px]">{order.orderNumber}</Text>
+                          <Text className="text-[11px] text-gray-400 font-medium">
+                            · {orderTime}
+                          </Text>
+                        </View>
+                        <Text className="font-bold text-[#EA5410] text-sm tabular-nums shrink-0">
+                          ₱{order.total.toFixed(2)}
+                        </Text>
+                      </View>
+
+                      {/* Items + Status Pill Row */}
+                      <View className="flex-row items-start justify-between gap-2.5">
+                        <View className="flex-1 min-w-0">
+                          <Text className="text-xs font-semibold text-gray-800 leading-4" numberOfLines={2}>
                             {itemsSummary}
                           </Text>
-                          <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
-                            {order.deliveryAddress || `Barangay ${order.barangay}`}
-                            {order.customerPhone ? ` • ${order.customerPhone}` : ""}
-                          </Text>
-
-                          {/* Customer Cooking / Special Instruction Callout */}
-                          {order.notes && order.status !== "cancelled" ? (
-                            <View className="mt-1.5 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg flex-row items-center gap-1.5 self-start">
-                              <Ionicons name="chatbubble-ellipses-outline" size={11} color="#B45309" />
-                              <Text className="text-[10px] text-amber-900 font-semibold" numberOfLines={1}>
-                                Note: {order.notes}
-                              </Text>
-                            </View>
-                          ) : null}
-
-                          {/* Decline Reason Callout */}
-                          {order.status === "cancelled" && order.notes ? (
-                            <View className="mt-1.5 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg flex-row items-center gap-1.5 self-start">
-                              <Ionicons name="alert-circle-outline" size={11} color="#E11D48" />
-                              <Text className="text-[10px] text-rose-800 font-semibold" numberOfLines={1}>
-                                {order.notes.startsWith("[Store Declined:")
-                                  ? order.notes.replace("[Store Declined:", "Reason:").replace(/\]$/, "")
-                                  : `Reason: ${order.notes}`}
-                              </Text>
-                            </View>
-                          ) : null}
-
-                          {order.riderName && (
-                            <Text className="text-[11px] text-indigo-700 font-medium mt-0.5">
-                              Courier: {order.riderName} {order.riderPhone ? `(${order.riderPhone})` : ""}
-                            </Text>
-                          )}
-                          {order.podImageUrl && (
-                            <View className="flex-row items-center gap-1 mt-1.5 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg self-start">
-                              <Ionicons name="camera" size={11} color="#047857" />
-                              <Text className="text-[10px] font-semibold text-emerald-800">
-                                Drop-off photo on file
-                              </Text>
-                            </View>
-                          )}
-                        </View>
-
-                        <View className="items-end shrink-0">
-                          <Text className="font-bold text-[#EA5410] text-sm mb-1 tabular-nums">
-                            ₱{order.total.toFixed(2)}
-                          </Text>
-                          <View className={`px-2 py-0.5 rounded-full ${token.badgeBg}`}>
-                            <Text className={`text-[9px] font-bold uppercase tracking-wider ${token.badgeText}`}>
-                              {token.label}
+                          <View className="flex-row items-center gap-1 mt-1">
+                            <Ionicons name="location-outline" size={11} color="#9CA3AF" />
+                            <Text className="text-[11px] text-gray-500 flex-1" numberOfLines={1}>
+                              {order.deliveryAddress || `Barangay ${order.barangay}`}
+                              {order.customerPhone ? ` · ${order.customerPhone}` : ""}
                             </Text>
                           </View>
+                        </View>
+
+                        <View className={`px-2 py-0.5 rounded-md border border-black/5 shrink-0 ${token.badgeBg}`}>
+                          <Text className={`text-[9px] font-bold uppercase tracking-wider ${token.badgeText}`}>
+                            {token.label}
+                          </Text>
                         </View>
                       </View>
+
+                      {/* Customer Cooking / Special Instruction Callout (Internal audit tags stripped) */}
+                      {customerNote && order.status !== "cancelled" ? (
+                        <View className="mt-2 bg-amber-50/80 border border-amber-200/80 px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5">
+                          <Ionicons name="chatbubble-ellipses-outline" size={12} color="#B45309" />
+                          <Text className="text-[11px] text-amber-900 font-medium flex-1" numberOfLines={2}>
+                            {customerNote}
+                          </Text>
+                        </View>
+                      ) : null}
+
+                      {/* Decline Reason Callout */}
+                      {order.status === "cancelled" && order.notes ? (
+                        <View className="mt-2 bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5">
+                          <Ionicons name="alert-circle-outline" size={12} color="#E11D48" />
+                          <Text className="text-[11px] text-rose-800 font-medium flex-1" numberOfLines={2}>
+                            {order.notes.startsWith("[Store Declined:")
+                              ? order.notes.replace("[Store Declined:", "Reason:").replace(/\]$/, "")
+                              : `Reason: ${order.notes}`}
+                          </Text>
+                        </View>
+                      ) : null}
+
+                      {order.podImageUrl ? (
+                        <View className="flex-row items-center gap-1 mt-2 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md self-start">
+                          <Ionicons name="camera-outline" size={11} color="#047857" />
+                          <Text className="text-[10px] font-semibold text-emerald-800">
+                            Drop-off photo on file
+                          </Text>
+                        </View>
+                      ) : null}
                     </Pressable>
 
-                    {/* Operational Action Buttons */}
-                    <View className="flex-row flex-wrap justify-between items-center gap-1.5 mt-3 pt-2.5 border-t border-gray-100">
-                      <View className="flex-row flex-wrap items-center gap-1.5">
-                        {order.status === "placed" && (
-                          <>
-                            <Pressable
-                              disabled={isProcessing}
-                              onPress={() => handleOrderStatusUpdate(order.id, "accepted")}
-                              className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 shadow-2xs cursor-pointer"
-                            >
-                              <Ionicons name="checkmark-circle" size={12} color="white" />
-                              <Text className="text-[11px] font-bold text-white">Accept Order</Text>
-                            </Pressable>
-                            <Pressable
-                              disabled={isProcessing}
-                              onPress={() => {
-                                setDecliningOrder(order);
-                                setSelectedOrderDeclineReason(ORDER_DECLINE_REASONS[0]);
-                                setCustomOrderDeclineText("");
-                              }}
-                              className="h-7 bg-gray-100 hover:bg-gray-200 px-2.5 rounded-lg flex-row items-center gap-1 cursor-pointer"
-                            >
-                              <Ionicons name="close-circle" size={12} color="#6B7280" />
-                              <Text className="text-[11px] font-semibold text-gray-700">Decline</Text>
-                            </Pressable>
-                          </>
-                        )}
-
-                        {order.status === "accepted" && (
-                          <>
-                            <Pressable
-                              disabled={isProcessing}
-                              onPress={() => handleOrderStatusUpdate(order.id, "preparing")}
-                              className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
-                            >
-                              <Text className="text-[11px] font-bold text-white">Start Cooking</Text>
-                            </Pressable>
-                            {order.fulfillmentType !== "pickup" && order.riderId ? (
-                              <View className="h-7 bg-emerald-50 border border-emerald-200 px-2.5 rounded-lg flex-row items-center gap-1">
-                                <Ionicons name="bicycle-outline" size={12} color="#059669" />
-                                <Text className="text-[11px] font-semibold text-emerald-700">
-                                  Rider: {order.riderName || "Assigned"}
-                                </Text>
-                              </View>
-                            ) : order.fulfillmentType !== "pickup" &&
-                              isDeliveryUnclaimedEscalated(
-                                order.status,
-                                order.updatedAt,
-                                order.riderId,
-                                order.fulfillmentType,
-                                15,
-                                nowTick
-                              ) ? (
-                              <Pressable
-                                disabled={isProcessing}
-                                onPress={() => handleStoreSelfDelivery(order.id)}
-                                className="h-7 bg-white hover:bg-gray-50 px-2.5 rounded-lg flex-row items-center gap-1 border border-gray-200 cursor-pointer"
-                              >
-                                <Text className="text-[11px] font-semibold text-gray-700">
-                                  Store Delivery
-                                </Text>
-                              </Pressable>
-                            ) : null}
-                          </>
-                        )}
-
-                        {order.status === "preparing" && (
-                          <>
-                            <Pressable
-                              disabled={isProcessing}
-                              onPress={() => handleOrderStatusUpdate(order.id, "ready_for_pickup")}
-                              className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
-                            >
-                              <Text className="text-[11px] font-bold text-white">Mark Ready</Text>
-                            </Pressable>
-                            {order.fulfillmentType !== "pickup" && order.riderId ? (
-                              <View className="h-7 bg-emerald-50 border border-emerald-200 px-2.5 rounded-lg flex-row items-center gap-1">
-                                <Ionicons name="bicycle-outline" size={12} color="#059669" />
-                                <Text className="text-[11px] font-semibold text-emerald-700">
-                                  Rider: {order.riderName || "Assigned"}
-                                </Text>
-                              </View>
-                            ) : null}
-                          </>
-                        )}
-
-                        {order.status === "ready_for_pickup" &&
-                          (order.fulfillmentType === "pickup" ? (
-                            <Pressable
-                              disabled={isProcessing}
-                              onPress={() => handleOrderStatusUpdate(order.id, "delivered")}
-                              className="h-7 bg-emerald-600 hover:bg-emerald-700 px-3 rounded-lg flex-row items-center gap-1 cursor-pointer"
-                            >
-                              <Ionicons name="checkmark-done" size={12} color="white" />
-                              <Text className="text-[11px] font-bold text-white">Mark as Picked Up</Text>
-                            </Pressable>
-                          ) : order.riderId ? (
-                            <View className="h-7 bg-emerald-50 border border-emerald-200 px-2.5 rounded-lg flex-row items-center gap-1">
-                              <Ionicons name="bicycle-outline" size={12} color="#059669" />
-                              <Text className="text-[11px] font-semibold text-emerald-700">
-                                Rider Ready: {order.riderName || "Assigned"}
-                              </Text>
-                            </View>
-                          ) : (
-                            <>
-                              <View className="h-7 bg-amber-50 border border-amber-200 px-2.5 rounded-lg flex-row items-center gap-1">
-                                <Ionicons name="bicycle-outline" size={12} color="#B45309" />
-                                <Text className="text-[11px] font-semibold text-amber-800">
-                                  Waiting for Rider
-                                </Text>
-                              </View>
-                              <Pressable
-                                disabled={isProcessing}
-                                onPress={() => handleRebroadcast(order.id)}
-                                className="h-7 bg-white hover:bg-gray-50 px-2.5 rounded-lg flex-row items-center gap-1 border border-gray-200 cursor-pointer"
-                              >
-                                <Text className="text-[11px] font-semibold text-gray-700">
-                                  Re-broadcast
-                                </Text>
-                              </Pressable>
-                              <Pressable
-                                disabled={isProcessing}
-                                onPress={() => handleStoreSelfDelivery(order.id)}
-                                className="h-7 bg-white hover:bg-gray-50 px-2.5 rounded-lg flex-row items-center gap-1 border border-orange-200 cursor-pointer"
-                              >
-                                <Text className="text-[11px] font-semibold text-[#EA5410]">
-                                  Store Delivery
-                                </Text>
-                              </Pressable>
-                            </>
-                          ))}
-
-                        {order.status === "out_for_delivery" && (
-                          <View className="flex-row items-center gap-1.5 flex-wrap">
-                            <View className="flex-row items-center gap-1.5 bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg">
-                              <Text className="text-[11px] font-semibold text-gray-700">
-                                {order.isStoreSelfDelivery
-                                  ? "Store Staff Delivering"
-                                  : `With ${order.riderName || "rider"}`}
-                              </Text>
-                            </View>
-                            {order.isStoreSelfDelivery ? (
-                              <Pressable
-                                disabled={isProcessing}
-                                onPress={() => handleOrderStatusUpdate(order.id, "delivered")}
-                                className="h-7 bg-emerald-600 hover:bg-emerald-700 px-2.5 rounded-lg flex-row items-center gap-1 cursor-pointer"
-                              >
-                                <Ionicons name="checkmark-done" size={12} color="white" />
-                                <Text className="text-[11px] font-bold text-white">
-                                  Mark Delivered
-                                </Text>
-                              </Pressable>
-                            ) : order.fulfillmentType !== "pickup" ? (
-                              <Pressable
-                                disabled={isProcessing}
-                                onPress={() => handleRebroadcast(order.id)}
-                                className="h-7 bg-white hover:bg-gray-50 px-2.5 rounded-lg flex-row items-center gap-1 border border-gray-200 cursor-pointer"
-                              >
-                                <Text className="text-[11px] font-semibold text-gray-700">
-                                  Re-broadcast
-                                </Text>
-                              </Pressable>
-                            ) : null}
-                          </View>
-                        )}
-
-                        {order.status === "delivered" && (
-                          <View className="flex-row items-center gap-1.5 flex-wrap">
-                            <View className="bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg">
-                              <Text className="text-[11px] font-semibold text-gray-700">
-                                {order.fulfillmentType === "pickup" ? "Picked Up" : "Completed"}
-                              </Text>
-                            </View>
-                            {order.fulfillmentType !== "pickup" &&
-                            (order.paymentMethod === "cod" || !order.paymentMethod) ? (
-                              order.isRemitted ? (
-                                <View className="bg-gray-50 border border-gray-200 px-2 py-1 rounded-lg">
-                                  <Text className="text-[10px] font-semibold text-emerald-700">
-                                    Cash Settled
-                                  </Text>
-                                </View>
-                              ) : (
-                                <Pressable
-                                  disabled={confirmingRemittanceId === order.id}
-                                  onPress={() =>
-                                    handleConfirmRemittance(
-                                      order.id,
-                                      order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))
-                                    )
-                                  }
-                                  className="h-7 bg-[#EA5410] hover:bg-[#D04508] px-2.5 rounded-lg flex-row items-center gap-1 cursor-pointer"
-                                >
-                                  {confirmingRemittanceId === order.id ? (
-                                    <ActivityIndicator size="small" color="white" />
-                                  ) : null}
-                                  <Text className="text-[11px] font-bold text-white">
-                                    Confirm Cash (₱{(order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))).toFixed(2)})
-                                  </Text>
-                                </Pressable>
-                              )
-                            ) : null}
-                          </View>
-                        )}
+                    {/* Clean Status + Receipt Strip */}
+                    <View className="mt-2.5 px-2.5 py-1.5 rounded-lg bg-gray-50 border border-gray-200/70 flex-row items-center justify-between gap-2">
+                      <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
+                        <Ionicons
+                          name={
+                            order.status === "ready_for_pickup" && !order.riderId && order.fulfillmentType !== "pickup"
+                              ? "time-outline"
+                              : order.riderId || order.status === "out_for_delivery"
+                                ? "bicycle-outline"
+                                : "receipt-outline"
+                          }
+                          size={13}
+                          color={
+                            order.status === "ready_for_pickup" && !order.riderId && order.fulfillmentType !== "pickup"
+                              ? "#B45309"
+                              : order.riderId
+                                ? "#059669"
+                                : "#6B7280"
+                          }
+                        />
+                        <Text
+                          className={`text-[11px] font-semibold flex-1 ${
+                            order.status === "ready_for_pickup" && !order.riderId && order.fulfillmentType !== "pickup"
+                              ? "text-amber-800"
+                              : order.riderId
+                                ? "text-emerald-700"
+                                : "text-gray-600"
+                          }`}
+                          numberOfLines={1}
+                        >
+                          {dispatchSummary}
+                        </Text>
                       </View>
 
                       <Pressable
                         onPress={() => setViewingTicketOrder(order)}
-                        className="h-7 px-2.5 bg-white hover:bg-gray-50 border border-gray-200 rounded-lg flex-row items-center gap-1 cursor-pointer"
+                        className="flex-row items-center gap-0.5 pl-2 cursor-pointer shrink-0"
                       >
                         <Text className="text-[11px] font-semibold text-gray-700">Receipt</Text>
+                        <Ionicons name="chevron-forward" size={12} color="#6B7280" />
                       </Pressable>
                     </View>
+
+                    {/* Balanced Action Buttons Row */}
+                    {order.status === "placed" && (
+                      <View className="flex-row items-center gap-2 mt-2.5">
+                        <Pressable
+                          disabled={isProcessing}
+                          onPress={() => {
+                            setDecliningOrder(order);
+                            setSelectedOrderDeclineReason(ORDER_DECLINE_REASONS[0]);
+                            setCustomOrderDeclineText("");
+                          }}
+                          className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Text className="text-[11px] font-semibold text-gray-700">Decline</Text>
+                        </Pressable>
+                        <Pressable
+                          disabled={isProcessing}
+                          onPress={() => handleOrderStatusUpdate(order.id, "accepted")}
+                          className="flex-1 h-8 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Ionicons name="checkmark-circle" size={13} color="white" />
+                          <Text className="text-[11px] font-bold text-white">Accept Order</Text>
+                        </Pressable>
+                      </View>
+                    )}
+
+                    {order.status === "accepted" && (
+                      <View className="flex-row items-center gap-2 mt-2.5">
+                        {showDispatchEscalated ? (
+                          <Pressable
+                            disabled={isProcessing}
+                            onPress={() => handleStoreSelfDelivery(order.id)}
+                            className="h-8 px-3 rounded-lg bg-white border border-orange-200 hover:bg-orange-50 flex-row items-center justify-center cursor-pointer"
+                          >
+                            <Text className="text-[11px] font-semibold text-[#EA5410]">
+                              Store Delivery
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                        <Pressable
+                          disabled={isProcessing}
+                          onPress={() => handleOrderStatusUpdate(order.id, "preparing")}
+                          className="flex-1 h-8 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center justify-center cursor-pointer"
+                        >
+                          <Text className="text-[11px] font-bold text-white">Start Cooking</Text>
+                        </Pressable>
+                      </View>
+                    )}
+
+                    {order.status === "preparing" && (
+                      <View className="flex-row items-center gap-2 mt-2.5">
+                        <Pressable
+                          disabled={isProcessing}
+                          onPress={() => handleOrderStatusUpdate(order.id, "ready_for_pickup")}
+                          className="flex-1 h-8 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center justify-center cursor-pointer"
+                        >
+                          <Text className="text-[11px] font-bold text-white">Mark Ready</Text>
+                        </Pressable>
+                      </View>
+                    )}
+
+                    {order.status === "ready_for_pickup" &&
+                      (order.fulfillmentType === "pickup" ? (
+                        <View className="flex-row items-center gap-2 mt-2.5">
+                          <Pressable
+                            disabled={isProcessing}
+                            onPress={() => handleOrderStatusUpdate(order.id, "delivered")}
+                            className="flex-1 h-8 bg-emerald-600 hover:bg-emerald-700 px-3 rounded-lg flex-row items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Ionicons name="checkmark-done" size={13} color="white" />
+                            <Text className="text-[11px] font-bold text-white">Mark as Picked Up</Text>
+                          </Pressable>
+                        </View>
+                      ) : !order.riderId ? (
+                        <View className="flex-row items-center gap-2 mt-2.5">
+                          <Pressable
+                            disabled={isProcessing}
+                            onPress={() => handleRebroadcast(order.id)}
+                            className="flex-1 h-8 bg-white hover:bg-gray-50 px-3 rounded-lg flex-row items-center justify-center border border-gray-200 cursor-pointer"
+                          >
+                            <Text className="text-[11px] font-semibold text-gray-700">
+                              Re-broadcast
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            disabled={isProcessing}
+                            onPress={() => handleStoreSelfDelivery(order.id)}
+                            className="flex-1 h-8 bg-orange-50/70 hover:bg-orange-100 px-3 rounded-lg flex-row items-center justify-center border border-orange-200 cursor-pointer"
+                          >
+                            <Text className="text-[11px] font-bold text-[#EA5410]">
+                              Store Delivery
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : null)}
+
+                    {order.status === "out_for_delivery" && (
+                      <View className="flex-row items-center gap-2 mt-2.5">
+                        {order.isStoreSelfDelivery ? (
+                          <Pressable
+                            disabled={isProcessing}
+                            onPress={() => handleOrderStatusUpdate(order.id, "delivered")}
+                            className="flex-1 h-8 bg-emerald-600 hover:bg-emerald-700 px-3 rounded-lg flex-row items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Ionicons name="checkmark-done" size={13} color="white" />
+                            <Text className="text-[11px] font-bold text-white">
+                              Mark Delivered
+                            </Text>
+                          </Pressable>
+                        ) : order.fulfillmentType !== "pickup" ? (
+                          <Pressable
+                            disabled={isProcessing}
+                            onPress={() => handleRebroadcast(order.id)}
+                            className="flex-1 h-8 bg-white hover:bg-gray-50 px-3 rounded-lg flex-row items-center justify-center border border-gray-200 cursor-pointer"
+                          >
+                            <Text className="text-[11px] font-semibold text-gray-700">
+                              Re-broadcast
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    )}
+
+                    {order.status === "delivered" &&
+                      order.fulfillmentType !== "pickup" &&
+                      (order.paymentMethod === "cod" || !order.paymentMethod) &&
+                      !order.isRemitted && (
+                        <View className="flex-row items-center gap-2 mt-2.5">
+                          <Pressable
+                            disabled={confirmingRemittanceId === order.id}
+                            onPress={() =>
+                              handleConfirmRemittance(
+                                order.id,
+                                order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))
+                              )
+                            }
+                            className="flex-1 h-8 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center justify-center gap-1 cursor-pointer"
+                          >
+                            {confirmingRemittanceId === order.id ? (
+                              <ActivityIndicator size="small" color="white" />
+                            ) : null}
+                            <Text className="text-[11px] font-bold text-white">
+                              Confirm Cash (₱{(order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))).toFixed(2)})
+                            </Text>
+                          </Pressable>
+                        </View>
+                      )}
                   </View>
                 );
               })}
@@ -1581,69 +1610,35 @@ export default function StoreDashboardOverview() {
           </View>
         </View>
       </View>
+      )}
 
-      {/* Table Bookings Section (Renamed + Live Numerical Capacity + 5-Min No-Show Lock + Clean Note Wording + Scrollable Container) */}
-      <View className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-5 mb-6">
-        <View className="pb-3.5 border-b border-gray-100 mb-4">
-          <View className="flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5 mb-3">
-            <Text className="text-sm font-bold text-gray-900">Table Bookings</Text>
-            <View className="flex-row flex-wrap items-center gap-2 shrink-0">
-              {/* Live Editable Numerical Table Capacity */}
-              <View className="bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg flex-row items-center gap-2">
-                <Text className="text-[11px] font-semibold text-gray-600">Tables:</Text>
-                <TextInput
-                  value={tableCapacityInput}
-                  onChangeText={handleTableCapacityInputChange}
-                  keyboardType="number-pad"
-                  maxLength={3}
-                  accessibilityLabel="Set total dining tables"
-                  className={`w-12 h-6 text-center text-xs font-bold rounded border outline-none ${
-                    tableCapacityError
-                      ? "border-rose-400 bg-rose-50 text-rose-700"
-                      : "border-gray-300 bg-white text-gray-900"
-                  }`}
-                />
-                <Text className="text-[11px] font-semibold text-gray-500">
-                  ({occupiedTables}/{totalTables} booked)
+      {/* Table Bookings Section (Clean Capacity Stepper + Unified QR Button + Single-Row Filter/Search + Scrollable Container) */}
+      {(!isCompactScreen || mobileWorkspaceTab === "bookings") && (
+      <View className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5 mb-6">
+        <View className="pb-3.5 border-b border-gray-100 mb-3.5">
+          <View className="flex-row justify-between items-center gap-2 mb-3">
+            <View className="flex-row items-center gap-2 flex-1 min-w-0">
+              <Text className="text-sm font-bold text-gray-900">Table Bookings</Text>
+              <View className="px-2 py-0.5 rounded-full bg-gray-100 border border-gray-200/70">
+                <Text className="text-[10px] font-semibold text-gray-600 tabular-nums">
+                  {occupiedTables}/{totalTables} occupied
                 </Text>
-                {savingTableCapacity ? (
-                  <ActivityIndicator size="small" color="#EA5410" />
-                ) : null}
               </View>
-
-              <Pressable
-                disabled={!storeId}
-                onPress={() => setQrModalVisible(true)}
-                className="h-8 px-3 rounded-lg bg-gray-900 hover:bg-black flex-row items-center gap-1.5 cursor-pointer"
-              >
-                <Ionicons name="qr-code-outline" size={13} color="white" />
-                <Text className="text-[11px] font-bold text-white">Print Table QR</Text>
-              </Pressable>
             </View>
+
+            <Pressable
+              disabled={!storeId}
+              onPress={() => setQrModalVisible(true)}
+              className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:border-[#EA5410] hover:bg-orange-50/50 flex-row items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Ionicons name="qr-code-outline" size={14} color="#EA5410" />
+              <Text className="text-[11px] font-semibold text-gray-800">Print Table QR</Text>
+            </Pressable>
           </View>
 
-          {tableCapacityError ? (
-            <Text className="text-[11px] font-semibold text-rose-600 mb-2">
-              {tableCapacityError} ({MIN_TABLE_CAPACITY}–{MAX_TABLE_CAPACITY} tables)
-            </Text>
-          ) : null}
-
-          {/* Dropdown Filter & Search */}
-          <View className="flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-2 border-t border-gray-100">
-            <MerchantFilterDropdown
-              label="Status"
-              value={resFilterTab}
-              options={[
-                { value: "all", label: `All (${reservations.length})` },
-                { value: "pending", label: `Pending (${pendingReservationsCount})` },
-                { value: "confirmed", label: `Confirmed (${confirmedReservationsCount})` },
-                { value: "completed", label: `Past (${pastReservationsCount})` },
-              ]}
-              onChange={setResFilterTab}
-              minWidth={165}
-            />
-
-            <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-lg px-2.5 h-8 sm:w-52">
+          {/* Compact Single-Row Search (Left) & Filter (Right) */}
+          <View className="flex-row items-center gap-2">
+            <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-lg px-2.5 h-8 flex-1 sm:flex-none sm:w-56">
               <Ionicons name="search-outline" size={13} color="#9CA3AF" />
               <TextInput
                 value={resSearchQuery}
@@ -1658,10 +1653,33 @@ export default function StoreDashboardOverview() {
                 </Pressable>
               ) : null}
             </View>
+
+            <View className="sm:ml-auto shrink-0">
+              <MerchantFilterDropdown
+                label={isCompactScreen ? undefined : "Status"}
+                value={resFilterTab}
+                options={[
+                  { value: "all", label: `All (${reservations.length})` },
+                  { value: "pending", label: `Pending (${pendingReservationsCount})` },
+                  { value: "confirmed", label: `Confirmed (${confirmedReservationsCount})` },
+                  { value: "completed", label: `Past (${pastReservationsCount})` },
+                ]}
+                onChange={setResFilterTab}
+                minWidth={isCompactScreen ? 128 : 165}
+              />
+            </View>
           </View>
         </View>
 
-        <View style={{ height: 380 }}>
+        <View
+          style={
+            filteredReservations.length === 0
+              ? { height: 140 }
+              : filteredReservations.length >= 4
+                ? { height: 380 }
+                : { maxHeight: 380 }
+          }
+        >
           {filteredReservations.length === 0 ? (
             <View className="flex-1 bg-gray-50 border border-gray-200 rounded-xl items-center justify-center px-4">
               <Ionicons name="calendar-outline" size={24} color="#CBD5E1" />
@@ -1671,7 +1689,8 @@ export default function StoreDashboardOverview() {
             </View>
           ) : (
             <ScrollView
-              className="flex-1"
+              className={filteredReservations.length >= 4 ? "flex-1" : undefined}
+              nestedScrollEnabled
               contentContainerStyle={{ gap: 10, paddingRight: 2 }}
               showsVerticalScrollIndicator
             >
@@ -1679,13 +1698,18 @@ export default function StoreDashboardOverview() {
               const resToken = getReservationStatusTheme(res.status);
               const isPending = res.status === "pending";
               const isConfirmed = res.status === "confirmed";
+              const isActiveBooking = isPending || isConfirmed;
               const isProcessing = processingResId === res.id;
               const noShowStatus = isConfirmed ? canMerchantMarkNoShow(res, nowTick) : null;
 
               return (
                 <View
                   key={res.id}
-                  className="p-3.5 rounded-xl bg-white border border-orange-200/90 hover:border-[#EA5410] flex-col md:flex-row justify-between items-start md:items-center gap-2.5 transition-colors"
+                  className={`p-3.5 rounded-xl flex-col md:flex-row justify-between items-start md:items-center gap-2.5 transition-colors ${
+                    isActiveBooking
+                      ? "bg-white border border-orange-200/90 hover:border-[#EA5410]"
+                      : "bg-gray-50/50 border border-gray-200 hover:border-gray-300"
+                  }`}
                 >
                   {/* Clickable Booking Summary (Opens Full Booking Details Modal) */}
                   <Pressable
@@ -1694,21 +1718,18 @@ export default function StoreDashboardOverview() {
                     accessibilityLabel={`View booking details for ${res.customer_name || "Guest Diner"}`}
                     className="flex-1 min-w-0 cursor-pointer w-full"
                   >
-                    <View className="flex-row items-center gap-2 mb-0.5 flex-wrap">
-                      <Text className="font-bold text-gray-900 text-xs">
+                    <View className="flex-row items-center justify-between gap-2 mb-1">
+                      <Text className="font-bold text-gray-900 text-xs flex-1" numberOfLines={1}>
                         {res.customer_name || "Guest Diner"}
                       </Text>
-                      <Text className="text-[11px] text-gray-500 font-semibold">
-                        · Party of {res.party_size}
-                      </Text>
-                      <View className={`px-2 py-0.5 rounded ${resToken.badgeBg}`}>
-                        <Text className={`text-[9px] font-bold uppercase ${resToken.badgeText}`}>
+                      <View className={`px-2 py-0.5 rounded-md shrink-0 ${resToken.badgeBg}`}>
+                        <Text className={`text-[9px] font-bold uppercase tracking-wider ${resToken.badgeText}`}>
                           {resToken.label}
                         </Text>
                       </View>
                     </View>
                     <Text className="text-[11px] text-gray-500">
-                      {formatReservationDate(res.reservation_date)} at {res.reservation_time}
+                      Party of {res.party_size} · {formatReservationDate(res.reservation_date)} at {res.reservation_time}
                     </Text>
                   </Pressable>
 
@@ -1787,6 +1808,7 @@ export default function StoreDashboardOverview() {
           )}
         </View>
       </View>
+      )}
 
       {/* Mark as No-Show Confirmation Modal */}
       <Modal
@@ -2662,23 +2684,6 @@ export default function StoreDashboardOverview() {
           storeName={store?.name || "Partner Store"}
         />
       ) : null}
-
-      <MerchantNotificationsModal
-        visible={showNotificationsModal}
-        notifications={merchantNotifications}
-        readIds={readNotifIds}
-        soundEnabled={chimeEnabled}
-        onToggleSound={() => {
-          const next = !chimeEnabled;
-          setChimeEnabled(next);
-          chimeEnabledRef.current = next;
-          if (next) playKitchenChimeAudio();
-        }}
-        onMarkRead={handleMarkNotificationRead}
-        onMarkAllRead={handleMarkAllNotificationsRead}
-        onNavigateTab={(tab) => navigateMerchantTab(tab)}
-        onClose={() => setShowNotificationsModal(false)}
-      />
     </View>
   );
 }

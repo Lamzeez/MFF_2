@@ -582,8 +582,10 @@ export async function createStoreMenuItem(
       image_url: item.imageUrl?.trim() || null,
       is_available: item.isAvailable ?? true,
       is_published: true,
-      modifiers: item.modifiers || [],
     };
+    if (item.modifiers && item.modifiers.length > 0) {
+      insertPayload.modifiers = item.modifiers;
+    }
 
     let res = await client
       .from("menu_items")
@@ -591,8 +593,13 @@ export async function createStoreMenuItem(
       .select("*, stores(name)")
       .single();
 
-    // If modifiers column does not exist on remote schema, retry without modifiers
-    if (res.error && res.error.message?.includes("modifiers")) {
+    // If modifiers column lacks grants or does not exist on remote schema, retry without modifiers
+    if (
+      res.error &&
+      "modifiers" in insertPayload &&
+      (res.error.message?.includes("modifiers") ||
+        res.error.message?.toLowerCase().includes("permission denied"))
+    ) {
       delete insertPayload.modifiers;
       res = await client
         .from("menu_items")
@@ -655,8 +662,13 @@ export async function updateStoreMenuItem(
       .select("*, stores(name)")
       .single();
 
-    // If modifiers column does not exist on remote schema, retry without modifiers
-    if (res.error && res.error.message?.includes("modifiers")) {
+    // If modifiers column lacks grants or does not exist on remote schema, retry without modifiers
+    if (
+      res.error &&
+      "modifiers" in payload &&
+      (res.error.message?.includes("modifiers") ||
+        res.error.message?.toLowerCase().includes("permission denied"))
+    ) {
       delete payload.modifiers;
       res = await client
         .from("menu_items")

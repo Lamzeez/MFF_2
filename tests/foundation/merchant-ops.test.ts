@@ -25,6 +25,16 @@ import {
   subscribeToStoreSubscriptionChanges,
   type StoreSubscriptionUpdatePayload,
 } from "../../lib/merchant-subscription-sync";
+import {
+  extractCustomerOrderNote,
+  loadMerchantReadNotifIds,
+  saveMerchantReadNotifIds,
+} from "../../lib/merchant-notifications";
+import {
+  decodeBase64ToUint8Array,
+  hasValidImageSignature,
+  resolveSafeImageMimeType,
+} from "../../services/storage";
 import type { LiveOrder } from "../../services/orders";
 import type { StoreSubscriptionInvoice } from "../../services/paymongo";
 
@@ -268,10 +278,10 @@ test("Phase 92: Merchant Portal enforces true fixed-height containers, dropdown 
 
   assert.equal(billingSrc.includes("style={{ height: 300 }}"), true);
   assert.equal(revenueSrc.includes("style={{ height: 320 }}"), true);
-  assert.equal(overviewSrc.includes("style={{ height: 420 }}"), true);
-  assert.equal(overviewSrc.includes("style={{ height: 380 }}"), true);
+  assert.equal(overviewSrc.includes("{ height: 420 }"), true);
+  assert.equal(overviewSrc.includes("{ height: 380 }"), true);
   assert.equal(reviewsSectionSrc.includes("style={{ height: 340 }}"), true);
-  assert.equal(menuSrc.includes("style={{ height: 460 }}"), true);
+  assert.equal(menuSrc.includes("{ height: 460 }"), true);
 
   // Reviews live in Store Profile page, not Overview
   assert.equal(profileSrc.includes("StoreReviewsSection"), true);
@@ -306,11 +316,17 @@ test("Phase 92: Merchant Portal enforces true fixed-height containers, dropdown 
   assert.equal(billingSrc.includes("Rider Cash Settlement & Sales Reports"), false);
   assert.equal(billingSrc.includes("bg-emerald-600 border-emerald-600"), true);
 
-  // Sidebar places Revenue between Store Profile and Billing & Plans
-  const profileIdx = layoutSrc.indexOf('label: "Store Profile"');
+  // Sidebar places Revenue before Billing & Plans, and Store Profile always last (regardless of subscription plan)
   const revenueIdx = layoutSrc.indexOf('label: "Revenue"');
   const billingIdx = layoutSrc.indexOf('label: "Billing & Plans"');
-  assert.ok(profileIdx > -1 && revenueIdx > profileIdx && billingIdx > revenueIdx);
+  const communityIdxCheck = layoutSrc.indexOf('label: "Foodie Community"');
+  const profileIdx = layoutSrc.indexOf('label: "Store Profile"');
+  assert.ok(
+    revenueIdx > -1 &&
+      billingIdx > revenueIdx &&
+      communityIdxCheck > billingIdx &&
+      profileIdx > communityIdxCheck
+  );
 
   // Overview orders & table bookings use subtle orange-tinted card outlines and clickable Booking Details modal
   assert.equal(overviewSrc.includes("border-orange-200/90"), true);
@@ -383,4 +399,149 @@ test("Phase 93: Commercial Foodie Community page unlocks below Billing & Plans a
     subscriptionStatus: "active",
   });
   assert.equal(receivedStoreA.length, 1);
+});
+
+test("Phase 99: Store Admin uses collapsible left sidebar drawer, persistent cross-tab notifications, compact KPI grid, clean order cards, and clamped Profile table capacity", () => {
+  const root = process.cwd();
+  const layoutSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/_layout.tsx"), "utf-8");
+  const overviewSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/index.tsx"), "utf-8");
+  const profileSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/profile.tsx"), "utf-8");
+  const notifModalSrc = fs.readFileSync(
+    path.join(root, "components/merchant/MerchantNotificationsModal.tsx"),
+    "utf-8"
+  );
+
+  // Collapsible left sidebar (mobile drawer + desktop rail) replaces cramped horizontal mobile pill bar
+  assert.equal(layoutSrc.includes("mobileSidebarOpen"), true);
+  assert.equal(layoutSrc.includes("desktopSidebarCollapsed"), true);
+  assert.equal(layoutSrc.includes("Open navigation menu"), true);
+  assert.equal(layoutSrc.includes("Collapse sidebar"), true);
+  assert.equal(layoutSrc.includes("Mobile Sub-Navigation Pills"), false);
+  // Equal-length sleek pill burger bars + notification bell icon with floating badge (replacing Menu text button)
+  assert.equal(layoutSrc.includes("borderRadius: 999"), true);
+  assert.equal(layoutSrc.includes("width: 12, height: 1.8"), false);
+  assert.equal(layoutSrc.includes('label: "Dashboard"'), true);
+  assert.equal(layoutSrc.includes('label: "Overview"'), false);
+  assert.equal(layoutSrc.includes("COMMUNITY_NAV_ITEM, STORE_PROFILE_NAV_ITEM"), true);
+  assert.equal(layoutSrc.includes("BASE_MERCHANT_NAV_ITEMS, STORE_PROFILE_NAV_ITEM"), true);
+  assert.equal(layoutSrc.includes("handleOpenNotifications"), true);
+  assert.equal(layoutSrc.includes("Switch store section"), false);
+  // Drawer modal avoids statusBarTranslucent overlap & flush Android bottom footer + BackHandler restores recent tab
+  assert.equal(layoutSrc.includes("statusBarTranslucent"), false);
+  assert.equal(layoutSrc.includes('Platform.OS === "ios" ? Math.max(insets.bottom, 8) : 0'), true);
+  assert.equal(layoutSrc.includes("BackHandler.addEventListener"), true);
+  assert.equal(layoutSrc.includes("tabHistoryRef"), true);
+  // Cross-tab Notifications modal mounted in _layout.tsx (no forced redirect back to Overview) + persistent read state
+  assert.equal(layoutSrc.includes("<MerchantNotificationsModal"), true);
+  assert.equal(layoutSrc.includes("loadMerchantReadNotifIds"), true);
+  assert.equal(layoutSrc.includes("saveMerchantReadNotifIds"), true);
+  assert.equal(notifModalSrc.includes("statusBarTranslucent"), false);
+
+  // Compact mobile KPI layout + segmented workspace switcher + adaptive-to-fixed list heights
+  assert.equal(overviewSrc.includes("isCompactScreen"), true);
+  assert.equal(overviewSrc.includes("mobileWorkspaceTab"), true);
+  assert.equal(overviewSrc.includes('width: "48.6%"'), true);
+  assert.equal(overviewSrc.includes("{ height: 150 }"), true);
+  assert.equal(overviewSrc.includes("{ height: 140 }"), true);
+  assert.equal(overviewSrc.includes("BackHandler.addEventListener"), true);
+  assert.equal(overviewSrc.includes("extractCustomerOrderNote"), true);
+  // Search bar placed before Filter dropdown in both Live Kitchen Queue and Table Bookings
+  assert.ok(
+    overviewSrc.indexOf('placeholder="Search orders..."') <
+      overviewSrc.indexOf("onChange={setOrderFilterTab}")
+  );
+  assert.ok(
+    overviewSrc.indexOf('placeholder="Search bookings..."') <
+      overviewSrc.indexOf("onChange={setResFilterTab}")
+  );
+
+  // Redundant Dining Tables input, address subtitle, and Community button removed from Dashboard; Profile clamps > MAX_TABLE_CAPACITY
+  assert.equal(overviewSrc.includes("Set total dining tables"), false);
+  assert.equal(overviewSrc.includes("Open Foodie Community"), false);
+  assert.equal(profileSrc.includes("numeric > MAX_TABLE_CAPACITY"), true);
+  assert.equal(profileSrc.includes("handleTableCapacityBlur"), true);
+
+  // Runtime verification: persistent read notification IDs & internal audit tag stripping
+  const saved = saveMerchantReadNotifIds("store-test-99", { "order-1": true, "res-2": true });
+  assert.equal(saved["order-1"], true);
+  const reloaded = loadMerchantReadNotifIds("store-test-99");
+  assert.equal(reloaded["order-1"], true);
+  assert.equal(reloaded["res-2"], true);
+  assert.equal(
+    extractCustomerOrderNote("[Merchant Re-broadcasted at 1:42:05 PM]"),
+    null
+  );
+  assert.equal(
+    extractCustomerOrderNote("Less spicy please | [Merchant Re-broadcasted at 1:42:05 PM]"),
+    "Less spicy please"
+  );
+});
+
+test("Phase 100: Menu Manager uses right-aligned Add New Item, aligned filters, adaptive-to-fixed dish cards, clean modals, no modifiers, and 2-decimal double pricing", () => {
+  const root = process.cwd();
+  const menuSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/menu.tsx"), "utf-8");
+  const dropdownSrc = fs.readFileSync(
+    path.join(root, "components/merchant/MerchantFilterDropdown.tsx"),
+    "utf-8"
+  );
+
+  // Aligned full-width dropdown support & adaptive-to-fixed Menu Manager container
+  assert.equal(dropdownSrc.includes("fullWidth"), true);
+  assert.equal(menuSrc.includes("fullWidth={isCompactScreen}"), true);
+  assert.equal(menuSrc.includes("{ height: 150 }"), true);
+  assert.equal(menuSrc.includes("{ height: 460 }"), true);
+  assert.equal(menuSrc.includes("{ maxHeight: 460 }"), true);
+
+  // Dish Customizations & Modifiers section removed cleanly
+  assert.equal(menuSrc.includes("Dish Customizations & Add-ons"), false);
+  assert.equal(menuSrc.includes("MODIFIER_PRESETS"), false);
+
+  // 2-decimal double price formatting wired into edit open, blur, and save
+  assert.equal(menuSrc.includes("formatMenuPriceDouble"), true);
+  assert.equal(menuSrc.includes("handleItemPriceBlur"), true);
+  assert.equal(menuSrc.includes('placeholder="0.00"'), true);
+
+  // Unified single container for Search + Filters + Menu List & polished Delete modal
+  assert.equal(menuSrc.includes("Unified Menu Manager Container"), true);
+  assert.equal(menuSrc.includes("Delete Menu Item"), true);
+  assert.equal(menuSrc.includes("Confirm removal from live menu"), true);
+
+  // Fix menu_items column grants migration & Android ArrayBuffer image upload
+  const grantsMigration = fs.readFileSync(
+    path.join(root, "supabase/migrations/20261204000200_fix_menu_items_column_grants.sql"),
+    "utf-8"
+  );
+  const storageSrc = fs.readFileSync(path.join(root, "services/storage.ts"), "utf-8");
+  const catalogSrc = fs.readFileSync(path.join(root, "services/catalog.ts"), "utf-8");
+  assert.equal(grantsMigration.includes("modifiers"), true);
+  assert.equal(grantsMigration.includes("archived_at"), true);
+  assert.equal(storageSrc.includes("toBinaryUploadBody"), true);
+  assert.equal(storageSrc.includes("arrayBuffer"), true);
+  assert.equal(catalogSrc.includes("permission denied"), true);
+  assert.equal(resolveSafeImageMimeType("text/plain", "file:///photo.jpg"), "image/jpeg");
+  assert.equal(resolveSafeImageMimeType(undefined, "file:///dish.png"), "image/png");
+  assert.equal(resolveSafeImageMimeType("image/webp", "file:///dish.webp"), "image/webp");
+
+  // Android base64 decoding + magic-byte validation (prevents uploading "File not found" bytes)
+  const fakeFileNotFound = new TextEncoder().encode("File not found");
+  assert.equal(hasValidImageSignature(fakeFileNotFound), false);
+  const validPngBase64 = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+  ]).toString("base64");
+  const decodedPng = decodeBase64ToUint8Array(validPngBase64);
+  assert.equal(decodedPng.byteLength, 12);
+  assert.equal(hasValidImageSignature(decodedPng), true);
+  const validWebpBase64 = Buffer.from([
+    0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+  ]).toString("base64");
+  assert.equal(hasValidImageSignature(decodeBase64ToUint8Array(validWebpBase64)), true);
+  const dropzoneSrc = fs.readFileSync(
+    path.join(root, "components/merchant/ImageUploadDropzone.tsx"),
+    "utf-8"
+  );
+  assert.equal(dropzoneSrc.includes("base64: true"), true);
+
+  // Zero emojis in Menu Manager
+  const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  assert.equal(emojiRegex.test(menuSrc), false);
 });
