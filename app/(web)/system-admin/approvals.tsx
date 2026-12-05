@@ -27,7 +27,13 @@ import { getStoreApprovalTheme } from "../../../lib/status-tokens";
 import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
 
 type StoreFilterTab = "pending" | "approved" | "suspended" | "rejected";
-type RiderFilterTab = "all" | "active" | "suspended";
+type RiderFilterTab = "pending" | "approved" | "suspended" | "rejected";
+
+function getEffectiveRiderStatus(r: RiderApplicationItem): RiderFilterTab {
+  if (r.account_status === "suspended") return "suspended";
+  if ((r.account_status as string) === "rejected") return "rejected";
+  return r.is_approved_rider ? "approved" : "pending";
+}
 
 function getEffectiveStoreStatus(app: StoreApplication): StoreFilterTab {
   if (app.archived_at) return "suspended";
@@ -37,7 +43,7 @@ function getEffectiveStoreStatus(app: StoreApplication): StoreFilterTab {
 export default function ApprovalsPage() {
   const [approvalScope, setApprovalScope] = useState<"stores" | "riders">("stores");
   const [activeTab, setActiveTab] = useState<StoreFilterTab>("pending");
-  const [riderFilterTab, setRiderFilterTab] = useState<RiderFilterTab>("all");
+  const [riderFilterTab, setRiderFilterTab] = useState<RiderFilterTab>("pending");
   const [search, setSearch] = useState("");
   const [applications, setApplications] = useState<StoreApplication[]>([]);
   const [riderApplications, setRiderApplications] = useState<RiderApplicationItem[]>([]);
@@ -198,10 +204,7 @@ export default function ApprovalsPage() {
       r.display_name.toLowerCase().includes(q) ||
       r.email.toLowerCase().includes(q) ||
       r.phone_number.toLowerCase().includes(q);
-    const matchesTab =
-      riderFilterTab === "all" ||
-      (riderFilterTab === "active" && r.account_status === "active") ||
-      (riderFilterTab === "suspended" && r.account_status === "suspended");
+    const matchesTab = getEffectiveRiderStatus(r) === riderFilterTab;
     return matchesSearch && matchesTab;
   });
 
@@ -210,8 +213,18 @@ export default function ApprovalsPage() {
   const suspendedCount = applications.filter((a) => getEffectiveStoreStatus(a) === "suspended").length;
   const rejectedCount = applications.filter((a) => getEffectiveStoreStatus(a) === "rejected").length;
 
-  const activeRidersCount = riderApplications.filter((r) => r.account_status === "active").length;
-  const suspendedRidersCount = riderApplications.filter((r) => r.account_status === "suspended").length;
+  const pendingRidersCount = riderApplications.filter(
+    (r) => getEffectiveRiderStatus(r) === "pending"
+  ).length;
+  const approvedRidersCount = riderApplications.filter(
+    (r) => getEffectiveRiderStatus(r) === "approved"
+  ).length;
+  const suspendedRidersCount = riderApplications.filter(
+    (r) => getEffectiveRiderStatus(r) === "suspended"
+  ).length;
+  const rejectedRidersCount = riderApplications.filter(
+    (r) => getEffectiveRiderStatus(r) === "rejected"
+  ).length;
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
@@ -354,9 +367,10 @@ export default function ApprovalsPage() {
           <View className="flex-row flex-wrap items-center gap-1 bg-gray-100 p-1 rounded-xl min-h-[36px] self-start lg:self-auto">
             {(
               [
-                { key: "all", label: `All (${riderApplications.length})` },
-                { key: "active", label: `Active (${activeRidersCount})` },
+                { key: "pending", label: `Pending (${pendingRidersCount})` },
+                { key: "approved", label: `Approved (${approvedRidersCount})` },
                 { key: "suspended", label: `Suspended (${suspendedRidersCount})` },
+                { key: "rejected", label: `Rejected (${rejectedRidersCount})` },
               ] as const
             ).map((tab) => (
               <Pressable
@@ -421,7 +435,8 @@ export default function ApprovalsPage() {
                 {filteredRiders.map((rider, index) => {
                   const isProcessing = processingId === rider.id;
                   const isLast = index === filteredRiders.length - 1;
-                  const isActive = rider.account_status === "active";
+                  const riderStatus = getEffectiveRiderStatus(rider);
+                  const isActive = riderStatus === "approved";
 
                   return (
                     <View
@@ -462,15 +477,29 @@ export default function ApprovalsPage() {
                       <View className="lg:w-[110px] lg:shrink-0">
                         <View
                           className={`self-start px-2.5 py-0.5 rounded-full ${
-                            isActive ? "bg-emerald-100" : "bg-red-100"
+                            riderStatus === "approved"
+                              ? "bg-emerald-100"
+                              : riderStatus === "pending"
+                                ? "bg-amber-100"
+                                : "bg-red-100"
                           }`}
                         >
                           <Text
                             className={`text-[9px] font-bold uppercase tracking-wider ${
-                              isActive ? "text-emerald-800" : "text-red-800"
+                              riderStatus === "approved"
+                                ? "text-emerald-800"
+                                : riderStatus === "pending"
+                                  ? "text-amber-800"
+                                  : "text-red-800"
                             }`}
                           >
-                            {isActive ? "Approved" : "Suspended"}
+                            {riderStatus === "approved"
+                              ? "Approved"
+                              : riderStatus === "pending"
+                                ? "Pending"
+                                : riderStatus === "rejected"
+                                  ? "Rejected"
+                                  : "Suspended"}
                           </Text>
                         </View>
                       </View>
