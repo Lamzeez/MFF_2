@@ -224,11 +224,13 @@ export async function uploadDishPhoto(
 export async function uploadCustomerProfilePhoto(
   fileUri: string,
   kind: "cover" | "avatar",
-  userId?: string | null
+  userId?: string | null,
+  scope: AuthPortalScope = "customer"
 ): Promise<UploadResult> {
   const safeUserId = userId ? userId.replace(/[^a-zA-Z0-9_-]/g, "") : "anonymous";
   return uploadDishPhoto(fileUri, {
     folder: `customer-profiles/${safeUserId}/${kind}`,
+    scope,
   });
 }
 

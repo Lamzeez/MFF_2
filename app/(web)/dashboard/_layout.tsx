@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Redirect, usePathname, useRouter } from "expo-router";
-import { ActivityIndicator, BackHandler, Image, Modal, Platform, View, Text, Pressable, ScrollView } from "react-native";
+import { ActivityIndicator, BackHandler, Image, Modal, Platform, RefreshControl, View, Text, Pressable, ScrollView } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
@@ -22,6 +22,10 @@ import {
   subscribeToStoreSubscriptionChanges,
   type MerchantTabKey,
 } from "../../../lib/merchant-subscription-sync";
+import {
+  triggerMerchantTabRefresh,
+  type MerchantRefreshTab,
+} from "../../../lib/merchant-tab-refresh";
 import {
   buildMerchantNotifications,
   loadMerchantReadNotifIds,
@@ -182,6 +186,16 @@ export default function StoreAdminLayout() {
   const [merchantNotifications, setMerchantNotifications] = useState<MerchantNotificationItem[]>([]);
   const [readNotifIds, setReadNotifIds] = useState<Record<string, boolean>>({});
   const [notifSoundEnabled, setNotifSoundEnabled] = useState(true);
+  const [refreshingTab, setRefreshingTab] = useState<MerchantRefreshTab | null>(null);
+
+  const handlePullRefresh = useCallback(async (tab: MerchantRefreshTab) => {
+    setRefreshingTab(tab);
+    try {
+      await triggerMerchantTabRefresh(tab);
+    } finally {
+      setRefreshingTab((cur) => (cur === tab ? null : cur));
+    }
+  }, []);
 
   const currentPath =
     Platform.OS === "web" && typeof window !== "undefined"
@@ -760,8 +774,8 @@ export default function StoreAdminLayout() {
             <View
               className="w-[276px] max-w-[82%] bg-white h-full border-r border-gray-200 flex-col justify-between"
               style={{
-                paddingTop: Platform.OS === "ios" ? Math.max(insets.top, 12) : 0,
-                paddingBottom: Platform.OS === "ios" ? Math.max(insets.bottom, 8) : 0,
+                paddingTop: Platform.OS !== "web" ? Math.max(insets.top, 12) : 0,
+                paddingBottom: Platform.OS !== "web" ? Math.max(insets.bottom, 12) : 0,
                 shadowColor: "#0F172A",
                 shadowOffset: { width: 6, height: 0 },
                 shadowOpacity: 0.14,
@@ -900,15 +914,26 @@ export default function StoreAdminLayout() {
         </Modal>
 
         {/* Tab Container — Web keeps all 6 tabs warm; Native Android/iOS mounts only the active tab to prevent OOM on mobile devices */}
-        <View className="flex-1 relative">
+        <View
+          className="flex-1 relative"
+          style={Platform.OS === "android" ? { paddingBottom: insets.bottom } : undefined}
+        >
           {(Platform.OS === "web" || activeTab === "overview") && (
             <View style={{ display: activeTab === "overview" ? "flex" : "none", flex: 1 }}>
               <ScrollView
                 ref={overviewScrollRef}
                 contentContainerStyle={{ flexGrow: 1 }}
                 className="flex-1"
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshingTab === "overview"}
+                    onRefresh={() => void handlePullRefresh("overview")}
+                    tintColor="#EA5410"
+                    colors={["#EA5410"]}
+                  />
+                }
               >
-                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : Platform.OS === "ios" ? ["bottom"] : []}>
                   <StoreDashboardOverview />
                 </SafeAreaView>
               </ScrollView>
@@ -921,8 +946,16 @@ export default function StoreAdminLayout() {
                 ref={revenueScrollRef}
                 contentContainerStyle={{ flexGrow: 1 }}
                 className="flex-1"
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshingTab === "revenue"}
+                    onRefresh={() => void handlePullRefresh("revenue")}
+                    tintColor="#EA5410"
+                    colors={["#EA5410"]}
+                  />
+                }
               >
-                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : Platform.OS === "ios" ? ["bottom"] : []}>
                   <StoreRevenue />
                 </SafeAreaView>
               </ScrollView>
@@ -935,8 +968,16 @@ export default function StoreAdminLayout() {
                 ref={menuScrollRef}
                 contentContainerStyle={{ flexGrow: 1 }}
                 className="flex-1"
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshingTab === "menu"}
+                    onRefresh={() => void handlePullRefresh("menu")}
+                    tintColor="#EA5410"
+                    colors={["#EA5410"]}
+                  />
+                }
               >
-                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : Platform.OS === "ios" ? ["bottom"] : []}>
                   <MenuManager />
                 </SafeAreaView>
               </ScrollView>
@@ -949,8 +990,16 @@ export default function StoreAdminLayout() {
                 ref={profileScrollRef}
                 contentContainerStyle={{ flexGrow: 1 }}
                 className="flex-1"
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshingTab === "profile"}
+                    onRefresh={() => void handlePullRefresh("profile")}
+                    tintColor="#EA5410"
+                    colors={["#EA5410"]}
+                  />
+                }
               >
-                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : Platform.OS === "ios" ? ["bottom"] : []}>
                   <StoreProfile />
                 </SafeAreaView>
               </ScrollView>
@@ -963,8 +1012,16 @@ export default function StoreAdminLayout() {
                 ref={billingScrollRef}
                 contentContainerStyle={{ flexGrow: 1 }}
                 className="flex-1"
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshingTab === "billing"}
+                    onRefresh={() => void handlePullRefresh("billing")}
+                    tintColor="#EA5410"
+                    colors={["#EA5410"]}
+                  />
+                }
               >
-                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : Platform.OS === "ios" ? ["bottom"] : []}>
                   <BillingView />
                 </SafeAreaView>
               </ScrollView>
@@ -977,8 +1034,16 @@ export default function StoreAdminLayout() {
                 ref={communityScrollRef}
                 contentContainerStyle={{ flexGrow: 1 }}
                 className="flex-1"
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshingTab === "community"}
+                    onRefresh={() => void handlePullRefresh("community")}
+                    tintColor="#EA5410"
+                    colors={["#EA5410"]}
+                  />
+                }
               >
-                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : ["bottom"]}>
+                <SafeAreaView className="flex-1" edges={Platform.OS === "web" ? ["top"] : Platform.OS === "ios" ? ["bottom"] : []}>
                   <MerchantCommunityScreen />
                 </SafeAreaView>
               </ScrollView>

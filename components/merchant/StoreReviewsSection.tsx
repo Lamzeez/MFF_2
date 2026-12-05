@@ -142,35 +142,16 @@ export function StoreReviewsSection({
             </View>
           </View>
 
-          {/* Anchored Dropdown Filter + Search */}
-          <View className="flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2 mb-4">
-            <MerchantFilterDropdown
-              label="Rating"
-              value={reviewFilterTab}
-              options={[
-                { value: "all", label: `All (${reviews.length})` },
-                { value: "5", label: `5 Stars (${detailedRating.starCounts[5] || 0})` },
-                { value: "4", label: `4 Stars (${detailedRating.starCounts[4] || 0})` },
-                {
-                  value: "critical",
-                  label: `3 Stars & Below (${
-                    (detailedRating.starCounts[3] || 0) +
-                    (detailedRating.starCounts[2] || 0) +
-                    (detailedRating.starCounts[1] || 0)
-                  })`,
-                },
-              ]}
-              onChange={setReviewFilterTab}
-              minWidth={175}
-            />
-
-            <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-lg px-2.5 h-8 w-full sm:w-56">
+          {/* Search Left + Compact Rating Dropdown Right */}
+          <View className="flex-row items-center justify-between gap-2 mb-4">
+            <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-lg px-2.5 h-8 flex-1 min-w-0">
               <Ionicons name="search-outline" size={13} color="#9CA3AF" />
               <TextInput
                 value={reviewSearchQuery}
                 onChangeText={setReviewSearchQuery}
                 placeholder="Search reviews..."
                 placeholderTextColor="#9CA3AF"
+                style={{ paddingVertical: 0, textAlignVertical: "center" }}
                 className="ml-1.5 text-xs text-gray-900 flex-1 outline-none"
               />
               {reviewSearchQuery ? (
@@ -179,10 +160,32 @@ export function StoreReviewsSection({
                 </Pressable>
               ) : null}
             </View>
+
+            <View className="shrink-0">
+              <MerchantFilterDropdown
+                label="Rating"
+                value={reviewFilterTab}
+                options={[
+                  { value: "all", label: `All (${reviews.length})` },
+                  { value: "5", label: `5 Stars (${detailedRating.starCounts[5] || 0})` },
+                  { value: "4", label: `4 Stars (${detailedRating.starCounts[4] || 0})` },
+                  {
+                    value: "critical",
+                    label: `3 & Below (${
+                      (detailedRating.starCounts[3] || 0) +
+                      (detailedRating.starCounts[2] || 0) +
+                      (detailedRating.starCounts[1] || 0)
+                    })`,
+                  },
+                ]}
+                onChange={setReviewFilterTab}
+                minWidth={128}
+              />
+            </View>
           </View>
 
-          {/* Fixed-Height Reviews List */}
-          <View style={{ height: 340 }}>
+          {/* Adaptive-to-Fixed Height Reviews List */}
+          <View style={filteredReviews.length === 0 ? { height: 140 } : { maxHeight: 340 }}>
             {filteredReviews.length === 0 ? (
               <View className="flex-1 items-center justify-center bg-gray-50 rounded-xl border border-gray-200 px-4">
                 <Ionicons name="chatbubbles-outline" size={22} color="#9CA3AF" />
@@ -192,9 +195,9 @@ export function StoreReviewsSection({
               </View>
             ) : (
               <ScrollView
-                className="flex-1"
                 contentContainerStyle={{ gap: 10, paddingRight: 2 }}
                 showsVerticalScrollIndicator
+                nestedScrollEnabled
               >
                 {filteredReviews.map((rev) => {
                   const initial = (rev.customerName || "M")[0].toUpperCase();

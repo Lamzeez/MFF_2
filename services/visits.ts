@@ -1,6 +1,32 @@
 import { getSupabaseClient } from "../lib/supabase/client";
 import { Database } from "../types/database";
 import { createNotification } from "./notifications";
+import {
+  calculateHaversineDistanceKm,
+  parsePostGisPoint,
+  type GeoCoordinates,
+} from "../lib/geo-serviceability";
+
+export const DINE_IN_CHECKIN_RADIUS_METERS = 100;
+export const DINE_IN_EXIT_RADIUS_METERS = 120;
+
+export function isWithinStoreRadiusMeters(
+  userCoords: GeoCoordinates,
+  storeCoords: GeoCoordinates,
+  maxMeters: number = DINE_IN_CHECKIN_RADIUS_METERS
+): { within: boolean; distanceMeters: number } {
+  const km = calculateHaversineDistanceKm(
+    userCoords.latitude,
+    userCoords.longitude,
+    storeCoords.latitude,
+    storeCoords.longitude
+  );
+  const distanceMeters = Math.round(km * 1000);
+  return {
+    within: distanceMeters <= maxMeters,
+    distanceMeters,
+  };
+}
 
 export type StoreVisitRow = Database["public"]["Tables"]["store_visits"]["Row"];
 
@@ -23,7 +49,8 @@ export interface UserVisitSummary {
  */
 export async function recordStoreVisit(
   storeId: string,
-  verifiedVia: "qr_scan" | "order_fulfillment" | "manual" = "qr_scan"
+  verifiedVia: "qr_scan" | "order_fulfillment" | "manual" = "qr_scan",
+  coords?: GeoCoordinates | null
 ): Promise<StoreVisitRow> {
   const supabase = getSupabaseClient();
   const {
@@ -40,6 +67,9 @@ export async function recordStoreVisit(
       user_id: session.user.id,
       store_id: storeId,
       verified_via: verifiedVia,
+      status: "active",
+      checkin_latitude: coords?.latitude ?? null,
+      checkin_longitude: coords?.longitude ?? null,
     })
     .select()
     .single();
@@ -156,4 +186,67 @@ export async function fetchUserVisitSummary(): Promise<UserVisitSummary> {
         }
       : null,
   };
+}
+
+export interface ActiveDineInVisit {
+  id: string;
+  storeId: string;
+  storeName: string;
+  visitedAt: string;
+  storeCoords: GeoCoordinates | null;
+}
+
+/**
+ * Fetches active QR check-in sessions that haven't been prompted for rating yet.
+ */
+export async function fetchActiveDineInVisits(): Promise<ActiveDineInVisit[]> {
+  try {
+    const supabase = getSupabaseClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user) return [];
+
+    const { data, error } = await supabase
+      .from("store_visits")
+      .select("id, store_id, visited_at, status, rating_prompted_at, stores(name, location)")
+      .eq("user_id", session.user.id)
+      .eq("status", "active")
+      .is("rating_prompted_at", null)
+      .order("visited_at", { ascending: false })
+      .limit(5);
+
+    if (error || !data) return [];
+
+    return (data as any[]).map((row) => ({
+      id: row.id,
+      storeId: row.store_id,
+      storeName: row.stores?.name || "Restaurant",
+      visitedAt: row.visited_at,
+      storeCoords: parsePostGisPoint(row.stores?.location),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Marks an active dine-in visit as completed and records when the rating prompt was sent.
+ */
+export async function completeDineInVisit(visitId: string): Promise<void> {
+  if (!visitId) return;
+  try {
+    const supabase = getSupabaseClient();
+    const nowIso = new Date().toISOString();
+    await supabase
+      .from("store_visits")
+      .update({
+        status: "completed",
+        checked_out_at: nowIso,
+        rating_prompted_at: nowIso,
+      })
+      .eq("id", visitId);
+  } catch {
+    // Non-blocking cleanup
+  }
 }

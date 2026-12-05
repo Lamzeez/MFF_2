@@ -16,6 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
+import { subscribeMerchantTabRefresh } from "../../../lib/merchant-tab-refresh";
 import {
   fetchStoreById,
   fetchStoreMenuItems,
@@ -76,7 +77,6 @@ import {
   loadActorCancellationTimestamps,
   recordActorCancellationTimestamp,
 } from "../../../lib/merchant-ops";
-import { PrintableTableQrModal } from "../../../components/merchant/PrintableTableQrModal";
 import type { MerchantNotificationItem } from "../../../components/merchant/MerchantNotificationsModal";
 import {
   emitMerchantNavigateTab,
@@ -111,6 +111,7 @@ export default function StoreDashboardOverview() {
   const isCompactScreen = viewportWidth < 768;
   const [mobileWorkspaceTab, setMobileWorkspaceTab] = useState<"orders" | "bookings">("orders");
   const [storeId, setStoreId] = useState<string | null>(null);
+  const [overviewRefreshNonce, setOverviewRefreshNonce] = useState(0);
 
   const [isOpen, setIsOpen] = useState(true);
   const [togglingOpen, setTogglingOpen] = useState(false);
@@ -126,7 +127,6 @@ export default function StoreDashboardOverview() {
   const [decliningReservation, setDecliningReservation] = useState<ReservationRow | null>(null);
   const [declineReason, setDeclineReason] = useState("");
   const [declineReasonError, setDeclineReasonError] = useState<string | null>(null);
-  const [qrModalVisible, setQrModalVisible] = useState(false);
 
   // Real-time Notifications badge count (modal & persistent read state live in _layout.tsx)
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
@@ -308,7 +308,13 @@ export default function StoreDashboardOverview() {
       unsubReservations();
       unsubPlan();
     };
-  }, [storeId]);
+  }, [storeId, overviewRefreshNonce]);
+
+  useEffect(() => {
+    return subscribeMerchantTabRefresh("overview", () => {
+      setOverviewRefreshNonce((n) => n + 1);
+    });
+  }, []);
 
   const activeOrders = useMemo(
     () => orders.filter((o) => o.status !== "delivered" && o.status !== "cancelled"),
@@ -604,7 +610,15 @@ export default function StoreDashboardOverview() {
       } else if (nextStatus === "out_for_delivery") {
         showSuccess("Order Dispatched", "Order marked out for delivery.");
       } else if (nextStatus === "delivered") {
-        showSuccess("Pickup Completed", "Order marked completed and counted toward today's gross sales.");
+        const targetOrder = orders.find((o) => o.id === orderId);
+        if (targetOrder?.fulfillmentType === "dine_in") {
+          showSuccess(
+            "Dine-In Confirmed",
+            "Dine-in order verified. The customer can now rate these ordered dishes."
+          );
+        } else {
+          showSuccess("Pickup Completed", "Order marked completed and counted toward today's gross sales.");
+        }
       }
     } catch (err: any) {
       showError("Order Update Failed", err?.message || "Could not update order status.");
@@ -1311,11 +1325,13 @@ export default function StoreDashboardOverview() {
                             ? `Rider: ${order.riderName || "Assigned"}`
                             : "Finding independent rider"
                         : order.status === "delivered"
-                          ? order.fulfillmentType === "pickup"
-                            ? "Picked Up"
-                            : order.isRemitted
-                              ? "Completed · Cash Settled"
-                              : "Completed · COD Pending"
+                          ? order.fulfillmentType === "dine_in"
+                            ? "Dine-In Confirmed"
+                            : order.fulfillmentType === "pickup"
+                              ? "Picked Up"
+                              : `${order.isRemitted ? "Completed · Cash Settled" : "Completed · COD Pending"}${
+                                  order.riderName ? ` · Rider: ${order.riderName}` : ""
+                                }`
                           : order.status === "cancelled"
                             ? "Order Cancelled"
                             : "New Order · Needs Confirmation";
@@ -1346,10 +1362,15 @@ export default function StoreDashboardOverview() {
                       onPress={() => setViewingTicketOrder(order)}
                       className="cursor-pointer"
                     >
-                      {/* Top Header: Order Number + Timestamp + Price */}
+                      {/* Top Header: Order Number + Customer Name + Timestamp + Price */}
                       <View className="flex-row items-center justify-between gap-2 mb-1.5">
-                        <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
+                        <View className="flex-row items-center gap-1.5 flex-1 min-w-0 flex-wrap">
                           <Text className="font-bold text-gray-900 text-[13px]">{order.orderNumber}</Text>
+                          {order.customerName ? (
+                            <Text className="text-xs font-semibold text-gray-700" numberOfLines={1}>
+                              · {order.customerName}
+                            </Text>
+                          ) : null}
                           <Text className="text-[11px] text-gray-400 font-medium">
                             · {orderTime}
                           </Text>
@@ -1472,11 +1493,18 @@ export default function StoreDashboardOverview() {
                         </Pressable>
                         <Pressable
                           disabled={isProcessing}
-                          onPress={() => handleOrderStatusUpdate(order.id, "accepted")}
+                          onPress={() =>
+                            handleOrderStatusUpdate(
+                              order.id,
+                              order.fulfillmentType === "dine_in" ? "delivered" : "accepted"
+                            )
+                          }
                           className="flex-1 h-8 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center justify-center gap-1 cursor-pointer"
                         >
                           <Ionicons name="checkmark-circle" size={13} color="white" />
-                          <Text className="text-[11px] font-bold text-white">Accept Order</Text>
+                          <Text className="text-[11px] font-bold text-white">
+                            {order.fulfillmentType === "dine_in" ? "Confirm Dine-In" : "Accept Order"}
+                          </Text>
                         </Pressable>
                       </View>
                     )}
@@ -1616,24 +1644,13 @@ export default function StoreDashboardOverview() {
       {(!isCompactScreen || mobileWorkspaceTab === "bookings") && (
       <View className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5 mb-6">
         <View className="pb-3.5 border-b border-gray-100 mb-3.5">
-          <View className="flex-row justify-between items-center gap-2 mb-3">
-            <View className="flex-row items-center gap-2 flex-1 min-w-0">
-              <Text className="text-sm font-bold text-gray-900">Table Bookings</Text>
-              <View className="px-2 py-0.5 rounded-full bg-gray-100 border border-gray-200/70">
-                <Text className="text-[10px] font-semibold text-gray-600 tabular-nums">
-                  {occupiedTables}/{totalTables} occupied
-                </Text>
-              </View>
+          <View className="flex-row items-center gap-2 mb-3">
+            <Text className="text-sm font-bold text-gray-900">Table Bookings</Text>
+            <View className="px-2 py-0.5 rounded-full bg-gray-100 border border-gray-200/70">
+              <Text className="text-[10px] font-semibold text-gray-600 tabular-nums">
+                {occupiedTables}/{totalTables} occupied
+              </Text>
             </View>
-
-            <Pressable
-              disabled={!storeId}
-              onPress={() => setQrModalVisible(true)}
-              className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:border-[#EA5410] hover:bg-orange-50/50 flex-row items-center gap-1.5 cursor-pointer shrink-0"
-            >
-              <Ionicons name="qr-code-outline" size={14} color="#EA5410" />
-              <Text className="text-[11px] font-semibold text-gray-800">Print Table QR</Text>
-            </Pressable>
           </View>
 
           {/* Compact Single-Row Search (Left) & Filter (Right) */}
@@ -2675,15 +2692,6 @@ export default function StoreDashboardOverview() {
           })() : null}
         </View>
       </Modal>
-
-      {storeId ? (
-        <PrintableTableQrModal
-          visible={qrModalVisible}
-          onClose={() => setQrModalVisible(false)}
-          storeId={storeId}
-          storeName={store?.name || "Partner Store"}
-        />
-      ) : null}
     </View>
   );
 }

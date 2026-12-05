@@ -30,6 +30,7 @@ import {
   LiveStoreProfile,
 } from "../../../services/catalog";
 import {
+  fetchCustomerPurchasedMenuItemIds,
   fetchStoreReviews,
   fetchStoreDetailedRatingSummary,
   StoreReviewItem,
@@ -42,7 +43,9 @@ import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
 import { ReservationSheet } from "../../../components/reservation/ReservationSheet";
 import { CheckoutSheet, CheckoutConfirmedPayload } from "../../../components/checkout/CheckoutSheet";
 import { GuestGateModal } from "../../../components/auth/GuestGateModal";
-import { isStoreCurrentlyOpen } from "../../../lib/geo-serviceability";
+import { DishRatingModal } from "../../../components/reviews/DishRatingModal";
+import MatiInteractiveMap from "../../../components/map/MatiInteractiveMap";
+import { isStoreCurrentlyOpen, MATI_CITY_HALL_COORDS } from "../../../lib/geo-serviceability";
 
 export default function StoreProfileScreen() {
   const params = useLocalSearchParams<{ id?: string; name?: string }>();
@@ -50,7 +53,7 @@ export default function StoreProfileScreen() {
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
 
-  const { isLoggedIn } = useAuth();
+  const { isLoggedIn, user } = useAuth();
   const { addItem, updateQuantity, getItemQuantity, items: cartItems } = useCart();
   const { showError, showSuccess } = usePrompt();
 
@@ -69,6 +72,9 @@ export default function StoreProfileScreen() {
   const [checkoutDish, setCheckoutDish] = useState<FoodItem | null>(null);
   const [showGuestGate, setShowGuestGate] = useState<boolean>(false);
   const [guestGateAction, setGuestGateAction] = useState<string>("order food or reserve tables");
+  const [ratingDish, setRatingDish] = useState<FoodItem | null>(null);
+  const [viewingGalleryDish, setViewingGalleryDish] = useState<FoodItem | null>(null);
+  const [purchasedMenuItemIds, setPurchasedMenuItemIds] = useState<Set<string>>(new Set());
 
   // Customization Modal State for Dishes
   const [customizingDish, setCustomizingDish] = useState<FoodItem | null>(null);
@@ -125,13 +131,17 @@ export default function StoreProfileScreen() {
           // Resolve reviews & ratings
           if (matched.id) {
             try {
-              const [revList, detailed] = await Promise.all([
+              const [revList, detailed, purchasedIds] = await Promise.all([
                 fetchStoreReviews(matched.id),
                 fetchStoreDetailedRatingSummary(matched.id),
+                isLoggedIn
+                  ? fetchCustomerPurchasedMenuItemIds(matched.id)
+                  : Promise.resolve([]),
               ]);
               if (isMounted) {
                 setReviews(revList);
                 setDetailedRatings(detailed);
+                setPurchasedMenuItemIds(new Set(purchasedIds));
               }
             } catch (revErr) {
               console.warn("Reviews load notice:", revErr);
@@ -648,6 +658,53 @@ export default function StoreProfileScreen() {
                   <Text className="text-[10px] font-bold text-emerald-800">Call Now →</Text>
                 </Pressable>
               </View>
+
+              {/* Pinned Store Location Map Preview */}
+              {(() => {
+                const pinLat =
+                  typeof store.latitude === "number" && Number.isFinite(store.latitude)
+                    ? store.latitude
+                    : MATI_CITY_HALL_COORDS.latitude;
+                const pinLng =
+                  typeof store.longitude === "number" && Number.isFinite(store.longitude)
+                    ? store.longitude
+                    : MATI_CITY_HALL_COORDS.longitude;
+                const pinId = store.id || store.name;
+                return (
+                  <View className="pt-2.5 border-t border-gray-50">
+                    <View className="flex-row items-center justify-between mb-2">
+                      <Text className="text-[11px] font-bold text-gray-700">
+                        Pinned Store Location
+                      </Text>
+                      <Text className="text-[10px] font-mono text-gray-400">
+                        {pinLat.toFixed(5)}, {pinLng.toFixed(5)}
+                      </Text>
+                    </View>
+                    <View className="rounded-xl overflow-hidden border border-gray-200 bg-gray-100">
+                      <MatiInteractiveMap
+                        initialCenter={{ latitude: pinLat, longitude: pinLng }}
+                        focusCoords={{ latitude: pinLat, longitude: pinLng, zoom: 16, key: pinId }}
+                        zoom={16}
+                        interactive={false}
+                        showLandmarks={false}
+                        borderless
+                        height={170}
+                        selectedMarkerId={pinId}
+                        markers={[
+                          {
+                            id: pinId,
+                            latitude: pinLat,
+                            longitude: pinLng,
+                            title: store.name,
+                            subtitle: store.address || "Mati City, Davao Oriental",
+                            type: "store",
+                          },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                );
+              })()}
             </View>
           </View>
 
@@ -717,8 +774,13 @@ export default function StoreProfileScreen() {
                       }`}
                     >
                       <View className="flex-row items-start gap-3.5">
-                        {/* Appetizing Dish Thumbnail */}
-                        <View className="relative shrink-0">
+                        {/* Appetizing Dish Thumbnail (Tap to view all angles & serving/allergy info) */}
+                        <Pressable
+                          onPress={() => setViewingGalleryDish(dish)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`View photos and details for ${dish.name}`}
+                          className="relative shrink-0 active:opacity-90"
+                        >
                           <Image
                             source={{
                               uri:
@@ -736,7 +798,15 @@ export default function StoreProfileScreen() {
                               </Text>
                             </View>
                           ) : null}
-                        </View>
+                          {Array.isArray(dish.imageUrls) && dish.imageUrls.length > 1 ? (
+                            <View className="absolute bottom-1.5 right-1.5 bg-black/70 px-1.5 py-0.5 rounded-md flex-row items-center gap-0.5">
+                              <Ionicons name="images-outline" size={9} color="white" />
+                              <Text className="text-[9px] font-bold text-white">
+                                +{dish.imageUrls.length - 1}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </Pressable>
 
                         {/* Dish Details & Dedicated Actions */}
                         <View className="flex-1 justify-between min-h-[88px]">
@@ -747,13 +817,58 @@ export default function StoreProfileScreen() {
                             >
                               {dish.name}
                             </Text>
-                            <Text
-                              className="text-xs text-gray-500 font-medium mt-1 leading-relaxed"
-                              numberOfLines={2}
-                            >
-                              {dish.description ||
-                                `${dish.category || "Specialty"} freshly prepared with authentic ingredients.`}
-                            </Text>
+                            {/* Per-Dish Rating (Tap to view diner reviews & rate this dish) */}
+                            {dish.menuItemId ? (
+                              <Pressable
+                                onPress={() => setRatingDish(dish)}
+                                accessibilityRole="button"
+                                accessibilityLabel={`View or submit rating for ${dish.name}`}
+                                className="self-start mt-1 flex-row items-center gap-1 active:opacity-70"
+                              >
+                                <Ionicons
+                                  name={(dish.reviewCount ?? 0) > 0 && dish.rating ? "star" : "star-outline"}
+                                  size={12}
+                                  color={(dish.reviewCount ?? 0) > 0 && dish.rating ? "#F59E0B" : "#9CA3AF"}
+                                />
+                                <Text
+                                  className={`text-[11px] font-semibold tabular-nums ${
+                                    (dish.reviewCount ?? 0) > 0 && dish.rating
+                                      ? "text-gray-800"
+                                      : "text-gray-500"
+                                  }`}
+                                >
+                                  {(dish.reviewCount ?? 0) > 0 && dish.rating
+                                    ? `${dish.rating} (${dish.reviewCount})${
+                                        purchasedMenuItemIds.has(dish.menuItemId) ? " · Rate" : ""
+                                      }`
+                                    : purchasedMenuItemIds.has(dish.menuItemId)
+                                      ? "0.0 (0) · Rate dish"
+                                      : "0.0 (0)"}
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                            {dish.servingSize || dish.allergyCaution ? (
+                              <View className="mt-1 gap-0.5">
+                                {dish.servingSize ? (
+                                  <Text className="text-[11px] font-semibold text-gray-600" numberOfLines={1}>
+                                    Serving: {dish.servingSize}
+                                  </Text>
+                                ) : null}
+                                {dish.allergyCaution ? (
+                                  <Text className="text-[11px] font-medium text-amber-800" numberOfLines={2}>
+                                    Caution: {dish.allergyCaution}
+                                  </Text>
+                                ) : null}
+                              </View>
+                            ) : (
+                              <Text
+                                className="text-xs text-gray-500 font-medium mt-1 leading-relaxed"
+                                numberOfLines={2}
+                              >
+                                {dish.description ||
+                                  `${dish.category || "Specialty"} freshly prepared with authentic ingredients.`}
+                              </Text>
+                            )}
                           </View>
 
                           {/* Dedicated Bottom Row: Price on Left, Stepper/Add on Right */}
@@ -1000,7 +1115,148 @@ export default function StoreProfileScreen() {
         onConfirmOrder={handlePlaceOrder}
       />
 
-      {/* 11. GUEST GATE MODAL */}
+      {/* 11. DISH RATING & FEEDBACK MODAL */}
+      <DishRatingModal
+        visible={Boolean(ratingDish)}
+        dish={ratingDish}
+        storeId={store.id || ""}
+        isLoggedIn={isLoggedIn}
+        canRate={Boolean(ratingDish?.menuItemId && purchasedMenuItemIds.has(ratingDish.menuItemId))}
+        currentUserId={user?.id}
+        onClose={() => setRatingDish(null)}
+        onRequireLogin={() => {
+          setGuestGateAction("rate this dish");
+          setShowGuestGate(true);
+        }}
+        onRatingUpdated={(menuItemId, summary) => {
+          setMenuItems((prev) =>
+            prev.map((item) =>
+              item.menuItemId === menuItemId
+                ? {
+                    ...item,
+                    rating: summary.totalReviews > 0 ? summary.averageRating.toFixed(1) : "",
+                    reviewCount: summary.totalReviews,
+                  }
+                : item
+            )
+          );
+          setRatingDish((prev) =>
+            prev && prev.menuItemId === menuItemId
+              ? {
+                  ...prev,
+                  rating: summary.totalReviews > 0 ? summary.averageRating.toFixed(1) : "",
+                  reviewCount: summary.totalReviews,
+                }
+              : prev
+          );
+        }}
+      />
+
+      {/* 11b. DISH MULTI-ANGLE GALLERY & DETAILS MODAL */}
+      <Modal
+        visible={Boolean(viewingGalleryDish)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setViewingGalleryDish(null)}
+      >
+        <View className="flex-1 justify-end bg-black/60">
+          <View className="w-full max-w-xl self-center bg-white rounded-t-3xl max-h-[88%] overflow-hidden shadow-2xl">
+            {viewingGalleryDish ? (
+              <>
+                <View className="px-5 pt-5 pb-3 border-b border-gray-100 flex-row items-center justify-between gap-2">
+                  <View className="flex-1 min-w-0">
+                    <Text className="text-base font-black text-gray-900" numberOfLines={1}>
+                      {viewingGalleryDish.name}
+                    </Text>
+                    <Text className="text-xs font-bold text-[#EA5410] mt-0.5">
+                      ₱{viewingGalleryDish.price.toFixed(2)} · {viewingGalleryDish.category || "Meals"}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => setViewingGalleryDish(null)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close dish gallery"
+                    className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200"
+                  >
+                    <Ionicons name="close" size={18} color="#4B5563" />
+                  </Pressable>
+                </View>
+
+                <ScrollView
+                  className="px-5 py-4"
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ paddingBottom: 24, gap: 14 }}
+                >
+                  <ScrollView
+                    horizontal
+                    pagingEnabled
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 10 }}
+                  >
+                    {(viewingGalleryDish.imageUrls && viewingGalleryDish.imageUrls.length > 0
+                      ? viewingGalleryDish.imageUrls
+                      : [
+                          viewingGalleryDish.imageUrl ||
+                            "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&auto=format&fit=crop&q=80",
+                        ]
+                    ).map((uri, idx, arr) => (
+                      <View key={`${uri}-${idx}`} className="relative">
+                        <Image
+                          source={{ uri }}
+                          style={{ width: 280, height: 210, borderRadius: 16 }}
+                          className="bg-gray-100"
+                          resizeMode="cover"
+                        />
+                        {arr.length > 1 ? (
+                          <View className="absolute bottom-2 right-2 bg-black/65 px-2 py-0.5 rounded-full">
+                            <Text className="text-[10px] font-bold text-white">
+                              {idx + 1} / {arr.length}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    ))}
+                  </ScrollView>
+
+                  <View className="bg-gray-50 border border-gray-200/80 rounded-2xl p-3.5 gap-2.5">
+                    <View>
+                      <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                        Serving Size
+                      </Text>
+                      <Text className="text-xs font-semibold text-gray-900 mt-0.5">
+                        {viewingGalleryDish.servingSize || "Standard single serving"}
+                      </Text>
+                    </View>
+                    <View className="pt-2 border-t border-gray-200/70">
+                      <Text className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                        Allergy / Dietary Caution
+                      </Text>
+                      <Text className="text-xs text-gray-700 leading-5 mt-0.5">
+                        {viewingGalleryDish.allergyCaution || "No specific allergy caution listed."}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Pressable
+                    onPress={() => {
+                      const target = viewingGalleryDish;
+                      setViewingGalleryDish(null);
+                      handleQuickAddDish(target);
+                    }}
+                    className="h-11 rounded-xl bg-[#EA5410] items-center justify-center active:opacity-90"
+                  >
+                    <Text className="text-xs font-black text-white">
+                      Add to Basket (₱{viewingGalleryDish.price.toFixed(2)})
+                    </Text>
+                  </Pressable>
+                </ScrollView>
+              </>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
+      {/* 12. GUEST GATE MODAL */}
       <GuestGateModal
         visible={showGuestGate}
         onClose={() => setShowGuestGate(false)}

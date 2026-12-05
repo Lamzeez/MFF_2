@@ -30,7 +30,7 @@ export interface CreateOrderPayload {
     price: number; // in pesos
     quantity: number;
   }[];
-  fulfillmentType: "delivery" | "pickup";
+  fulfillmentType: "delivery" | "pickup" | "dine_in";
   paymentMethod: "cod" | "gcash";
   deliveryAddress: string;
   barangay: string;
@@ -71,7 +71,7 @@ export interface LiveOrder {
   riderName?: string;
   riderPhone?: string;
   status: OrderStatus;
-  fulfillmentType: "delivery" | "pickup";
+  fulfillmentType: "delivery" | "pickup" | "dine_in";
   paymentMethod: "cod" | "gcash";
   subtotal: number;
   deliveryFee: number;
@@ -167,7 +167,7 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     riderName: row.rider?.display_name || row.rider_profiles?.display_name,
     riderPhone: row.rider?.contact_phone || row.rider_profiles?.contact_phone,
     status: row.status as OrderStatus,
-    fulfillmentType: row.fulfillment_type as "delivery" | "pickup",
+    fulfillmentType: row.fulfillment_type as "delivery" | "pickup" | "dine_in",
     paymentMethod: row.payment_method as "cod" | "gcash",
     subtotal: Math.round(row.subtotal_centavos / 100),
     deliveryFee: Math.round(row.delivery_fee_centavos / 100),
@@ -313,7 +313,11 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
 
   const safeDeliveryAddress =
     (payload.deliveryAddress || "").trim() ||
-    (payload.fulfillmentType === "pickup" ? "Store Counter Pickup" : "Mati City");
+    (payload.fulfillmentType === "dine_in"
+      ? "Dine-In (In-Store)"
+      : payload.fulfillmentType === "pickup"
+        ? "Store Counter Pickup"
+        : "Mati City");
   const safeBarangay = (payload.barangay || "").trim() || "Central (Poblacion)";
 
   // 1. Insert Order (persists exact customer_latitude / customer_longitude when available)
@@ -573,7 +577,7 @@ export function isDeliveryUnclaimedEscalated(
   status: OrderStatus,
   updatedAt?: string | null,
   riderId?: string | null,
-  fulfillmentType: "delivery" | "pickup" = "delivery",
+  fulfillmentType: "delivery" | "pickup" | "dine_in" = "delivery",
   maxMinutes: number = UNCLAIMED_DELIVERY_ESCALATION_MINUTES,
   nowMs: number = Date.now()
 ): boolean {

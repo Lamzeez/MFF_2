@@ -277,10 +277,10 @@ test("Phase 92: Merchant Portal enforces true fixed-height containers, dropdown 
   const paymongoSvcSrc = fs.readFileSync(path.join(root, "services/paymongo.ts"), "utf-8");
 
   assert.equal(billingSrc.includes("style={{ height: 300 }}"), true);
-  assert.equal(revenueSrc.includes("style={{ height: 320 }}"), true);
+  assert.equal(revenueSrc.includes("{ maxHeight: 320 }"), true);
   assert.equal(overviewSrc.includes("{ height: 420 }"), true);
   assert.equal(overviewSrc.includes("{ height: 380 }"), true);
-  assert.equal(reviewsSectionSrc.includes("style={{ height: 340 }}"), true);
+  assert.equal(reviewsSectionSrc.includes("{ maxHeight: 340 }"), true);
   assert.equal(menuSrc.includes("{ height: 460 }"), true);
 
   // Reviews live in Store Profile page, not Overview
@@ -426,9 +426,9 @@ test("Phase 99: Store Admin uses collapsible left sidebar drawer, persistent cro
   assert.equal(layoutSrc.includes("BASE_MERCHANT_NAV_ITEMS, STORE_PROFILE_NAV_ITEM"), true);
   assert.equal(layoutSrc.includes("handleOpenNotifications"), true);
   assert.equal(layoutSrc.includes("Switch store section"), false);
-  // Drawer modal avoids statusBarTranslucent overlap & flush Android bottom footer + BackHandler restores recent tab
+  // Drawer modal avoids statusBarTranslucent overlap & respects Android/iOS safe-area insets + BackHandler restores recent tab
   assert.equal(layoutSrc.includes("statusBarTranslucent"), false);
-  assert.equal(layoutSrc.includes('Platform.OS === "ios" ? Math.max(insets.bottom, 8) : 0'), true);
+  assert.equal(layoutSrc.includes('Platform.OS !== "web" ? Math.max(insets.bottom, 12) : 0'), true);
   assert.equal(layoutSrc.includes("BackHandler.addEventListener"), true);
   assert.equal(layoutSrc.includes("tabHistoryRef"), true);
   // Cross-tab Notifications modal mounted in _layout.tsx (no forced redirect back to Overview) + persistent read state
@@ -518,6 +518,43 @@ test("Phase 100: Menu Manager uses right-aligned Add New Item, aligned filters, 
   assert.equal(storageSrc.includes("toBinaryUploadBody"), true);
   assert.equal(storageSrc.includes("arrayBuffer"), true);
   assert.equal(catalogSrc.includes("permission denied"), true);
+  assert.equal(catalogSrc.includes("image_urls"), true);
+  assert.equal(catalogSrc.includes("allergy_caution"), true);
+  assert.equal(catalogSrc.includes("serving_size"), true);
+  assert.equal(menuSrc.includes("Allergy / Dietary Caution"), true);
+  assert.equal(menuSrc.includes("Serving Size"), true);
+  assert.equal(menuSrc.includes("0.0 (0)"), true);
+  assert.equal(menuSrc.includes("MAX_DISH_GALLERY_PHOTOS = 6"), true);
+  assert.equal(menuSrc.includes("Add More Photos"), true);
+  assert.equal(menuSrc.includes("All Dish Photos"), true);
+  assert.equal(menuSrc.includes("Another Angle"), false);
+
+  // Store Admin Dashboard & Revenue display real customer & rider names via participant RLS
+  const profilesRlsMigration = fs.readFileSync(
+    path.join(root, "supabase/migrations/20261204000700_merchant_read_order_participant_profiles.sql"),
+    "utf-8"
+  );
+  const dashboardSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/index.tsx"), "utf-8");
+  const revenueSrc = fs.readFileSync(path.join(root, "app/(web)/dashboard/revenue.tsx"), "utf-8");
+  assert.equal(profilesRlsMigration.includes("profiles_merchant_order_participants"), true);
+  assert.equal(profilesRlsMigration.includes("o.rider_id = profiles.id"), true);
+  assert.equal(dashboardSrc.includes("order.customerName"), true);
+  assert.equal(dashboardSrc.includes("order.riderName"), true);
+  assert.equal(revenueSrc.includes("ord.riderName"), true);
+  assert.equal(revenueSrc.includes("ord.customerName"), true);
+
+  // Store Check-In QR Code on Store Profile with 30-day cooldown + Barangay auto-pin + StoreReviewsSection layout
+  const profileSrc2 = fs.readFileSync(path.join(root, "app/(web)/dashboard/profile.tsx"), "utf-8");
+  const reviewsSectionSrc = fs.readFileSync(
+    path.join(root, "components/merchant/StoreReviewsSection.tsx"),
+    "utf-8"
+  );
+  assert.equal(profileSrc2.includes("Store Check-In QR Code"), true);
+  assert.equal(profileSrc2.includes("generateStoreCheckInQr"), true);
+  assert.equal(profileSrc2.includes("getBarangayDefaultCoordinates(b)"), true);
+  assert.equal(profileSrc2.includes("Storefront preview shown to customers."), false);
+  assert.equal(reviewsSectionSrc.includes('textAlignVertical: "center"'), true);
+  assert.equal(reviewsSectionSrc.includes("minWidth={128}"), true);
   assert.equal(resolveSafeImageMimeType("text/plain", "file:///photo.jpg"), "image/jpeg");
   assert.equal(resolveSafeImageMimeType(undefined, "file:///dish.png"), "image/png");
   assert.equal(resolveSafeImageMimeType("image/webp", "file:///dish.webp"), "image/webp");
@@ -544,4 +581,57 @@ test("Phase 100: Menu Manager uses right-aligned Add New Item, aligned filters, 
   // Zero emojis in Menu Manager
   const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
   assert.equal(emojiRegex.test(menuSrc), false);
+});
+
+test("Phase 104: Store Profile supports live interactive pinned map editing (merchant) and live map preview (customer)", () => {
+  const root = process.cwd();
+  const catalogSrc = fs.readFileSync(path.join(root, "services/catalog.ts"), "utf-8");
+  const nativePickerSrc = fs.readFileSync(
+    path.join(root, "components/auth/StoreMapPicker.tsx"),
+    "utf-8"
+  );
+  const webPickerSrc = fs.readFileSync(
+    path.join(root, "components/auth/StoreMapPicker.web.tsx"),
+    "utf-8"
+  );
+  const profileSrc = fs.readFileSync(
+    path.join(root, "app/(web)/dashboard/profile.tsx"),
+    "utf-8"
+  );
+  const customerStoreSrc = fs.readFileSync(
+    path.join(root, "app/(mobile)/store/[id].tsx"),
+    "utf-8"
+  );
+
+  // Catalog persistence converts lat/lng to PostGIS POINT
+  assert.equal(catalogSrc.includes("SRID=4326;POINT("), true);
+
+  // Both native & web StoreMapPicker support click-to-place and draggable pin
+  assert.equal(nativePickerSrc.includes("WebView"), true);
+  assert.equal(nativePickerSrc.includes("draggable: isEditable"), true);
+  assert.equal(nativePickerSrc.includes("MFF_STORE_PIN_CHANGED"), true);
+  assert.equal(webPickerSrc.includes("draggable: isEditable"), true);
+  assert.equal(webPickerSrc.includes("MFF_STORE_PIN_CHANGED"), true);
+
+  // Store Admin Profile wires StoreMapPicker, address geocoding, locked view/edit mode, and saves lat/lng
+  assert.equal(profileSrc.includes("<StoreMapPicker"), true);
+  assert.equal(profileSrc.includes("editable={false}"), true);
+  assert.equal(profileSrc.includes("Edit Profile"), true);
+  assert.equal(profileSrc.includes("hasUnsavedChanges"), true);
+  assert.equal(profileSrc.includes("handleCancelEdit"), true);
+  assert.equal(profileSrc.includes("handleLocateAddress"), true);
+  assert.equal(profileSrc.includes("Locate on Map"), true);
+  assert.equal(profileSrc.includes("latitude,\n      longitude"), true);
+  assert.equal(nativePickerSrc.includes("__MFF_SET_EDITABLE"), true);
+  assert.equal(webPickerSrc.includes("MFF_SET_EDITABLE"), true);
+
+  // Customer Store Profile renders pinned location map preview
+  assert.equal(customerStoreSrc.includes("<MatiInteractiveMap"), true);
+  assert.equal(customerStoreSrc.includes("Pinned Store Location"), true);
+
+  // Zero emojis in Store Profile & StoreMapPicker
+  const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  assert.equal(emojiRegex.test(profileSrc), false);
+  assert.equal(emojiRegex.test(nativePickerSrc), false);
+  assert.equal(emojiRegex.test(webPickerSrc), false);
 });

@@ -1,21 +1,157 @@
-import React, { useEffect } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Tabs, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../../context/AuthContext";
+import { useSession } from "../../../context/SessionContext";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { View, Platform, useWindowDimensions } from "react-native";
+import { AppState, View, Platform, useWindowDimensions } from "react-native";
+import * as Location from "expo-location";
 import { ENFORCE_STRICT_PLATFORM_GUARDS, isDesktopDevice } from "../../../lib/platform-policy";
 import {
   initializeNotificationChannels,
   registerForPushNotificationsAsync,
   setupNotificationResponseListener,
 } from "../../../services/device-notifications";
+import {
+  DINE_IN_EXIT_RADIUS_METERS,
+  completeDineInVisit,
+  fetchActiveDineInVisits,
+  isWithinStoreRadiusMeters,
+} from "../../../services/visits";
+import { fetchCustomerOrders, type LiveOrder } from "../../../services/orders";
+import { fetchOrderReview } from "../../../services/reviews";
+import { PostDeliveryRatingModal } from "../../../components/orders/PostDeliveryRatingModal";
 
 export default function MobileTabsLayout() {
   const { width } = useWindowDimensions();
   const router = useRouter();
   const { isLoggedIn, user } = useAuth();
+  const { identity } = useSession();
   const insets = useSafeAreaInsets();
+  const [dineInPromptOrder, setDineInPromptOrder] = useState<LiveOrder | null>(null);
+  const checkingGeofenceRef = useRef(false);
+
+  const personalizationEnabled = identity?.profile?.personalization_consent !== false;
+
+  const evaluateDineInExitGeofence = useCallback(
+    async (coords?: { latitude: number; longitude: number } | null) => {
+      if (!isLoggedIn || !user?.id || !personalizationEnabled || checkingGeofenceRef.current) {
+        return;
+      }
+      checkingGeofenceRef.current = true;
+      try {
+        const activeVisits = await fetchActiveDineInVisits();
+        if (activeVisits.length === 0) return;
+
+        let liveCoords = coords || null;
+        if (!liveCoords) {
+          if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.geolocation) {
+            liveCoords = await new Promise<{ latitude: number; longitude: number } | null>(
+              (resolve) => {
+                navigator.geolocation.getCurrentPosition(
+                  (pos) =>
+                    resolve({
+                      latitude: pos.coords.latitude,
+                      longitude: pos.coords.longitude,
+                    }),
+                  () => resolve(null),
+                  { enableHighAccuracy: false, timeout: 4000, maximumAge: 30000 }
+                );
+              }
+            );
+          } else {
+            const perm = await Location.getForegroundPermissionsAsync();
+            if (perm.status === "granted") {
+              const pos = await Location.getCurrentPositionAsync({
+                accuracy: Location.Accuracy.Balanced,
+              });
+              liveCoords = {
+                latitude: pos.coords.latitude,
+                longitude: pos.coords.longitude,
+              };
+            }
+          }
+        }
+        if (!liveCoords) return;
+
+        for (const visit of activeVisits) {
+          if (!visit.storeCoords) continue;
+          const { within } = isWithinStoreRadiusMeters(
+            liveCoords,
+            visit.storeCoords,
+            DINE_IN_EXIT_RADIUS_METERS
+          );
+          if (within) continue;
+
+          // User has left the store's 100m+ geofence
+          const orders = await fetchCustomerOrders();
+          const candidateOrder = orders.find(
+            (o) =>
+              o.storeId === visit.storeId &&
+              o.fulfillmentType === "dine_in" &&
+              o.status === "delivered"
+          );
+
+          await completeDineInVisit(visit.id);
+
+          if (candidateOrder) {
+            const existingReview = await fetchOrderReview(candidateOrder.id).catch(() => null);
+            if (!existingReview) {
+              setDineInPromptOrder(candidateOrder);
+              break;
+            }
+          }
+        }
+      } catch {
+        // Silent non-blocking geofence check
+      } finally {
+        checkingGeofenceRef.current = false;
+      }
+    },
+    [isLoggedIn, user?.id, personalizationEnabled]
+  );
+
+  useEffect(() => {
+    if (!isLoggedIn || !user?.id || !personalizationEnabled) return;
+
+    void evaluateDineInExitGeofence();
+
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        void evaluateDineInExitGeofence();
+      }
+    });
+
+    let locationSub: Location.LocationSubscription | null = null;
+    if (Platform.OS !== "web") {
+      Location.getForegroundPermissionsAsync()
+        .then((perm) => {
+          if (perm.status !== "granted") return null;
+          return Location.watchPositionAsync(
+            {
+              accuracy: Location.Accuracy.Balanced,
+              distanceInterval: 35,
+              timeInterval: 20000,
+            },
+            (pos) => {
+              void evaluateDineInExitGeofence({
+                latitude: pos.coords.latitude,
+                longitude: pos.coords.longitude,
+              });
+            }
+          );
+        })
+        .then((sub) => {
+          locationSub = sub;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      appStateSub.remove();
+      locationSub?.remove();
+    };
+  }, [isLoggedIn, user?.id, personalizationEnabled, evaluateDineInExitGeofence]);
 
   useEffect(() => {
     initializeNotificationChannels();
@@ -41,6 +177,7 @@ export default function MobileTabsLayout() {
     Platform.OS === "web" && width >= 900 ? Math.max(0, Math.round((width - 720) / 2)) : 0;
 
   return (
+    <>
     <Tabs
       initialRouteName="discover"
       backBehavior="history"
@@ -205,5 +342,21 @@ export default function MobileTabsLayout() {
         }}
       />
     </Tabs>
+
+    {dineInPromptOrder ? (
+      <PostDeliveryRatingModal
+        visible={Boolean(dineInPromptOrder)}
+        onClose={() => setDineInPromptOrder(null)}
+        orderId={dineInPromptOrder.id}
+        orderNumber={dineInPromptOrder.orderNumber}
+        storeId={dineInPromptOrder.storeId}
+        storeName={dineInPromptOrder.storeName}
+        orderItems={dineInPromptOrder.items}
+        onReviewSubmitted={() => {
+          setDineInPromptOrder(null);
+        }}
+      />
+    ) : null}
+    </>
   );
 }

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -14,6 +14,7 @@ import { usePrompt } from "../../context/PromptContext";
 import {
   COURIER_COMPLIMENT_OPTIONS,
   CourierCompliment,
+  submitOrderMenuItemRatings,
   submitOrderReview,
   OrderReview,
 } from "../../services/reviews";
@@ -27,6 +28,7 @@ interface PostDeliveryRatingModalProps {
   storeName: string;
   riderId?: string | null;
   riderName?: string;
+  orderItems?: Array<{ menuItemId?: string | null; name: string; quantity?: number }>;
   onReviewSubmitted?: (review: OrderReview) => void;
 }
 
@@ -39,17 +41,39 @@ export function PostDeliveryRatingModal({
   storeName,
   riderId,
   riderName,
+  orderItems,
   onReviewSubmitted,
 }: PostDeliveryRatingModalProps) {
   const { showError, showSuccess } = usePrompt();
   const [foodRating, setFoodRating] = useState<number>(5);
   const [riderRating, setRiderRating] = useState<number>(5);
+  const [dishRatings, setDishRatings] = useState<Record<string, number>>({});
   const [selectedCompliments, setSelectedCompliments] = useState<CourierCompliment[]>([
     "⚡ Fast Delivery",
   ]);
   const [reviewText, setReviewText] = useState<string>("");
   const [postToCommunity, setPostToCommunity] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+
+  const ratableDishes = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ menuItemId: string; name: string }> = [];
+    for (const item of orderItems || []) {
+      if (!item.menuItemId || seen.has(item.menuItemId)) continue;
+      seen.add(item.menuItemId);
+      list.push({ menuItemId: item.menuItemId, name: item.name });
+    }
+    return list;
+  }, [orderItems]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const defaults: Record<string, number> = {};
+    for (const dish of ratableDishes) {
+      defaults[dish.menuItemId] = 5;
+    }
+    setDishRatings(defaults);
+  }, [visible, orderId, ratableDishes]);
 
   const toggleCompliment = (compliment: CourierCompliment) => {
     setSelectedCompliments((prev) =>
@@ -73,6 +97,18 @@ export function PostDeliveryRatingModal({
         riderCompliments: selectedCompliments,
         postToCommunity,
       });
+
+      if (ratableDishes.length > 0) {
+        const dishPayloads = ratableDishes
+          .map((dish) => ({
+            menuItemId: dish.menuItemId,
+            rating: dishRatings[dish.menuItemId] || 0,
+          }))
+          .filter((entry) => entry.rating >= 1 && entry.rating <= 5);
+        if (dishPayloads.length > 0) {
+          await submitOrderMenuItemRatings(orderId, storeId, dishPayloads);
+        }
+      }
 
       if (onReviewSubmitted) {
         onReviewSubmitted(review);
@@ -174,6 +210,66 @@ export function PostDeliveryRatingModal({
                   : "Poor Experience"}
               </Text>
             </View>
+
+            {/* 1b. Individual Ordered Dish Ratings */}
+            {ratableDishes.length > 0 && (
+              <View className="bg-white p-4 rounded-2xl border border-gray-200 mb-4">
+                <View className="flex-row items-center gap-2 mb-2.5">
+                  <View className="w-7 h-7 rounded-full bg-amber-100 items-center justify-center">
+                    <Ionicons name="fast-food-outline" size={14} color="#D97706" />
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-xs font-bold text-gray-500 uppercase">
+                      Rate Each Dish
+                    </Text>
+                    <Text className="text-[11px] text-gray-500">
+                      Helps other diners know which menu items are great
+                    </Text>
+                  </View>
+                </View>
+
+                <View className="gap-2.5">
+                  {ratableDishes.map((dish) => {
+                    const currentStars = dishRatings[dish.menuItemId] ?? 5;
+                    return (
+                      <View
+                        key={dish.menuItemId}
+                        className="flex-row items-center justify-between gap-2 bg-gray-50 border border-gray-100 rounded-xl px-3 py-2"
+                      >
+                        <Text
+                          className="text-xs font-bold text-gray-900 flex-1"
+                          numberOfLines={1}
+                        >
+                          {dish.name}
+                        </Text>
+                        <View className="flex-row items-center gap-1 shrink-0">
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <Pressable
+                              key={star}
+                              onPress={() =>
+                                setDishRatings((prev) => ({
+                                  ...prev,
+                                  [dish.menuItemId]: star,
+                                }))
+                              }
+                              accessibilityRole="button"
+                              accessibilityLabel={`Rate ${dish.name} ${star} stars`}
+                              className="p-0.5"
+                            >
+                              <Ionicons
+                                name={star <= currentStars ? "star" : "star-outline"}
+                                size={18}
+                                color={star <= currentStars ? "#F59E0B" : "#D1D5DB"}
+                              />
+                            </Pressable>
+                          ))}
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
 
             {/* 2. Courier Rating Section (if delivery was fulfilled by a rider) */}
             {hasCourier && (

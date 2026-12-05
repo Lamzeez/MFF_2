@@ -1,12 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
   validateStarRating,
   computeRatingSummary,
+  computeMenuItemRatingsMap,
   computeStoreDetailedRatingSummary,
   COURIER_COMPLIMENT_OPTIONS,
   SubmitReviewPayload,
 } from "../../services/reviews";
+import {
+  buildPersonalizationSignals,
+  rankDishesForPersonalization,
+} from "../../lib/personalization";
+import {
+  DINE_IN_CHECKIN_RADIUS_METERS,
+  isWithinStoreRadiusMeters,
+} from "../../services/visits";
 import { canStoreViewCustomerReviews } from "../../lib/subscription-tiers";
 
 test("validateStarRating strictly validates integer star ratings between 1 and 5", () => {
@@ -140,4 +151,153 @@ test("canStoreViewCustomerReviews enforces plan entitlement gating", () => {
   assert.equal(canStoreViewCustomerReviews("Standard"), true);
   assert.equal(canStoreViewCustomerReviews("commercial"), true);
   assert.equal(canStoreViewCustomerReviews("Commercial"), true);
+});
+
+test("computeMenuItemRatingsMap aggregates per-dish averages and counts accurately", () => {
+  const map = computeMenuItemRatingsMap([
+    { menu_item_id: "dish-1", rating: 5 },
+    { menu_item_id: "dish-1", rating: 4 },
+    { menu_item_id: "dish-1", rating: 5 },
+    { menu_item_id: "dish-2", rating: 3 },
+    { menu_item_id: "dish-2", rating: 4 },
+    { menu_item_id: "dish-bad", rating: 99 }, // invalid rating ignored
+  ]);
+
+  assert.equal(map["dish-1"].averageRating, 4.7);
+  assert.equal(map["dish-1"].totalReviews, 3);
+  assert.equal(map["dish-2"].averageRating, 3.5);
+  assert.equal(map["dish-2"].totalReviews, 2);
+  assert.equal(map["dish-bad"], undefined);
+});
+
+test("Per-menu-item dish ratings migration and UI flows are wired across Store Profile, Orders, and Menu Manager", () => {
+  const root = process.cwd();
+  const migrationSrc = fs.readFileSync(
+    path.join(root, "supabase/migrations/20261204000300_menu_item_reviews.sql"),
+    "utf-8"
+  );
+  const storeSrc = fs.readFileSync(
+    path.join(root, "app/(mobile)/store/[id].tsx"),
+    "utf-8"
+  );
+  const dishModalSrc = fs.readFileSync(
+    path.join(root, "components/reviews/DishRatingModal.tsx"),
+    "utf-8"
+  );
+  const postDeliverySrc = fs.readFileSync(
+    path.join(root, "components/orders/PostDeliveryRatingModal.tsx"),
+    "utf-8"
+  );
+  const ordersSrc = fs.readFileSync(
+    path.join(root, "app/(mobile)/(tabs)/orders.tsx"),
+    "utf-8"
+  );
+  const menuSrc = fs.readFileSync(
+    path.join(root, "app/(web)/dashboard/menu.tsx"),
+    "utf-8"
+  );
+
+  assert.equal(migrationSrc.includes("create table if not exists public.menu_item_reviews"), true);
+  assert.equal(migrationSrc.includes("enable row level security"), true);
+  assert.equal(storeSrc.includes("<DishRatingModal"), true);
+  assert.equal(storeSrc.includes("Rate dish"), true);
+  assert.equal(dishModalSrc.includes("submitMenuItemRating"), true);
+  assert.equal(postDeliverySrc.includes("submitOrderMenuItemRatings"), true);
+  assert.equal(postDeliverySrc.includes("Rate Each Dish"), true);
+  assert.equal(ordersSrc.includes("orderItems={selectedRatingOrder.items}"), true);
+  assert.equal(menuSrc.includes("item.reviewCount"), true);
+  assert.equal(menuSrc.includes("Customer Dish Reviews"), true);
+  assert.equal(menuSrc.includes("fetchMenuItemReviews"), true);
+
+  // Verified-buyer-only gating in RLS, service, and Store Profile modal
+  const verifiedMigrationSrc = fs.readFileSync(
+    path.join(root, "supabase/migrations/20261204000400_enforce_verified_dish_ratings.sql"),
+    "utf-8"
+  );
+  const reviewsSrc = fs.readFileSync(path.join(root, "services/reviews.ts"), "utf-8");
+  assert.equal(verifiedMigrationSrc.includes("o.status = 'delivered'"), true);
+  assert.equal(verifiedMigrationSrc.includes("oi.menu_item_id = menu_item_reviews.menu_item_id"), true);
+  assert.equal(reviewsSrc.includes("hasCustomerPurchasedMenuItem"), true);
+  assert.equal(storeSrc.includes("fetchCustomerPurchasedMenuItemIds"), true);
+  assert.equal(dishModalSrc.includes("Verified Buyers Only"), true);
+
+  // Personalization utilizes diner's dish ratings when enabled, preserves default order when paused
+  const dishes = [
+    { id: 1, menuItemId: "dish-low", name: "Low Rated Dish", storeId: "s1", category: "Meals" },
+    { id: 2, menuItemId: "dish-high", name: "High Rated Dish", storeId: "s1", category: "Meals" },
+  ];
+  const signalsOn = buildPersonalizationSignals({
+    enabled: true,
+    visits: [],
+    orders: [],
+    storesById: {},
+    dishRatings: [
+      { menuItemId: "dish-low", storeId: "s1", rating: 1, category: "Meals" },
+      { menuItemId: "dish-high", storeId: "s1", rating: 5, category: "Meals" },
+    ],
+  });
+  const rankedOn = rankDishesForPersonalization(dishes, signalsOn);
+  assert.equal(rankedOn[0].menuItemId, "dish-high");
+
+  const signalsOff = buildPersonalizationSignals({
+    enabled: false,
+    visits: [],
+    orders: [],
+    storesById: {},
+    dishRatings: [
+      { menuItemId: "dish-low", storeId: "s1", rating: 1, category: "Meals" },
+      { menuItemId: "dish-high", storeId: "s1", rating: 5, category: "Meals" },
+    ],
+  });
+  const rankedOff = rankDishesForPersonalization(dishes, signalsOff);
+  assert.equal(rankedOff[0].menuItemId, "dish-low");
+});
+
+test("Phase 106: 100m QR dine-in check-in, Dine-In Order Option 1A Confirm, and >100m exit rating prompt", () => {
+  const storeCoords = { latitude: 6.9551, longitude: 126.2166 };
+  const inside = isWithinStoreRadiusMeters(
+    { latitude: 6.9554, longitude: 126.2168 },
+    storeCoords,
+    DINE_IN_CHECKIN_RADIUS_METERS
+  );
+  assert.equal(inside.within, true);
+  assert.ok(inside.distanceMeters <= 100);
+
+  const outside = isWithinStoreRadiusMeters(
+    { latitude: 6.958, longitude: 126.2166 },
+    storeCoords,
+    DINE_IN_CHECKIN_RADIUS_METERS
+  );
+  assert.equal(outside.within, false);
+  assert.ok(outside.distanceMeters > 100);
+
+  const root = process.cwd();
+  const migrationSrc = fs.readFileSync(
+    path.join(root, "supabase/migrations/20261204000500_dine_in_orders_and_qr_geofence.sql"),
+    "utf-8"
+  );
+  const checkoutSrc = fs.readFileSync(
+    path.join(root, "components/checkout/CheckoutSheet.tsx"),
+    "utf-8"
+  );
+  const dashboardSrc = fs.readFileSync(
+    path.join(root, "app/(web)/dashboard/index.tsx"),
+    "utf-8"
+  );
+  const tabsLayoutSrc = fs.readFileSync(
+    path.join(root, "app/(mobile)/(tabs)/_layout.tsx"),
+    "utf-8"
+  );
+  const discoverSrc = fs.readFileSync(
+    path.join(root, "app/(mobile)/(tabs)/discover.tsx"),
+    "utf-8"
+  );
+
+  assert.equal(migrationSrc.includes("'dine_in'"), true);
+  assert.equal(migrationSrc.includes("rating_prompted_at"), true);
+  assert.equal(checkoutSrc.includes("Dine-In"), true);
+  assert.equal(dashboardSrc.includes("Confirm Dine-In"), true);
+  assert.equal(discoverSrc.includes("DINE_IN_CHECKIN_RADIUS_METERS"), true);
+  assert.equal(tabsLayoutSrc.includes("evaluateDineInExitGeofence"), true);
+  assert.equal(tabsLayoutSrc.includes("PostDeliveryRatingModal"), true);
 });

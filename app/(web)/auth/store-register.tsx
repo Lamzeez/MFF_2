@@ -13,6 +13,7 @@ import {
   View,
 } from "react-native";
 import { Link, useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useSession } from "../../../context/SessionContext";
@@ -988,37 +989,43 @@ export default function StoreRegister() {
   const openMinutes = parseOperatingTimeMinutes(openTime);
 
   return (
-    <View className="flex-1 bg-[#F8FAFC]">
+    <SafeAreaView className="flex-1 bg-[#F8FAFC]" edges={["top", "bottom"]}>
+      {/* Sticky Top Navigation Strip: Back to Home Top-Left & Branding Top-Right */}
+      <View className="w-full bg-[#F8FAFC] border-b border-gray-200/70 z-20">
+        <View className="w-full max-w-[920px] self-center px-5 sm:px-6 lg:px-8 py-3 flex-row items-center justify-between gap-3">
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => router.replace("/welcome")}
+            className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 active:bg-gray-100 shadow-2xs cursor-pointer"
+          >
+            <Ionicons name="arrow-back" size={12} color="#374151" />
+            <Text className="text-[11px] font-semibold text-gray-700">Back to Welcome Page</Text>
+          </Pressable>
+
+          <View className="flex-row items-center gap-2">
+            <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
+              <Image
+                source={mffLogo}
+                style={{ width: 22, height: 22, borderRadius: 4 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
+            </View>
+            <Text className="text-gray-900 text-sm font-bold tracking-tight">
+              Mati FoodFinder
+            </Text>
+          </View>
+        </View>
+      </View>
+
       <ScrollView
         ref={scrollViewRef}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ flexGrow: 1 }}
       >
-        <View className="w-full max-w-[920px] self-center px-5 sm:px-6 lg:px-8 py-6">
-          {/* Top Navigation Strip: Back to Home Top-Left & Branding Top-Right */}
-          <View className="flex-row flex-wrap items-center justify-between gap-3 mb-6">
-            <Link href="/" asChild>
-              <Pressable className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 transition-colors shadow-2xs">
-                <Ionicons name="arrow-back" size={12} color="#374151" />
-                <Text className="text-[11px] font-semibold text-gray-700">Back to Home</Text>
-              </Pressable>
-            </Link>
-
-            <View className="flex-row items-center gap-2">
-              <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
-                <Image
-                  source={mffLogo}
-                  style={{ width: 22, height: 22, borderRadius: 4 }}
-                  resizeMode="contain"
-                  accessibilityLabel="Mati FoodFinder logo"
-                />
-              </View>
-              <Text className="text-gray-900 text-sm font-bold tracking-tight">
-                Mati FoodFinder
-              </Text>
-            </View>
-          </View>
+        <View className="w-full max-w-[920px] self-center px-5 sm:px-6 lg:px-8 py-5">
 
           {/* Header */}
           <View className="mb-5">
@@ -1693,7 +1700,7 @@ export default function StoreRegister() {
                       color={termsAgreed ? "#EA5410" : "#6B7280"}
                     />
                   </Pressable>
-                  <Text className="text-xs sm:text-[13px] text-gray-800 text-center">
+                  <Text className="flex-1 text-xs sm:text-[13px] text-gray-700 leading-5">
                     <Text
                       onPress={() => setTermsAgreed(!termsAgreed)}
                       className="cursor-pointer"
@@ -1702,7 +1709,7 @@ export default function StoreRegister() {
                     </Text>
                     <Text
                       onPress={() => setShowTermsModal(true)}
-                      className="font-bold text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                      className="font-bold text-blue-600 cursor-pointer"
                     >
                       Privacy Policy
                     </Text>
@@ -1714,7 +1721,7 @@ export default function StoreRegister() {
                     </Text>
                     <Text
                       onPress={() => setShowTermsModal(true)}
-                      className="font-bold text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                      className="font-bold text-blue-600 cursor-pointer"
                     >
                       Terms & Conditions
                     </Text>
@@ -1751,15 +1758,18 @@ export default function StoreRegister() {
                   )}
                 </Pressable>
 
-                <View className="flex-row flex-wrap justify-center gap-1">
+                <View className="flex-row flex-wrap justify-center items-center gap-1 pb-2">
                   <Text className="text-xs text-gray-500">Already have a merchant account?</Text>
-                  <Link href="/(web)/auth/store-login" asChild>
-                    <Pressable>
-                      <Text className="text-xs text-[#EA5410] font-semibold hover:underline">
-                        Log In
-                      </Text>
-                    </Pressable>
-                  </Link>
+                  <Pressable
+                    accessibilityRole="button"
+                    hitSlop={8}
+                    onPress={() => router.push("/(web)/auth/store-login")}
+                    className="cursor-pointer py-0.5"
+                  >
+                    <Text className="text-xs text-[#EA5410] font-semibold">
+                      Sign In
+                    </Text>
+                  </Pressable>
                 </View>
               </View>
             </View>
@@ -1852,6 +1862,6 @@ export default function StoreRegister() {
         }}
         onCancel={() => setShowExistingAccountModal(false)}
       />
-    </View>
+    </SafeAreaView>
   );
 }

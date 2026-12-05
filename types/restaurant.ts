@@ -9,10 +9,10 @@ export type StoreCatalogEdit = Pick<Store, "name" | "description" | "public_phon
   table_capacity?: number;
   reservations_enabled?: boolean;
 };
-export type MenuItemCreate = Pick<MenuItem, "store_id" | "name" | "description" | "price_centavos" | "currency" | "is_published" | "is_available"> & Partial<Pick<MenuItem, "image_url" | "category">> & {
+export type MenuItemCreate = Pick<MenuItem, "store_id" | "name" | "description" | "price_centavos" | "currency" | "is_published" | "is_available"> & Partial<Pick<MenuItem, "image_url" | "image_urls" | "allergy_caution" | "serving_size" | "category">> & {
   modifiers?: DishModifierGroup[];
 };
-export type MenuItemEdit = Partial<Pick<MenuItem, "name" | "description" | "price_centavos" | "image_url" | "category" | "is_published" | "is_available" | "archived_at">> & {
+export type MenuItemEdit = Partial<Pick<MenuItem, "name" | "description" | "price_centavos" | "image_url" | "image_urls" | "allergy_caution" | "serving_size" | "category" | "is_published" | "is_available" | "archived_at">> & {
   modifiers?: DishModifierGroup[];
 };
 
@@ -73,9 +73,13 @@ export interface FoodItem {
   available: boolean;
   category: string;
   rating: string;
+  reviewCount?: number;
   deliveryTime: string;
   emoji?: string;
   description?: string;
+  allergyCaution?: string;
+  servingSize?: string;
   imageUrl?: string;
+  imageUrls?: string[];
   modifiers?: DishModifierGroup[];
 }

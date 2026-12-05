@@ -11,6 +11,8 @@ export const MAX_MENU_ITEM_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_STORE_MEDIA_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_MENU_ITEM_PRICE_PHP = 50000;
 export const MIN_MENU_ITEM_PRICE_PHP = 1;
+export const MIN_DISH_SERVING_SIZE = 1;
+export const MAX_DISH_SERVING_SIZE = 30;
 
 const OPERATING_TIME_SLOT_SET = new Set<string>(STORE_OPERATING_TIME_OPTIONS);
 
@@ -80,6 +82,32 @@ export function filterMenuItemDescriptionInput(raw: string): string {
   return stripControlChars(raw).slice(0, 300);
 }
 
+export function filterAllergyCautionInput(raw: string): string {
+  return stripControlChars(raw).slice(0, 150);
+}
+
+export function filterServingSizeInput(raw: string): string {
+  return raw.replace(/[^0-9]/g, "").slice(0, 2);
+}
+
+export function parseAndValidateServingSize(raw: string): {
+  value: number | null;
+  error: string | null;
+} {
+  const digits = filterServingSizeInput(raw).trim();
+  if (!digits) {
+    return { value: null, error: null };
+  }
+  const num = Number(digits);
+  if (!Number.isInteger(num) || num < MIN_DISH_SERVING_SIZE || num > MAX_DISH_SERVING_SIZE) {
+    return {
+      value: null,
+      error: `Serving size must be between ${MIN_DISH_SERVING_SIZE} and ${MAX_DISH_SERVING_SIZE} servings.`,
+    };
+  }
+  return { value: num, error: null };
+}
+
 /**
  * Constrains peso price text to positive decimal syntax (`999999.99` max digits, 2 decimal places).
  */
@@ -131,12 +159,17 @@ export function parseAndValidateMenuItemPrice(raw: string): {
 }
 
 export type MenuItemFieldErrors = Partial<
-  Record<"name" | "description" | "category" | "price" | "image", string>
+  Record<
+    "name" | "description" | "allergyCaution" | "servingSize" | "category" | "price" | "image",
+    string
+  >
 >;
 
 export function validateMenuItemForm(input: {
   name: string;
   description: string;
+  allergyCaution?: string;
+  servingSize?: string;
   category: string;
   price: string;
   allowedCategories: readonly string[];
@@ -144,6 +177,7 @@ export function validateMenuItemForm(input: {
   const errors: MenuItemFieldErrors = {};
   const cleanName = filterMenuItemNameInput(input.name).trim();
   const cleanDescription = filterMenuItemDescriptionInput(input.description).trim();
+  const cleanAllergy = filterAllergyCautionInput(input.allergyCaution || "").trim();
 
   if (!cleanName) {
     errors.name = "Item name is required.";
@@ -157,6 +191,21 @@ export function validateMenuItemForm(input: {
   ) {
     errors.description =
       "Enter a meaningful description (at least 3 characters) or leave it blank.";
+  }
+
+  if (
+    cleanAllergy.length > 0 &&
+    (cleanAllergy.length < 2 || !/[A-Za-z0-9]/.test(cleanAllergy))
+  ) {
+    errors.allergyCaution =
+      "Enter a readable allergy or dietary caution (at least 2 characters) or leave it blank.";
+  }
+
+  if (input.servingSize !== undefined) {
+    const servingCheck = parseAndValidateServingSize(input.servingSize);
+    if (servingCheck.error) {
+      errors.servingSize = servingCheck.error;
+    }
   }
 
   if (!input.allowedCategories.includes(input.category)) {

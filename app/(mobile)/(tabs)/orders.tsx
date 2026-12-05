@@ -1993,6 +1993,7 @@ export default function MobileOrdersScreen() {
           storeName={selectedRatingOrder.storeName}
           riderId={selectedRatingOrder.riderId}
           riderName={selectedRatingOrder.riderName}
+          orderItems={selectedRatingOrder.items}
           onReviewSubmitted={(review) => {
             setOrderReviews((prev) => ({ ...prev, [selectedRatingOrder.id]: review }));
           }}

@@ -7,6 +7,7 @@ import {
   Pressable,
   Image,
   Modal,
+  Platform,
   StyleSheet,
   RefreshControl,
   useWindowDimensions,
@@ -53,7 +54,9 @@ import {
   formatNotificationTimestamp,
 } from "../../../services/notifications";
 import {
+  DINE_IN_CHECKIN_RADIUS_METERS,
   fetchUserVisits,
+  isWithinStoreRadiusMeters,
   recordStoreVisit,
   StoreVisitWithStore,
 } from "../../../services/visits";
@@ -63,6 +66,7 @@ import {
   rankDishesForPersonalization,
   rankStoresForPersonalization,
 } from "../../../lib/personalization";
+import { fetchCustomerMenuItemRatings } from "../../../services/reviews";
 import { NotificationsSheet } from "../../../components/notifications/NotificationsSheet";
 import { CheckoutSheet, CheckoutConfirmedPayload } from "../../../components/checkout/CheckoutSheet";
 import { ReservationSheet } from "../../../components/reservation/ReservationSheet";
@@ -100,6 +104,9 @@ export default function MobileHomeScreen() {
     isLoggedIn && (identity?.profile?.personalization_consent ?? true)
   );
   const [liveVisits, setLiveVisits] = useState<StoreVisitWithStore[]>([]);
+  const [liveDishRatings, setLiveDishRatings] = useState<
+    Array<{ menuItemId: string; storeId: string; rating: number; category?: string | null }>
+  >([]);
   const [favoriteDishPref, setFavoriteDishPref] = useState<string>("");
 
   // Filter & Search
@@ -254,15 +261,18 @@ export default function MobileHomeScreen() {
   const loadPersonalizationData = useCallback(async () => {
     if (!isLoggedIn || !personalizationEnabled) {
       setLiveVisits([]);
+      setLiveDishRatings([]);
       return;
     }
     try {
-      const [visits, profileData] = await Promise.all([
+      const [visits, profileData, dishRatings] = await Promise.all([
         fetchUserVisits(),
         getCustomerProfile(user?.id),
+        fetchCustomerMenuItemRatings(),
       ]);
       setLiveVisits(visits);
       setFavoriteDishPref(profileData?.favoriteDish || "");
+      setLiveDishRatings(dishRatings);
     } catch {
       // Keep non-blocking fallback if visits fetch fails
     }
@@ -478,21 +488,70 @@ export default function MobileHomeScreen() {
       (explicitStoreId && isUuid(explicitStoreId) ? explicitStoreId : null) ||
       (match?.id && isUuid(match.id) ? match.id : null);
 
-    if (!storeId) {
+    if (!storeId || !match) {
       showError("Check-in Error", "Could not locate that store for check-in.");
       return;
     }
 
     try {
-      await recordStoreVisit(storeId, "qr_scan");
+      // Verify live GPS proximity <= 100m of store's pinned coordinates
+      let userCoords: { latitude: number; longitude: number } | null = null;
+      if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.geolocation) {
+        userCoords = await new Promise<{ latitude: number; longitude: number } | null>((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) =>
+              resolve({
+                latitude: pos.coords.latitude,
+                longitude: pos.coords.longitude,
+              }),
+            () => resolve(null),
+            { enableHighAccuracy: true, timeout: 6000, maximumAge: 15000 }
+          );
+        });
+      } else {
+        const perm = await Location.requestForegroundPermissionsAsync();
+        if (perm.status === "granted") {
+          const pos = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.High,
+          });
+          userCoords = {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+          };
+        }
+      }
+
+      if (!userCoords) {
+        showError(
+          "GPS Required for Dine-In Check-In",
+          `Please enable location services so we can verify you are within ${DINE_IN_CHECKIN_RADIUS_METERS}m of ${match.name}.`
+        );
+        return;
+      }
+
+      const proximity = isWithinStoreRadiusMeters(
+        userCoords,
+        { latitude: match.latitude, longitude: match.longitude },
+        DINE_IN_CHECKIN_RADIUS_METERS
+      );
+
+      if (!proximity.within) {
+        showError(
+          "Too Far from Store",
+          `You must be within ${DINE_IN_CHECKIN_RADIUS_METERS}m of ${match.name} to check in as a diner (currently ~${proximity.distanceMeters}m away).`
+        );
+        return;
+      }
+
+      await recordStoreVisit(storeId, "qr_scan", userCoords);
       void loadNotificationsData();
       void loadPersonalizationData();
       setShowScanQrModal(false);
 
       setTimeout(() => {
         showSuccess(
-          "Check-in Confirmed",
-          `You checked in at ${storeName}. Your personalized recommendations have been updated.`
+          "Dine-In Check-in Confirmed",
+          `Verified within ${proximity.distanceMeters}m of ${storeName}. Place a Dine-In order and have the store confirm it to rate your dishes when you leave!`
         );
       }, 180);
     } catch (err: unknown) {
@@ -517,8 +576,9 @@ export default function MobileHomeScreen() {
       orders: liveOrders,
       storesById,
       favoriteDish: favoriteDishPref,
+      dishRatings: liveDishRatings,
     });
-  }, [allLiveStores, personalizationEnabled, liveVisits, liveOrders, favoriteDishPref]);
+  }, [allLiveStores, personalizationEnabled, liveVisits, liveOrders, favoriteDishPref, liveDishRatings]);
 
   // Filtered live restaurants with real distance-based delivery ETA & opt-in personalization ranking
   const restaurantList = useMemo(() => {

@@ -13,6 +13,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams } from "expo-router";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
+import { subscribeMerchantTabRefresh } from "../../../lib/merchant-tab-refresh";
 import {
   fetchStoreById,
   fetchUserStoreId,
@@ -241,6 +242,10 @@ export default function StoreBilling() {
 
   useEffect(() => {
     void loadBillingData(false);
+  }, [loadBillingData]);
+
+  useEffect(() => {
+    return subscribeMerchantTabRefresh("billing", () => loadBillingData(true));
   }, [loadBillingData]);
 
   // Handle PayMongo return callbacks (?payment=success or ?payment=cancelled)
@@ -534,28 +539,6 @@ export default function StoreBilling() {
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-5xl self-center">
-      {/* Page Header */}
-      <View className="flex-row items-center justify-between gap-3 mb-5">
-        <View className="flex-1 min-w-0">
-          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-            Billing & Plans
-          </Text>
-        </View>
-
-        <Pressable
-          onPress={() => void loadBillingData(true)}
-          disabled={refreshingBilling || loadingBilling}
-          className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1.5 cursor-pointer"
-        >
-          {refreshingBilling ? (
-            <ActivityIndicator size="small" color="#374151" />
-          ) : (
-            <Ionicons name="refresh" size={13} color="#374151" />
-          )}
-          <Text className="text-xs font-semibold text-gray-700">Refresh</Text>
-        </Pressable>
-      </View>
-
       {/* PayMongo Payment Verifying State */}
       {verifyingPayment && (
         <View className="bg-white border border-gray-200 rounded-xl p-4 mb-5 flex-row items-center gap-3">
@@ -609,16 +592,6 @@ export default function StoreBilling() {
           </View>
 
           <View className="flex-row items-center gap-2 shrink-0">
-            {hasCommunityAccess && (
-              <Pressable
-                onPress={() => navigateMerchantTab("community")}
-                className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1.5 cursor-pointer"
-              >
-                <Ionicons name="chatbubbles-outline" size={13} color="#EA5410" />
-                <Text className="text-xs font-semibold text-gray-800">Foodie Community</Text>
-              </Pressable>
-            )}
-
             {storeProfile || optimisticTier ? (
               <View
                 className={`px-2.5 py-1 rounded-md border ${

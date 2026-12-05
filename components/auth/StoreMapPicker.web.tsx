@@ -3,9 +3,14 @@ import { View, Text, Pressable, ActivityIndicator } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { StoreMapPickerProps } from "./StoreMapPicker";
 
-function buildLeafletMapHtml(initialLat: number, initialLng: number): string {
+function buildLeafletMapHtml(
+  initialLat: number,
+  initialLng: number,
+  initialEditable: boolean
+): string {
   const safeLat = Number(initialLat.toFixed(6));
   const safeLng = Number(initialLng.toFixed(6));
+  const safeEditable = initialEditable ? "true" : "false";
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -140,8 +145,10 @@ function buildLeafletMapHtml(initialLat: number, initialLng: number): string {
         iconAnchor: [14, 28]
       });
 
+      var isEditable = ${safeEditable};
+
       var marker = L.marker([${safeLat}, ${safeLng}], {
-        draggable: true,
+        draggable: isEditable,
         icon: pinIcon
       }).addTo(map);
 
@@ -157,6 +164,7 @@ function buildLeafletMapHtml(initialLat: number, initialLng: number): string {
       }
 
       map.on("click", function (e) {
+        if (!isEditable) return;
         if (!isInsideMati(e.latlng.lat, e.latlng.lng)) {
           showNotice("Please pin your store within Mati City boundaries.");
           return;
@@ -166,6 +174,7 @@ function buildLeafletMapHtml(initialLat: number, initialLng: number): string {
       });
 
       marker.on("dragend", function () {
+        if (!isEditable) return;
         var pos = marker.getLatLng();
         if (!isInsideMati(pos.lat, pos.lng)) {
           var clampedLat = Math.min(Math.max(pos.lat, MATI_MIN_LAT + 0.005), MATI_MAX_LAT - 0.005);
@@ -180,7 +189,19 @@ function buildLeafletMapHtml(initialLat: number, initialLng: number): string {
 
       window.addEventListener("message", function (event) {
         var msg = event.data;
-        if (!msg || msg.type !== "MFF_SET_PIN") return;
+        if (!msg) return;
+        if (msg.type === "MFF_SET_EDITABLE") {
+          isEditable = Boolean(msg.editable);
+          if (marker && marker.dragging) {
+            if (isEditable) {
+              marker.dragging.enable();
+            } else {
+              marker.dragging.disable();
+            }
+          }
+          return;
+        }
+        if (msg.type !== "MFF_SET_PIN") return;
         var nextLat = Number(msg.lat);
         var nextLng = Number(msg.lng);
         if (!Number.isFinite(nextLat) || !Number.isFinite(nextLng)) return;
@@ -204,20 +225,35 @@ export default function StoreMapPicker({
   onChange,
   onError,
   onClearError,
+  height,
+  editable = true,
 }: StoreMapPickerProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const initialCoords = useRef({ lat: latitude, lng: longitude });
+  const initialCoords = useRef({ lat: latitude, lng: longitude, editable });
   const lastBroadcastedRef = useRef({ lat: latitude, lng: longitude });
   const activeRequestIdRef = useRef(0);
   const [locating, setLocating] = useState(false);
 
   const srcDoc = useMemo(
-    () => buildLeafletMapHtml(initialCoords.current.lat, initialCoords.current.lng),
+    () =>
+      buildLeafletMapHtml(
+        initialCoords.current.lat,
+        initialCoords.current.lng,
+        initialCoords.current.editable
+      ),
     []
   );
 
   useEffect(() => {
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: "MFF_SET_EDITABLE", editable },
+      "*"
+    );
+  }, [editable]);
+
+  useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
+      if (!editable) return;
       if (event.source !== iframeRef.current?.contentWindow) return;
       const payload = event.data;
       if (!payload || payload.type !== "MFF_STORE_PIN_CHANGED") return;
@@ -241,7 +277,7 @@ export default function StoreMapPicker({
 
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [onChange, onClearError]);
+  }, [editable, onChange, onClearError]);
 
   useEffect(() => {
     const unchangedFromIframe =
@@ -315,7 +351,7 @@ export default function StoreMapPicker({
           </View>
           <View>
             <Text className="text-[11px] font-semibold text-gray-900">
-              Click or drag pin on Mati City Map
+              {editable ? "Click or drag pin on Mati City Map" : "Pinned Store Location (View Only)"}
             </Text>
             <Text className="text-[10px] text-gray-500 font-mono">
               {latitude.toFixed(5)}, {longitude.toFixed(5)}
@@ -323,31 +359,46 @@ export default function StoreMapPicker({
           </View>
         </View>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Use my current location"
-          onPress={handleUseCurrentLocation}
-          disabled={locating}
-          className="px-2.5 py-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 flex-row items-center gap-1.5 transition-colors"
-        >
-          {locating ? (
-            <ActivityIndicator size="small" color="#EA5410" />
-          ) : (
-            <Ionicons name="locate-outline" size={13} color="#EA5410" />
-          )}
-          <Text className="text-[11px] font-semibold text-gray-700">Use Current Location</Text>
-        </Pressable>
+        {editable ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Use my current location"
+            onPress={handleUseCurrentLocation}
+            disabled={locating}
+            className="px-2.5 py-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 flex-row items-center gap-1.5 transition-colors"
+          >
+            {locating ? (
+              <ActivityIndicator size="small" color="#EA5410" />
+            ) : (
+              <Ionicons name="locate-outline" size={13} color="#EA5410" />
+            )}
+            <Text className="text-[11px] font-semibold text-gray-700">Use Current Location</Text>
+          </Pressable>
+        ) : (
+          <View className="px-2.5 py-1 rounded-md bg-gray-100 border border-gray-200 flex-row items-center gap-1">
+            <Ionicons name="lock-closed-outline" size={11} color="#6B7280" />
+            <Text className="text-[10px] font-semibold text-gray-600">Locked</Text>
+          </View>
+        )}
       </View>
 
-      {/* Interactive OpenStreetMap Canvas (1:1 Aspect Ratio) */}
+      {/* Interactive OpenStreetMap Canvas */}
       <View
-        style={{
-          width: "100%",
-          aspectRatio: 1,
-          minHeight: 380,
-          maxHeight: 580,
-          backgroundColor: "#F1F5F9",
-        }}
+        style={
+          height
+            ? {
+                width: "100%",
+                height,
+                backgroundColor: "#F1F5F9",
+              }
+            : {
+                width: "100%",
+                aspectRatio: 1,
+                minHeight: 380,
+                maxHeight: 580,
+                backgroundColor: "#F1F5F9",
+              }
+        }
       >
         <iframe
           ref={iframeRef}

@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-nati
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
+import { subscribeMerchantTabRefresh } from "../../../lib/merchant-tab-refresh";
 import {
   fetchStoreById,
   fetchUserStoreId,
@@ -72,6 +73,10 @@ export default function StoreRevenue() {
 
   useEffect(() => {
     void loadRevenueData(false);
+  }, [loadRevenueData]);
+
+  useEffect(() => {
+    return subscribeMerchantTabRefresh("revenue", () => loadRevenueData(true));
   }, [loadRevenueData]);
 
   useEffect(() => {
@@ -155,26 +160,6 @@ export default function StoreRevenue() {
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-5xl self-center">
-      {/* Header */}
-      <View className="flex-row items-center justify-between gap-3 mb-5">
-        <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-          Revenue
-        </Text>
-
-        <Pressable
-          onPress={() => void loadRevenueData(true)}
-          disabled={refreshing || loading}
-          className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1.5 cursor-pointer"
-        >
-          {refreshing ? (
-            <ActivityIndicator size="small" color="#374151" />
-          ) : (
-            <Ionicons name="refresh" size={13} color="#374151" />
-          )}
-          <Text className="text-xs font-semibold text-gray-700">Refresh</Text>
-        </Pressable>
-      </View>
-
       {/* Revenue KPI Row (Completed Orders Only) */}
       <View className="flex-row flex-wrap gap-3 mb-5">
         <View className="flex-1 min-w-[180px] bg-white border border-gray-200 rounded-xl p-4">
@@ -240,7 +225,13 @@ export default function StoreRevenue() {
           />
         </View>
 
-        <View style={{ height: 320 }}>
+        <View
+          style={
+            loading || filteredSettlementOrders.length === 0
+              ? { height: 140 }
+              : { maxHeight: 320 }
+          }
+        >
           {loading ? (
             <View className="flex-1 items-center justify-center">
               <ActivityIndicator size="small" color="#EA5410" />
@@ -253,7 +244,7 @@ export default function StoreRevenue() {
             </View>
           ) : (
             <ScrollView
-              className="flex-1"
+              nestedScrollEnabled
               contentContainerStyle={{ gap: 10, paddingRight: 2 }}
               showsVerticalScrollIndicator
             >
@@ -338,7 +329,13 @@ export default function StoreRevenue() {
           />
         </View>
 
-        <View style={{ height: 320 }}>
+        <View
+          style={
+            loading || completedHistory.length === 0
+              ? { height: 140 }
+              : { maxHeight: 320 }
+          }
+        >
           {loading ? (
             <View className="flex-1 items-center justify-center">
               <ActivityIndicator size="small" color="#EA5410" />
@@ -352,7 +349,7 @@ export default function StoreRevenue() {
             </View>
           ) : (
             <ScrollView
-              className="flex-1"
+              nestedScrollEnabled
               contentContainerStyle={{ gap: 8, paddingRight: 2 }}
               showsVerticalScrollIndicator
             >

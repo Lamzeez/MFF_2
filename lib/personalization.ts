@@ -17,6 +17,8 @@ export interface PersonalizationSignals {
   orderCountsByStoreId: Record<string, number>;
   categoryAffinity: Record<string, number>;
   favoriteDish?: string | null;
+  dishRatingsByMenuItemId?: Record<string, number>;
+  dishRatingScoreByStoreId?: Record<string, number>;
 }
 
 export interface StorePersonalizationInput {
@@ -28,6 +30,7 @@ export interface StorePersonalizationInput {
 
 export interface DishPersonalizationInput {
   id: string | number;
+  menuItemId?: string | null;
   name: string;
   store?: string | null;
   storeId?: string | null;
@@ -56,10 +59,12 @@ export const EMPTY_PERSONALIZATION_SIGNALS: PersonalizationSignals = {
   orderCountsByStoreId: {},
   categoryAffinity: {},
   favoriteDish: null,
+  dishRatingsByMenuItemId: {},
+  dishRatingScoreByStoreId: {},
 };
 
 /**
- * Builds PersonalizationSignals from real live visits, orders, and store metadata.
+ * Builds PersonalizationSignals from real live visits, orders, dish ratings, and store metadata.
  */
 export function buildPersonalizationSignals(params: {
   enabled: boolean;
@@ -67,6 +72,12 @@ export function buildPersonalizationSignals(params: {
   orders: Array<{ storeId?: string | null; status?: string | null }>;
   storesById: Record<string, { categories?: string[] | null; cuisine?: string | null; name?: string | null }>;
   favoriteDish?: string | null;
+  dishRatings?: Array<{
+    menuItemId?: string | null;
+    storeId?: string | null;
+    rating: number;
+    category?: string | null;
+  }>;
 }): PersonalizationSignals {
   if (!params.enabled) {
     return {
@@ -78,6 +89,8 @@ export function buildPersonalizationSignals(params: {
   const visitCountsByStoreId: Record<string, number> = {};
   const orderCountsByStoreId: Record<string, number> = {};
   const categoryAffinity: Record<string, number> = {};
+  const dishRatingsByMenuItemId: Record<string, number> = {};
+  const dishRatingScoreByStoreId: Record<string, number> = {};
 
   const bumpCategoriesForStore = (storeId: string, weight: number) => {
     const store = params.storesById[storeId];
@@ -107,12 +120,30 @@ export function buildPersonalizationSignals(params: {
     bumpCategoriesForStore(o.storeId, 3);
   }
 
+  for (const dr of params.dishRatings || []) {
+    if (!dr.menuItemId || typeof dr.rating !== "number") continue;
+    dishRatingsByMenuItemId[dr.menuItemId] = dr.rating;
+    const storeDelta = dr.rating >= 4 ? (dr.rating === 5 ? 25 : 15) : dr.rating <= 2 ? -15 : 0;
+    if (dr.storeId && storeDelta !== 0) {
+      dishRatingScoreByStoreId[dr.storeId] =
+        (dishRatingScoreByStoreId[dr.storeId] || 0) + storeDelta;
+    }
+    if (dr.category && dr.rating >= 4) {
+      const clean = dr.category.trim();
+      if (clean) {
+        categoryAffinity[clean] = (categoryAffinity[clean] || 0) + (dr.rating === 5 ? 4 : 2);
+      }
+    }
+  }
+
   return {
     enabled: true,
     visitCountsByStoreId,
     orderCountsByStoreId,
     categoryAffinity,
     favoriteDish: params.favoriteDish?.trim() || null,
+    dishRatingsByMenuItemId,
+    dishRatingScoreByStoreId,
   };
 }
 
@@ -130,8 +161,9 @@ export function scoreStorePersonalization(
   const storeId = store.id || "";
   const visits = storeId ? signals.visitCountsByStoreId[storeId] || 0 : 0;
   const orders = storeId ? signals.orderCountsByStoreId[storeId] || 0 : 0;
+  const dishAffinity = storeId ? signals.dishRatingScoreByStoreId?.[storeId] || 0 : 0;
 
-  let score = visits * 40 + orders * 28;
+  let score = visits * 40 + orders * 28 + dishAffinity;
 
   const storeCats =
     Array.isArray(store.categories) && store.categories.length > 0
@@ -237,6 +269,14 @@ export function rankDishesForPersonalization<T extends DishPersonalizationInput>
       if (favQuery.length >= 3 && dish.name.toLowerCase().includes(favQuery)) {
         score += 50;
       }
+      if (dish.menuItemId && signals.dishRatingsByMenuItemId) {
+        const myDishRating = signals.dishRatingsByMenuItemId[dish.menuItemId];
+        if (typeof myDishRating === "number") {
+          if (myDishRating === 5) score += 60;
+          else if (myDishRating === 4) score += 35;
+          else if (myDishRating <= 2) score -= 45;
+        }
+      }
       return { dish, score, index };
     })
     .sort((a, b) => {
@@ -255,6 +295,7 @@ export function buildPersonalizationInsights(
 ): PersonalizationInsights {
   const totalCheckIns = Object.values(signals.visitCountsByStoreId).reduce((a, b) => a + b, 0);
   const totalOrdersTracked = Object.values(signals.orderCountsByStoreId).reduce((a, b) => a + b, 0);
+  const totalDishRatings = Object.keys(signals.dishRatingsByMenuItemId || {}).length;
 
   const combinedStoreIds = new Set([
     ...Object.keys(signals.visitCountsByStoreId),
@@ -285,7 +326,7 @@ export function buildPersonalizationInsights(
     enabled: signals.enabled,
     totalCheckIns,
     totalOrdersTracked,
-    totalSignals: totalCheckIns + totalOrdersTracked,
+    totalSignals: totalCheckIns + totalOrdersTracked + totalDishRatings,
     topStoreName,
     topStoreInteractions,
     topCategories,

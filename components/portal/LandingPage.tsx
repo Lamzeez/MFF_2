@@ -368,73 +368,69 @@ export default function LandingPage() {
   return (
     <SafeAreaView style={s.safe} edges={["top", "left", "right", "bottom"]}>
       <StatusBar style="dark" />
+
+      {/* Sticky Top Bar */}
+      <View style={s.headerWrap}>
+        <View style={[s.header, isCompactHeader && s.headerCompact]}>
+          <View style={[s.brand, isCompactHeader && s.brandCompact]}>
+            <Image
+              source={require("../../assets/logo.jpg")}
+              style={s.logo}
+              accessibilityLabel="Mati FoodFinder logo"
+            />
+            <View style={s.brandCopy}>
+              <Text style={s.brandName} numberOfLines={1}>
+                Mati FoodFinder
+              </Text>
+              <View style={s.location}>
+                <Ionicons name="location" size={12} color={colors.primary} />
+                <Text style={s.locationText} numberOfLines={1}>
+                  Mati City, Davao Oriental
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {Platform.OS === "web" && (
+            <View style={[s.navActions, isCompactHeader && s.navActionsCompact]}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Get the free mobile app"
+                onPress={() => openMobileAppModal("Get the Mati FoodFinder App")}
+                style={[s.headerAppBtn, isTinyPhone && s.btnCompact]}
+              >
+                <Ionicons name="download-outline" size={16} color={colors.ink} />
+                <Text style={s.headerAppBtnText}>Get Mobile App</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      </View>
+
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[s.scrollContent, { paddingBottom: scrollContentBottomPadding }]}
       >
-        {/* Simple Top Bar */}
-        <View style={s.headerWrap}>
-          <View style={[s.header, isCompactHeader && s.headerCompact]}>
-            <View style={[s.brand, isCompactHeader && s.brandCompact]}>
-              <Image
-                source={require("../../assets/logo.jpg")}
-                style={s.logo}
-                accessibilityLabel="Mati FoodFinder logo"
-              />
-              <View style={s.brandCopy}>
-                <Text style={s.brandName} numberOfLines={1}>
-                  Mati FoodFinder
-                </Text>
-                <View style={s.location}>
-                  <Ionicons name="location" size={12} color={colors.primary} />
-                  <Text style={s.locationText} numberOfLines={1}>
-                    Mati City, Davao Oriental
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            <View style={[s.navActions, isCompactHeader && s.navActionsCompact]}>
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel={
-                  ENFORCE_STRICT_PLATFORM_GUARDS && isDesktop
-                    ? "Get the Mati FoodFinder Mobile App"
-                    : "Explore Mati Restaurants"
-                }
-                onPress={() => explore()}
-                style={[s.headerExploreBtn, isTinyPhone && s.btnCompact]}
-              >
-                <Text style={s.headerExploreBtnText}>Explore Restaurants</Text>
-                <Ionicons name="arrow-forward" size={15} color="white" />
-              </TouchableOpacity>
-
-              {Platform.OS === "web" && (
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel="Get the free mobile app"
-                  onPress={() => openMobileAppModal("Get the Mati FoodFinder App")}
-                  style={[s.headerAppBtn, isTinyPhone && s.btnCompact]}
-                >
-                  <Ionicons name="download-outline" size={16} color={colors.ink} />
-                  <Text style={s.headerAppBtnText}>Get Mobile App</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          </View>
-        </View>
-
         {/* Main Container */}
         <View style={s.container}>
           {/* Full-Width Showcase Hero (Option 1) */}
           <View style={[s.heroSection, isDesktop && s.heroSectionDesktop, isMobile && s.heroSectionMobile]}>
-            <View style={[s.heroIntro, isDesktop && s.heroIntroDesktop]}>
+            <View
+              style={[
+                s.heroIntro,
+                isDesktop && s.heroIntroDesktop,
+                isMobile && { alignItems: "center" },
+              ]}
+            >
               <Text
                 style={[
                   s.headline,
                   isDesktop && s.headlineDesktop,
+                  isMobile && { textAlign: "center" },
                   isTinyPhone
-                    ? { fontSize: 30, lineHeight: 36 }
+                    ? { fontSize: 26, lineHeight: 32 }
+                    : isMobile
+                    ? { fontSize: 28, lineHeight: 34 }
                     : isWideHero
                     ? { fontSize: 46, lineHeight: 52 }
                     : { fontSize: 36, lineHeight: 42 },
@@ -443,27 +439,60 @@ export default function LandingPage() {
                 Local food in Mati, made simple.
               </Text>
 
-              <Text style={[s.subtitle, isDesktop && s.subtitleDesktop]}>
+              <Text
+                style={[
+                  s.subtitle,
+                  isDesktop && s.subtitleDesktop,
+                  isMobile && { fontSize: 13, lineHeight: 20, marginBottom: 14, textAlign: "center" },
+                ]}
+              >
                 Browse neighborhood Karenderias, Pujada Bay seafood grills, and Dahican favorites. Order safely with Cash-on-Delivery PINs or reserve your dining table in seconds.
               </Text>
 
-              {/* Quick Food Category Links */}
-              <View style={[s.categoryStrip, isDesktop && s.categoryStripDesktop]}>
-                {quickCategories.map((cat) => (
-                  <TouchableOpacity
-                    key={cat.name}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Browse ${cat.name}`}
-                    onPress={() => explore(cat.filter)}
-                    style={s.categoryChip}
-                  >
-                    <View style={s.categoryIconBadge}>
-                      <Ionicons name={cat.icon} size={15} color={colors.primary} />
-                    </View>
-                    <Text style={s.categoryChipText}>{cat.name}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+              {/* Quick Food Category Links — centered compact 2-row pyramid on mobile */}
+              {isMobile ? (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    justifyContent: "center",
+                    gap: 8,
+                    marginBottom: 4,
+                  }}
+                >
+                  {quickCategories.map((cat) => (
+                    <TouchableOpacity
+                      key={cat.name}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Browse ${cat.name}`}
+                      onPress={() => explore(cat.filter)}
+                      style={[s.categoryChip, { paddingVertical: 6, paddingHorizontal: 10 }]}
+                    >
+                      <View style={s.categoryIconBadge}>
+                        <Ionicons name={cat.icon} size={13} color={colors.primary} />
+                      </View>
+                      <Text style={[s.categoryChipText, { fontSize: 11.5 }]}>{cat.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : (
+                <View style={[s.categoryStrip, isDesktop && s.categoryStripDesktop]}>
+                  {quickCategories.map((cat) => (
+                    <TouchableOpacity
+                      key={cat.name}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Browse ${cat.name}`}
+                      onPress={() => explore(cat.filter)}
+                      style={s.categoryChip}
+                    >
+                      <View style={s.categoryIconBadge}>
+                        <Ionicons name={cat.icon} size={15} color={colors.primary} />
+                      </View>
+                      <Text style={s.categoryChipText}>{cat.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
             </View>
 
             <View style={s.heroShowcase}>

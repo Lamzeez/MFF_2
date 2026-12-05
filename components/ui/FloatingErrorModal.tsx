@@ -99,8 +99,8 @@ const styles = StyleSheet.create({
     zIndex: 9999,
   },
   backdropUpper: {
-    justifyContent: "flex-start",
-    paddingTop: 68,
+    justifyContent: "center",
+    paddingBottom: 64,
   },
   card: {
     width: "100%",

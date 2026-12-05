@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { Link, Redirect, useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
 import { authMessage } from "../../../services/auth";
@@ -162,37 +163,42 @@ export default function StoreLogin() {
   };
 
   return (
-    <View className="flex-1 bg-[#F8FAFC]">
+    <SafeAreaView className="flex-1 bg-[#F8FAFC]" edges={["top", "bottom"]}>
+      {/* Sticky Top Bar: Back to Home + Brand Mark */}
+      <View className="w-full bg-[#F8FAFC] border-b border-gray-200/70 z-20">
+        <View className="w-full max-w-[1160px] self-center px-5 sm:px-6 lg:px-8 py-3 flex-row items-center justify-between gap-2">
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => router.replace("/welcome")}
+            className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 active:bg-gray-100 shadow-2xs cursor-pointer"
+          >
+            <Ionicons name="arrow-back" size={12} color="#374151" />
+            <Text className="text-[11px] font-semibold text-gray-700">Back to Welcome Page</Text>
+          </Pressable>
+
+          <View className="flex-row items-center gap-2">
+            <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
+              <Image
+                source={mffLogo}
+                style={{ width: 22, height: 22, borderRadius: 4 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
+            </View>
+            <Text className="text-gray-900 text-xs font-bold tracking-tight">
+              Mati FoodFinder
+            </Text>
+          </View>
+        </View>
+      </View>
+
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
         <View className="flex-1 w-full max-w-[1160px] self-center px-5 sm:px-6 lg:px-8 py-5 md:py-6 flex-col md:flex-row gap-6 lg:gap-10 items-stretch">
-          {/* Left Column: Top-Left Back + Compact Light Login Card */}
+          {/* Left Column: Compact Light Login Card */}
           <View className="w-full md:w-[320px] lg:w-[350px] shrink-0 flex-col justify-between">
-            {/* Top-Left Back to Home + Brand Mark */}
-            <View className="flex-row items-center justify-between gap-2">
-              <Link href="/" asChild>
-                <Pressable className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 transition-colors shadow-2xs">
-                  <Ionicons name="arrow-back" size={12} color="#374151" />
-                  <Text className="text-[11px] font-semibold text-gray-700">Back to Home</Text>
-                </Pressable>
-              </Link>
-
-              <View className="flex-row items-center gap-2">
-                <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
-                  <Image
-                    source={mffLogo}
-                    style={{ width: 22, height: 22, borderRadius: 4 }}
-                    resizeMode="contain"
-                    accessibilityLabel="Mati FoodFinder logo"
-                  />
-                </View>
-                <Text className="text-gray-900 text-xs font-bold tracking-tight">
-                  Mati FoodFinder
-                </Text>
-              </View>
-            </View>
-
             {/* Centered Auth Section */}
-            <View className="flex-1 justify-center items-center py-6">
+            <View className="flex-1 justify-center items-center py-4">
               <View className="w-full max-w-[320px]">
                 <View className="mb-5 items-center">
                   <Text className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight text-center">
@@ -290,15 +296,18 @@ export default function StoreLogin() {
                     </Pressable>
                   </View>
 
-                  <View className="flex-row flex-wrap justify-center mt-4 pt-3.5 border-t border-gray-100 gap-1">
+                  <View className="flex-row flex-wrap justify-center items-center mt-4 pt-3.5 border-t border-gray-100 gap-1">
                     <Text className="text-[11px] text-gray-500">New partner store?</Text>
-                    <Link href="/(web)/auth/store-register" asChild>
-                      <Pressable>
-                        <Text className="text-[11px] text-[#EA5410] font-semibold hover:underline">
-                          Register store
-                        </Text>
-                      </Pressable>
-                    </Link>
+                    <Pressable
+                      accessibilityRole="button"
+                      hitSlop={8}
+                      onPress={() => router.push("/(web)/auth/store-register")}
+                      className="cursor-pointer py-0.5"
+                    >
+                      <Text className="text-[11px] text-[#EA5410] font-semibold">
+                        Register store
+                      </Text>
+                    </Pressable>
                   </View>
                 </View>
               </View>
@@ -335,6 +344,6 @@ export default function StoreLogin() {
         autoCloseMs={1500}
         onClose={handleCloseSuccessModal}
       />
-    </View>
+    </SafeAreaView>
   );
 }

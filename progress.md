@@ -4,6 +4,21 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-04.
 
+## Phase 102: Live Pinned Map Location on Store Profile (Merchant & Customer) (2026-12-04)
+
+### Completed Work
+- **Interactive Native & Web Store Map Picker (`components/auth/StoreMapPicker.tsx`, `components/auth/StoreMapPicker.web.tsx`)**:
+  - Upgraded the native Android/iOS `StoreMapPicker` from a coordinate-only stub into an interactive Leaflet + OpenStreetMap `WebView` picker with tap-to-place pin, draggable marker, Mati City boundary clamping, `"Use Current Location"` GPS, and external coordinate sync (`__MFF_SET_PIN`).
+  - Added optional `height` prop support across both native and web `StoreMapPicker` implementations.
+- **Catalog Location Persistence (`services/catalog.ts`)**:
+  - Extended `updateStoreProfile` to accept `latitude` and `longitude` (or `location`) and persist `SRID=4326;POINT(lng lat)` to `public.stores.location`.
+- **Store Admin Profile Live Map Editing (`app/(web)/dashboard/profile.tsx`)**:
+  - Loaded saved `store.latitude` / `store.longitude` (with barangay centroid fallback), wired interactive `<StoreMapPicker />` (click map, drag pin, or `"Use Current Location"`), added `"Locate on Map"` address geocoding (Nominatim bounded to Mati City with barangay centroid fallback and `onSubmitEditing`), and saved updated coordinates via `updateStoreProfile`.
+- **Customer Store Profile Pinned Map Preview (`app/(mobile)/store/[id].tsx`)**:
+  - Added a read-only `MatiInteractiveMap` preview inside Establishment Info & Hours showing the store's pinned location and coordinates alongside `"View on Map →"`.
+- **Verification**:
+  - Added regression test in `tests/foundation/merchant-ops.test.ts` and ran `npm.cmd run check` (`tsc --noEmit` + 204/204 unit tests passed).
+
 ## Phase 101: Fix Invisible Android Log Out & Action Success Modal Buttons (2026-12-04)
 
 ### Completed Work

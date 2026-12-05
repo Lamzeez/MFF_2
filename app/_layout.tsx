@@ -1,5 +1,6 @@
 import "../lib/setup-animations";
 import { Slot, type ErrorBoundaryProps } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { View, Text, Pressable, LogBox } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import "../global.css";
@@ -38,6 +39,7 @@ export default function RootLayout() {
     <AuthProvider>
       <PromptProvider>
         <View className="flex-1 bg-white">
+          <StatusBar style="dark" />
           <OfflineBanner />
           <Slot />
         </View>

@@ -1,7 +1,7 @@
 import React from "react";
 import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { AccountForm } from "./AccountForm";
 import { useSession } from "../../context/SessionContext";
@@ -14,34 +14,39 @@ export function AccountScreen({ initialMode }: { initialMode: "login" | "registe
   const { identity, recovering, logoutToGuest } = useSession("customer");
   const customerIdentity = isExclusiveCustomerIdentity(identity) ? identity : null;
 
+  if (initialMode === "login") {
+    return <Redirect href="/(mobile)/auth/customer-login" />;
+  }
+
   return (
-    <SafeAreaView className="flex-1 bg-[#F8FAFC]">
-      {/* APP BAR HEADER */}
-      <View className="bg-white border-b border-gray-100 shadow-xs px-4 sm:px-5 py-3.5">
-        <View className="w-full max-w-lg self-center flex-row items-center justify-between">
+    <SafeAreaView className="flex-1 bg-[#F8FAFC]" edges={["top", "bottom"]}>
+      {/* Sticky Top Bar: Back to Home + Brand Mark */}
+      <View className="w-full bg-[#F8FAFC] border-b border-gray-200/70 z-20">
+        <View className="w-full max-w-lg self-center px-5 sm:px-6 py-3 flex-row items-center justify-between gap-2">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Go back"
-            onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
-            className="w-10 h-10 rounded-full bg-gray-50 items-center justify-center border border-gray-200 active:bg-gray-100"
+            accessibilityLabel="Back to Welcome Page"
+            hitSlop={8}
+            onPress={() => router.replace("/welcome")}
+            className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 active:bg-gray-100 shadow-2xs cursor-pointer"
           >
-            <Ionicons name="arrow-back" size={20} color="#1f2937" />
+            <Ionicons name="arrow-back" size={12} color="#374151" />
+            <Text className="text-[11px] font-semibold text-gray-700">Back to Welcome Page</Text>
           </Pressable>
+
           <View className="flex-row items-center gap-2">
-            <View className="w-8 h-8 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
+            <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
               <Image
                 source={mffLogo}
-                style={{ width: 26, height: 26, borderRadius: 5 }}
+                style={{ width: 22, height: 22, borderRadius: 4 }}
                 resizeMode="contain"
                 accessibilityLabel="Mati FoodFinder logo"
               />
             </View>
-            <View>
-              <Text className="text-sm font-black text-gray-900 tracking-tight">Mati FoodFinder</Text>
-              <Text className="text-[10px] font-black text-[#EA5410] uppercase tracking-wider">Mati City</Text>
-            </View>
+            <Text className="text-gray-900 text-xs font-bold tracking-tight">
+              Mati FoodFinder
+            </Text>
           </View>
-          <View className="w-10" />
         </View>
       </View>
 

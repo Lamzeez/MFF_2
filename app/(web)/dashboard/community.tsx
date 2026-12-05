@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -17,6 +17,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
+import { subscribeMerchantTabRefresh } from "../../../lib/merchant-tab-refresh";
 import type { SocialPost } from "../../../types/post";
 import type { StoreSubscriptionTier } from "../../../types/restaurant";
 import {
@@ -434,6 +435,13 @@ export default function MerchantCommunityScreen() {
     setIsRefreshing(false);
   };
 
+  const handleRefreshRef = useRef(handleRefresh);
+  handleRefreshRef.current = handleRefresh;
+
+  useEffect(() => {
+    return subscribeMerchantTabRefresh("community", () => handleRefreshRef.current());
+  }, []);
+
   const handlePressAuthor = (authorId: string | undefined, authorName: string) => {
     if (!authorId) {
       showError("Profile Unavailable", "This user's public profile could not be found.");
@@ -788,42 +796,6 @@ export default function MerchantCommunityScreen() {
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-2xl self-center">
-      {/* Page Header */}
-      <View className="flex-row items-center justify-between gap-3 mb-4">
-        <View className="flex-1 min-w-0">
-          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-            Foodie Community
-          </Text>
-          <Text className="text-xs text-gray-500 mt-0.5">
-            Posting as {merchantAuthorName} · Commercial Plan
-          </Text>
-        </View>
-
-        <View className="flex-row items-center gap-2 shrink-0">
-          <Pressable
-            onPress={() => void handleRefresh()}
-            disabled={isRefreshing || isLoadingInitial}
-            className="h-9 px-3 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1.5 cursor-pointer"
-          >
-            {isRefreshing ? (
-              <ActivityIndicator size="small" color="#374151" />
-            ) : (
-              <Ionicons name="refresh" size={13} color="#374151" />
-            )}
-            <Text className="text-xs font-semibold text-gray-700">Refresh</Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={handleOpenCreateModal}
-            className="h-9 bg-[#EA5410] hover:bg-[#D04508] px-3.5 rounded-full flex-row items-center gap-1.5 active:opacity-90 cursor-pointer"
-          >
-            <Ionicons name="create-outline" size={14} color="white" />
-            <Text className="text-white font-bold text-xs">Write Post</Text>
-          </Pressable>
-        </View>
-      </View>
-
       {/* Compose Card — Matches Customer Community Feed */}
       <View className="mb-3 p-3.5 bg-white border border-gray-200 rounded-2xl">
         <View className="flex-row items-center gap-2.5 mb-2.5">

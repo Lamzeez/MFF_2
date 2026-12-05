@@ -493,8 +493,15 @@ export function getReservationCancelPolicy(
 export function getLiveOrderEtaLabel(
   status: OrderStatus | string,
   distToCustomerKm: number | null,
-  fulfillmentType: "delivery" | "pickup" = "delivery"
+  fulfillmentType: "delivery" | "pickup" | "dine_in" = "delivery"
 ): string {
+  if (fulfillmentType === "dine_in") {
+    return status === "delivered"
+      ? "Dine-in confirmed"
+      : status === "cancelled"
+        ? "Order cancelled"
+        : "Awaiting store dine-in confirmation";
+  }
   if (fulfillmentType === "pickup") {
     switch (status) {
       case "placed":

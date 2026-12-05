@@ -287,7 +287,36 @@ export default function RiderRegisterScreen() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-[#F8FAFC]">
+    <SafeAreaView className="flex-1 bg-[#F8FAFC]" edges={["top", "bottom"]}>
+      {/* Sticky Top Navigation Strip: Back to Home on Left, Logo & Branding on Right */}
+      <View className="w-full bg-[#F8FAFC] border-b border-gray-200/70 z-20">
+        <View className="w-full max-w-[920px] self-center px-5 sm:px-6 lg:px-8 py-3 flex-row items-center justify-between gap-3">
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => router.replace("/welcome")}
+            className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 active:bg-gray-100 shadow-2xs cursor-pointer"
+          >
+            <Ionicons name="arrow-back" size={12} color="#374151" />
+            <Text className="text-[11px] font-semibold text-gray-700">Back to Welcome Page</Text>
+          </Pressable>
+
+          <View className="flex-row items-center gap-2">
+            <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
+              <Image
+                source={mffLogo}
+                style={{ width: 22, height: 22, borderRadius: 4 }}
+                resizeMode="contain"
+                accessibilityLabel="Mati FoodFinder logo"
+              />
+            </View>
+            <Text className="text-gray-900 text-xs font-bold tracking-tight">
+              Mati FoodFinder
+            </Text>
+          </View>
+        </View>
+      </View>
+
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         className="flex-1"
@@ -295,34 +324,10 @@ export default function RiderRegisterScreen() {
         <ScrollView
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ flexGrow: 1, paddingBottom: 60 }}
+          contentContainerStyle={{ flexGrow: 1, paddingBottom: 16 }}
         >
           {/* Main Responsive Canvas matching Store Admin Layout */}
           <View className="w-full max-w-[920px] self-center px-4 sm:px-6 lg:px-8 py-5">
-            {/* Top Navigation Strip: Back to Home on Left, Logo & Branding on Right */}
-            <View className="flex-row flex-wrap items-center justify-between gap-3 mb-5">
-              <Pressable
-                onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
-                className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 transition-colors shadow-2xs cursor-pointer"
-              >
-                <Ionicons name="arrow-back" size={13} color="#374151" />
-                <Text className="text-[11px] font-semibold text-gray-700">Back to Home</Text>
-              </Pressable>
-
-              <View className="flex-row items-center gap-2">
-                <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
-                  <Image
-                    source={mffLogo}
-                    style={{ width: 22, height: 22, borderRadius: 4 }}
-                    resizeMode="contain"
-                    accessibilityLabel="Mati FoodFinder logo"
-                  />
-                </View>
-                <Text className="text-gray-900 text-sm font-bold tracking-tight">
-                  Mati FoodFinder
-                </Text>
-              </View>
-            </View>
 
             {/* Header Block */}
             <View className="mb-5">
@@ -836,15 +841,18 @@ export default function RiderRegisterScreen() {
             </Pressable>
 
             {/* LINK TO SIGN IN */}
-            <View className="flex-row items-center justify-center gap-1.5 pb-6">
+            <View className="flex-row items-center justify-center gap-1.5 pb-2">
               <Text className="text-xs text-gray-500">Already an approved courier?</Text>
-              <Link href="/(mobile)/auth/rider-login" asChild>
-                <Pressable className="cursor-pointer">
-                  <Text className="text-xs font-bold text-[#EA5410] hover:underline">
-                    Sign in to Rider Portal →
-                  </Text>
-                </Pressable>
-              </Link>
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={() => router.push("/(mobile)/auth/rider-login")}
+                className="cursor-pointer py-0.5"
+              >
+                <Text className="text-xs font-bold text-[#EA5410]">
+                  Sign In
+                </Text>
+              </Pressable>
             </View>
           </View>
         </ScrollView>

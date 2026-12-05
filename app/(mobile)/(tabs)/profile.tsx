@@ -69,6 +69,7 @@ import {
   buildPersonalizationInsights,
   buildPersonalizationSignals,
 } from "../../../lib/personalization";
+import { fetchCustomerMenuItemRatings } from "../../../services/reviews";
 import { BarangayAutofillInput } from "../../../components/ui/BarangayAutofillInput";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 import { LogoutConfirmModal } from "../../../components/ui/LogoutConfirmModal";
@@ -89,41 +90,36 @@ const REGISTERED_MEMBER_PERKS: RegisteredPerk[] = [
     icon: "bicycle",
     color: "#EA5410",
     bgColor: "#FFF7ED",
-    title: "Live Order Tracking & Dedicated Orders Tab",
-    description:
-      "Track your courier in real time from kitchen to your door with secure 4-digit PIN verification.",
+    title: "Live Order Tracking",
+    description: "Track deliveries in real time with 4-digit PIN handoff.",
   },
   {
     icon: "calendar",
-    color: "#0284C7",
-    bgColor: "#F0F9FF",
-    title: "Dine-in Table Reservations",
-    description:
-      "Reserve tables ahead of time at Mati restaurants and track live confirmation status.",
+    color: "#EA5410",
+    bgColor: "#FFF7ED",
+    title: "Table Reservations",
+    description: "Book tables ahead and get live confirmation updates.",
   },
   {
     icon: "chatbubbles",
-    color: "#059669",
-    bgColor: "#ECFDF5",
-    title: "Community Food Reviews & Photos",
-    description:
-      "Share your food reviews, tag local eateries, and connect with fellow Mati foodies.",
+    color: "#EA5410",
+    bgColor: "#FFF7ED",
+    title: "Community Reviews",
+    description: "Post food photos, tag eateries, and join Mati foodies.",
   },
   {
     icon: "sparkles",
-    color: "#7C3AED",
-    bgColor: "#F5F3FF",
-    title: "Opt-In Personalization & QR Check-Ins",
-    description:
-      "Personalize your Home rankings, Community Feed, and Explore favorites using your real visits and orders.",
+    color: "#EA5410",
+    bgColor: "#FFF7ED",
+    title: "Smart Personalization",
+    description: "Get tailored picks from your QR check-ins and orders.",
   },
   {
     icon: "location",
-    color: "#D97706",
-    bgColor: "#FFFBEB",
-    title: "Saved Delivery Addresses & Fast Checkout",
-    description:
-      "Save your frequent Mati barangay and delivery landmarks so you never have to re-enter them.",
+    color: "#EA5410",
+    bgColor: "#FFF7ED",
+    title: "Saved Addresses",
+    description: "Save Mati delivery landmarks for faster checkout.",
   },
 ];
 
@@ -163,6 +159,9 @@ export default function MobileCustomerProfileScreen() {
   const [liveOrders, setLiveOrders] = useState<LiveOrder[]>([]);
   const [liveReservations, setLiveReservations] = useState<CustomerReservation[]>([]);
   const [liveVisits, setLiveVisits] = useState<StoreVisitWithStore[]>([]);
+  const [liveDishRatings, setLiveDishRatings] = useState<
+    Array<{ menuItemId: string; storeId: string; rating: number; category?: string | null }>
+  >([]);
   const [liveStores, setLiveStores] = useState<LiveStoreProfile[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -192,19 +191,22 @@ export default function MobileCustomerProfileScreen() {
       setLiveOrders([]);
       setLiveReservations([]);
       setLiveVisits([]);
+      setLiveDishRatings([]);
       return;
     }
     try {
-      const [orders, reservations, visits, stores] = await Promise.all([
+      const [orders, reservations, visits, stores, dishRatings] = await Promise.all([
         fetchCustomerOrders(),
         fetchCustomerReservations(),
         fetchUserVisits(),
         fetchLiveStores(),
+        fetchCustomerMenuItemRatings(),
       ]);
       setLiveOrders(orders);
       setLiveReservations(reservations);
       setLiveVisits(visits);
       setLiveStores(stores);
+      setLiveDishRatings(dishRatings);
     } catch (e) {
       console.warn("Could not load live profile activity:", e);
     }
@@ -290,6 +292,7 @@ export default function MobileCustomerProfileScreen() {
       orders: liveOrders,
       storesById,
       favoriteDish: customerProfile.favoriteDish,
+      dishRatings: liveDishRatings,
     });
 
     return buildPersonalizationInsights(signals, storeNameById);
@@ -299,6 +302,7 @@ export default function MobileCustomerProfileScreen() {
     liveOrders,
     liveStores,
     customerProfile.favoriteDish,
+    liveDishRatings,
   ]);
 
   const profileUnreadCount = profileNotifications.filter((n) => !n.is_read).length;
@@ -713,23 +717,19 @@ export default function MobileCustomerProfileScreen() {
         <View className="w-full max-w-2xl self-center">
           {/* GUEST MEMBER PRIVILEGES SHOWCASE */}
           {!isLoggedIn && (
-            <View className="bg-white rounded-2xl border border-orange-200/90 p-3.5 mb-3.5">
+            <View className="bg-white rounded-2xl border border-gray-200/90 p-3.5 mb-4">
               <View className="flex-row items-center justify-between mb-2">
-                <View className="bg-orange-100 px-2.5 py-0.5 rounded-full flex-row items-center gap-1">
-                  <Ionicons name="sparkles" size={11} color="#EA5410" />
-                  <Text className="text-[9px] font-black text-[#EA5410] uppercase tracking-wider">
-                    MEMBER PRIVILEGES
-                  </Text>
-                </View>
-                <Text className="text-[10px] font-bold text-gray-400">Free Account</Text>
+                <Text className="text-[10px] font-bold text-[#EA5410] uppercase tracking-wider">
+                  MEMBER PRIVILEGES
+                </Text>
+                <Text className="text-[10px] font-semibold text-gray-400">Free Account</Text>
               </View>
 
               <Text className="text-base font-black text-gray-900 tracking-tight mb-1 leading-snug">
                 Unlock the Full Mati Foodie Experience
               </Text>
               <Text className="text-[11px] text-gray-500 leading-snug mb-3">
-                Browsing Mati restaurants is free, and registering unlocks live delivery tracking,
-                dine-in reservations, community reviews, and personalized recommendations:
+                Browsing is free. Create an account to unlock:
               </Text>
 
               <View className="gap-2 mb-3.5">
@@ -794,7 +794,7 @@ export default function MobileCustomerProfileScreen() {
                       onPress={() => router.push("/(web)/auth/store-login")}
                       className="flex-1 py-2 bg-gray-100 rounded-xl flex-row items-center justify-center gap-1.5 active:bg-gray-200"
                     >
-                      <Ionicons name="storefront-outline" size={13} color="#047857" />
+                      <Ionicons name="storefront-outline" size={13} color="#111827" />
                       <Text className="text-[11px] font-bold text-gray-800">Store Admin</Text>
                     </Pressable>
                   </View>
@@ -804,6 +804,7 @@ export default function MobileCustomerProfileScreen() {
           )}
 
           {/* 1. CUSTOMER IDENTITY CARD */}
+          {isLoggedIn && (
           <View className="bg-white rounded-2xl border border-gray-200/80 overflow-hidden mb-3.5">
             {/* Cover Photo Banner */}
             <View className="h-32 w-full bg-gray-100 relative overflow-hidden">
@@ -966,13 +967,9 @@ export default function MobileCustomerProfileScreen() {
                 </View>
               )}
 
-              {!isLoggedIn && (
-                <View className="pt-2 border-t border-gray-100">
-                  <AccountForm onSuccess={() => setShowLoginSuccess(true)} />
-                </View>
-              )}
             </View>
           </View>
+          )}
 
           {!!signOutError && (
             <Text accessibilityRole="alert" className="text-red-700 mb-3 px-1">

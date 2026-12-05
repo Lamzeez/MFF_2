@@ -3,7 +3,7 @@ import type { Database } from "../types/database";
 import type { AuthPortalScope } from "../types/auth";
 import type { FoodItem, RestaurantProfile, Store, MenuItem, MenuItemEdit } from "../types/restaurant";
 import { parsePostGisPoint, MATI_CITY_HALL_COORDS } from "../lib/geo-serviceability";
-import { RatingSummary, fetchStoreRatingSummary } from "./reviews";
+import { RatingSummary, computeMenuItemRatingsMap, fetchStoreRatingSummary } from "./reviews";
 import { resolveStoreSubscriptionSummary } from "../lib/subscription-tiers";
 
 export const CATEGORIES = [
@@ -82,6 +82,8 @@ export interface LiveStoreProfile extends RestaurantProfile {
   subscribed_at?: string | null;
   table_capacity?: number;
   reservations_enabled?: boolean;
+  checkin_qr_token?: string | null;
+  checkin_qr_generated_at?: string | null;
 }
 
 const STORE_IMAGES: Record<string, string> = {
@@ -228,13 +230,16 @@ export function mapStoreToProfile(
     trial_started_at: store.trial_started_at ?? null,
     trial_ends_at: store.trial_ends_at ?? null,
     subscribed_at: store.subscribed_at ?? null,
+    checkin_qr_token: (store as any).checkin_qr_token ?? null,
+    checkin_qr_generated_at: (store as any).checkin_qr_generated_at ?? null,
   };
 }
 
 /** Map database MenuItem into consumer presentation model */
 export function mapMenuItemToFoodItem(
   item: MenuItem,
-  storeName: string = "Mati Restaurant"
+  storeName: string = "Mati Restaurant",
+  ratingSummary?: RatingSummary
 ): FoodItem {
   const storedCategory =
     typeof item.category === "string" && item.category.trim().length > 0
@@ -267,9 +272,27 @@ export function mapMenuItemToFoodItem(
         .reduce((acc, char) => (acc * 31 + char.charCodeAt(0)) | 0, 0)
     ) % 100000;
 
-  const imageUrl =
-    (item.image_url && item.image_url.trim()) ||
-    getDishImage(item.name, category);
+  const rawGallery = Array.isArray((item as any).image_urls)
+    ? ((item as any).image_urls as unknown[])
+        .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+        .map((u) => u.trim())
+    : [];
+  const primaryFromRow = item.image_url && item.image_url.trim() ? item.image_url.trim() : "";
+  const dedupedGallery = Array.from(
+    new Set(primaryFromRow ? [primaryFromRow, ...rawGallery] : rawGallery)
+  );
+  const imageUrl = dedupedGallery[0] || getDishImage(item.name, category);
+  const imageUrls = dedupedGallery.length > 0 ? dedupedGallery : [imageUrl];
+
+  const hasDishRatings = Boolean(ratingSummary && ratingSummary.totalReviews > 0);
+  const allergyCaution =
+    typeof (item as any).allergy_caution === "string" && (item as any).allergy_caution.trim()
+      ? (item as any).allergy_caution.trim()
+      : undefined;
+  const servingSize =
+    typeof (item as any).serving_size === "string" && (item as any).serving_size.trim()
+      ? (item as any).serving_size.trim()
+      : undefined;
 
   return {
     id: numericId,
@@ -280,11 +303,15 @@ export function mapMenuItemToFoodItem(
     price: Math.round(item.price_centavos / 100),
     available: item.is_available,
     category,
-    rating: "",
+    rating: hasDishRatings ? ratingSummary!.averageRating.toFixed(1) : "",
+    reviewCount: hasDishRatings ? ratingSummary!.totalReviews : 0,
     deliveryTime: "",
     emoji,
     description: item.description,
+    allergyCaution,
+    servingSize,
     imageUrl,
+    imageUrls,
     modifiers: Array.isArray((item as any).modifiers) ? (item as any).modifiers : undefined,
   };
 }
@@ -368,9 +395,24 @@ export async function fetchLiveMenuItems(): Promise<FoodItem[]> {
       .order("name");
 
     if (error || !data) return [];
+
+    let ratingsMap: Record<string, RatingSummary> = {};
+    try {
+      const { data: revData } = await client
+        .from("menu_item_reviews")
+        .select("menu_item_id, rating");
+      if (revData && Array.isArray(revData)) {
+        ratingsMap = computeMenuItemRatingsMap(
+          revData as Array<{ menu_item_id: string; rating: number }>
+        );
+      }
+    } catch {
+      // Degrade gracefully if dish ratings lookup fails
+    }
+
     return data.map((row: any) => {
       const storeName = row.stores?.name || "Mati Kitchen";
-      return mapMenuItemToFoodItem(row, storeName);
+      return mapMenuItemToFoodItem(row, storeName, ratingsMap[row.id]);
     });
   } catch {
     return [];
@@ -391,9 +433,25 @@ export async function fetchStoreMenuItems(
       .order("name");
 
     if (error || !data) return [];
+
+    let ratingsMap: Record<string, RatingSummary> = {};
+    try {
+      const { data: revData } = await client
+        .from("menu_item_reviews")
+        .select("menu_item_id, rating")
+        .eq("store_id", storeId);
+      if (revData && Array.isArray(revData)) {
+        ratingsMap = computeMenuItemRatingsMap(
+          revData as Array<{ menu_item_id: string; rating: number }>
+        );
+      }
+    } catch {
+      // Degrade gracefully if dish ratings lookup fails
+    }
+
     return data.map((row: any) => {
       const storeName = row.stores?.name || "Mati Kitchen";
-      return mapMenuItemToFoodItem(row, storeName);
+      return mapMenuItemToFoodItem(row, storeName, ratingsMap[row.id]);
     });
   } catch {
     return [];
@@ -458,11 +516,25 @@ export async function updateStoreProfile(
     table_capacity?: number;
     reservations_enabled?: boolean;
     categories?: string[];
+    latitude?: number;
+    longitude?: number;
+    location?: string;
   }
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const client = getSupabaseClient("merchant");
-    const payload: Database["public"]["Tables"]["stores"]["Update"] = { ...updates };
+    const { latitude, longitude, location, ...rest } = updates;
+    const payload: Database["public"]["Tables"]["stores"]["Update"] = { ...rest };
+    if (typeof location === "string" && location.trim().length > 0) {
+      payload.location = location.trim();
+    } else if (
+      typeof latitude === "number" &&
+      typeof longitude === "number" &&
+      Number.isFinite(latitude) &&
+      Number.isFinite(longitude)
+    ) {
+      payload.location = `SRID=4326;POINT(${Number(longitude.toFixed(6))} ${Number(latitude.toFixed(6))})`;
+    }
     let { error } = await client
       .from("stores")
       .update(payload)
@@ -559,7 +631,10 @@ export async function createStoreMenuItem(
     price: number;
     category?: string;
     description?: string;
+    allergyCaution?: string;
+    servingSize?: string;
     imageUrl?: string;
+    imageUrls?: string[];
     isAvailable?: boolean;
     modifiers?: import("../types/restaurant").DishModifierGroup[];
   }
@@ -573,13 +648,29 @@ export async function createStoreMenuItem(
     const client = getSupabaseClient("merchant");
     const priceCentavos = Math.round(item.price * 100);
     const resolvedCategory = item.category?.trim() || "Meals";
+    const cleanImageUrls = Array.isArray(item.imageUrls)
+      ? Array.from(
+          new Set(
+            item.imageUrls
+              .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+              .map((u) => u.trim())
+          )
+        )
+      : item.imageUrl?.trim()
+        ? [item.imageUrl.trim()]
+        : [];
+    const primaryImageUrl = cleanImageUrls[0] || item.imageUrl?.trim() || null;
+
     const insertPayload: any = {
       store_id: storeId,
       name: item.name.trim(),
       price_centavos: priceCentavos,
       category: resolvedCategory,
       description: item.description?.trim() || "",
-      image_url: item.imageUrl?.trim() || null,
+      allergy_caution: item.allergyCaution?.trim() || null,
+      serving_size: item.servingSize?.trim() || null,
+      image_url: primaryImageUrl,
+      image_urls: cleanImageUrls,
       is_available: item.isAvailable ?? true,
       is_published: true,
     };
@@ -634,7 +725,10 @@ export async function updateStoreMenuItem(
     price?: number;
     category?: string;
     description?: string;
+    allergyCaution?: string | null;
+    servingSize?: string | null;
     imageUrl?: string | null;
+    imageUrls?: string[];
     isAvailable?: boolean;
     modifiers?: import("../types/restaurant").DishModifierGroup[];
   }
@@ -651,7 +745,25 @@ export async function updateStoreMenuItem(
     if (updates.price !== undefined) payload.price_centavos = Math.round(updates.price * 100);
     if (updates.category !== undefined) payload.category = updates.category.trim();
     if (updates.description !== undefined) payload.description = updates.description.trim();
-    if (updates.imageUrl !== undefined) payload.image_url = updates.imageUrl?.trim() || null;
+    if (updates.allergyCaution !== undefined) {
+      payload.allergy_caution = updates.allergyCaution?.trim() || null;
+    }
+    if (updates.servingSize !== undefined) {
+      payload.serving_size = updates.servingSize?.trim() || null;
+    }
+    if (updates.imageUrls !== undefined) {
+      const cleanUrls = Array.from(
+        new Set(
+          updates.imageUrls
+            .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+            .map((u) => u.trim())
+        )
+      );
+      payload.image_urls = cleanUrls;
+      payload.image_url = cleanUrls[0] || null;
+    } else if (updates.imageUrl !== undefined) {
+      payload.image_url = updates.imageUrl?.trim() || null;
+    }
     if (updates.isAvailable !== undefined) payload.is_available = updates.isAvailable;
     if (updates.modifiers !== undefined) payload.modifiers = updates.modifiers;
 
@@ -886,6 +998,87 @@ export async function updateStoreOpenStatus(
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message };
+  }
+}
+
+export const STORE_CHECKIN_QR_COOLDOWN_DAYS = 30;
+
+export function getStoreQrCooldownInfo(
+  generatedAt?: string | null,
+  nowMs: number = Date.now()
+): { canGenerate: boolean; daysRemaining: number; nextAvailableDate: string | null } {
+  if (!generatedAt) {
+    return { canGenerate: true, daysRemaining: 0, nextAvailableDate: null };
+  }
+  const parsedMs = Date.parse(generatedAt);
+  if (!Number.isFinite(parsedMs)) {
+    return { canGenerate: true, daysRemaining: 0, nextAvailableDate: null };
+  }
+  const cooldownMs = STORE_CHECKIN_QR_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+  const unlockMs = parsedMs + cooldownMs;
+  if (nowMs >= unlockMs) {
+    return { canGenerate: true, daysRemaining: 0, nextAvailableDate: null };
+  }
+  const daysRemaining = Math.max(1, Math.ceil((unlockMs - nowMs) / (24 * 60 * 60 * 1000)));
+  return {
+    canGenerate: false,
+    daysRemaining,
+    nextAvailableDate: new Date(unlockMs).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    }),
+  };
+}
+
+/**
+ * Generates and persists a store check-in QR token linked to the store,
+ * enforcing a strict 30-day (once-per-month) cooldown.
+ */
+export async function generateStoreCheckInQr(
+  storeId: string
+): Promise<{ success: boolean; token?: string; generatedAt?: string; error?: string }> {
+  try {
+    const client = getSupabaseClient("merchant");
+    const { data: current, error: fetchErr } = await client
+      .from("stores")
+      .select("checkin_qr_generated_at")
+      .eq("id", storeId)
+      .single();
+
+    if (fetchErr) {
+      return { success: false, error: fetchErr.message };
+    }
+
+    const cooldown = getStoreQrCooldownInfo((current as any)?.checkin_qr_generated_at);
+    if (!cooldown.canGenerate) {
+      return {
+        success: false,
+        error: `Store QR can only be regenerated once every ${STORE_CHECKIN_QR_COOLDOWN_DAYS} days (${cooldown.daysRemaining}d remaining).`,
+      };
+    }
+
+    const token = `MFF-${storeId.slice(0, 8).toUpperCase()}-${Math.random()
+      .toString(36)
+      .slice(2, 10)
+      .toUpperCase()}`;
+    const generatedAt = new Date().toISOString();
+
+    const { error: updateErr } = await client
+      .from("stores")
+      .update({
+        checkin_qr_token: token,
+        checkin_qr_generated_at: generatedAt,
+      })
+      .eq("id", storeId);
+
+    if (updateErr) {
+      return { success: false, error: updateErr.message };
+    }
+
+    return { success: true, token, generatedAt };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Failed to generate Store QR." };
   }
 }
 

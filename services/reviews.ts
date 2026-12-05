@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "../lib/supabase/client";
+import type { AuthPortalScope } from "../types/auth";
 import { Database } from "../types/database";
 import { createCommunityPost } from "./community";
 
@@ -374,14 +375,14 @@ export async function fetchStoreReviews(storeId: string): Promise<StoreReviewIte
   try {
     const { data, error } = await supabase
       .from("order_reviews")
-      .select("id, order_id, customer_id, food_rating, review_text, posted_to_community, created_at, profiles(display_name, full_name)")
+      .select("id, order_id, customer_id, food_rating, review_text, posted_to_community, created_at, profiles:customer_id(display_name)")
       .eq("store_id", storeId)
       .order("created_at", { ascending: false });
 
     if (!error && data) {
       return (data as any[]).map((r) => {
         const profile = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles;
-        const name = profile?.display_name || profile?.full_name || "Mati Diner";
+        const name = profile?.display_name || "Mati Diner";
         return {
           id: r.id,
           orderId: r.order_id,
@@ -398,7 +399,7 @@ export async function fetchStoreReviews(storeId: string): Promise<StoreReviewIte
     console.warn("[services/reviews] fetchStoreReviews joined query failed, retrying simple:", err);
   }
 
-  // Graceful fallback without foreign key join
+  // Graceful fallback without foreign key join, then batch-lookup customer display_name
   const { data: rawData, error: rawError } = await supabase
     .from("order_reviews")
     .select("id, order_id, customer_id, food_rating, review_text, posted_to_community, created_at")
@@ -409,11 +410,31 @@ export async function fetchStoreReviews(storeId: string): Promise<StoreReviewIte
     return [];
   }
 
+  const customerNameById = new Map<string, string>();
+  const customerIds = Array.from(
+    new Set(rawData.map((r) => r.customer_id).filter((id): id is string => Boolean(id)))
+  );
+  if (customerIds.length > 0) {
+    try {
+      const { data: profRows } = await supabase
+        .from("profiles")
+        .select("id, display_name")
+        .in("id", customerIds);
+      for (const p of (profRows || []) as Array<{ id: string; display_name?: string | null }>) {
+        if (p.id && p.display_name) {
+          customerNameById.set(p.id, p.display_name);
+        }
+      }
+    } catch {
+      // Keep non-blocking fallback
+    }
+  }
+
   return rawData.map((r) => ({
     id: r.id,
     orderId: r.order_id,
     customerId: r.customer_id,
-    customerName: "Mati Diner",
+    customerName: customerNameById.get(r.customer_id) || "Mati Diner",
     foodRating: r.food_rating,
     reviewText: r.review_text,
     postedToCommunity: Boolean(r.posted_to_community),
@@ -475,4 +496,330 @@ export async function fetchStoreRatingSummary(storeId: string): Promise<RatingSu
 
   const ratings = data.map((d) => d.food_rating).filter((r): r is number => typeof r === "number");
   return computeRatingSummary(ratings);
+}
+
+// ============================================================================
+// PER-MENU-ITEM (DISH) RATINGS & REVIEWS
+// ============================================================================
+
+export interface MenuItemReviewItem {
+  id: string;
+  menuItemId: string;
+  storeId: string;
+  customerId: string;
+  customerName: string;
+  orderId?: string | null;
+  rating: number;
+  comment?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SubmitMenuItemRatingPayload {
+  menuItemId: string;
+  storeId: string;
+  rating: number; // 1 to 5
+  comment?: string;
+  orderId?: string | null;
+}
+
+/**
+ * Pure aggregator that computes average rating and review count per menu item ID.
+ */
+export function computeMenuItemRatingsMap(
+  rows: Array<{ menu_item_id: string; rating: number }>
+): Record<string, RatingSummary> {
+  const buckets = new Map<string, number[]>();
+  for (const row of rows) {
+    if (!row.menu_item_id || !validateStarRating(row.rating)) continue;
+    const list = buckets.get(row.menu_item_id) || [];
+    list.push(row.rating);
+    buckets.set(row.menu_item_id, list);
+  }
+  const result: Record<string, RatingSummary> = {};
+  buckets.forEach((ratings, menuItemId) => {
+    result[menuItemId] = computeRatingSummary(ratings);
+  });
+  return result;
+}
+
+/**
+ * Returns the list of menu_item_id values that the signed-in customer has
+ * actually ordered and received (`status = 'delivered'`).
+ */
+export async function fetchCustomerPurchasedMenuItemIds(
+  storeId?: string
+): Promise<string[]> {
+  try {
+    const supabase = getSupabaseClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    if (!session?.user) return [];
+
+    let query = supabase
+      .from("orders")
+      .select("id, order_items(menu_item_id)")
+      .eq("customer_id", session.user.id)
+      .eq("status", "delivered");
+
+    if (storeId) {
+      query = query.eq("store_id", storeId);
+    }
+
+    const { data, error } = await query;
+    if (error || !data) return [];
+
+    const ids = new Set<string>();
+    for (const order of data as Array<{ order_items?: Array<{ menu_item_id?: string | null }> }>) {
+      for (const item of order.order_items || []) {
+        if (item.menu_item_id) {
+          ids.add(item.menu_item_id);
+        }
+      }
+    }
+    return Array.from(ids);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Checks whether the signed-in customer has ordered and received a specific dish.
+ */
+export async function hasCustomerPurchasedMenuItem(
+  menuItemId: string
+): Promise<boolean> {
+  if (!menuItemId) return false;
+  const purchased = await fetchCustomerPurchasedMenuItemIds();
+  return purchased.includes(menuItemId);
+}
+
+/**
+ * Fetches the signed-in customer's own dish ratings for Opt-In Personalization.
+ */
+export async function fetchCustomerMenuItemRatings(): Promise<
+  Array<{ menuItemId: string; storeId: string; rating: number; category?: string | null }>
+> {
+  try {
+    const supabase = getSupabaseClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user) return [];
+
+    const { data, error } = await supabase
+      .from("menu_item_reviews")
+      .select("menu_item_id, store_id, rating, menu_items(category)")
+      .eq("customer_id", session.user.id);
+
+    if (error || !data) return [];
+    return (data as any[]).map((row) => ({
+      menuItemId: row.menu_item_id,
+      storeId: row.store_id,
+      rating: row.rating,
+      category: Array.isArray(row.menu_items)
+        ? row.menu_items[0]?.category || null
+        : row.menu_items?.category || null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Submits or updates the signed-in customer's rating for a specific menu item.
+ * Enforces verified-buyer eligibility: only diners who ordered & received the dish can rate it.
+ */
+export async function submitMenuItemRating(
+  payload: SubmitMenuItemRatingPayload
+): Promise<MenuItemReviewItem> {
+  if (!validateStarRating(payload.rating)) {
+    throw new Error("Dish rating must be an integer between 1 and 5 stars.");
+  }
+  if (!payload.menuItemId || !payload.storeId) {
+    throw new Error("Missing menu item or store identifier.");
+  }
+
+  const supabase = getSupabaseClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  if (!session?.user) {
+    throw new Error("Please sign in to rate this dish.");
+  }
+
+  const verifiedBuyer = await hasCustomerPurchasedMenuItem(payload.menuItemId);
+  if (!verifiedBuyer) {
+    throw new Error("Only diners who have ordered and received this dish can rate it.");
+  }
+
+  const cleanComment = payload.comment?.trim().slice(0, 300) || null;
+  const nowIso = new Date().toISOString();
+
+  const { data, error } = await supabase
+    .from("menu_item_reviews")
+    .upsert(
+      {
+        menu_item_id: payload.menuItemId,
+        store_id: payload.storeId,
+        customer_id: session.user.id,
+        order_id: payload.orderId || null,
+        rating: payload.rating,
+        comment: cleanComment,
+        updated_at: nowIso,
+      },
+      { onConflict: "customer_id,menu_item_id" }
+    )
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || "Failed to save dish rating.");
+  }
+
+  return {
+    id: data.id,
+    menuItemId: data.menu_item_id,
+    storeId: data.store_id,
+    customerId: data.customer_id,
+    customerName: "You",
+    orderId: data.order_id,
+    rating: data.rating,
+    comment: data.comment,
+    createdAt: data.created_at,
+    updatedAt: data.updated_at,
+  };
+}
+
+/**
+ * Batch-submits dish ratings for items included in a delivered order.
+ */
+export async function submitOrderMenuItemRatings(
+  orderId: string,
+  storeId: string,
+  items: Array<{ menuItemId: string; rating: number; comment?: string }>
+): Promise<void> {
+  const validItems = items.filter(
+    (item) => Boolean(item.menuItemId) && validateStarRating(item.rating)
+  );
+  if (validItems.length === 0) return;
+
+  const supabase = getSupabaseClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session?.user) return;
+
+  const nowIso = new Date().toISOString();
+  const rows = validItems.map((item) => ({
+    menu_item_id: item.menuItemId,
+    store_id: storeId,
+    customer_id: session.user.id,
+    order_id: orderId,
+    rating: item.rating,
+    comment: item.comment?.trim().slice(0, 300) || null,
+    updated_at: nowIso,
+  }));
+
+  const { error } = await supabase
+    .from("menu_item_reviews")
+    .upsert(rows, { onConflict: "customer_id,menu_item_id" });
+
+  if (error) {
+    console.warn("[services/reviews] submitOrderMenuItemRatings notice:", error.message);
+  }
+}
+
+/**
+ * Fetches all customer reviews for a specific menu item, newest first.
+ */
+export async function fetchMenuItemReviews(
+  menuItemId: string,
+  scope: AuthPortalScope = "customer"
+): Promise<MenuItemReviewItem[]> {
+  if (!menuItemId) return [];
+  const supabase = getSupabaseClient(scope);
+
+  try {
+    const { data, error } = await supabase
+      .from("menu_item_reviews")
+      .select("id, menu_item_id, store_id, customer_id, order_id, rating, comment, created_at, updated_at, profiles:customer_id(display_name)")
+      .eq("menu_item_id", menuItemId)
+      .order("updated_at", { ascending: false })
+      .limit(50);
+
+    if (!error && data) {
+      return data.map((row: any) => {
+        const profile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+        return {
+          id: row.id,
+          menuItemId: row.menu_item_id,
+          storeId: row.store_id,
+          customerId: row.customer_id,
+          customerName: profile?.display_name || "Mati Diner",
+          orderId: row.order_id,
+          rating: row.rating,
+          comment: row.comment,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        };
+      });
+    }
+  } catch (err) {
+    console.warn("[services/reviews] fetchMenuItemReviews joined query failed, retrying simple:", err);
+  }
+
+  const { data: rawData, error: rawError } = await supabase
+    .from("menu_item_reviews")
+    .select("id, menu_item_id, store_id, customer_id, order_id, rating, comment, created_at, updated_at")
+    .eq("menu_item_id", menuItemId)
+    .order("updated_at", { ascending: false })
+    .limit(50);
+
+  if (rawError || !rawData) {
+    return [];
+  }
+
+  return rawData.map((row) => ({
+    id: row.id,
+    menuItemId: row.menu_item_id,
+    storeId: row.store_id,
+    customerId: row.customer_id,
+    customerName: "Mati Diner",
+    orderId: row.order_id,
+    rating: row.rating,
+    comment: row.comment,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+}
+
+/**
+ * Fetches aggregate ratings (average + count) for menu items.
+ */
+export async function fetchMenuItemRatingsMap(
+  menuItemIds?: string[]
+): Promise<Record<string, RatingSummary>> {
+  try {
+    const supabase = getSupabaseClient();
+    let query = supabase
+      .from("menu_item_reviews")
+      .select("menu_item_id, rating");
+
+    if (Array.isArray(menuItemIds) && menuItemIds.length > 0) {
+      query = query.in("menu_item_id", menuItemIds);
+    }
+
+    const { data, error } = await query;
+    if (error || !data) return {};
+
+    return computeMenuItemRatingsMap(
+      data as Array<{ menu_item_id: string; rating: number }>
+    );
+  } catch {
+    return {};
+  }
 }

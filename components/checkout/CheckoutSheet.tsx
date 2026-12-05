@@ -51,7 +51,7 @@ export interface CheckoutConfirmedPayload {
   barangay: string;
   address: string;
   notes: string;
-  fulfillment: "delivery" | "pickup";
+  fulfillment: "delivery" | "pickup" | "dine_in";
   total: number;
   voucherCode?: string;
   voucherId?: string;
@@ -92,7 +92,7 @@ export function CheckoutSheet({
 
   const [step, setStep] = useState<1 | 2>(1);
   const [singleDishQty, setSingleDishQty] = useState(1);
-  const [fulfillment, setFulfillment] = useState<"delivery" | "pickup">("delivery");
+  const [fulfillment, setFulfillment] = useState<"delivery" | "pickup" | "dine_in">("delivery");
   const [selectedBarangay, setSelectedBarangay] = useState("Central (City Proper/Poblacion)");
   const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
@@ -814,6 +814,37 @@ export function CheckoutSheet({
                       <Text className="text-[9px] text-gray-500">Pick up (Free)</Text>
                     </View>
                   </Pressable>
+
+                  <Pressable
+                    onPress={() => setFulfillment("dine_in")}
+                    className={`flex-1 p-2.5 rounded-xl border flex-row items-center gap-2 ${
+                      fulfillment === "dine_in"
+                        ? "bg-orange-50/80 border-[#EA5410]"
+                        : "bg-gray-50 border-gray-200"
+                    }`}
+                  >
+                    <View
+                      className={`w-7 h-7 rounded-lg items-center justify-center ${
+                        fulfillment === "dine_in" ? "bg-orange-100" : "bg-gray-100"
+                      }`}
+                    >
+                      <Ionicons
+                        name="restaurant"
+                        size={16}
+                        color={fulfillment === "dine_in" ? "#EA5410" : "#6B7280"}
+                      />
+                    </View>
+                    <View className="flex-1">
+                      <Text
+                        className={`text-xs font-black ${
+                          fulfillment === "dine_in" ? "text-gray-900" : "text-gray-700"
+                        }`}
+                      >
+                        Dine-In
+                      </Text>
+                      <Text className="text-[9px] text-gray-500">Eat at store</Text>
+                    </View>
+                  </Pressable>
                 </View>
 
                 {/* Live Rider Availability / Radius / Distance Fee Info Banner */}
@@ -1228,9 +1259,11 @@ export function CheckoutSheet({
                     <Text className="text-white font-black text-xs">
                       {isSubmitting
                         ? "Placing Order..."
-                        : fulfillment === "pickup"
-                          ? `Place Pickup Order (₱${total})`
-                          : `Place COD Order (₱${total})`}
+                        : fulfillment === "dine_in"
+                          ? `Place Dine-In Order (₱${total})`
+                          : fulfillment === "pickup"
+                            ? `Place Pickup Order (₱${total})`
+                            : `Place COD Order (₱${total})`}
                     </Text>
                   </Pressable>
                 </View>

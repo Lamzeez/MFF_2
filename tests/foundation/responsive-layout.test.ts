@@ -173,7 +173,7 @@ test("Landing page stays strictly guest-only while authenticated users redirect 
   assert.equal(landingSource.includes(">Get App<"), false);
   assert.equal(landingSource.includes(">Log In<"), false);
   assert.equal(landingSource.includes(">Sign Up<"), false);
-  assert.equal(landingSource.includes(">Explore Restaurants<"), true);
+  assert.equal(landingSource.includes(">Explore Restaurants<"), false);
   assert.equal(landingSource.includes(">Get Mobile App<"), true);
   assert.equal(landingSource.includes("headerExploreBtn"), true);
   assert.equal(landingSource.includes("heroActions"), false);
@@ -195,7 +195,7 @@ test("Landing page stays strictly guest-only while authenticated users redirect 
     "app/(mobile)/auth/rider-register.tsx",
   ]) {
     const src = readSource(authFile);
-    assert.equal(src.includes("router.canGoBack()"), true, `${authFile} should check router.canGoBack()`);
+    assert.equal(src.includes('router.replace("/welcome")'), true, `${authFile} should redirect Back to Welcome Page directly to "/welcome"`);
   }
 
   // Performance: Web code splitting (asyncRoutes), non-blocking guest paint, and light web root
@@ -263,17 +263,25 @@ test("Merchant web dashboard layout includes mobile horizontal sub-navigation, l
   assert.equal(dashboardMenu.includes("fetchLiveMenuItems"), false);
   assert.equal(dashboardMenu.includes("Live Supabase"), false);
 
-  // Menu Manager: "Add New Item", Overview Image dropzone, field ordering (Description after Name, Price last)
+  // Menu Manager: "Add New Item", Dish Photos dropzone, field ordering (Allergy/Serving after Name, Price last)
   assert.equal(dashboardMenu.includes("Add New Item"), true);
   assert.equal(dashboardMenu.includes("Add New Dish"), false);
   assert.equal(dashboardMenu.includes("Item Name *"), true);
   assert.equal(dashboardMenu.includes("uploadMenuItemPhoto"), true);
   assert.equal(dashboardMenu.includes("ImageUploadDropzone"), true);
   const nameIdx = dashboardMenu.indexOf("Item Name *");
-  const descIdx = dashboardMenu.indexOf("Description</Text>");
+  const allergyIdx = dashboardMenu.indexOf("Allergy / Dietary Caution");
+  const servingIdx = dashboardMenu.indexOf("Serving Size (");
   const catIdx = dashboardMenu.indexOf("Category</Text>");
   const priceIdx = dashboardMenu.indexOf("Price (₱ PHP) *");
-  assert.equal(nameIdx > 0 && descIdx > nameIdx && catIdx > descIdx && priceIdx > catIdx, true);
+  assert.equal(
+    nameIdx > 0 &&
+      allergyIdx > nameIdx &&
+      servingIdx > allergyIdx &&
+      catIdx > servingIdx &&
+      priceIdx > catIdx,
+    true
+  );
 
   // Store Profile: Dual Profile Photo + Cover Photo dropzones & curated time pickers
   assert.equal(dashboardProfile.includes("uploadStoreProfilePhoto"), true);
@@ -586,7 +594,7 @@ test("Store Merchant login, registration, and verification use light theme, kare
   assert.equal(loginSrc.includes("logo.jpg"), true);
   assert.equal(loginSrc.includes("Merchant Portal"), true);
   assert.equal(loginSrc.includes("Store Login"), false);
-  assert.equal(loginSrc.includes('href="/"'), true);
+  assert.equal(loginSrc.includes('router.replace("/welcome")'), true);
   assert.equal(loginSrc.includes("fetchMerchantMembershipStatus"), true);
   assert.equal(loginSrc.includes("merchant.letty@mati-foodfinder.com"), false);
   assert.equal(loginSrc.includes("🏪"), false);
@@ -622,8 +630,8 @@ test("Store Merchant login, registration, and verification use light theme, kare
   assert.equal(verificationSrc.includes("⏳"), false);
   assert.equal(dashboardLayoutSrc.includes("fetchMerchantMembershipStatus"), true);
   assert.equal(dashboardLayoutSrc.includes("/(web)/auth/verification"), true);
-  assert.equal(dashboardIndexSrc.includes("PrintableTableQrModal"), true);
-  assert.equal(dashboardIndexSrc.includes("Print Table QR"), true);
+  assert.equal(dashboardIndexSrc.includes("PrintableTableQrModal"), false);
+  assert.equal(dashboardIndexSrc.includes("Print Table QR"), false);
   assert.equal(dashboardRevenueSrc.includes("calculateCodSettlement"), true);
   assert.equal(dashboardRevenueSrc.includes("confirmCodRemittance"), true);
   assert.equal(legacyMerchantSrc.includes('href="/(web)/dashboard"'), true);
@@ -654,7 +662,7 @@ test("Store Merchant login, registration, and verification use light theme, kare
   assert.equal(registerSrc.includes("Confirm Password *"), true);
   assert.equal(registerSrc.includes("Passwords match."), true);
   assert.equal(
-    registerSrc.match(/href="\/\(web\)\/auth\/store-login"/g)?.length === 1,
+    registerSrc.includes('router.push("/(web)/auth/store-login")'),
     true
   );
   assert.equal(registerSrc.includes('placeholder="0912 345 6789"'), true);
@@ -1086,7 +1094,6 @@ test("Rider Navigation Tabs & Courier Registration Strict Validation", async () 
   assert.equal(riderSrc.includes('setActiveTab("deliveries")'), true);
   assert.equal(riderSrc.includes('setActiveTab("earnings")'), true);
   assert.equal(riderSrc.includes('setActiveTab("profile")'), true);
-  assert.equal(riderSrc.includes("Sign Out</Text>"), true);
   assert.equal(riderSrc.includes("Sign Out of Rider Account"), true);
   assert.equal(riderSrc.includes("PERSISTENT COURIER BOTTOM NAVIGATION BAR"), true);
 
@@ -1112,7 +1119,7 @@ test("Rider Navigation Tabs & Courier Registration Strict Validation", async () 
   assert.equal(riderSrc.includes("Cash on Hand"), true);
   assert.equal(riderSrc.includes("Remittance Due"), true);
   assert.equal(riderSrc.includes("Restaurant Turnovers"), true);
-  assert.equal(riderSrc.includes("Live GPS Tracking"), true);
+  assert.equal(riderSrc.includes("Live GPS Tracking"), false);
   assert.equal(riderSrc.includes("MerchantFilterDropdown"), true);
   assert.equal(riderSrc.includes("No ratings yet"), true);
   assert.equal(riderSrc.includes("motorcycle_info"), true);

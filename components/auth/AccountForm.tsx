@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 import { TermsModal } from "../ui/TermsModal";
 import { EmailAlreadyRegisteredModal } from "../ui/EmailAlreadyRegisteredModal";
 import { LivePasswordSentence } from "./LivePasswordSentence";
@@ -33,6 +34,7 @@ interface AccountFormProps {
  */
 export function AccountForm({ initialMode = "login", onSuccess }: AccountFormProps) {
   const auth = useSession();
+  const router = useRouter();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [name, setName] = useState("");
   const [phoneDigits, setPhoneDigits] = useState("");
@@ -756,7 +758,8 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
         <View className="items-center mt-2">
           <Pressable
             disabled={busy}
-            onPress={() => changeMode("login")}
+            hitSlop={8}
+            onPress={() => router.replace("/(mobile)/auth/customer-login")}
             className="py-2"
           >
             <Text className="text-xs text-gray-600">
@@ -769,7 +772,8 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
       {(mode === "recover" || mode === "confirm" || mode === "recover-code") && (
         <Pressable
           disabled={busy}
-          onPress={() => changeMode("login")}
+          hitSlop={8}
+          onPress={() => router.replace("/(mobile)/auth/customer-login")}
           className="py-3 items-center flex-row justify-center mt-2"
         >
           <Ionicons name="arrow-back" size={14} color="#374151" className="mr-1" />

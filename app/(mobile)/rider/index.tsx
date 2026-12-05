@@ -20,7 +20,9 @@ import { Redirect, useRouter } from "expo-router";
 import * as Location from "expo-location";
 import * as ImagePicker from "expo-image-picker";
 import { ENFORCE_STRICT_PLATFORM_GUARDS, isDesktopDevice } from "../../../lib/platform-policy";
-import { callPhoneNumber } from "../../../lib/phone";
+import { callPhoneNumber, filterPhoneInput, sanitizePhoneNumber } from "../../../lib/phone";
+import { uploadCustomerProfilePhoto } from "../../../services/storage";
+import { getCustomerProfile, saveCustomerProfile } from "../../../lib/customer-profile";
 import { getSupabaseClient } from "../../../lib/supabase/client";
 import MatiInteractiveMap, { MapMarker } from "../../../components/map/MatiInteractiveMap";
 import {
@@ -109,9 +111,101 @@ export default function MobileRiderMode() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { identity, status, logoutToGuest } = useSession("rider");
+  const { identity, status, logoutToGuest, updateProfile } = useSession("rider");
   const { showError, showSuccess, showPrompt } = usePrompt();
   const isLoading = status === "loading";
+
+  const [editingRiderProfile, setEditingRiderProfile] = useState(false);
+  const [editRiderName, setEditRiderName] = useState("");
+  const [editRiderPhone, setEditRiderPhone] = useState("");
+  const [savingRiderProfile, setSavingRiderProfile] = useState(false);
+  const [uploadingRiderAvatar, setUploadingRiderAvatar] = useState(false);
+  const [riderAvatarUrl, setRiderAvatarUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!identity?.id) {
+      setRiderAvatarUrl(null);
+      return;
+    }
+    let active = true;
+    void getCustomerProfile(identity.id)
+      .then((prof) => {
+        if (active) setRiderAvatarUrl(prof.avatarUrl || null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [identity?.id]);
+
+  const handleOpenRiderEdit = () => {
+    setEditRiderName(identity?.profile?.display_name || "");
+    setEditRiderPhone(identity?.profile?.contact_phone || "");
+    setEditingRiderProfile(true);
+  };
+
+  const handlePickRiderAvatar = async () => {
+    if (!identity?.id || uploadingRiderAvatar) return;
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        showError("Permission Required", "Allow photo library access to update your profile image.");
+        return;
+      }
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+      if (res.canceled || !res.assets?.[0]?.uri) return;
+
+      setUploadingRiderAvatar(true);
+      const uploaded = await uploadCustomerProfilePhoto(
+        res.assets[0].uri,
+        "avatar",
+        identity.id,
+        "rider"
+      );
+      if (uploaded.error || !uploaded.publicUrl) {
+        showError("Upload Failed", uploaded.error || "Could not upload profile photo.");
+        return;
+      }
+      await saveCustomerProfile(identity.id, { avatarUrl: uploaded.publicUrl });
+      setRiderAvatarUrl(uploaded.publicUrl);
+      showSuccess("Photo Updated", "Your rider profile photo has been updated.");
+    } catch (err: any) {
+      showError("Upload Failed", err?.message || "Could not update profile photo.");
+    } finally {
+      setUploadingRiderAvatar(false);
+    }
+  };
+
+  const handleSaveRiderProfile = async () => {
+    const cleanName = editRiderName.replace(/\s+/g, " ").trim();
+    const cleanPhone = sanitizePhoneNumber(editRiderPhone);
+    if (cleanName.length < 2) {
+      showError("Invalid Name", "Enter your full name (at least 2 characters).");
+      return;
+    }
+    if (cleanPhone && cleanPhone.length < 10) {
+      showError("Invalid Phone", "Enter a valid mobile number (e.g. 0917 123 4567).");
+      return;
+    }
+    setSavingRiderProfile(true);
+    try {
+      await updateProfile({
+        display_name: cleanName,
+        contact_phone: cleanPhone || undefined,
+      });
+      setEditingRiderProfile(false);
+      showSuccess("Profile Updated", "Your rider profile details have been saved.");
+    } catch (err: any) {
+      showError("Save Failed", err?.message || "Could not update your profile.");
+    } finally {
+      setSavingRiderProfile(false);
+    }
+  };
 
   const [activeTab, setActiveTab] = useState<"deliveries" | "earnings" | "profile">("deliveries");
   const [isOnline, setIsOnline] = useState(true);
@@ -906,7 +1000,7 @@ export default function MobileRiderMode() {
             </View>
 
             <View className="flex-row items-center gap-2 shrink-0">
-              {/* Sleek Tactile Availability Toggle (exact h-9 alignment with Sign Out) */}
+              {/* Clean Availability Toggle (no outer pill container) */}
               <Pressable
                 onPress={() => {
                   const next = !isOnline;
@@ -919,11 +1013,7 @@ export default function MobileRiderMode() {
                 accessibilityRole="switch"
                 accessibilityState={{ checked: isOnline }}
                 accessibilityLabel={isOnline ? "Status Online. Tap to go offline" : "Status Offline. Tap to go online"}
-                className={`h-9 px-2.5 rounded-xl border flex-row items-center gap-2 cursor-pointer ${
-                  isOnline
-                    ? "bg-emerald-50 border-emerald-200"
-                    : "bg-gray-100 border-gray-200"
-                }`}
+                className="h-9 px-1 flex-row items-center gap-2 cursor-pointer"
               >
                 <Text
                   className={`font-bold text-[11px] ${
@@ -940,38 +1030,8 @@ export default function MobileRiderMode() {
                   <View className="w-3 h-3 rounded-full bg-white" />
                 </View>
               </Pressable>
-
-              {/* Clean Matched-Height Sign Out Button */}
-              <Pressable
-                onPress={handleSignOutRider}
-                disabled={signingOut}
-                accessibilityRole="button"
-                accessibilityLabel="Sign out of rider account"
-                className="h-9 px-3 rounded-xl bg-white border border-gray-200 active:bg-red-50 active:border-red-200 flex-row items-center gap-1.5 cursor-pointer"
-              >
-                {signingOut ? (
-                  <ActivityIndicator size="small" color="#DC2626" />
-                ) : (
-                  <Ionicons name="log-out-outline" size={14} color="#DC2626" />
-                )}
-                <Text className="text-red-700 font-bold text-[11px]">Sign Out</Text>
-              </Pressable>
             </View>
           </View>
-
-          {/* Row 2: Rider Identity Summary */}
-          <Pressable
-            onPress={() => setActiveTab("profile")}
-            className="flex-row items-center gap-2 pt-2 border-t border-gray-100 cursor-pointer"
-          >
-            <View className="w-7 h-7 rounded-full bg-orange-50 border border-orange-200 items-center justify-center shrink-0">
-              <Ionicons name="bicycle-outline" size={15} color="#EA5410" />
-            </View>
-            <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
-              {identity.profile?.display_name || "Rider"}
-            </Text>
-            <Text className="text-[11px] font-semibold text-gray-400 shrink-0">#{riderCode}</Text>
-          </Pressable>
         </View>
       </View>
 
@@ -1880,9 +1940,33 @@ export default function MobileRiderMode() {
           <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-3">
             <View className="flex-row items-center justify-between gap-3 pb-3 border-b border-gray-100 mb-3">
               <View className="flex-row items-center gap-3 flex-1 min-w-0">
-                <View className="w-11 h-11 rounded-full bg-orange-50 border border-orange-200 items-center justify-center shrink-0">
-                  <Ionicons name="bicycle" size={20} color="#EA5410" />
-                </View>
+                <Pressable
+                  onPress={() => void handlePickRiderAvatar()}
+                  disabled={uploadingRiderAvatar}
+                  accessibilityRole="button"
+                  accessibilityLabel="Change rider profile photo"
+                  className="relative shrink-0 cursor-pointer"
+                >
+                  <View className="w-12 h-12 rounded-full bg-orange-50 border border-orange-200 items-center justify-center overflow-hidden">
+                    {riderAvatarUrl ? (
+                      <Image
+                        source={{ uri: riderAvatarUrl }}
+                        className="w-full h-full"
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <Ionicons name="bicycle" size={20} color="#EA5410" />
+                    )}
+                  </View>
+                  <View className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-gray-800 border-2 border-white items-center justify-center">
+                    {uploadingRiderAvatar ? (
+                      <ActivityIndicator size="small" color="white" />
+                    ) : (
+                      <Ionicons name="camera" size={10} color="white" />
+                    )}
+                  </View>
+                </Pressable>
+
                 <View className="flex-1 min-w-0">
                   <Text className="text-base font-black text-gray-900" numberOfLines={1}>
                     {identity.profile?.display_name || "Rider"}
@@ -1890,11 +1974,68 @@ export default function MobileRiderMode() {
                   <Text className="text-xs text-gray-500">Rider #{riderCode}</Text>
                 </View>
               </View>
-              <View className="bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg flex-row items-center gap-1 shrink-0">
-                <Ionicons name="shield-checkmark-outline" size={12} color="#059669" />
-                <Text className="text-[11px] font-bold text-emerald-700">Verified</Text>
+
+              <View className="flex-row items-center shrink-0">
+                <Pressable
+                  onPress={() =>
+                    editingRiderProfile ? setEditingRiderProfile(false) : handleOpenRiderEdit()
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit rider profile"
+                  className="px-2.5 py-1 rounded-lg bg-white border border-gray-200 active:bg-gray-50 flex-row items-center gap-1 cursor-pointer"
+                >
+                  <Ionicons
+                    name={editingRiderProfile ? "close-outline" : "create-outline"}
+                    size={14}
+                    color="#EA5410"
+                  />
+                  <Text className="text-[11px] font-bold text-[#EA5410]">
+                    {editingRiderProfile ? "Cancel" : "Edit"}
+                  </Text>
+                </Pressable>
               </View>
             </View>
+
+            {editingRiderProfile ? (
+              <View className="bg-gray-50/80 p-3 rounded-xl border border-gray-200/80 mb-3 gap-2.5">
+                <View>
+                  <Text className="text-[11px] font-bold text-gray-700 mb-1">Full Name</Text>
+                  <TextInput
+                    value={editRiderName}
+                    onChangeText={setEditRiderName}
+                    placeholder="Your Full Name"
+                    placeholderTextColor="#9CA3AF"
+                    className="bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-900"
+                  />
+                </View>
+                <View>
+                  <Text className="text-[11px] font-bold text-gray-700 mb-1">Phone Number</Text>
+                  <TextInput
+                    value={editRiderPhone}
+                    onChangeText={(text) => setEditRiderPhone(filterPhoneInput(text))}
+                    maxLength={13}
+                    keyboardType="phone-pad"
+                    placeholder="0917 123 4567"
+                    placeholderTextColor="#9CA3AF"
+                    className="bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-900"
+                  />
+                </View>
+                <Pressable
+                  onPress={() => void handleSaveRiderProfile()}
+                  disabled={savingRiderProfile}
+                  className="bg-[#EA5410] py-2.5 rounded-xl items-center flex-row justify-center gap-1.5 active:opacity-90 cursor-pointer"
+                >
+                  {savingRiderProfile ? (
+                    <ActivityIndicator size="small" color="white" />
+                  ) : (
+                    <Ionicons name="checkmark" size={14} color="white" />
+                  )}
+                  <Text className="text-xs font-bold text-white">
+                    {savingRiderProfile ? "Saving..." : "Save Changes"}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
 
             <View className="gap-2">
               <View className="flex-row justify-between py-1 border-b border-gray-100">
@@ -1933,13 +2074,13 @@ export default function MobileRiderMode() {
           </View>
 
           {/* Real Rating & Compliments Card (Zero Fake 5.0 Fallback) */}
-          <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-3">
+          <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-4">
             <View className="flex-row items-center justify-between mb-3">
               <Text className="text-sm font-bold text-gray-900">Rating</Text>
               {loadingRatings ? (
                 <ActivityIndicator size="small" color="#EA5410" />
               ) : (
-                <View className="flex-row items-center gap-1 bg-gray-50 px-2.5 py-1 rounded-lg border border-gray-200">
+                <View className="flex-row items-center gap-1">
                   <Ionicons
                     name={hasRatings ? "star" : "star-outline"}
                     size={13}
@@ -1955,46 +2096,17 @@ export default function MobileRiderMode() {
             </View>
 
             {complimentEntries.length > 0 ? (
-              <View className="flex-row flex-wrap gap-1.5">
+              <View className="flex-row flex-wrap gap-3">
                 {complimentEntries.map(([comp, count]) => (
-                  <View
-                    key={comp}
-                    className="bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-lg flex-row items-center gap-1.5"
-                  >
+                  <View key={comp} className="flex-row items-center gap-1">
                     <Text className="text-xs font-semibold text-gray-800">{comp}</Text>
                     <Text className="text-[11px] font-bold text-[#EA5410]">{count}</Text>
                   </View>
                 ))}
               </View>
             ) : (
-              <View className="bg-gray-50 p-3 rounded-xl border border-gray-200">
-                <Text className="text-xs text-gray-500">No compliments yet.</Text>
-              </View>
+              <Text className="text-xs text-gray-500">No compliments yet.</Text>
             )}
-          </View>
-
-          {/* Functional GPS Telemetry Setting */}
-          <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-4">
-            <View className="flex-row items-center justify-between gap-3">
-              <View className="flex-1">
-                <Text className="text-xs font-bold text-gray-900">Live GPS Tracking</Text>
-                <Text className="text-[11px] text-gray-500 mt-0.5">
-                  Share live position with customers during active orders.
-                </Text>
-              </View>
-              <Switch
-                value={gpsBeaconEnabled}
-                onValueChange={(next) => {
-                  setGpsBeaconEnabled(next);
-                  showSuccess(
-                    next ? "GPS Enabled" : "GPS Paused",
-                    next ? "Live location updates are on." : "Live location updates are paused."
-                  );
-                }}
-                trackColor={{ false: "#D1D5DB", true: "#EA5410" }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
           </View>
 
           {/* Sign Out Button */}

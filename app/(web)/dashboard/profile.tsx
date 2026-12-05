@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -11,15 +11,27 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { toQR } from "toqr";
 import { Link } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
+import { saveQrPngToGallery } from "../../../lib/qr-gallery-save";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
-import { fetchStoreById, fetchUserStoreId, updateStoreProfile } from "../../../services/catalog";
+import { subscribeMerchantTabRefresh } from "../../../lib/merchant-tab-refresh";
+import {
+  STORE_CHECKIN_QR_COOLDOWN_DAYS,
+  fetchStoreById,
+  fetchUserStoreId,
+  generateStoreCheckInQr,
+  getStoreQrCooldownInfo,
+  updateStoreProfile,
+} from "../../../services/catalog";
 import { uploadStoreCoverPhoto, uploadStoreProfilePhoto } from "../../../services/storage";
 import type { SelectedMerchantImageAsset } from "../../../components/merchant/ImageUploadDropzone";
 import { filterPhoneInput, sanitizePhoneNumber } from "../../../lib/phone";
 import { BarangayAutofillInput } from "../../../components/ui/BarangayAutofillInput";
+import StoreMapPicker from "../../../components/auth/StoreMapPicker";
+import { MATI_CITY_HALL_COORDS } from "../../../lib/geo-serviceability";
 import {
   MAX_TABLE_CAPACITY,
   MIN_TABLE_CAPACITY,
@@ -47,6 +59,7 @@ import {
   buildOperatingHoursString,
   filterDescriptionInput,
   filterStoreNameInput,
+  getBarangayDefaultCoordinates,
 } from "../../../services/merchant-registration";
 import {
   MAX_STORE_MEDIA_IMAGE_BYTES,
@@ -65,15 +78,44 @@ function normalizeStoredTimeSlot(raw: string): string {
   return STORE_OPERATING_TIME_OPTIONS.includes(padded) ? padded : raw.trim();
 }
 
+type StoreProfileSnapshot = {
+  storeName: string;
+  description: string;
+  barangay: string;
+  addressText: string;
+  latitude: number;
+  longitude: number;
+  isOpen24Hours: boolean;
+  openTime: string;
+  closeTime: string;
+  phone: string;
+  deliveryEnabled: boolean;
+  tableCapacity: number;
+  reservationsEnabled: boolean;
+  logoUrl: string | null;
+  coverImageUrl: string | null;
+};
+
 export default function StoreProfile() {
   const { identity } = useSession("merchant");
   const { showError, showSuccess } = usePrompt();
   const [storeId, setStoreId] = useState<string | null>(null);
+  const [profileRefreshNonce, setProfileRefreshNonce] = useState(0);
+  const [isEditing, setIsEditing] = useState(false);
+  const [savedSnapshot, setSavedSnapshot] = useState<StoreProfileSnapshot | null>(null);
 
   const [storeName, setStoreName] = useState("");
   const [description, setDescription] = useState("");
   const [barangay, setBarangay] = useState<string>(STORE_BARANGAY_OPTIONS[0]);
   const [addressText, setAddressText] = useState("");
+  const [latitude, setLatitude] = useState<number>(MATI_CITY_HALL_COORDS.latitude);
+  const [longitude, setLongitude] = useState<number>(MATI_CITY_HALL_COORDS.longitude);
+  const [geocodingAddress, setGeocodingAddress] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
+  const [mapNotice, setMapNotice] = useState<string | null>(null);
+  const [checkinQrToken, setCheckinQrToken] = useState<string | null>(null);
+  const [checkinQrGeneratedAt, setCheckinQrGeneratedAt] = useState<string | null>(null);
+  const [generatingQr, setGeneratingQr] = useState(false);
   const [deliveryEnabled, setDeliveryEnabled] = useState(false);
   const [tableCapacity, setTableCapacity] = useState<number>(8);
   const [tableCapacityInput, setTableCapacityInput] = useState<string>("8");
@@ -145,57 +187,103 @@ export default function StoreProfile() {
         setReviews(reviewsData);
         setDetailedRating(ratingSummary);
         if (store) {
-          setStoreName(filterStoreNameInput(store.name));
-          setDescription(filterDescriptionInput(store.description));
-          if (store.phone) setPhone(filterPhoneInput(store.phone));
-          if (store.logo_url || store.logoUrl) {
-            setLogoUrl(store.logo_url || store.logoUrl || null);
-          }
-          if (store.cover_image_url) {
-            setCoverImageUrl(store.cover_image_url);
-          } else if (store.imageUrl) {
-            setCoverImageUrl(store.imageUrl);
+          const nextName = filterStoreNameInput(store.name);
+          const nextDescription = filterDescriptionInput(store.description);
+          const nextPhone = store.phone ? filterPhoneInput(store.phone) : "";
+          const nextLogoUrl = store.logo_url || store.logoUrl || null;
+          const nextCoverUrl = store.cover_image_url || store.imageUrl || null;
+          const nextBarangay =
+            store.barangay && STORE_BARANGAY_OPTIONS.includes(store.barangay as any)
+              ? store.barangay
+              : STORE_BARANGAY_OPTIONS[0];
+          const nextAddressText = store.address || "";
+          const fallbackCoords = getBarangayDefaultCoordinates(nextBarangay);
+          const nextLat =
+            typeof store.latitude === "number" &&
+            typeof store.longitude === "number" &&
+            Number.isFinite(store.latitude) &&
+            Number.isFinite(store.longitude)
+              ? store.latitude
+              : fallbackCoords.latitude;
+          const nextLng =
+            typeof store.latitude === "number" &&
+            typeof store.longitude === "number" &&
+            Number.isFinite(store.latitude) &&
+            Number.isFinite(store.longitude)
+              ? store.longitude
+              : fallbackCoords.longitude;
+          const nextDeliveryEnabled = Boolean(store.deliveryEnabled);
+          const nextTableCapacity =
+            typeof (store as any).table_capacity === "number"
+              ? (store as any).table_capacity
+              : typeof store.tableCapacity === "number"
+                ? store.tableCapacity
+                : 8;
+          const nextReservationsEnabled =
+            typeof (store as any).reservations_enabled === "boolean"
+              ? (store as any).reservations_enabled
+              : typeof store.reservationsEnabled === "boolean"
+                ? store.reservationsEnabled
+                : true;
+
+          let nextIsOpen24Hours = false;
+          let nextOpenTime = DEFAULT_OPEN_TIME;
+          let nextCloseTime = DEFAULT_CLOSE_TIME;
+          const hoursStr = (store.operating_hours || store.hours || "").trim();
+          if (/open\s*24\s*hours/i.test(hoursStr)) {
+            nextIsOpen24Hours = true;
+          } else if (hoursStr) {
+            const match = hoursStr.match(
+              /^([0-9]{1,2}:[0-9]{2}\s*(?:AM|PM))\s*[-–]\s*([0-9]{1,2}:[0-9]{2}\s*(?:AM|PM))/i
+            );
+            if (match) {
+              nextOpenTime = normalizeStoredTimeSlot(match[1]);
+              nextCloseTime = normalizeStoredTimeSlot(match[2]);
+            }
           }
 
-          if (store.barangay && STORE_BARANGAY_OPTIONS.includes(store.barangay as any)) {
-            setBarangay(store.barangay);
-          }
-          if (store.address) {
-            setAddressText(store.address);
-          }
-          setDeliveryEnabled(Boolean(store.deliveryEnabled));
-          if (typeof (store as any).table_capacity === "number") {
-            setTableCapacity((store as any).table_capacity);
-            setTableCapacityInput(String((store as any).table_capacity));
-          } else if (typeof store.tableCapacity === "number") {
-            setTableCapacity(store.tableCapacity);
-            setTableCapacityInput(String(store.tableCapacity));
-          }
-          if (typeof (store as any).reservations_enabled === "boolean") {
-            setReservationsEnabled((store as any).reservations_enabled);
-          } else if (typeof store.reservationsEnabled === "boolean") {
-            setReservationsEnabled(store.reservationsEnabled);
-          }
+          setStoreName(nextName);
+          setDescription(nextDescription);
+          if (nextPhone) setPhone(nextPhone);
+          setLogoUrl(nextLogoUrl);
+          setCoverImageUrl(nextCoverUrl);
+          setBarangay(nextBarangay);
+          setAddressText(nextAddressText);
+          setLatitude(nextLat);
+          setLongitude(nextLng);
+          setDeliveryEnabled(nextDeliveryEnabled);
+          setTableCapacity(nextTableCapacity);
+          setTableCapacityInput(String(nextTableCapacity));
+          setReservationsEnabled(nextReservationsEnabled);
           if (store.subscription_tier) {
             setSubscriptionTier((store.subscription_tier || "basic") as StoreSubscriptionTier);
           }
           setIsStoreOpen(Boolean(store.isOpen));
           setIsTemporarilyOffline(Boolean(store.isTemporarilyOffline));
           setIsGracePeriod(Boolean(store.isGracePeriod));
+          setCheckinQrToken(store.checkin_qr_token ?? null);
+          setCheckinQrGeneratedAt(store.checkin_qr_generated_at ?? null);
+          setIsOpen24Hours(nextIsOpen24Hours);
+          setOpenTime(nextOpenTime);
+          setCloseTime(nextCloseTime);
 
-          const hoursStr = (store.operating_hours || store.hours || "").trim();
-          if (/open\s*24\s*hours/i.test(hoursStr)) {
-            setIsOpen24Hours(true);
-          } else if (hoursStr) {
-            setIsOpen24Hours(false);
-            const match = hoursStr.match(
-              /^([0-9]{1,2}:[0-9]{2}\s*(?:AM|PM))\s*[-–]\s*([0-9]{1,2}:[0-9]{2}\s*(?:AM|PM))/i
-            );
-            if (match) {
-              setOpenTime(normalizeStoredTimeSlot(match[1]));
-              setCloseTime(normalizeStoredTimeSlot(match[2]));
-            }
-          }
+          setSavedSnapshot({
+            storeName: nextName,
+            description: nextDescription,
+            barangay: nextBarangay,
+            addressText: nextAddressText,
+            latitude: nextLat,
+            longitude: nextLng,
+            isOpen24Hours: nextIsOpen24Hours,
+            openTime: nextOpenTime,
+            closeTime: nextCloseTime,
+            phone: nextPhone,
+            deliveryEnabled: nextDeliveryEnabled,
+            tableCapacity: nextTableCapacity,
+            reservationsEnabled: nextReservationsEnabled,
+            logoUrl: nextLogoUrl,
+            coverImageUrl: nextCoverUrl,
+          });
         }
       })
       .finally(() => {
@@ -205,7 +293,13 @@ export default function StoreProfile() {
     return () => {
       active = false;
     };
-  }, [storeId]);
+  }, [storeId, profileRefreshNonce]);
+
+  useEffect(() => {
+    return subscribeMerchantTabRefresh("profile", () => {
+      setProfileRefreshNonce((n) => n + 1);
+    });
+  }, []);
 
   useEffect(() => {
     if (!storeId) return;
@@ -477,7 +571,6 @@ export default function StoreProfile() {
     }
     setTableCapacityError(null);
     setTableCapacity(validation.value);
-    persistTableCapacityLive(validation.value);
   };
 
   const handleTableCapacityBlur = () => {
@@ -493,7 +586,126 @@ export default function StoreProfile() {
     setTableCapacity(next);
     setTableCapacityInput(String(next));
     setTableCapacityError(null);
-    persistTableCapacityLive(next);
+  };
+
+  const hasUnsavedChanges = useMemo(() => {
+    if (!savedSnapshot) return false;
+    return (
+      storeName !== savedSnapshot.storeName ||
+      description !== savedSnapshot.description ||
+      barangay !== savedSnapshot.barangay ||
+      addressText !== savedSnapshot.addressText ||
+      Math.abs(latitude - savedSnapshot.latitude) >= 0.000001 ||
+      Math.abs(longitude - savedSnapshot.longitude) >= 0.000001 ||
+      isOpen24Hours !== savedSnapshot.isOpen24Hours ||
+      openTime !== savedSnapshot.openTime ||
+      closeTime !== savedSnapshot.closeTime ||
+      phone !== savedSnapshot.phone ||
+      deliveryEnabled !== savedSnapshot.deliveryEnabled ||
+      tableCapacity !== savedSnapshot.tableCapacity ||
+      reservationsEnabled !== savedSnapshot.reservationsEnabled ||
+      logoUrl !== savedSnapshot.logoUrl ||
+      coverImageUrl !== savedSnapshot.coverImageUrl
+    );
+  }, [
+    savedSnapshot,
+    storeName,
+    description,
+    barangay,
+    addressText,
+    latitude,
+    longitude,
+    isOpen24Hours,
+    openTime,
+    closeTime,
+    phone,
+    deliveryEnabled,
+    tableCapacity,
+    reservationsEnabled,
+    logoUrl,
+    coverImageUrl,
+  ]);
+
+  const handleCancelEdit = () => {
+    if (savedSnapshot) {
+      setStoreName(savedSnapshot.storeName);
+      setDescription(savedSnapshot.description);
+      setBarangay(savedSnapshot.barangay);
+      setAddressText(savedSnapshot.addressText);
+      setLatitude(savedSnapshot.latitude);
+      setLongitude(savedSnapshot.longitude);
+      setIsOpen24Hours(savedSnapshot.isOpen24Hours);
+      setOpenTime(savedSnapshot.openTime);
+      setCloseTime(savedSnapshot.closeTime);
+      setPhone(savedSnapshot.phone);
+      setDeliveryEnabled(savedSnapshot.deliveryEnabled);
+      setTableCapacity(savedSnapshot.tableCapacity);
+      setTableCapacityInput(String(savedSnapshot.tableCapacity));
+      setReservationsEnabled(savedSnapshot.reservationsEnabled);
+      setLogoUrl(savedSnapshot.logoUrl);
+      setCoverImageUrl(savedSnapshot.coverImageUrl);
+    }
+    setFieldErrors({});
+    setTableCapacityError(null);
+    setMapError(null);
+    setMapNotice(null);
+    setIsEditing(false);
+  };
+
+  const handleLocateAddress = async () => {
+    const cleanAddress = addressText.trim();
+    const query = cleanAddress
+      ? `${cleanAddress}, ${barangay}, Mati City, Davao Oriental, Philippines`
+      : `${barangay}, Mati City, Davao Oriental, Philippines`;
+
+    setMapError(null);
+    setMapNotice(null);
+    setGeocodingAddress(true);
+
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&viewbox=126.08,7.08,126.38,6.74&bounded=1&q=${encodeURIComponent(
+        query
+      )}`;
+      const response = await fetch(url, {
+        headers: { Accept: "application/json" },
+      });
+      if (response.ok) {
+        const results = (await response.json()) as Array<{ lat?: string; lon?: string }>;
+        const first = Array.isArray(results) ? results[0] : null;
+        const parsedLat = first?.lat ? Number(first.lat) : NaN;
+        const parsedLng = first?.lon ? Number(first.lon) : NaN;
+        if (
+          Number.isFinite(parsedLat) &&
+          Number.isFinite(parsedLng) &&
+          parsedLat >= 6.74 &&
+          parsedLat <= 7.08 &&
+          parsedLng >= 126.08 &&
+          parsedLng <= 126.38
+        ) {
+          setLatitude(Number(parsedLat.toFixed(6)));
+          setLongitude(Number(parsedLng.toFixed(6)));
+          setMapNotice("Pin moved to matched address. Drag the pin to fine-tune.");
+          setGeocodingAddress(false);
+          return;
+        }
+      }
+
+      const fallbackCoords = getBarangayDefaultCoordinates(barangay);
+      setLatitude(fallbackCoords.latitude);
+      setLongitude(fallbackCoords.longitude);
+      setMapNotice(
+        `No exact street match found. Centered on ${barangay} — click or drag the pin to adjust.`
+      );
+    } catch {
+      const fallbackCoords = getBarangayDefaultCoordinates(barangay);
+      setLatitude(fallbackCoords.latitude);
+      setLongitude(fallbackCoords.longitude);
+      setMapNotice(
+        `Address lookup unavailable offline. Centered on ${barangay} — click or drag the pin.`
+      );
+    } finally {
+      setGeocodingAddress(false);
+    }
   };
 
   const handleSave = async () => {
@@ -543,10 +755,38 @@ export default function StoreProfile() {
       cover_image_url: coverImageUrl || undefined,
       table_capacity: capacityValidation.value,
       reservations_enabled: reservationsEnabled,
+      latitude,
+      longitude,
     });
     setSaving(false);
 
     if (res.success) {
+      const nextSnapshot: StoreProfileSnapshot = {
+        storeName: filterStoreNameInput(storeName).trim(),
+        description: filterDescriptionInput(description).trim(),
+        barangay,
+        addressText: addressText.trim(),
+        latitude,
+        longitude,
+        isOpen24Hours,
+        openTime,
+        closeTime,
+        phone: cleanPhone,
+        deliveryEnabled,
+        tableCapacity: capacityValidation.value,
+        reservationsEnabled,
+        logoUrl,
+        coverImageUrl,
+      };
+      setStoreName(nextSnapshot.storeName);
+      setDescription(nextSnapshot.description);
+      setAddressText(nextSnapshot.addressText);
+      setPhone(nextSnapshot.phone);
+      setTableCapacity(nextSnapshot.tableCapacity);
+      setTableCapacityInput(String(nextSnapshot.tableCapacity));
+      setSavedSnapshot(nextSnapshot);
+      setIsEditing(false);
+      setMapNotice(null);
       showSuccess("Profile Saved", "Your store details and operating hours are updated.");
     } else {
       showError("Save Failed", res.error || "Could not save store changes.");
@@ -555,12 +795,32 @@ export default function StoreProfile() {
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-4xl self-center">
-      {/* Header */}
-      <View className="mb-5">
-        <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-          Store Profile
-        </Text>
-      </View>
+      {/* Actions */}
+      {!loading && storeId ? (
+        <View className="mb-4 flex-row items-center justify-end gap-3">
+          {isEditing ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel editing store profile"
+              onPress={handleCancelEdit}
+              className="px-3.5 py-2 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Ionicons name="close-outline" size={15} color="#374151" />
+              <Text className="text-xs font-bold text-gray-700">Cancel</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Edit store profile"
+              onPress={() => setIsEditing(true)}
+              className="px-3.5 py-2 rounded-xl bg-[#EA5410] hover:bg-[#D04508] flex-row items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs"
+            >
+              <Ionicons name="create-outline" size={15} color="white" />
+              <Text className="text-xs font-bold text-white">Edit Profile</Text>
+            </Pressable>
+          )}
+        </View>
+      ) : null}
 
       <View className="bg-white rounded-2xl border border-gray-200 overflow-hidden mb-6">
         <View className="p-5">
@@ -617,35 +877,37 @@ export default function StoreProfile() {
                 </View>
               )}
 
-              {/* Cover Photo Action Buttons */}
-              <View className="absolute bottom-3 right-3 flex-row items-center gap-2">
-                <Pressable
-                  onPress={() => pickImageForTarget("cover")}
-                  disabled={uploadingCover || loading || !storeId}
-                  className="bg-black/70 hover:bg-black/85 px-3 py-1.5 rounded-lg border border-white/25 flex-row items-center gap-1.5 cursor-pointer"
-                  accessibilityLabel="Store Cover Photo (Banner)"
-                >
-                  {uploadingCover ? (
-                    <ActivityIndicator size="small" color="#EA5410" />
-                  ) : (
-                    <Ionicons name="camera" size={13} color="white" />
-                  )}
-                  <Text className="text-xs font-semibold text-white">
-                    {uploadingCover ? "Uploading..." : coverImageUrl ? "Change Cover" : "Upload Cover"}
-                  </Text>
-                </Pressable>
-
-                {coverImageUrl && !uploadingCover ? (
+              {/* Cover Photo Action Buttons (Edit Mode Only) */}
+              {isEditing ? (
+                <View className="absolute bottom-3 right-3 flex-row items-center gap-2">
                   <Pressable
-                    onPress={() => setCoverImageUrl(null)}
-                    disabled={loading || !storeId}
-                    className="bg-black/70 hover:bg-rose-600 px-2.5 py-1.5 rounded-lg border border-white/25 flex-row items-center gap-1 cursor-pointer"
+                    onPress={() => pickImageForTarget("cover")}
+                    disabled={uploadingCover || loading || !storeId}
+                    className="bg-black/70 hover:bg-black/85 px-3 py-1.5 rounded-lg border border-white/25 flex-row items-center gap-1.5 cursor-pointer"
+                    accessibilityLabel="Store Cover Photo (Banner)"
                   >
-                    <Ionicons name="trash-outline" size={13} color="#fca5a5" />
-                    <Text className="text-xs font-semibold text-rose-200">Remove</Text>
+                    {uploadingCover ? (
+                      <ActivityIndicator size="small" color="#EA5410" />
+                    ) : (
+                      <Ionicons name="camera" size={13} color="white" />
+                    )}
+                    <Text className="text-xs font-semibold text-white">
+                      {uploadingCover ? "Uploading..." : coverImageUrl ? "Change Cover" : "Upload Cover"}
+                    </Text>
                   </Pressable>
-                ) : null}
-              </View>
+
+                  {coverImageUrl && !uploadingCover ? (
+                    <Pressable
+                      onPress={() => setCoverImageUrl(null)}
+                      disabled={loading || !storeId}
+                      className="bg-black/70 hover:bg-rose-600 px-2.5 py-1.5 rounded-lg border border-white/25 flex-row items-center gap-1 cursor-pointer"
+                    >
+                      <Ionicons name="trash-outline" size={13} color="#fca5a5" />
+                      <Text className="text-xs font-semibold text-rose-200">Remove</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
             </View>
 
             {/* Solid White Profile Info Header */}
@@ -672,7 +934,7 @@ export default function StoreProfile() {
                       <View className="absolute inset-0 bg-black/60 items-center justify-center">
                         <ActivityIndicator size="small" color="#EA5410" />
                       </View>
-                    ) : (
+                    ) : isEditing ? (
                       <Pressable
                         onPress={() => pickImageForTarget("logo")}
                         disabled={uploadingLogo || loading || !storeId}
@@ -681,31 +943,33 @@ export default function StoreProfile() {
                       >
                         <Ionicons name="camera" size={11} color="white" />
                       </Pressable>
-                    )}
-                  </View>
-
-                  <View className="flex-row items-center gap-1.5 mt-2">
-                    <Pressable
-                      onPress={() => pickImageForTarget("logo")}
-                      disabled={uploadingLogo || loading || !storeId}
-                      className="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 border border-gray-200 flex-row items-center gap-1 cursor-pointer"
-                    >
-                      <Ionicons name="camera-outline" size={10} color="#374151" />
-                      <Text className="text-[10px] font-semibold text-gray-700">
-                        {logoUrl ? "Edit" : "Upload"}
-                      </Text>
-                    </Pressable>
-                    {logoUrl && !uploadingLogo ? (
-                      <Pressable
-                        onPress={() => setLogoUrl(null)}
-                        disabled={loading || !storeId}
-                        className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 flex-row items-center gap-1 cursor-pointer"
-                      >
-                        <Ionicons name="trash-outline" size={10} color="#e11d48" />
-                        <Text className="text-[10px] font-semibold text-rose-600">Remove</Text>
-                      </Pressable>
                     ) : null}
                   </View>
+
+                  {isEditing ? (
+                    <View className="flex-row items-center gap-1.5 mt-2">
+                      <Pressable
+                        onPress={() => pickImageForTarget("logo")}
+                        disabled={uploadingLogo || loading || !storeId}
+                        className="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 border border-gray-200 flex-row items-center gap-1 cursor-pointer"
+                      >
+                        <Ionicons name="camera-outline" size={10} color="#374151" />
+                        <Text className="text-[10px] font-semibold text-gray-700">
+                          {logoUrl ? "Edit" : "Upload"}
+                        </Text>
+                      </Pressable>
+                      {logoUrl && !uploadingLogo ? (
+                        <Pressable
+                          onPress={() => setLogoUrl(null)}
+                          disabled={loading || !storeId}
+                          className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 flex-row items-center gap-1 cursor-pointer"
+                        >
+                          <Ionicons name="trash-outline" size={10} color="#e11d48" />
+                          <Text className="text-[10px] font-semibold text-rose-600">Remove</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : null}
                 </View>
 
                 {/* Store Name & Location on Clean White Surface */}
@@ -732,9 +996,6 @@ export default function StoreProfile() {
                       </View>
                     ) : null}
                   </View>
-                  <Text className="text-[11px] text-gray-400 mt-1.5">
-                    Storefront preview shown to customers.
-                  </Text>
                 </View>
               </View>
             </View>
@@ -744,6 +1005,147 @@ export default function StoreProfile() {
             <View className="py-10 items-center justify-center">
               <ActivityIndicator size="small" color="#EA5410" />
               <Text className="text-[11px] text-gray-400 mt-2">Loading store profile...</Text>
+            </View>
+          ) : !isEditing ? (
+            <View className="gap-4">
+              {/* Locked Store Details Summary */}
+              <View className="rounded-xl border border-gray-200 bg-gray-50/70 p-4 gap-3.5">
+                <View className="flex-row items-center justify-between border-b border-gray-200/70 pb-2.5">
+                  <View className="flex-row items-center gap-2">
+                    <Ionicons name="storefront-outline" size={14} color="#EA5410" />
+                    <Text className="text-xs font-bold text-gray-900">
+                      Store Information
+                    </Text>
+                  </View>
+                  <View className="px-2 py-0.5 rounded-md bg-white border border-gray-200 flex-row items-center gap-1">
+                    <Ionicons name="lock-closed-outline" size={10} color="#6B7280" />
+                    <Text className="text-[10px] font-semibold text-gray-500">Locked</Text>
+                  </View>
+                </View>
+
+                <View>
+                  <Text className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Store Name
+                  </Text>
+                  <Text className="text-xs font-semibold text-gray-900 mt-0.5">
+                    {storeName || "Not set"}
+                  </Text>
+                </View>
+
+                <View>
+                  <Text className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Description
+                  </Text>
+                  <Text className="text-xs text-gray-700 leading-relaxed mt-0.5">
+                    {description || "No description provided yet."}
+                  </Text>
+                </View>
+
+                <View className="flex-col md:flex-row gap-3 pt-1 border-t border-gray-200/60">
+                  <View className="flex-1">
+                    <Text className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                      Barangay & Address
+                    </Text>
+                    <Text className="text-xs font-semibold text-gray-900 mt-0.5">
+                      {barangay}, Mati City
+                    </Text>
+                    {addressText ? (
+                      <Text className="text-[11px] text-gray-600 mt-0.5">
+                        {addressText}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  <View className="flex-1">
+                    <Text className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                      Operating Hours
+                    </Text>
+                    <Text className="text-xs font-semibold text-gray-900 mt-0.5">
+                      {isOpen24Hours ? "Open 24 Hours Daily" : `${openTime} - ${closeTime}`}
+                    </Text>
+                  </View>
+                </View>
+
+                <View className="pt-1 border-t border-gray-200/60">
+                  <Text className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Official Contact Phone
+                  </Text>
+                  <Text className="text-xs font-semibold text-gray-900 mt-0.5">
+                    {phone || "Not set"}
+                  </Text>
+                </View>
+              </View>
+
+              {/* View-Only Pinned Store Location Map (Zoom & Pan Only, Pin Locked) */}
+              <View>
+                <StoreMapPicker
+                  latitude={latitude}
+                  longitude={longitude}
+                  onChange={() => {}}
+                  height={280}
+                  editable={false}
+                />
+              </View>
+
+              {/* Locked Service Settings Summary */}
+              <View className="rounded-xl border border-gray-200 bg-gray-50/70 p-4 gap-3">
+                <Text className="text-xs font-bold text-gray-900">
+                  Fulfillment & Dining Services
+                </Text>
+
+                <View className="flex-row items-center justify-between py-1.5 border-t border-gray-200/60">
+                  <View className="flex-row items-center gap-2">
+                    <Ionicons name="bicycle-outline" size={14} color="#4B5563" />
+                    <Text className="text-xs font-semibold text-gray-800">
+                      Customer Delivery Orders
+                    </Text>
+                  </View>
+                  <View
+                    className={`px-2.5 py-0.5 rounded-full border ${
+                      deliveryEnabled
+                        ? "bg-emerald-50 border-emerald-200"
+                        : "bg-gray-100 border-gray-200"
+                    }`}
+                  >
+                    <Text
+                      className={`text-[10px] font-bold ${
+                        deliveryEnabled ? "text-emerald-700" : "text-gray-600"
+                      }`}
+                    >
+                      {deliveryEnabled ? "Active" : "Paused"}
+                    </Text>
+                  </View>
+                </View>
+
+                <View className="flex-row items-center justify-between py-1.5 border-t border-gray-200/60">
+                  <View className="flex-row items-center gap-2">
+                    <Ionicons name="calendar-outline" size={14} color="#4B5563" />
+                    <View>
+                      <Text className="text-xs font-semibold text-gray-800">
+                        Table Bookings
+                      </Text>
+                      <Text className="text-[10px] text-gray-500">
+                        Capacity: {tableCapacity} dining {tableCapacity === 1 ? "table" : "tables"}
+                      </Text>
+                    </View>
+                  </View>
+                  <View
+                    className={`px-2.5 py-0.5 rounded-full border ${
+                      reservationsEnabled
+                        ? "bg-orange-50 border-orange-200"
+                        : "bg-gray-100 border-gray-200"
+                    }`}
+                  >
+                    <Text
+                      className={`text-[10px] font-bold ${
+                        reservationsEnabled ? "text-[#EA5410]" : "text-gray-600"
+                      }`}
+                    >
+                      {reservationsEnabled ? "Accepting" : "Paused"}
+                    </Text>
+                  </View>
+                </View>
+              </View>
             </View>
           ) : (
             <View className="gap-4">
@@ -811,6 +1213,11 @@ export default function StoreProfile() {
                   value={barangay}
                   onSelectBarangay={(b) => {
                     setBarangay(b);
+                    const coords = getBarangayDefaultCoordinates(b);
+                    setLatitude(coords.latitude);
+                    setLongitude(coords.longitude);
+                    setMapError(null);
+                    setMapNotice(`Pinned to center of Barangay ${b}. Click or drag pin to adjust.`);
                     setFieldErrors((prev) => ({ ...prev, barangay: undefined }));
                   }}
                   label="Mati City Barangay *"
@@ -821,17 +1228,84 @@ export default function StoreProfile() {
 
               {/* Street Address / Landmark */}
               <View>
-                <Text className="font-semibold text-[11px] text-gray-700 mb-1">
-                  Street Address / Landmark
-                </Text>
+                <View className="flex-row items-center justify-between mb-1">
+                  <Text className="font-semibold text-[11px] text-gray-700">
+                    Street Address / Landmark
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Locate entered address on map"
+                    onPress={handleLocateAddress}
+                    disabled={geocodingAddress}
+                    className="px-2 py-0.5 rounded-md bg-orange-50 border border-orange-200 hover:bg-orange-100 flex-row items-center gap-1 cursor-pointer"
+                  >
+                    {geocodingAddress ? (
+                      <ActivityIndicator size="small" color="#EA5410" />
+                    ) : (
+                      <Ionicons name="search-outline" size={11} color="#EA5410" />
+                    )}
+                    <Text className="text-[10px] font-bold text-[#EA5410]">
+                      {geocodingAddress ? "Locating..." : "Locate on Map"}
+                    </Text>
+                  </Pressable>
+                </View>
                 <TextInput
                   value={addressText}
                   onChangeText={(text) => setAddressText(text.slice(0, 200))}
+                  onSubmitEditing={handleLocateAddress}
+                  returnKeyType="search"
                   maxLength={200}
                   placeholder="e.g. Rizal Extension, near Subangan Museum Grounds"
                   placeholderTextColor="#9CA3AF"
                   className="w-full border bg-gray-50 border-gray-200 focus:border-[#EA5410] focus:bg-white rounded-lg px-3 py-2 text-xs text-gray-900 outline-none"
                 />
+              </View>
+
+              {/* Store Pinned Location (Interactive Live Map) */}
+              <View>
+                <View className="flex-row items-center justify-between mb-1.5">
+                  <View className="flex-1 pr-2">
+                    <Text className="font-semibold text-[11px] text-gray-700">
+                      Store Pinned Location *
+                    </Text>
+                    <Text className="text-[10px] text-gray-500 mt-0.5">
+                      Click or drag the pin, use GPS, or tap Locate on Map after entering your address.
+                    </Text>
+                  </View>
+                </View>
+
+                <StoreMapPicker
+                  latitude={latitude}
+                  longitude={longitude}
+                  onChange={(lat, lng) => {
+                    setLatitude(lat);
+                    setLongitude(lng);
+                    setMapError(null);
+                    setMapNotice(null);
+                  }}
+                  onError={(msg) => setMapError(msg)}
+                  onClearError={() => setMapError(null)}
+                  height={300}
+                  editable={isEditing}
+                />
+
+                {mapNotice ? (
+                  <View className="mt-2 px-3 py-2 rounded-lg bg-orange-50 border border-orange-200 flex-row items-center gap-1.5">
+                    <Ionicons name="information-circle-outline" size={14} color="#EA5410" />
+                    <Text className="text-[11px] text-[#B43C06] font-medium flex-1">
+                      {mapNotice}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {mapError ? (
+                  <View className="mt-2 px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 flex-row items-center gap-1.5">
+                    <Ionicons name="alert-circle-outline" size={14} color="#e11d48" />
+                    <Text className="text-[11px] text-rose-700 font-medium flex-1">
+                      {mapError}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
 
               {/* Operating Hours (Curated Time Slots + Open 24 Hours) */}
@@ -1068,20 +1542,287 @@ export default function StoreProfile() {
             </View>
           )}
 
-          <View className="mt-6 pt-4 border-t border-gray-100 flex-row justify-end">
-            <Pressable
-              disabled={saving || loading || uploadingLogo || uploadingCover || !storeId}
-              onPress={handleSave}
-              className="w-full sm:w-auto h-9 px-5 bg-[#EA5410] rounded-lg hover:bg-[#D04508] transition-colors shadow-2xs flex-row items-center justify-center gap-1.5 cursor-pointer"
-            >
-              {saving && <ActivityIndicator size="small" color="white" />}
-              <Text className="text-white font-bold text-xs">
-                {saving ? "Saving..." : "Save Store Changes"}
-              </Text>
-            </Pressable>
-          </View>
+          {!loading && isEditing ? (
+            <View className="mt-6 pt-4 border-t border-gray-100 flex-row items-center justify-end gap-2.5">
+              <Pressable
+                onPress={handleCancelEdit}
+                disabled={saving}
+                className="h-9 px-4 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 items-center justify-center cursor-pointer"
+              >
+                <Text className="text-gray-700 font-bold text-xs">Cancel</Text>
+              </Pressable>
+              <Pressable
+                disabled={
+                  !hasUnsavedChanges || saving || loading || uploadingLogo || uploadingCover || !storeId
+                }
+                onPress={handleSave}
+                className={`h-9 px-5 rounded-lg transition-colors flex-row items-center justify-center gap-1.5 ${
+                  !hasUnsavedChanges || saving || loading || uploadingLogo || uploadingCover || !storeId
+                    ? "bg-gray-200 cursor-not-allowed"
+                    : "bg-[#EA5410] hover:bg-[#D04508] shadow-2xs cursor-pointer"
+                }`}
+              >
+                {saving && <ActivityIndicator size="small" color="white" />}
+                <Text
+                  className={`font-bold text-xs ${
+                    !hasUnsavedChanges || saving || loading || uploadingLogo || uploadingCover || !storeId
+                      ? "text-gray-400"
+                      : "text-white"
+                  }`}
+                >
+                  {saving ? "Saving..." : "Save Changes"}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
         </View>
       </View>
+
+      {/* Store Check-In QR Code (Once-per-month regeneration, linked to pinned map location) */}
+      {!loading && storeId ? (
+        (() => {
+          const qrCooldown = getStoreQrCooldownInfo(checkinQrGeneratedAt);
+          const qrPayload = checkinQrToken
+            ? `mff://check-in?storeId=${encodeURIComponent(
+                storeId
+              )}&storeName=${encodeURIComponent(storeName || "Partner Store")}&token=${encodeURIComponent(
+                checkinQrToken
+              )}&lat=${latitude.toFixed(6)}&lng=${longitude.toFixed(6)}`
+            : null;
+          const qrModules = qrPayload ? toQR(qrPayload) : null;
+          const qrDim = qrModules ? Math.round(Math.sqrt(qrModules.length)) : 0;
+          const cellPx = qrDim > 0 ? Math.max(3, Math.floor(176 / qrDim)) : 4;
+
+          const handleGenerateQr = async () => {
+            if (!storeId || !qrCooldown.canGenerate || generatingQr) return;
+            setGeneratingQr(true);
+            const res = await generateStoreCheckInQr(storeId);
+            setGeneratingQr(false);
+            if (res.success && res.token && res.generatedAt) {
+              setCheckinQrToken(res.token);
+              setCheckinQrGeneratedAt(res.generatedAt);
+              showSuccess(
+                "Store QR Generated",
+                `Your check-in QR is ready to print or save. Next regeneration unlocks in ${STORE_CHECKIN_QR_COOLDOWN_DAYS} days.`
+              );
+            } else {
+              showError("QR Generation Locked", res.error || "Unable to generate Store QR.");
+            }
+          };
+
+          const handleDownloadQr = async () => {
+            if (!qrPayload || !qrModules || qrDim <= 0) return;
+            const slugName = (storeName || "store")
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-|-$/g, "");
+            if (Platform.OS === "web" && typeof document !== "undefined") {
+              try {
+                const canvasSize = 520;
+                const qrArea = 380;
+                const margin = (canvasSize - qrArea) / 2;
+                const cell = qrArea / qrDim;
+                const canvas = document.createElement("canvas");
+                canvas.width = canvasSize;
+                canvas.height = canvasSize + 72;
+                const ctx = canvas.getContext("2d");
+                if (ctx) {
+                  ctx.fillStyle = "#FFFFFF";
+                  ctx.fillRect(0, 0, canvas.width, canvas.height);
+                  ctx.fillStyle = "#111827";
+                  ctx.font = "bold 20px sans-serif";
+                  ctx.textAlign = "center";
+                  ctx.fillText(storeName || "Mati FoodFinder Store", canvasSize / 2, 36);
+                  ctx.fillStyle = "#EA5410";
+                  ctx.font = "bold 12px sans-serif";
+                  ctx.fillText("SCAN TO CHECK IN (100M GPS VERIFIED)", canvasSize / 2, 58);
+
+                  for (let r = 0; r < qrDim; r++) {
+                    for (let c = 0; c < qrDim; c++) {
+                      if (qrModules[r * qrDim + c] === 1) {
+                        ctx.fillStyle = "#111827";
+                        ctx.fillRect(
+                          margin + c * cell,
+                          72 + r * cell,
+                          Math.ceil(cell),
+                          Math.ceil(cell)
+                        );
+                      }
+                    }
+                  }
+
+                  ctx.fillStyle = "#6B7280";
+                  ctx.font = "12px monospace";
+                  ctx.fillText(checkinQrToken || "", canvasSize / 2, canvasSize + 44);
+
+                  const link = document.createElement("a");
+                  link.download = `${slugName || "store"}-checkin-qr.png`;
+                  link.href = canvas.toDataURL("image/png");
+                  document.body.appendChild(link);
+                  link.click();
+                  document.body.removeChild(link);
+                  showSuccess("QR Downloaded", "Your Store Check-In QR image has been downloaded.");
+                  return;
+                }
+              } catch {
+                showError("Download Failed", "Could not generate the Store Check-In QR image on this browser.");
+                return;
+              }
+            }
+            const saveResult = await saveQrPngToGallery(qrModules, qrDim, `${slugName || "store"}-checkin-qr`);
+            if (saveResult === "saved") {
+              showSuccess(
+                "QR Downloaded",
+                "Your Store Check-In QR image has been saved to your device gallery."
+              );
+            } else if (saveResult === "permission_denied") {
+              showError(
+                "Permission Required",
+                "Allow photo library access to save the Store Check-In QR image to your device."
+              );
+            } else if (saveResult === "unavailable") {
+              showError(
+                "Update Required",
+                "QR downloads are not supported in this app version. Please install the latest Mati FoodFinder app build."
+              );
+            } else {
+              showError(
+                "Download Failed",
+                "Could not save the Store Check-In QR image to your device."
+              );
+            }
+          };
+
+          return (
+            <View className="bg-white rounded-2xl border border-gray-200 p-5 mb-6">
+              <View className="flex-row items-start justify-between gap-3 mb-3">
+                <View className="flex-1 min-w-0">
+                  <View className="flex-row items-center gap-2">
+                    <Ionicons name="qr-code-outline" size={16} color="#EA5410" />
+                    <Text className="text-sm font-bold text-gray-900">
+                      Store Check-In QR Code
+                    </Text>
+                  </View>
+                  <Text className="text-[11px] text-gray-500 mt-1 leading-4">
+                    Stick this QR at your store counter. Customers scanning within 100m of your pinned location ({latitude.toFixed(4)}, {longitude.toFixed(4)}) receive a verified check-in.
+                  </Text>
+                </View>
+
+                <View
+                  className={`px-2.5 py-1 rounded-full border shrink-0 ${
+                    qrCooldown.canGenerate
+                      ? "bg-emerald-50 border-emerald-200"
+                      : "bg-gray-100 border-gray-200"
+                  }`}
+                >
+                  <Text
+                    className={`text-[10px] font-bold ${
+                      qrCooldown.canGenerate ? "text-emerald-700" : "text-gray-600"
+                    }`}
+                  >
+                    {qrCooldown.canGenerate
+                      ? "Ready"
+                      : `Locked · ${qrCooldown.daysRemaining}d left`}
+                  </Text>
+                </View>
+              </View>
+
+              <View className="bg-gray-50 border border-gray-200 rounded-2xl p-4 items-center">
+                {qrModules && qrDim > 0 ? (
+                  <View className="bg-white p-3.5 rounded-2xl border-2 border-gray-900 shadow-2xs items-center">
+                    <View
+                      style={{
+                        width: qrDim * cellPx,
+                        height: qrDim * cellPx,
+                        backgroundColor: "#FFFFFF",
+                      }}
+                    >
+                      {Array.from({ length: qrDim }).map((_, r) => (
+                        <View key={r} style={{ flexDirection: "row" }}>
+                          {Array.from({ length: qrDim }).map((__, c) => (
+                            <View
+                              key={c}
+                              style={{
+                                width: cellPx,
+                                height: cellPx,
+                                backgroundColor:
+                                  qrModules[r * qrDim + c] === 1 ? "#111827" : "#FFFFFF",
+                              }}
+                            />
+                          ))}
+                        </View>
+                      ))}
+                    </View>
+                    <Text className="text-[10px] font-mono text-gray-500 mt-2">
+                      {checkinQrToken}
+                    </Text>
+                  </View>
+                ) : (
+                  <View className="py-6 items-center">
+                    <View className="w-12 h-12 rounded-2xl bg-orange-50 border border-orange-200 items-center justify-center mb-2">
+                      <Ionicons name="qr-code" size={22} color="#EA5410" />
+                    </View>
+                    <Text className="text-xs font-bold text-gray-800">
+                      No Store QR Generated Yet
+                    </Text>
+                    <Text className="text-[11px] text-gray-500 text-center mt-0.5 max-w-xs">
+                      Generate your store's verified check-in QR code (once every {STORE_CHECKIN_QR_COOLDOWN_DAYS} days).
+                    </Text>
+                  </View>
+                )}
+
+                <View className="flex-row items-center justify-center gap-2.5 mt-4 w-full">
+                  <Pressable
+                    onPress={handleGenerateQr}
+                    disabled={!qrCooldown.canGenerate || generatingQr}
+                    accessibilityRole="button"
+                    className={`flex-1 h-9 px-3 rounded-xl flex-row items-center justify-center gap-1.5 ${
+                      !qrCooldown.canGenerate || generatingQr
+                        ? "bg-gray-200 cursor-not-allowed"
+                        : "bg-[#EA5410] hover:bg-[#D04508] cursor-pointer"
+                    }`}
+                  >
+                    {generatingQr ? (
+                      <ActivityIndicator size="small" color="white" />
+                    ) : (
+                      <Ionicons
+                        name={qrCooldown.canGenerate ? "refresh-outline" : "lock-closed-outline"}
+                        size={14}
+                        color={!qrCooldown.canGenerate ? "#6B7280" : "white"}
+                      />
+                    )}
+                    <Text
+                      className={`text-xs font-bold ${
+                        !qrCooldown.canGenerate || generatingQr ? "text-gray-500" : "text-white"
+                      }`}
+                    >
+                      {checkinQrToken ? "Regenerate QR" : "Generate Store QR"}
+                    </Text>
+                  </Pressable>
+
+                  {qrModules ? (
+                    <Pressable
+                      onPress={handleDownloadQr}
+                      accessibilityRole="button"
+                      accessibilityLabel="Download Store Check-In QR"
+                      className="h-9 px-4 rounded-xl bg-white border border-gray-200 hover:bg-gray-100 flex-row items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Ionicons name="download-outline" size={14} color="#374151" />
+                      <Text className="text-xs font-bold text-gray-800">Download</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {!qrCooldown.canGenerate && qrCooldown.nextAvailableDate ? (
+                  <Text className="text-[10px] text-gray-500 mt-2 text-center">
+                    QR regeneration is limited to once per month. Next available: {qrCooldown.nextAvailableDate}.
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+          );
+        })()
+      ) : null}
 
       {/* Customer Reviews & Reputation */}
       <StoreReviewsSection

@@ -63,13 +63,13 @@ export type Database = {
             },
             "menu_items": {
                   Row: {
-                    "archived_at": string | null,"category"?: string | null,"created_at": string,"currency": string,"description": string,"id": string,"image_url": string | null,"is_available": boolean,"is_published": boolean,"name": string,"price_centavos": number,"store_id": string,"updated_at": string,"modifiers"?: Json | null
+                    "allergy_caution"?: string | null,"archived_at": string | null,"category"?: string | null,"created_at": string,"currency": string,"description": string,"id": string,"image_url": string | null,"image_urls"?: string[],"is_available": boolean,"is_published": boolean,"name": string,"price_centavos": number,"serving_size"?: string | null,"store_id": string,"updated_at": string,"modifiers"?: Json | null
                   }
                   Insert: {
-                    "archived_at"?: string | null,"category"?: string | null,"created_at"?: string,"currency"?: string,"description"?: string,"id"?: string,"image_url"?: string | null,"is_available"?: boolean,"is_published"?: boolean,"name": string,"price_centavos": number,"store_id": string,"updated_at"?: string,"modifiers"?: Json | null
+                    "allergy_caution"?: string | null,"archived_at"?: string | null,"category"?: string | null,"created_at"?: string,"currency"?: string,"description"?: string,"id"?: string,"image_url"?: string | null,"image_urls"?: string[],"is_available"?: boolean,"is_published"?: boolean,"name": string,"price_centavos": number,"serving_size"?: string | null,"store_id": string,"updated_at"?: string,"modifiers"?: Json | null
                   }
                   Update: {
-                    "archived_at"?: string | null,"category"?: string | null,"created_at"?: string,"currency"?: string,"description"?: string,"id"?: string,"image_url"?: string | null,"is_available"?: boolean,"is_published"?: boolean,"name"?: string,"price_centavos"?: number,"store_id"?: string,"updated_at"?: string,"modifiers"?: Json | null
+                    "allergy_caution"?: string | null,"archived_at"?: string | null,"category"?: string | null,"created_at"?: string,"currency"?: string,"description"?: string,"id"?: string,"image_url"?: string | null,"image_urls"?: string[],"is_available"?: boolean,"is_published"?: boolean,"name"?: string,"price_centavos"?: number,"serving_size"?: string | null,"store_id"?: string,"updated_at"?: string,"modifiers"?: Json | null
                   }
                   Relationships: [
                     {
@@ -120,13 +120,13 @@ isOneToOne: false
                   ]
                 },"stores": {
                   Row: {
-                    "address_text": string,"approval_status": Database["public"]['Enums']["store_approval_status"],"archived_at": string | null,"barangay": string,"categories"?: string[],"cover_image_url": string | null,"created_at": string,"delivery_enabled": boolean,"description": string,"id": string,"is_open": boolean,"location": unknown,"logo_url"?: string | null,"name": string,"operating_hours": string,"public_phone": string | null,"reservations_enabled"?: boolean,"slug": string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"updated_at": string,"verification_document_url"?: string | null
+                    "address_text": string,"approval_status": Database["public"]['Enums']["store_approval_status"],"archived_at": string | null,"barangay": string,"categories"?: string[],"checkin_qr_generated_at"?: string | null,"checkin_qr_token"?: string | null,"cover_image_url": string | null,"created_at": string,"delivery_enabled": boolean,"description": string,"id": string,"is_open": boolean,"location": unknown,"logo_url"?: string | null,"name": string,"operating_hours": string,"public_phone": string | null,"reservations_enabled"?: boolean,"slug": string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"updated_at": string,"verification_document_url"?: string | null
                   }
                   Insert: {
-                    "address_text": string,"approval_status"?: Database["public"]['Enums']["store_approval_status"],"archived_at"?: string | null,"barangay"?: string,"categories"?: string[],"cover_image_url"?: string | null,"created_at"?: string,"delivery_enabled"?: boolean,"description"?: string,"id"?: string,"is_open"?: boolean,"location"?: unknown,"logo_url"?: string | null,"name": string,"operating_hours"?: string,"public_phone"?: string | null,"reservations_enabled"?: boolean,"slug": string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"updated_at"?: string,"verification_document_url"?: string | null
+                    "address_text": string,"approval_status"?: Database["public"]['Enums']["store_approval_status"],"archived_at"?: string | null,"barangay"?: string,"categories"?: string[],"checkin_qr_generated_at"?: string | null,"checkin_qr_token"?: string | null,"cover_image_url"?: string | null,"created_at"?: string,"delivery_enabled"?: boolean,"description"?: string,"id"?: string,"is_open"?: boolean,"location"?: unknown,"logo_url"?: string | null,"name": string,"operating_hours"?: string,"public_phone"?: string | null,"reservations_enabled"?: boolean,"slug": string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"updated_at"?: string,"verification_document_url"?: string | null
                   }
                   Update: {
-                    "address_text"?: string,"approval_status"?: Database["public"]['Enums']["store_approval_status"],"archived_at"?: string | null,"barangay"?: string,"categories"?: string[],"cover_image_url"?: string | null,"created_at"?: string,"delivery_enabled"?: boolean,"description"?: string,"id"?: string,"is_open"?: boolean,"location"?: unknown,"logo_url"?: string | null,"name"?: string,"operating_hours"?: string,"public_phone"?: string | null,"reservations_enabled"?: boolean,"slug"?: string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"updated_at"?: string,"verification_document_url"?: string | null
+                    "address_text"?: string,"approval_status"?: Database["public"]['Enums']["store_approval_status"],"archived_at"?: string | null,"barangay"?: string,"categories"?: string[],"checkin_qr_generated_at"?: string | null,"checkin_qr_token"?: string | null,"cover_image_url"?: string | null,"created_at"?: string,"delivery_enabled"?: boolean,"description"?: string,"id"?: string,"is_open"?: boolean,"location"?: unknown,"logo_url"?: string | null,"name"?: string,"operating_hours"?: string,"public_phone"?: string | null,"reservations_enabled"?: boolean,"slug"?: string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"updated_at"?: string,"verification_document_url"?: string | null
                   }
                   Relationships: [
 
@@ -416,21 +416,36 @@ isOneToOne: false
                 },
             "store_visits": {
                   Row: {
+                    "checked_out_at": string | null,
+                    "checkin_latitude": number | null,
+                    "checkin_longitude": number | null,
                     "id": string,
+                    "rating_prompted_at": string | null,
+                    "status": "active" | "completed" | "expired",
                     "store_id": string,
                     "user_id": string,
                     "verified_via": "qr_scan" | "order_fulfillment" | "manual",
                     "visited_at": string
                   },
                   Insert: {
+                    "checked_out_at"?: string | null,
+                    "checkin_latitude"?: number | null,
+                    "checkin_longitude"?: number | null,
                     "id"?: string,
+                    "rating_prompted_at"?: string | null,
+                    "status"?: "active" | "completed" | "expired",
                     "store_id": string,
                     "user_id": string,
                     "verified_via"?: "qr_scan" | "order_fulfillment" | "manual",
                     "visited_at"?: string
                   },
                   Update: {
+                    "checked_out_at"?: string | null,
+                    "checkin_latitude"?: number | null,
+                    "checkin_longitude"?: number | null,
                     "id"?: string,
+                    "rating_prompted_at"?: string | null,
+                    "status"?: "active" | "completed" | "expired",
                     "store_id"?: string,
                     "user_id"?: string,
                     "verified_via"?: "qr_scan" | "order_fulfillment" | "manual",
@@ -674,6 +689,71 @@ isOneToOne: false
                       columns: ["voucher_id"],
                       isOneToOne: false,
                       referencedRelation: "vouchers",
+                      referencedColumns: ["id"]
+                    }
+                  ]
+                },
+            "menu_item_reviews": {
+                  Row: {
+                    "comment": string | null,
+                    "created_at": string,
+                    "customer_id": string,
+                    "id": string,
+                    "menu_item_id": string,
+                    "order_id": string | null,
+                    "rating": number,
+                    "store_id": string,
+                    "updated_at": string
+                  },
+                  Insert: {
+                    "comment"?: string | null,
+                    "created_at"?: string,
+                    "customer_id": string,
+                    "id"?: string,
+                    "menu_item_id": string,
+                    "order_id"?: string | null,
+                    "rating": number,
+                    "store_id": string,
+                    "updated_at"?: string
+                  },
+                  Update: {
+                    "comment"?: string | null,
+                    "created_at"?: string,
+                    "customer_id"?: string,
+                    "id"?: string,
+                    "menu_item_id"?: string,
+                    "order_id"?: string | null,
+                    "rating"?: number,
+                    "store_id"?: string,
+                    "updated_at"?: string
+                  },
+                  Relationships: [
+                    {
+                      foreignKeyName: "menu_item_reviews_menu_item_id_fkey",
+                      columns: ["menu_item_id"],
+                      isOneToOne: false,
+                      referencedRelation: "menu_items",
+                      referencedColumns: ["id"]
+                    },
+                    {
+                      foreignKeyName: "menu_item_reviews_store_id_fkey",
+                      columns: ["store_id"],
+                      isOneToOne: false,
+                      referencedRelation: "stores",
+                      referencedColumns: ["id"]
+                    },
+                    {
+                      foreignKeyName: "menu_item_reviews_customer_id_fkey",
+                      columns: ["customer_id"],
+                      isOneToOne: false,
+                      referencedRelation: "profiles",
+                      referencedColumns: ["id"]
+                    },
+                    {
+                      foreignKeyName: "menu_item_reviews_order_id_fkey",
+                      columns: ["order_id"],
+                      isOneToOne: false,
+                      referencedRelation: "orders",
                       referencedColumns: ["id"]
                     }
                   ]
