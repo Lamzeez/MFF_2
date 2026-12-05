@@ -2,7 +2,35 @@
 
 > Living project memory for Codex/agents. Update after meaningful
 > development sessions. Last repository review used for this snapshot:
-> 2026-12-04.
+> 2026-12-06.
+
+## Phase 103–109: Mobile Dev Build, QR Download, Auth/Keyboard Polish & Courier Onboarding (2026-12-05 – 2026-12-06)
+
+### Current Snapshot & Completed Work
+- **Mobile Runtime & QR Gallery Download (`package.json`, `app.json`, `lib/qrPng.ts`, `lib/qr-gallery-save.ts`, `app/(web)/dashboard/profile.tsx`)**:
+  - Installed `expo-dev-client`, `expo-file-system`, and `expo-media-library` (registered in `app.json`); day-to-day testing uses the EAS `development` APK + `npx expo start` (or `npx expo start --tunnel` for mobile-data GPS field tests).
+  - Replaced Store Check-In QR `"Save / Print"` with `"Download"` — Web downloads a canvas `.png`; native Android/iOS encodes a pure-TS PNG (`buildQrPngBytes`) and saves directly to the device gallery via lazily-loaded `expo-media-library` (`saveQrPngToGallery`, showing `"Update Required"` if running in Expo Go or an older APK).
+- **Store Admin UI, Pull-to-Refresh & Android Stability (`app/(web)/dashboard/*.tsx`, `lib/merchant-tab-refresh.ts`)**:
+  - Multi-photo dishes (up to 6 photos), **Allergy / Dietary Caution** + **Serving Size** (1–30) fields, and `★ 0.0 (0)` rating layout in `menu.tsx`; fixed native Android Fabric crash by replacing `hidden ...` on `<Text>` with `!isCompactScreen` and conditionally mounting modals; fixed mobile search + filter vertical spacing.
+  - Added pull-to-refresh (`RefreshControl`) across all 6 Store Admin tabs via `lib/merchant-tab-refresh.ts`; removed duplicate headers/buttons on Billing, Revenue, Store Profile, and Foodie Community; fixed Android edge-to-edge safe-area insets in `_layout.tsx` and adaptive `maxHeight: 320` containers in `revenue.tsx`.
+- **Welcome Page & Cross-Role Auth Unification (`app/welcome.tsx`, `components/portal/LandingPage.tsx`, `app/(mobile)/auth/*`, `app/(web)/auth/*`, `components/auth/AccountScreen.tsx`, `components/auth/AccountForm.tsx`)**:
+  - Added dedicated `/welcome` route (`app/welcome.tsx`) and updated all 6 Login/Registration **"Back to Welcome Page"** sticky topnav buttons to call `router.replace("/welcome")` inside `<SafeAreaView edges={["top", "bottom"]}>`.
+  - Centered Welcome Page mobile hero & category chips, removed topnav `"Explore Restaurants"`, and made the topnav sticky.
+  - Simplified Guest Profile (`app/(mobile)/(tabs)/profile.tsx`), removed its inline Guest Sign In card, and redirected duplicate `AccountForm` Sign In links to `/(mobile)/auth/customer-login` (which now includes **Forgot Password?** and **Have an unverified email? Enter 6-digit code**).
+  - Fixed Android `ScrollView` keyboard auto-adjust (`e.endCoordinates.screenY` + `16px` clearance via `measureInWindow`) across Rider, Store Admin, and Customer registration pages.
+- **Courier / Driver Onboarding, Profile & System Admin Review (`app/(mobile)/rider/index.tsx`, `app/(mobile)/auth/rider-register.tsx`, `app/(mobile)/auth/rider-login.tsx`, `services/storage.ts`, `services/admin.ts`, `app/(web)/system-admin/_layout.tsx`, `app/(web)/system-admin/approvals.tsx`)**:
+  - Added required **Driver's License Photo (Front)** + **Driver's License Photo (Back)** + **Vehicle Registration (OR / CR)** uploads on `rider-register.tsx`, plus inline 6-digit email OTP verification on signup and on `rider-login.tsx` (**Forgot Password?** + **Enter 6-digit code** + `"Application Under Review"` prompt for pending applicants).
+  - Cleaned up Rider topnav/profile (removed topnav Sign Out, sub-bar, Verified badge, pill containers, and manual Live GPS toggle) and added Rider profile photo/name/phone editing (`uploadCustomerProfilePhoto` with `"rider"` scope).
+  - Renamed System Admin **"Store Approvals"** to **"Applications"**, unified Courier Applications filters to `Pending / Approved / Suspended / Rejected`, and added **License (Front)**, **License (Back)**, and **OR/CR** review links.
+- **Pushed Remote Supabase Migrations**:
+  - `supabase/migrations/20261205000100_courier_docs_anon_upload_policy.sql` — allows `anon, authenticated` uploads strictly to `courier-docs/%` in `store-branding` / `foodie-uploads`.
+  - `supabase/migrations/20261205000200_admin_list_rider_applications_rpc.sql` — adds `public.admin_list_rider_applications()` RPC returning pending courier applicants and active/suspended riders with front/back license and OR/CR URLs.
+- **Global Floating Prompts (`components/ui/FloatingErrorModal.tsx`)**:
+  - Added 3-second auto-dismiss for buttonless floating error and success prompts (in addition to tap-outside dismissal).
+
+### Next Tasks & Notes for Agents
+- **Web deployment**: Push/deploy latest `main` to Render so `mati-foodfinder.onrender.com` picks up the System Admin `"Applications"` + **License (Back)** updates.
+- **End-to-end field testing**: Test full Customer → Store Admin → Rider delivery flow (live GPS navigation + COD PIN handoff) across Web + dev APK (`npx expo start --tunnel`).
 
 ## Phase 102: Live Pinned Map Location on Store Profile (Merchant & Customer) (2026-12-04)
 
