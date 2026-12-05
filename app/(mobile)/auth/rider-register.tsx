@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   View,
   Text,
   ScrollView,
   TextInput,
   Pressable,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
@@ -54,9 +55,13 @@ interface PromptModalState {
 }
 
 export default function RiderRegisterScreen() {
-  const { width } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
   const router = useRouter();
-  const { signUp } = useSession("rider");
+  const { signUp, verifyCode, resendConfirmation } = useSession("rider");
+  const [step, setStep] = useState<"form" | "otp">("form");
+  const [otpCode, setOtpCode] = useState("");
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const [resendingOtp, setResendingOtp] = useState(false);
 
   const [riderName, setRiderName] = useState("");
   const [riderEmail, setRiderEmail] = useState("");
@@ -72,6 +77,7 @@ export default function RiderRegisterScreen() {
   const [riderBarangay, setRiderBarangay] = useState("Central (City Proper/Poblacion)");
   const [riderCodAgreed, setRiderCodAgreed] = useState(false);
   const [licenseAsset, setLicenseAsset] = useState<SelectedMerchantImageAsset | null>(null);
+  const [licenseBackAsset, setLicenseBackAsset] = useState<SelectedMerchantImageAsset | null>(null);
   const [vehicleAsset, setVehicleAsset] = useState<SelectedMerchantImageAsset | null>(null);
   const [uploadingDocs, setUploadingDocs] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -83,6 +89,61 @@ export default function RiderRegisterScreen() {
   const [promptModal, setPromptModal] = useState<PromptModalState | null>(null);
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [showExistingAccountModal, setShowExistingAccountModal] = useState(false);
+  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollOffsetRef = useRef(0);
+  const keyboardHeightRef = useRef(0);
+  const keyboardTopYRef = useRef(0);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  const alignFocusedInputAboveKeyboard = (kbHeight: number, target?: any, kbTopY?: number) => {
+    if (Platform.OS === "web" || kbHeight <= 0) return;
+    const focused = target ?? (TextInput.State as any)?.currentlyFocusedInput?.();
+    if (!focused || typeof focused.measureInWindow !== "function") return;
+    focused.measureInWindow((_x: number, y: number, _w: number, h: number) => {
+      const inputBottom = y + h;
+      const topY = kbTopY && kbTopY > 0 ? kbTopY : windowHeight - kbHeight;
+      const visibleBottom = topY - 16;
+      if (inputBottom > visibleBottom) {
+        const nextY = Math.max(0, scrollOffsetRef.current + (inputBottom - visibleBottom));
+        scrollViewRef.current?.scrollTo({ y: nextY, animated: true });
+      }
+    });
+  };
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener("keyboardDidShow", (e) => {
+      const kbHeight = e.endCoordinates?.height || 0;
+      const kbTopY = e.endCoordinates?.screenY || 0;
+      keyboardHeightRef.current = kbHeight;
+      keyboardTopYRef.current = kbTopY;
+      setKeyboardHeight(kbHeight);
+      setTimeout(() => alignFocusedInputAboveKeyboard(kbHeight, undefined, kbTopY), 80);
+    });
+    const hideSub = Keyboard.addListener("keyboardDidHide", () => {
+      keyboardHeightRef.current = 0;
+      keyboardTopYRef.current = 0;
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [windowHeight]);
+
+  const handleInputFocus = (e: any) => {
+    if (keyboardHeightRef.current > 0) {
+      const target = e?.target;
+      setTimeout(
+        () =>
+          alignFocusedInputAboveKeyboard(
+            keyboardHeightRef.current,
+            target,
+            keyboardTopYRef.current
+          ),
+        80
+      );
+    }
+  };
 
   const showErrorPrompt = (title: string, message: string) => {
     setPromptModal({ title, message, tone: "error" });
@@ -104,7 +165,7 @@ export default function RiderRegisterScreen() {
         plate: riderPlate,
         license: riderLicense,
         licenseExpiry: riderLicenseExpiry,
-        hasLicenseDocument: Boolean(licenseAsset),
+        hasLicenseDocument: Boolean(licenseAsset && licenseBackAsset),
         hasVehicleDocument: Boolean(vehicleAsset),
         password: riderPassword,
         confirmPassword,
@@ -119,6 +180,7 @@ export default function RiderRegisterScreen() {
       riderLicense,
       riderLicenseExpiry,
       licenseAsset,
+      licenseBackAsset,
       vehicleAsset,
       riderPassword,
       confirmPassword,
@@ -187,10 +249,10 @@ export default function RiderRegisterScreen() {
       );
       return;
     }
-    if (!licenseAsset || !vehicleAsset) {
+    if (!licenseAsset || !licenseBackAsset || !vehicleAsset) {
       showErrorPrompt(
         "Documents Required",
-        "Please upload photos of both your Driver's License and Vehicle Registration (OR/CR) before submitting."
+        "Please upload photos of both the front and back of your Driver's License and your Vehicle Registration (OR/CR) before submitting."
       );
       return;
     }
@@ -219,19 +281,23 @@ export default function RiderRegisterScreen() {
     setUploadingDocs(true);
     try {
       const applicantId = `app_${Date.now()}_${cleanPlate.replace(/[^A-Z0-9]/g, "")}`;
-      const [licenseRes, vehicleRes] = await Promise.all([
-        uploadCourierDocument(licenseAsset.blobOrUri, "license", applicantId, {
+      const [licenseRes, licenseBackRes, vehicleRes] = await Promise.all([
+        uploadCourierDocument(licenseAsset.blobOrUri, "license", `${applicantId}_front`, {
           mimeType: licenseAsset.mimeType,
+        }),
+        uploadCourierDocument(licenseBackAsset.blobOrUri, "license", `${applicantId}_back`, {
+          mimeType: licenseBackAsset.mimeType,
         }),
         uploadCourierDocument(vehicleAsset.blobOrUri, "vehicle_or_cr", applicantId, {
           mimeType: vehicleAsset.mimeType,
         }),
       ]);
 
-      if (licenseRes.error || vehicleRes.error) {
+      if (licenseRes.error || licenseBackRes.error || vehicleRes.error) {
         showErrorPrompt(
           "Document Upload Error",
           licenseRes.error ||
+            licenseBackRes.error ||
             vehicleRes.error ||
             "Could not upload courier verification documents. Please check the file format and try again."
         );
@@ -245,6 +311,7 @@ export default function RiderRegisterScreen() {
         sanitizePhoneNumber(riderPhone),
         {
           license_document_url: licenseRes.publicUrl,
+          license_back_document_url: licenseBackRes.publicUrl,
           vehicle_document_url: vehicleRes.publicUrl,
           motorcycle_info: `${riderMotorcycle.trim()} (${cleanPlate})`,
           barangay: riderBarangay,
@@ -256,16 +323,9 @@ export default function RiderRegisterScreen() {
         setShowExistingAccountModal(true);
         return;
       }
-      setPromptModal({
-        title: "Application Submitted",
-        message: `Thank you ${cleanName}! We sent a verification email to ${cleanEmail}. Once approved by the Mati FoodFinder admin team, your rider account will be active.`,
-        tone: "success",
-        actionLabel: "Go to Rider Login",
-        onAction: () => {
-          setPromptModal(null);
-          router.replace("/(mobile)/auth/rider-login");
-        },
-      });
+      setOtpCode("");
+      setStep("otp");
+      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
     } catch (err: unknown) {
       const rawMsg =
         typeof err === "object" &&
@@ -283,6 +343,50 @@ export default function RiderRegisterScreen() {
     } finally {
       setLoading(false);
       setUploadingDocs(false);
+    }
+  };
+
+  const handleVerifyRiderOtp = async () => {
+    const cleanEmail = riderEmail.trim().toLowerCase();
+    if (!cleanEmail || otpCode.trim().length < 6) {
+      showErrorPrompt("Invalid Code", "Enter the 6-digit confirmation code sent to your email.");
+      return;
+    }
+    setVerifyingOtp(true);
+    try {
+      await verifyCode(cleanEmail, otpCode.trim(), "signup");
+      setPromptModal({
+        title: "Email Verified",
+        message: `Thank you ${riderName.trim() || "Rider"}! Your email is verified. Once approved by the Mati FoodFinder admin team, your rider account will be active.`,
+        tone: "success",
+        actionLabel: "Go to Rider Login",
+        onAction: () => {
+          setPromptModal(null);
+          router.replace("/(mobile)/auth/rider-login");
+        },
+      });
+    } catch (err: unknown) {
+      showErrorPrompt("Verification Failed", authMessage(err));
+    } finally {
+      setVerifyingOtp(false);
+    }
+  };
+
+  const handleResendRiderOtp = async () => {
+    const cleanEmail = riderEmail.trim().toLowerCase();
+    if (!cleanEmail) return;
+    setResendingOtp(true);
+    try {
+      await resendConfirmation(cleanEmail);
+      setPromptModal({
+        title: "Code Resent",
+        message: `A new 6-digit verification code has been sent to ${cleanEmail}.`,
+        tone: "success",
+      });
+    } catch (err: unknown) {
+      showErrorPrompt("Resend Failed", authMessage(err));
+    } finally {
+      setResendingOtp(false);
     }
   };
 
@@ -322,9 +426,18 @@ export default function RiderRegisterScreen() {
         className="flex-1"
       >
         <ScrollView
+          ref={scrollViewRef}
+          onScroll={(e) => {
+            scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={16}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ flexGrow: 1, paddingBottom: 16 }}
+          automaticallyAdjustKeyboardInsets
+          contentContainerStyle={{
+            flexGrow: 1,
+            paddingBottom: keyboardHeight > 0 ? keyboardHeight + 48 : 16,
+          }}
         >
           {/* Main Responsive Canvas matching Store Admin Layout */}
           <View className="w-full max-w-[920px] self-center px-4 sm:px-6 lg:px-8 py-5">
@@ -332,12 +445,72 @@ export default function RiderRegisterScreen() {
             {/* Header Block */}
             <View className="mb-5">
               <Text className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
-                Courier Application
+                {step === "otp" ? "Verify Your Email" : "Courier Application"}
               </Text>
               <Text className="text-gray-500 text-xs mt-1 leading-relaxed">
-                Provide accurate courier details, vehicle credentials, and verification documents to deliver in Mati City.
+                {step === "otp"
+                  ? `Enter the 6-digit verification code sent to ${riderEmail.trim().toLowerCase()}.`
+                  : "Provide accurate courier details, vehicle credentials, and verification documents to deliver in Mati City."}
               </Text>
             </View>
+
+            {step === "otp" ? (
+              <View className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs mb-4 gap-4">
+                <View>
+                  <Text className="text-xs font-bold text-gray-700 mb-1.5">
+                    6-Digit Verification Code *
+                  </Text>
+                  <TextInput
+                    value={otpCode}
+                    onChangeText={(text) => setOtpCode(text.replace(/\D/g, "").slice(0, 6))}
+                    placeholder="000000"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-center text-base font-bold tracking-[8px] text-gray-900 focus:border-[#EA5410] focus:bg-white"
+                    placeholderTextColor="#9ca3af"
+                  />
+                </View>
+
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={verifyingOtp || otpCode.trim().length < 6}
+                  onPress={() => void handleVerifyRiderOtp()}
+                  className={`w-full py-3 rounded-xl items-center flex-row justify-center gap-2 ${
+                    verifyingOtp || otpCode.trim().length < 6
+                      ? "bg-gray-300"
+                      : "bg-[#EA5410] active:opacity-90"
+                  }`}
+                >
+                  {verifyingOtp ? (
+                    <ActivityIndicator size="small" color="white" />
+                  ) : null}
+                  <Text className="text-white font-bold text-xs">
+                    {verifyingOtp ? "Verifying..." : "Verify Email & Finish"}
+                  </Text>
+                </Pressable>
+
+                <View className="flex-row items-center justify-between pt-2 border-t border-gray-100">
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={resendingOtp}
+                    onPress={() => void handleResendRiderOtp()}
+                    className="py-1"
+                  >
+                    <Text className="text-xs font-semibold text-[#EA5410]">
+                      {resendingOtp ? "Sending..." : "Resend 6-digit code"}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.replace("/(mobile)/auth/rider-login")}
+                    className="py-1"
+                  >
+                    <Text className="text-xs font-semibold text-gray-500">Go to Sign In</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+            <>
 
             {/* CARD 1: PERSONAL INFORMATION */}
             <View className="bg-white border border-gray-200/90 rounded-2xl p-5 sm:p-6 mb-5 shadow-2xs">
@@ -603,18 +776,18 @@ export default function RiderRegisterScreen() {
               <View className="gap-3.5">
                 <View>
                   <Text className="text-xs font-bold text-gray-700 mb-1 ml-0.5">
-                    Driver's License Photo *
+                    Driver's License Photo (Front) *
                   </Text>
                   <ImageUploadDropzone
-                    title="Upload Driver's License"
+                    title="Upload Driver's License (Front)"
                     subtitle="PNG, JPG, or WebP up to 5MB"
                     previewUrl={licenseAsset?.previewUri || null}
                     variant="compact"
                     disabled={loading || uploadingDocs}
                     uploading={uploadingDocs}
                     error={
-                      (touchedFields.licenseDocument || submitAttempted) && fieldErrors.licenseDocument
-                        ? fieldErrors.licenseDocument
+                      (touchedFields.licenseDocument || submitAttempted) && !licenseAsset
+                        ? "Upload the front photo of your Driver's License."
                         : null
                     }
                     onSelectAsset={(asset) => {
@@ -630,6 +803,34 @@ export default function RiderRegisterScreen() {
                 </View>
 
                 <View>
+                  <Text className="text-xs font-bold text-gray-700 mb-1 ml-0.5">
+                    Driver's License Photo (Back) *
+                  </Text>
+                  <ImageUploadDropzone
+                    title="Upload Driver's License (Back)"
+                    subtitle="PNG, JPG, or WebP up to 5MB"
+                    previewUrl={licenseBackAsset?.previewUri || null}
+                    variant="compact"
+                    disabled={loading || uploadingDocs}
+                    uploading={uploadingDocs}
+                    error={
+                      (touchedFields.licenseDocument || submitAttempted) && !licenseBackAsset
+                        ? "Upload the back photo of your Driver's License."
+                        : null
+                    }
+                    onSelectAsset={(asset) => {
+                      setLicenseBackAsset(asset);
+                      markTouched("licenseDocument");
+                    }}
+                    onRemoveAsset={() => {
+                      setLicenseBackAsset(null);
+                      markTouched("licenseDocument");
+                    }}
+                    onValidationError={(msg) => showErrorPrompt("License Photo Error", msg)}
+                  />
+                </View>
+
+                <View className="mt-2 pt-3 border-t border-gray-100">
                   <Text className="text-xs font-bold text-gray-700 mb-1 ml-0.5">
                     Vehicle Registration (OR / CR) *
                   </Text>
@@ -680,6 +881,7 @@ export default function RiderRegisterScreen() {
                       placeholder="At least 12 characters"
                       value={riderPassword}
                       onChangeText={setRiderPassword}
+                      onFocus={handleInputFocus}
                       onBlur={() => setTouchedPassword(true)}
                       secureTextEntry={!showPassword}
                       className={`w-full bg-gray-50 border rounded-xl pl-3.5 pr-10 py-2.5 text-xs text-gray-900 focus:bg-white ${
@@ -721,6 +923,7 @@ export default function RiderRegisterScreen() {
                       placeholder="Re-enter your password"
                       value={confirmPassword}
                       onChangeText={setConfirmPassword}
+                      onFocus={handleInputFocus}
                       onBlur={() => markTouched("confirmPassword")}
                       secureTextEntry={!showConfirmPassword}
                       className={`w-full bg-gray-50 border rounded-xl pl-3.5 pr-10 py-2.5 text-xs text-gray-900 focus:bg-white ${
@@ -854,6 +1057,8 @@ export default function RiderRegisterScreen() {
                 </Text>
               </Pressable>
             </View>
+            </>
+            )}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

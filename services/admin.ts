@@ -592,32 +592,24 @@ export async function fetchAdminRiderApplicationsWithStatus(): Promise<{
 }> {
   try {
     const supabase = getSupabaseClient("admin");
-    const { data: users, error } = await supabase.rpc("admin_list_users");
-    if (error || !users) {
+    const { data: rows, error } = await supabase.rpc("admin_list_rider_applications");
+    if (error || !rows) {
       return { data: [], error: error?.message || "Could not load rider applications." };
     }
 
-    const riderItems: RiderApplicationItem[] = (users as AdminUserItem[])
-      .filter((u) => u.role === "rider" || (u as any).platform_role === "rider")
-      .map((u) => ({
-        id: u.id,
-        display_name: u.display_name || "Mati Courier",
-        email: u.email || "",
-        phone_number: u.phone_number || "",
-        account_status: u.account_status,
-        created_at: u.created_at,
-        is_approved_rider: u.account_status === "active",
-        vehicle_info: (u as any).raw_user_meta_data?.motorcycle_info || "Motorcycle (Verified Delivery)",
-        barangay: (u as any).raw_user_meta_data?.barangay || "Mati City Wide",
-        license_document_url:
-          (u as any).raw_user_meta_data?.license_document_url ||
-          (u as any).license_document_url ||
-          "",
-        vehicle_document_url:
-          (u as any).raw_user_meta_data?.vehicle_document_url ||
-          (u as any).vehicle_document_url ||
-          "",
-      }));
+    const riderItems: RiderApplicationItem[] = (rows as any[]).map((u) => ({
+      id: u.id,
+      display_name: u.display_name || "Mati Courier",
+      email: u.email || "",
+      phone_number: u.phone_number || "",
+      account_status: u.account_status,
+      created_at: u.created_at,
+      is_approved_rider: Boolean(u.is_approved_rider),
+      vehicle_info: u.vehicle_info || "Motorcycle",
+      barangay: u.barangay || "Mati City",
+      license_document_url: u.license_document_url || "",
+      vehicle_document_url: u.vehicle_document_url || "",
+    }));
 
     return { data: riderItems };
   } catch (err: unknown) {

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Animated,
   Image,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -10,6 +11,7 @@ import {
   Switch,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { Link, useRouter } from "expo-router";
@@ -263,6 +265,49 @@ export default function StoreRegister() {
 
   // Flow & feedback
   const scrollViewRef = useRef<ScrollView>(null);
+  const { height: windowHeight } = useWindowDimensions();
+  const scrollOffsetRef = useRef(0);
+  const keyboardHeightRef = useRef(0);
+  const keyboardTopYRef = useRef(0);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  const alignFocusedInputAboveKeyboard = useCallback(
+    (kbHeight: number, kbTopY?: number) => {
+      if (Platform.OS === "web" || kbHeight <= 0) return;
+      const focused = (TextInput.State as any)?.currentlyFocusedInput?.();
+      if (!focused || typeof focused.measureInWindow !== "function") return;
+      focused.measureInWindow((_x: number, y: number, _w: number, h: number) => {
+        const inputBottom = y + h;
+        const topY = kbTopY && kbTopY > 0 ? kbTopY : windowHeight - kbHeight;
+        const visibleBottom = topY - 16;
+        if (inputBottom > visibleBottom) {
+          const nextY = Math.max(0, scrollOffsetRef.current + (inputBottom - visibleBottom));
+          scrollViewRef.current?.scrollTo({ y: nextY, animated: true });
+        }
+      });
+    },
+    [windowHeight]
+  );
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener("keyboardDidShow", (e) => {
+      const kbHeight = e.endCoordinates?.height || 0;
+      const kbTopY = e.endCoordinates?.screenY || 0;
+      keyboardHeightRef.current = kbHeight;
+      keyboardTopYRef.current = kbTopY;
+      setKeyboardHeight(kbHeight);
+      setTimeout(() => alignFocusedInputAboveKeyboard(kbHeight, kbTopY), 80);
+    });
+    const hideSub = Keyboard.addListener("keyboardDidHide", () => {
+      keyboardHeightRef.current = 0;
+      keyboardTopYRef.current = 0;
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [alignFocusedInputAboveKeyboard]);
   const dropZoneRef = useRef<View>(null);
   const dragDepthRef = useRef(0);
   const [isDraggingDoc, setIsDraggingDoc] = useState(false);
@@ -1021,9 +1066,17 @@ export default function StoreRegister() {
 
       <ScrollView
         ref={scrollViewRef}
+        onScroll={(e) => {
+          scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ flexGrow: 1 }}
+        automaticallyAdjustKeyboardInsets
+        contentContainerStyle={{
+          flexGrow: 1,
+          paddingBottom: keyboardHeight > 0 ? keyboardHeight + 48 : 16,
+        }}
       >
         <View className="w-full max-w-[920px] self-center px-5 sm:px-6 lg:px-8 py-5">
 

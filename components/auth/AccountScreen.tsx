@@ -1,5 +1,16 @@
-import React from "react";
-import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Redirect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -11,8 +22,47 @@ const mffLogo = require("../../assets/logo.jpg");
 
 export function AccountScreen({ initialMode }: { initialMode: "login" | "register" }) {
   const router = useRouter();
+  const { height: windowHeight } = useWindowDimensions();
   const { identity, recovering, logoutToGuest } = useSession("customer");
   const customerIdentity = isExclusiveCustomerIdentity(identity) ? identity : null;
+
+  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollOffsetRef = useRef(0);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  const alignFocusedInputAboveKeyboard = useCallback(
+    (kbHeight: number, kbTopY?: number) => {
+      if (Platform.OS === "web" || kbHeight <= 0) return;
+      const focused = (TextInput.State as any)?.currentlyFocusedInput?.();
+      if (!focused || typeof focused.measureInWindow !== "function") return;
+      focused.measureInWindow((_x: number, y: number, _w: number, h: number) => {
+        const inputBottom = y + h;
+        const topY = kbTopY && kbTopY > 0 ? kbTopY : windowHeight - kbHeight;
+        const visibleBottom = topY - 16;
+        if (inputBottom > visibleBottom) {
+          const nextY = Math.max(0, scrollOffsetRef.current + (inputBottom - visibleBottom));
+          scrollViewRef.current?.scrollTo({ y: nextY, animated: true });
+        }
+      });
+    },
+    [windowHeight]
+  );
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener("keyboardDidShow", (e) => {
+      const kbHeight = e.endCoordinates?.height || 0;
+      const kbTopY = e.endCoordinates?.screenY || 0;
+      setKeyboardHeight(kbHeight);
+      setTimeout(() => alignFocusedInputAboveKeyboard(kbHeight, kbTopY), 80);
+    });
+    const hideSub = Keyboard.addListener("keyboardDidHide", () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [alignFocusedInputAboveKeyboard]);
 
   if (initialMode === "login") {
     return <Redirect href="/(mobile)/auth/customer-login" />;
@@ -52,8 +102,16 @@ export function AccountScreen({ initialMode }: { initialMode: "login" | "registe
 
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} className="flex-1">
         <ScrollView
+          ref={scrollViewRef}
+          onScroll={(e) => {
+            scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={16}
           className="flex-1 px-4 sm:px-5 pt-4"
-          contentContainerStyle={{ paddingBottom: 60 }}
+          automaticallyAdjustKeyboardInsets
+          contentContainerStyle={{
+            paddingBottom: keyboardHeight > 0 ? keyboardHeight + 48 : 24,
+          }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >

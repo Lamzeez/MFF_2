@@ -13,6 +13,7 @@ import { Link, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
+import { usePrompt } from "../../../context/PromptContext";
 import { authMessage } from "../../../services/auth";
 import { getSupabaseClient } from "../../../lib/supabase/client";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
@@ -20,18 +21,50 @@ import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 const riderBackdrop = require("../../../assets/rider-bg.jpg");
 const mffLogo = require("../../../assets/logo.jpg");
 
+type RiderLoginMode = "login" | "confirm-email" | "recover" | "recover-code" | "new-password";
+
 export default function RiderLoginScreen() {
   const router = useRouter();
-  const { status, identity, signIn, logoutToGuest } = useSession("rider");
+  const {
+    status,
+    identity,
+    signIn,
+    logoutToGuest,
+    verifyCode,
+    resendConfirmation,
+    requestRecovery,
+    updatePassword,
+  } = useSession("rider");
 
+  const { showError, showSuccess } = usePrompt();
+  const [mode, setMode] = useState<RiderLoginMode>("login");
   const [riderEmail, setRiderEmail] = useState("");
   const [riderPassword, setRiderPassword] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const isSubmittingLoginRef = useRef(false);
   const navigatedAfterLoginRef = useRef(false);
+
+  const setErrorMessage = useCallback(
+    (msg: string | null) => {
+      if (msg) showError("Sign In Notice", msg);
+    },
+    [showError]
+  );
+
+  const setNoticeMessage = useCallback(
+    (msg: string | null) => {
+      if (msg) showSuccess("Success", msg);
+    },
+    [showSuccess]
+  );
+
+  const switchMode = (nextMode: RiderLoginMode) => {
+    setMode(nextMode);
+  };
 
   useEffect(() => {
     if (
@@ -71,11 +104,21 @@ export default function RiderLoginScreen() {
       const client = getSupabaseClient("rider");
       const { data: roles, error: rolesError } = await client.rpc("get_my_application_roles");
       if (rolesError || !roles || !roles.includes("rider")) {
+        const { data: userData } = await client.auth.getUser().catch(() => ({ data: { user: null } }));
+        const meta = userData?.user?.user_metadata as Record<string, unknown> | undefined;
+        const hasPendingRiderApplication = Boolean(
+          meta?.license_number || meta?.license_document_url || meta?.vehicle_document_url
+        );
         isSubmittingLoginRef.current = false;
         await logoutToGuest();
-        setErrorMessage(
-          "This account is not authorized as an active delivery rider in Mati City. Please apply or wait for admin approval."
-        );
+        if (hasPendingRiderApplication) {
+          showError(
+            "Application Under Review",
+            "Your driver application is currently under review by the Mati FoodFinder admin team. You'll be able to sign in once approved."
+          );
+        } else {
+          setErrorMessage("This account is not registered as a delivery rider in Mati City.");
+        }
         return;
       }
 
@@ -92,6 +135,115 @@ export default function RiderLoginScreen() {
           : "";
       const hasCode = typeof err === "object" && err !== null && "code" in err;
       setErrorMessage(errMessage && !hasCode ? errMessage : msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSecondaryAction = async () => {
+    setErrorMessage(null);
+    setNoticeMessage(null);
+    const cleanEmail = riderEmail.trim().toLowerCase();
+
+    if (mode === "confirm-email") {
+      if (!cleanEmail || otpCode.trim().length < 6) {
+        setErrorMessage("Enter your rider email and the 6-digit verification code.");
+        return;
+      }
+      setLoading(true);
+      try {
+        await verifyCode(cleanEmail, otpCode.trim(), "signup");
+        setOtpCode("");
+        setMode("login");
+        setNoticeMessage(
+          "Email verified! Once your rider application is approved by admin, you can sign in."
+        );
+      } catch (err: unknown) {
+        setErrorMessage(authMessage(err));
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (mode === "recover") {
+      if (!cleanEmail) {
+        setErrorMessage("Enter your rider email to receive a reset code.");
+        return;
+      }
+      setLoading(true);
+      try {
+        await requestRecovery(cleanEmail);
+        setOtpCode("");
+        setMode("recover-code");
+        setNoticeMessage("If an account exists for this email, a 6-digit reset code has been sent.");
+      } catch (err: unknown) {
+        setErrorMessage(authMessage(err));
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (mode === "recover-code") {
+      if (!cleanEmail || otpCode.trim().length < 6) {
+        setErrorMessage("Enter your rider email and the 6-digit reset code.");
+        return;
+      }
+      setLoading(true);
+      try {
+        await verifyCode(cleanEmail, otpCode.trim(), "recovery");
+        setOtpCode("");
+        setNewPassword("");
+        setMode("new-password");
+        setNoticeMessage("Code verified. Enter your new password below.");
+      } catch (err: unknown) {
+        setErrorMessage(authMessage(err));
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (mode === "new-password") {
+      if (newPassword.trim().length < 8) {
+        setErrorMessage("New password must be at least 8 characters.");
+        return;
+      }
+      setLoading(true);
+      try {
+        await updatePassword(newPassword);
+        setNewPassword("");
+        setRiderPassword("");
+        setMode("login");
+        setNoticeMessage("Password updated. Sign in with your new password.");
+      } catch (err: unknown) {
+        setErrorMessage(authMessage(err));
+      } finally {
+        setLoading(false);
+      }
+    }
+  };
+
+  const handleResendCode = async () => {
+    setErrorMessage(null);
+    setNoticeMessage(null);
+    const cleanEmail = riderEmail.trim().toLowerCase();
+    if (!cleanEmail) {
+      setErrorMessage("Enter your rider email first.");
+      return;
+    }
+    setLoading(true);
+    try {
+      if (mode === "confirm-email") {
+        await resendConfirmation(cleanEmail);
+        setNoticeMessage("A new 6-digit verification code has been sent to your email.");
+      } else {
+        await requestRecovery(cleanEmail);
+        setNoticeMessage("A new 6-digit reset code has been sent to your email.");
+      }
+    } catch (err: unknown) {
+      setErrorMessage(authMessage(err));
     } finally {
       setLoading(false);
     }
@@ -145,105 +297,197 @@ export default function RiderLoginScreen() {
                 </View>
 
                 <View className="bg-white border border-gray-200/90 rounded-2xl p-5 shadow-sm">
-                  {errorMessage ? (
-                    <View
-                      accessibilityRole="alert"
-                      className="bg-red-50 border border-red-200 rounded-lg p-3 mb-4 flex-row items-center gap-2"
-                    >
-                      <Ionicons name="alert-circle" size={15} color="#DC2626" />
-                      <Text className="text-red-700 text-[11px] font-semibold flex-1 leading-snug">
-                        {errorMessage}
-                      </Text>
-                    </View>
-                  ) : null}
-
                   <View className="gap-3.5">
-                    <View>
-                      <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
-                        Rider Email
-                      </Text>
-                      <View className="relative flex-row items-center">
-                        <View className="absolute left-3 z-10">
-                          <Ionicons name="mail-outline" size={15} color="#9CA3AF" />
-                        </View>
-                        <TextInput
-                          value={riderEmail}
-                          onChangeText={setRiderEmail}
-                          placeholder="rider@example.com"
-                          accessibilityLabel="Courier email"
-                          className="w-full bg-gray-50 border border-gray-200 rounded-lg pl-9 pr-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white"
-                          placeholderTextColor="#9CA3AF"
-                          keyboardType="email-address"
-                          autoCapitalize="none"
-                          autoComplete="email"
-                        />
-                      </View>
-                    </View>
-
-                    <View>
-                      <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
-                        Password
-                      </Text>
-                      <View className="relative flex-row items-center">
-                        <View className="absolute left-3 z-10">
-                          <Ionicons name="lock-closed-outline" size={15} color="#9CA3AF" />
-                        </View>
-                        <TextInput
-                          value={riderPassword}
-                          onChangeText={setRiderPassword}
-                          placeholder="••••••••••••"
-                          accessibilityLabel="Courier password"
-                          secureTextEntry={!showPassword}
-                          onSubmitEditing={handleLogin}
-                          className="w-full bg-gray-50 border border-gray-200 rounded-lg pl-9 pr-10 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white"
-                          placeholderTextColor="#9CA3AF"
-                          autoComplete="password"
-                        />
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={showPassword ? "Hide password" : "Show password"}
-                          onPress={() => setShowPassword(!showPassword)}
-                          className="absolute right-3 z-10 cursor-pointer"
-                        >
-                          <Ionicons
-                            name={showPassword ? "eye-off-outline" : "eye-outline"}
-                            size={15}
-                            color="#6B7280"
+                    {mode !== "new-password" ? (
+                      <View>
+                        <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
+                          Rider Email
+                        </Text>
+                        <View className="relative flex-row items-center">
+                          <View className="absolute left-3 z-10">
+                            <Ionicons name="mail-outline" size={15} color="#9CA3AF" />
+                          </View>
+                          <TextInput
+                            value={riderEmail}
+                            onChangeText={setRiderEmail}
+                            placeholder="rider@example.com"
+                            accessibilityLabel="Courier email"
+                            className="w-full bg-gray-50 border border-gray-200 rounded-lg pl-9 pr-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white"
+                            placeholderTextColor="#9CA3AF"
+                            keyboardType="email-address"
+                            autoCapitalize="none"
+                            autoComplete="email"
                           />
-                        </Pressable>
+                        </View>
                       </View>
-                    </View>
+                    ) : null}
+
+                    {mode === "login" ? (
+                      <View>
+                        <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
+                          Password
+                        </Text>
+                        <View className="relative flex-row items-center">
+                          <View className="absolute left-3 z-10">
+                            <Ionicons name="lock-closed-outline" size={15} color="#9CA3AF" />
+                          </View>
+                          <TextInput
+                            value={riderPassword}
+                            onChangeText={setRiderPassword}
+                            placeholder="••••••••••••"
+                            accessibilityLabel="Courier password"
+                            secureTextEntry={!showPassword}
+                            onSubmitEditing={handleLogin}
+                            className="w-full bg-gray-50 border border-gray-200 rounded-lg pl-9 pr-10 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white"
+                            placeholderTextColor="#9CA3AF"
+                            autoComplete="password"
+                          />
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+                            onPress={() => setShowPassword(!showPassword)}
+                            className="absolute right-3 z-10 cursor-pointer"
+                          >
+                            <Ionicons
+                              name={showPassword ? "eye-off-outline" : "eye-outline"}
+                              size={15}
+                              color="#6B7280"
+                            />
+                          </Pressable>
+                        </View>
+                        <View className="items-end mt-1.5">
+                          <Pressable
+                            accessibilityRole="button"
+                            hitSlop={6}
+                            onPress={() => switchMode("recover")}
+                            className="cursor-pointer"
+                          >
+                            <Text className="text-[11px] font-semibold text-[#EA5410]">
+                              Forgot Password?
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    ) : null}
+
+                    {mode === "confirm-email" || mode === "recover-code" ? (
+                      <View>
+                        <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
+                          6-Digit Code
+                        </Text>
+                        <TextInput
+                          value={otpCode}
+                          onChangeText={(text) => setOtpCode(text.replace(/\D/g, "").slice(0, 6))}
+                          placeholder="000000"
+                          accessibilityLabel="6-digit verification code"
+                          keyboardType="number-pad"
+                          maxLength={6}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5 text-center text-sm font-bold tracking-[6px] text-gray-900 focus:border-[#EA5410] focus:bg-white"
+                          placeholderTextColor="#9CA3AF"
+                        />
+                        <View className="items-end mt-1.5">
+                          <Pressable
+                            accessibilityRole="button"
+                            disabled={loading}
+                            hitSlop={6}
+                            onPress={() => void handleResendCode()}
+                            className="cursor-pointer"
+                          >
+                            <Text className="text-[11px] font-semibold text-[#EA5410]">
+                              Resend code
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    ) : null}
+
+                    {mode === "new-password" ? (
+                      <View>
+                        <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
+                          New Password
+                        </Text>
+                        <TextInput
+                          value={newPassword}
+                          onChangeText={setNewPassword}
+                          placeholder="At least 8 characters"
+                          accessibilityLabel="New password"
+                          secureTextEntry={!showPassword}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white"
+                          placeholderTextColor="#9CA3AF"
+                        />
+                      </View>
+                    ) : null}
 
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Log in to Courier Portal"
-                      onPress={handleLogin}
+                      onPress={() =>
+                        mode === "login" ? void handleLogin() : void handleSecondaryAction()
+                      }
                       disabled={loading}
-                      className="mt-1.5 bg-[#EA5410] rounded-lg py-2.5 items-center shadow-sm hover:bg-[#D04508] active:opacity-90 transition-colors cursor-pointer"
+                      className="mt-1 bg-[#EA5410] rounded-lg py-2.5 items-center shadow-sm hover:bg-[#D04508] active:opacity-90 transition-colors cursor-pointer"
                     >
                       {loading ? (
                         <ActivityIndicator size="small" color="white" />
                       ) : (
                         <Text className="text-white font-bold text-xs tracking-wide">
-                          Log In
+                          {mode === "login"
+                            ? "Log In"
+                            : mode === "confirm-email"
+                              ? "Verify Email"
+                              : mode === "recover"
+                                ? "Send Reset Code"
+                                : mode === "recover-code"
+                                  ? "Verify Reset Code"
+                                  : "Update Password"}
                         </Text>
                       )}
                     </Pressable>
+
+                    {mode !== "login" ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => switchMode("login")}
+                        className="py-1 items-center cursor-pointer"
+                      >
+                        <Text className="text-[11px] font-semibold text-gray-500">
+                          Back to Sign In
+                        </Text>
+                      </Pressable>
+                    ) : null}
                   </View>
 
-                  <View className="flex-row flex-wrap justify-center items-center mt-4 pt-3.5 border-t border-gray-100 gap-1">
-                    <Text className="text-[11px] text-gray-500">New rider in Mati?</Text>
-                    <Pressable
-                      accessibilityRole="button"
-                      hitSlop={8}
-                      onPress={() => router.push("/(mobile)/auth/rider-register")}
-                      className="cursor-pointer py-0.5"
-                    >
-                      <Text className="text-[11px] text-[#EA5410] font-semibold">
-                        Apply to deliver
-                      </Text>
-                    </Pressable>
-                  </View>
+                  {mode === "login" ? (
+                    <>
+                      <View className="flex-row flex-wrap justify-center items-center mt-4 pt-3.5 border-t border-gray-100 gap-1">
+                        <Text className="text-[11px] text-gray-500">New rider in Mati?</Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          hitSlop={8}
+                          onPress={() => router.push("/(mobile)/auth/rider-register")}
+                          className="cursor-pointer py-0.5"
+                        >
+                          <Text className="text-[11px] text-[#EA5410] font-semibold">
+                            Apply to deliver
+                          </Text>
+                        </Pressable>
+                      </View>
+
+                      <View className="mt-3 pt-3 border-t border-gray-100 items-center">
+                        <Pressable
+                          accessibilityRole="button"
+                          hitSlop={8}
+                          onPress={() => switchMode("confirm-email")}
+                          className="cursor-pointer"
+                        >
+                          <Text className="text-[11px] text-gray-500 text-center">
+                            Have an unverified email?{" "}
+                            <Text className="text-[#EA5410] font-semibold">Enter 6-digit code</Text>
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </>
+                  ) : null}
                 </View>
               </View>
             </View>

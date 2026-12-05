@@ -21,7 +21,7 @@ const ADMIN_NAV_ITEMS = [
     activeIcon: "grid" as const,
   },
   {
-    label: "Store Approvals",
+    label: "Applications",
     href: "/(web)/system-admin/approvals",
     icon: "checkmark-done-circle-outline" as const,
     activeIcon: "checkmark-done-circle" as const,

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -25,13 +25,21 @@ export function FloatingErrorModal({
   onAction,
   onClose,
 }: FloatingErrorModalProps) {
-  if (!visible) return null;
-
   const isSuccess = tone === "success";
   const hasAction = Boolean(actionLabel && onAction);
   // Pure buttonless success prompts float cleanly near the upper-center;
   // error dialogs and interactive confirmation/action dialogs sit centered vertically & horizontally.
   const isUpperFloatingSuccess = isSuccess && !hasAction;
+
+  useEffect(() => {
+    if (!visible || hasAction) return;
+    const timer = setTimeout(() => {
+      onClose();
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [visible, hasAction, title, message, onClose]);
+
+  if (!visible) return null;
 
   return (
     <Modal
