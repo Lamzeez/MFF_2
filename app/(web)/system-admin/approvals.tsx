@@ -521,7 +521,16 @@ export default function ApprovalsPage() {
                             className="px-2 py-0.5 bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-md cursor-pointer flex-row items-center gap-1"
                           >
                             <Ionicons name="document-text" size={11} color="#0284c7" />
-                            <Text className="text-[10px] font-bold text-sky-800">License</Text>
+                            <Text className="text-[10px] font-bold text-sky-800">License (Front)</Text>
+                          </Pressable>
+                        ) : null}
+                        {rider.license_back_document_url ? (
+                          <Pressable
+                            onPress={() => openExternalUrl(rider.license_back_document_url!)}
+                            className="px-2 py-0.5 bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-md cursor-pointer flex-row items-center gap-1"
+                          >
+                            <Ionicons name="document-text" size={11} color="#0284c7" />
+                            <Text className="text-[10px] font-bold text-sky-800">License (Back)</Text>
                           </Pressable>
                         ) : null}
                         {rider.vehicle_document_url ? (
@@ -533,7 +542,9 @@ export default function ApprovalsPage() {
                             <Text className="text-[10px] font-bold text-indigo-800">OR/CR</Text>
                           </Pressable>
                         ) : null}
-                        {!rider.license_document_url && !rider.vehicle_document_url ? (
+                        {!rider.license_document_url &&
+                        !rider.license_back_document_url &&
+                        !rider.vehicle_document_url ? (
                           <Text className="text-[10px] text-gray-400 italic">No files</Text>
                         ) : null}
                       </View>

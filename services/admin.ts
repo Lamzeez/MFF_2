@@ -580,6 +580,7 @@ export interface RiderApplicationItem {
   vehicle_info?: string;
   barangay?: string;
   license_document_url?: string;
+  license_back_document_url?: string;
   vehicle_document_url?: string;
 }
 
@@ -608,6 +609,7 @@ export async function fetchAdminRiderApplicationsWithStatus(): Promise<{
       vehicle_info: u.vehicle_info || "Motorcycle",
       barangay: u.barangay || "Mati City",
       license_document_url: u.license_document_url || "",
+      license_back_document_url: u.license_back_document_url || "",
       vehicle_document_url: u.vehicle_document_url || "",
     }));
 
