@@ -11,6 +11,7 @@ export interface ActionSuccessModalProps {
   iconColor?: string;
   iconBgColor?: string;
   autoCloseMs?: number;
+  centered?: boolean;
   onClose: () => void;
 }
 
@@ -23,6 +24,7 @@ export function ActionSuccessModal({
   iconColor = "#059669",
   iconBgColor = "#ECFDF5",
   autoCloseMs,
+  centered = false,
   onClose: onCloseProp,
 }: ActionSuccessModalProps) {
   const onCloseRef = useRef(onCloseProp);
@@ -61,7 +63,7 @@ export function ActionSuccessModal({
       onRequestClose={onClose}
       statusBarTranslucent={true}
     >
-      <View style={[styles.overlay, !hasButton && styles.overlayUpper]}>
+      <View style={[styles.overlay, !hasButton && !centered && styles.overlayUpper]}>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={onClose}

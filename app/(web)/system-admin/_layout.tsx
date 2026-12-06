@@ -251,6 +251,7 @@ export default function SystemAdminLayout() {
         message="You have safely signed out of System Administration."
         buttonLabel={null}
         autoCloseMs={3000}
+        centered
         onClose={handleLogoutSuccessClose}
       />
 
@@ -261,6 +262,7 @@ export default function SystemAdminLayout() {
         message="Welcome to Mati FoodFinder System Administration."
         buttonLabel={null}
         autoCloseMs={3000}
+        centered
         onClose={() => setShowLoginSuccess(false)}
       />
     </View>

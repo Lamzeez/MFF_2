@@ -33,7 +33,7 @@ export default function SystemAdminDashboard() {
   const [confirmAction, setConfirmAction] = useState<
     | { scope: "export" }
     | { scope: "store"; kind: "approve" | "reject" | "suspend" | "reinstate"; app: StoreApplication }
-    | { scope: "rider"; kind: RiderApplicationDecision; rider: RiderApplicationItem }
+    | { scope: "rider"; kind: RiderApplicationDecision; rider: RiderApplicationItem; isRestore?: boolean }
     | null
   >(null);
   const [actionLoading, setActionLoading] = useState(false);
@@ -143,21 +143,25 @@ export default function SystemAdminDashboard() {
         prev.map((a) => (a.id === app.id ? { ...a, archived_at: nextArchivedAt } : a))
       );
       setSuccessPrompt({
-        title: suspend ? "Store Suspended" : "Store Reinstated",
+        title: suspend ? "Store Suspended" : "Store Restored",
         message: suspend
           ? `${app.name} has been suspended.`
-          : `${app.name} has been reinstated.`,
+          : `${app.name} has been restored.`,
       });
       loadData();
     } else {
       setBanner({
         type: "error",
-        message: `Failed to ${suspend ? "suspend" : "reinstate"} store: ${res.error || "Unknown error"}`,
+        message: `Failed to ${suspend ? "suspend" : "restore"} store: ${res.error || "Unknown error"}`,
       });
     }
   };
 
-  const handleRiderAction = async (rider: RiderApplicationItem, decision: RiderApplicationDecision) => {
+  const handleRiderAction = async (
+    rider: RiderApplicationItem,
+    decision: RiderApplicationDecision,
+    isRestore = false
+  ) => {
     const res = await reviewRiderApplication(rider.id, decision);
     if (res.success) {
       setRiderApplications((prev) =>
@@ -176,13 +180,17 @@ export default function SystemAdminDashboard() {
       setSuccessPrompt({
         title:
           decision === "approved"
-            ? "Courier Approved"
+            ? isRestore
+              ? "Courier Restored"
+              : "Courier Approved"
             : decision === "rejected"
               ? "Courier Rejected"
               : "Courier Suspended",
         message:
           decision === "approved"
-            ? `${name} has been approved as a courier.`
+            ? isRestore
+              ? `${name}'s courier account has been restored.`
+              : `${name} has been approved as a courier.`
             : decision === "rejected"
               ? `${name}'s courier application was rejected.`
               : `${name}'s courier account was suspended.`,
@@ -209,7 +217,7 @@ export default function SystemAdminDashboard() {
         else if (kind === "suspend") await handleSuspension(app, true);
         else if (kind === "reinstate") await handleSuspension(app, false);
       } else {
-        await handleRiderAction(confirmAction.rider, confirmAction.kind);
+        await handleRiderAction(confirmAction.rider, confirmAction.kind, confirmAction.isRestore);
       }
     } finally {
       setActionLoading(false);
@@ -422,7 +430,7 @@ export default function SystemAdminDashboard() {
                             onPress={() => setConfirmAction({ scope: "store", kind: "reinstate", app })}
                             className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
                           >
-                            <Text className="text-white font-bold text-[11px]">Reinstate</Text>
+                            <Text className="text-white font-bold text-[11px]">Restore</Text>
                           </Pressable>
                         ) : (
                           <>
@@ -496,10 +504,19 @@ export default function SystemAdminDashboard() {
                       ) : (
                         <>
                           <Pressable
-                            onPress={() => setConfirmAction({ scope: "rider", kind: "approved", rider })}
+                            onPress={() =>
+                              setConfirmAction({
+                                scope: "rider",
+                                kind: "approved",
+                                rider,
+                                isRestore: riderStatus === "suspended",
+                              })
+                            }
                             className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
                           >
-                            <Text className="text-white font-bold text-[11px]">Approve</Text>
+                            <Text className="text-white font-bold text-[11px]">
+                              {riderStatus === "suspended" ? "Restore" : "Approve"}
+                            </Text>
                           </Pressable>
                           {riderStatus === "pending" && (
                             <Pressable
@@ -590,19 +607,21 @@ export default function SystemAdminDashboard() {
         const isStore = confirmAction.scope === "store";
         const kind = confirmAction.kind;
         const isSuspend = kind === "suspend" || kind === "suspended";
-        const isApprove = kind === "approve" || kind === "approved";
+        const isRestore =
+          kind === "reinstate" ||
+          (confirmAction.scope === "rider" && Boolean(confirmAction.isRestore));
+        const isApprove = (kind === "approve" || kind === "approved") && !isRestore;
         const isReject = kind === "reject" || kind === "rejected";
-        const isReinstate = kind === "reinstate";
         const subject = isStore ? "Store" : "Courier";
         const name = isStore ? confirmAction.app.name : confirmAction.rider.display_name || "this courier";
 
-        const title = isApprove
-          ? `Approve ${subject}`
-          : isReject
-            ? `Reject ${subject}`
-            : isSuspend
-              ? `Suspend ${subject}`
-              : `Reinstate ${subject}`;
+        const title = isRestore
+          ? `Restore ${subject}`
+          : isApprove
+            ? `Approve ${subject}`
+            : isReject
+              ? `Reject ${subject}`
+              : `Suspend ${subject}`;
 
         const message = isStore
           ? isApprove
@@ -610,24 +629,26 @@ export default function SystemAdminDashboard() {
             : isReject
               ? `Reject ${name}'s application? It will remain out of public discovery.`
               : isSuspend
-                ? `Suspend ${name}? This removes it from public discovery and blocks merchant access until reinstated.`
-                : `Reinstate ${name} to active operations and public discovery?`
+                ? `Suspend ${name}? This removes it from public discovery and blocks merchant access until restored.`
+                : `Restore ${name} to active operations and public discovery?`
+          : isRestore
+            ? `Restore ${name}'s courier account and grant dispatch access again?`
+            : isApprove
+              ? `Approve ${name} as a courier and grant dispatch access?`
+              : isReject
+                ? `Reject ${name}'s courier application?`
+                : `Suspend ${name}'s courier account and remove dispatch access?`;
+
+        const confirmLabel = isRestore
+          ? "Restore"
           : isApprove
-            ? `Approve ${name} as a courier and grant dispatch access?`
+            ? "Approve"
             : isReject
-              ? `Reject ${name}'s courier application?`
-              : `Suspend ${name}'s courier account and remove dispatch access?`;
+              ? "Reject"
+              : "Suspend";
 
-        const confirmLabel = isApprove
-          ? "Approve"
-          : isReject
-            ? "Reject"
-            : isSuspend
-              ? "Suspend"
-              : "Reinstate";
-
-        const tone = isApprove || isReinstate ? "success" : "danger";
-        const icon = isApprove || isReinstate
+        const tone = isApprove || isRestore ? "success" : "danger";
+        const icon = isApprove || isRestore
           ? "checkmark-circle-outline"
           : isSuspend
             ? "ban-outline"
@@ -656,6 +677,7 @@ export default function SystemAdminDashboard() {
         message={successPrompt?.message}
         buttonLabel={null}
         autoCloseMs={3000}
+        centered
         onClose={() => setSuccessPrompt(null)}
       />
     </View>

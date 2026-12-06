@@ -618,6 +618,7 @@ export default function UsersPage() {
         message={successPrompt?.message}
         buttonLabel={null}
         autoCloseMs={3000}
+        centered
         onClose={() => setSuccessPrompt(null)}
       />
     </View>

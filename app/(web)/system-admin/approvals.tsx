@@ -31,7 +31,12 @@ import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 
 type ApprovalsConfirmAction =
-  | { scope: "rider"; rider: RiderApplicationItem; decision: RiderApplicationDecision }
+  | {
+      scope: "rider";
+      rider: RiderApplicationItem;
+      decision: RiderApplicationDecision;
+      isRestore?: boolean;
+    }
   | {
       scope: "store";
       store: StoreApplication;
@@ -90,7 +95,11 @@ export default function ApprovalsPage() {
     };
   }, []);
 
-  const handleRiderAction = async (riderId: string, decision: RiderApplicationDecision) => {
+  const handleRiderAction = async (
+    riderId: string,
+    decision: RiderApplicationDecision,
+    isRestore = false
+  ) => {
     setProcessingId(riderId);
     try {
       const res = await reviewRiderApplication(riderId, decision);
@@ -110,13 +119,17 @@ export default function ApprovalsPage() {
         setSuccessPrompt({
           title:
             decision === "approved"
-              ? "Courier Approved"
+              ? isRestore
+                ? "Courier Restored"
+                : "Courier Approved"
               : decision === "rejected"
                 ? "Courier Rejected"
                 : "Courier Suspended",
           message:
             decision === "approved"
-              ? "Rider application approved and courier dispatch access activated."
+              ? isRestore
+                ? "Courier account restored and dispatch access activated."
+                : "Rider application approved and courier dispatch access activated."
               : decision === "rejected"
                 ? "Rider application rejected. The rider will be notified when they sign in."
                 : "Rider account suspended from active delivery dispatches.",
@@ -180,10 +193,10 @@ export default function ApprovalsPage() {
           prev && prev.id === store.id ? { ...prev, archived_at: nextArchivedAt } : prev
         );
         setSuccessPrompt({
-          title: suspend ? "Store Suspended" : "Store Reinstated",
+          title: suspend ? "Store Suspended" : "Store Restored",
           message: suspend
             ? `${store.name} has been suspended and hidden from customer discovery.`
-            : `${store.name} has been reinstated and restored to active operations.`,
+            : `${store.name} has been restored to active operations.`,
         });
       } else {
         setBanner({
@@ -201,7 +214,11 @@ export default function ApprovalsPage() {
     setConfirmLoading(true);
     try {
       if (confirmAction.scope === "rider") {
-        await handleRiderAction(confirmAction.rider.id, confirmAction.decision);
+        await handleRiderAction(
+          confirmAction.rider.id,
+          confirmAction.decision,
+          confirmAction.isRestore
+        );
       } else if (confirmAction.kind === "approved" || confirmAction.kind === "rejected") {
         await handleAction(confirmAction.store.id, confirmAction.kind);
       } else {
@@ -603,11 +620,18 @@ export default function ApprovalsPage() {
                             <Pressable
                               disabled={isProcessing}
                               onPress={() =>
-                                setConfirmAction({ scope: "rider", rider, decision: "approved" })
+                                setConfirmAction({
+                                  scope: "rider",
+                                  rider,
+                                  decision: "approved",
+                                  isRestore: riderStatus === "suspended",
+                                })
                               }
                               className="h-8 px-3 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors items-center justify-center shadow-2xs cursor-pointer"
                             >
-                              <Text className="text-white font-bold text-[11px]">Approve Courier</Text>
+                              <Text className="text-white font-bold text-[11px]">
+                                {riderStatus === "suspended" ? "Restore" : "Approve Courier"}
+                              </Text>
                             </Pressable>
                             {riderStatus === "pending" && (
                               <Pressable
@@ -830,7 +854,7 @@ export default function ApprovalsPage() {
                         }
                         className="h-8 px-3 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                       >
-                        <Text className="text-emerald-700 font-bold text-[11px]">Reinstate</Text>
+                        <Text className="text-emerald-700 font-bold text-[11px]">Restore</Text>
                       </Pressable>
                     )}
                   </View>
@@ -1161,7 +1185,7 @@ export default function ApprovalsPage() {
                             ) : (
                               <Ionicons name="checkmark-circle-outline" size={14} color="white" />
                             )}
-                            <Text className="text-xs font-bold text-white">Reinstate Store</Text>
+                            <Text className="text-xs font-bold text-white">Restore Store</Text>
                           </Pressable>
                         )}
 
@@ -1200,7 +1224,9 @@ export default function ApprovalsPage() {
         title={
           confirmAction?.scope === "rider"
             ? confirmAction.decision === "approved"
-              ? "Approve Courier"
+              ? confirmAction.isRestore
+                ? "Restore Courier"
+                : "Approve Courier"
               : confirmAction.decision === "rejected"
                 ? "Reject Courier"
                 : "Suspend Courier"
@@ -1210,12 +1236,14 @@ export default function ApprovalsPage() {
                 ? "Reject Store"
                 : confirmAction?.kind === "suspend"
                   ? "Suspend Store"
-                  : "Reinstate Store"
+                  : "Restore Store"
         }
         message={
           confirmAction?.scope === "rider"
             ? confirmAction.decision === "approved"
-              ? `Approve ${confirmAction.rider.display_name || "this courier"} and grant delivery dispatch access?`
+              ? confirmAction.isRestore
+                ? `Restore ${confirmAction.rider.display_name || "this courier"} and grant delivery dispatch access again?`
+                : `Approve ${confirmAction.rider.display_name || "this courier"} and grant delivery dispatch access?`
               : confirmAction.decision === "rejected"
                 ? `Reject ${confirmAction.rider.display_name || "this courier"}'s application?`
                 : `Suspend ${confirmAction.rider.display_name || "this courier"} from active deliveries?`
@@ -1224,13 +1252,15 @@ export default function ApprovalsPage() {
               : confirmAction?.kind === "rejected"
                 ? `Reject ${confirmAction.store.name}'s application?`
                 : confirmAction?.kind === "suspend"
-                  ? `Suspend ${confirmAction.store.name} from public discovery until reinstated?`
-                  : `Reinstate ${confirmAction?.store.name || "this store"} to active operations?`
+                  ? `Suspend ${confirmAction.store.name} from public discovery until restored?`
+                  : `Restore ${confirmAction?.store.name || "this store"} to active operations?`
         }
         confirmLabel={
           confirmAction?.scope === "rider"
             ? confirmAction.decision === "approved"
-              ? "Approve"
+              ? confirmAction.isRestore
+                ? "Restore"
+                : "Approve"
               : confirmAction.decision === "rejected"
                 ? "Reject"
                 : "Suspend"
@@ -1240,7 +1270,7 @@ export default function ApprovalsPage() {
                 ? "Reject"
                 : confirmAction?.kind === "suspend"
                   ? "Suspend"
-                  : "Reinstate"
+                  : "Restore"
         }
         tone={
           (confirmAction?.scope === "rider" && confirmAction.decision === "rejected") ||
@@ -1265,6 +1295,7 @@ export default function ApprovalsPage() {
         message={successPrompt?.message}
         buttonLabel={null}
         autoCloseMs={3000}
+        centered
         onClose={() => setSuccessPrompt(null)}
       />
     </View>
