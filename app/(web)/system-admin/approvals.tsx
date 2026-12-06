@@ -697,7 +697,7 @@ export default function ApprovalsPage() {
               const isProcessing = processingId === app.id;
               const isLast = index === filteredApps.length - 1;
               const proofUrl = app.verification_document_url || null;
-              const thumbUrl = proofUrl || app.cover_image_url || null;
+              const thumbUrl = app.cover_image_url || null;
               const effectiveStatus = getEffectiveStoreStatus(app);
               const statusTheme = getStoreApprovalTheme(effectiveStatus);
               const categoryList =
