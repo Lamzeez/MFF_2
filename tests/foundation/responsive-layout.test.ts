@@ -1086,6 +1086,34 @@ test("Phase 5 Shift History & Take-Home Analytics & Admin Courier Approvals Pipe
   assert.equal(typeof setRiderApproval, "function");
 });
 
+test("System Admin dashboard counts pending courier applications alongside stores", async () => {
+  const { getRiderApplicationStatus } = await import("../../services/admin");
+  const indexSrc = readSource("app/(web)/system-admin/index.tsx");
+
+  // Dashboard must query the courier pipeline, not only store metrics.
+  assert.equal(indexSrc.includes("fetchAdminRiderApplicationsWithStatus"), true);
+  assert.equal(indexSrc.includes("getRiderApplicationStatus"), true);
+  assert.equal(indexSrc.includes("pendingApprovalsCount"), true);
+
+  // Suspension must win over the missing rider role, otherwise it looks pending.
+  assert.equal(
+    getRiderApplicationStatus({ account_status: "active", is_approved_rider: false }),
+    "pending"
+  );
+  assert.equal(
+    getRiderApplicationStatus({ account_status: "active", is_approved_rider: true }),
+    "approved"
+  );
+  assert.equal(
+    getRiderApplicationStatus({ account_status: "suspended", is_approved_rider: true }),
+    "suspended"
+  );
+  assert.equal(
+    getRiderApplicationStatus({ account_status: "suspended", is_approved_rider: false }),
+    "suspended"
+  );
+});
+
 test("Rider Navigation Tabs & Courier Registration Strict Validation", async () => {
   const riderSrc = readSource("app/(mobile)/rider/index.tsx");
   const regSrc = readSource("app/(mobile)/auth/rider-register.tsx");

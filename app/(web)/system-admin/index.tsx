@@ -5,11 +5,14 @@ import { Link } from "expo-router";
 import {
   fetchPlatformMetricsWithStatus,
   fetchAdminStoreApplicationsWithStatus,
+  fetchAdminRiderApplicationsWithStatus,
+  getRiderApplicationStatus,
   setStoreApproval,
   subscribeToAdminStores,
   subscribeToAdminUsers,
   type PlatformMetrics,
   type StoreApplication,
+  type RiderApplicationItem,
 } from "../../../services/admin";
 import { subscribeToOrders } from "../../../services/orders";
 import { buildAdminCsvReport } from "../../../lib/admin-report";
@@ -18,18 +21,21 @@ import { NotificationBanner, type BannerMessage } from "../../../components/ui/N
 export default function SystemAdminDashboard() {
   const [metrics, setMetrics] = useState<PlatformMetrics | null>(null);
   const [approvals, setApprovals] = useState<StoreApplication[]>([]);
+  const [riderApplications, setRiderApplications] = useState<RiderApplicationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
 
   const loadData = async () => {
     setLoading(true);
-    const [metricsRes, appsRes] = await Promise.all([
+    const [metricsRes, appsRes, ridersRes] = await Promise.all([
       fetchPlatformMetricsWithStatus(),
       fetchAdminStoreApplicationsWithStatus(),
+      fetchAdminRiderApplicationsWithStatus(),
     ]);
     setMetrics(metricsRes.data);
     setApprovals(appsRes.data);
-    const loadError = metricsRes.error || appsRes.error;
+    setRiderApplications(ridersRes.data);
+    const loadError = metricsRes.error || appsRes.error || ridersRes.error;
     if (loadError) {
       setBanner({
         type: "error",
@@ -113,7 +119,10 @@ export default function SystemAdminDashboard() {
     }
   };
 
-  const pendingApps = approvals.filter((a) => a.approval_status === "pending");
+  const pendingRiderApps = riderApplications.filter(
+    (r) => getRiderApplicationStatus(r) === "pending"
+  );
+  const pendingApprovalsCount = (metrics?.pending_stores ?? 0) + pendingRiderApps.length;
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
@@ -184,10 +193,12 @@ export default function SystemAdminDashboard() {
             </View>
           </View>
           <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-            {loading ? <ActivityIndicator size="small" color="#D97706" /> : metrics ? metrics.pending_stores : "—"}
+            {loading ? <ActivityIndicator size="small" color="#D97706" /> : metrics ? pendingApprovalsCount : "—"}
           </Text>
           <Text className="text-gray-500 font-medium text-[11px] mt-1">
-            {pendingApps.length > 0 ? "Awaiting review" : "All caught up"}
+            {pendingApprovalsCount > 0
+              ? `${metrics?.pending_stores ?? 0} store · ${pendingRiderApps.length} courier`
+              : "All caught up"}
           </Text>
         </View>
 
@@ -331,7 +342,7 @@ export default function SystemAdminDashboard() {
               <View className="pb-2.5 border-b border-gray-100 flex-row justify-between items-center">
                 <Text className="text-xs font-medium text-gray-600">Pending Approvals</Text>
                 <Text className="text-xs font-bold text-amber-700">
-                  {metrics?.pending_stores ?? 0}
+                  {pendingApprovalsCount}
                 </Text>
               </View>
 

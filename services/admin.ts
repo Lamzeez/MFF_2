@@ -584,6 +584,22 @@ export interface RiderApplicationItem {
   vehicle_document_url?: string;
 }
 
+export type RiderApplicationStatus = "pending" | "approved" | "suspended" | "rejected";
+
+/**
+ * Canonical courier application status used by both the Applications page and
+ * the dashboard telemetry so their pending counts cannot drift apart.
+ * Suspension takes precedence: a suspended rider loses the rider role, which
+ * would otherwise make `is_approved_rider` false and look "pending".
+ */
+export function getRiderApplicationStatus(
+  rider: Pick<RiderApplicationItem, "account_status" | "is_approved_rider">
+): RiderApplicationStatus {
+  if (rider.account_status === "suspended") return "suspended";
+  if ((rider.account_status as string) === "rejected") return "rejected";
+  return rider.is_approved_rider ? "approved" : "pending";
+}
+
 /**
  * Fetches rider applications across Mati City for System Admin courier onboarding review.
  */

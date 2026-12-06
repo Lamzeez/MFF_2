@@ -20,6 +20,7 @@ import {
   setRiderApproval,
   subscribeToAdminStores,
   subscribeToAdminUsers,
+  getRiderApplicationStatus as getEffectiveRiderStatus,
   type StoreApplication,
   type RiderApplicationItem,
 } from "../../../services/admin";
@@ -28,12 +29,6 @@ import { NotificationBanner, type BannerMessage } from "../../../components/ui/N
 
 type StoreFilterTab = "pending" | "approved" | "suspended" | "rejected";
 type RiderFilterTab = "pending" | "approved" | "suspended" | "rejected";
-
-function getEffectiveRiderStatus(r: RiderApplicationItem): RiderFilterTab {
-  if (r.account_status === "suspended") return "suspended";
-  if ((r.account_status as string) === "rejected") return "rejected";
-  return r.is_approved_rider ? "approved" : "pending";
-}
 
 function getEffectiveStoreStatus(app: StoreApplication): StoreFilterTab {
   if (app.archived_at) return "suspended";

@@ -1001,6 +1001,24 @@ isOneToOne: false
     owner_phone: string | null;
   }[]
                            },
+"admin_list_rider_applications":
+{ Args: Record<PropertyKey, never>; Returns: {
+    id: string;
+    display_name: string;
+    email: string;
+    phone_number: string;
+    account_status: Database["public"]['Enums']["account_status"];
+    created_at: string;
+    is_approved_rider: boolean;
+    vehicle_info: string;
+    barangay: string;
+    license_number: string;
+    license_expiry: string;
+    license_document_url: string;
+    license_back_document_url: string;
+    vehicle_document_url: string;
+  }[]
+                           },
 "admin_get_platform_metrics":
 { Args: Record<PropertyKey, never>; Returns: {
     total_users: number;

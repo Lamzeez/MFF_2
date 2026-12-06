@@ -4,6 +4,20 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-06.
 
+## Phase 110: System Admin Dashboard Pending Courier Approvals Fix (2026-12-06)
+
+### Root Cause
+- The System Admin Dashboard KPI and Summary rendered only `admin_get_platform_metrics().pending_stores` (store rows), while courier applications are computed from `admin_list_rider_applications()` on the Applications page. A pending courier therefore showed `Pending Approvals 0 · All caught up` next to `Courier Applications → Pending (1)`.
+
+### Completed Work
+- **Dashboard Parity (`app/(web)/system-admin/index.tsx`)**: `loadData()` now also calls `fetchAdminRiderApplicationsWithStatus()` (in the existing `Promise.all`, with its error surfaced in the banner); the `Pending Approvals` KPI and Summary row render `metrics.pending_stores + pending courier applicants`, and the subtitle shows a `store · courier` breakdown instead of "All caught up". Existing `subscribeToAdminUsers` realtime reloads now refresh the courier count too.
+- **Canonical Status Helper (`services/admin.ts`)**: exported `getRiderApplicationStatus()` (suspended wins over missing rider role) and reused it in `app/(web)/system-admin/approvals.tsx`, replacing the duplicated local `getEffectiveRiderStatus` so dashboard and Applications counts cannot drift.
+- **Database Types (`types/database.ts`)**: added the missing `admin_list_rider_applications` Functions entry, restoring a green `npm run typecheck` (previously failing at `services/admin.ts:596`).
+- **Verification**:
+  - Added a regression test in `tests/foundation/responsive-layout.test.ts` asserting the dashboard queries the courier pipeline and that pending/approved/suspended classification is correct.
+  - Ran `npm run check`: **0 TypeScript errors, 208/208 unit tests passing**.
+- **Deferred**: a lightweight `pending_riders` count inside `admin_get_platform_metrics()` (avoids fetching the full rider list on every dashboard reload) remains a future optimization; no migration was required for this fix.
+
 ## Phase 103–109: Mobile Dev Build, QR Download, Auth/Keyboard Polish & Courier Onboarding (2026-12-05 – 2026-12-06)
 
 ### Current Snapshot & Completed Work
