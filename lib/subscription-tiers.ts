@@ -88,6 +88,54 @@ export function normalizeSubscriptionStatus(raw?: string | null): StoreSubscript
   return "trial";
 }
 
+export interface SubscriptionTierTheme {
+  accentHex: string;
+  badgeContainerClass: string;
+  badgeTextClass: string;
+  cardBorderClass: string;
+  cardActiveBorderClass: string;
+  cardHeaderClass: string;
+  cardTitleClass: string;
+  actionButtonClass: string;
+}
+
+export function getSubscriptionTierTheme(tier: StoreSubscriptionTier): SubscriptionTierTheme {
+  if (tier === "standard") {
+    return {
+      accentHex: "#A16207",
+      badgeContainerClass: "bg-yellow-100 border-[#CA8A04]",
+      badgeTextClass: "text-[#854D0E]",
+      cardBorderClass: "border-2 border-[#CA8A04]/70",
+      cardActiveBorderClass: "border-2 border-[#A16207]",
+      cardHeaderClass: "bg-yellow-100/80 border-b-2 border-[#CA8A04]",
+      cardTitleClass: "text-[#854D0E]",
+      actionButtonClass: "bg-[#A16207] hover:bg-[#854D0E]",
+    };
+  }
+  if (tier === "commercial") {
+    return {
+      accentHex: "#EA5410",
+      badgeContainerClass: "bg-orange-50 border-[#EA5410]/40",
+      badgeTextClass: "text-[#EA5410]",
+      cardBorderClass: "border-2 border-[#EA5410]/50",
+      cardActiveBorderClass: "border-2 border-[#EA5410]",
+      cardHeaderClass: "bg-orange-50/90 border-b-2 border-[#EA5410]",
+      cardTitleClass: "text-[#EA5410]",
+      actionButtonClass: "bg-[#EA5410] hover:bg-[#D04508]",
+    };
+  }
+  return {
+    accentHex: "#6B7280",
+    badgeContainerClass: "bg-gray-50 border-gray-200",
+    badgeTextClass: "text-gray-600",
+    cardBorderClass: "border-gray-200",
+    cardActiveBorderClass: "border-2 border-gray-400",
+    cardHeaderClass: "bg-gray-50/70 border-b border-gray-100",
+    cardTitleClass: "text-gray-900",
+    actionButtonClass: "bg-[#EA5410] hover:bg-[#D04508]",
+  };
+}
+
 export interface StoreSubscriptionSummary {
   tier: StoreSubscriptionTier;
   tierDef: SubscriptionTierDefinition;

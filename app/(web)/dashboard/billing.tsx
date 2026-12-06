@@ -32,6 +32,7 @@ import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFil
 import {
   SUBSCRIPTION_TIERS,
   canStoreAccessCommunity,
+  getSubscriptionTierTheme,
   resolveStoreSubscriptionSummary,
   normalizeSubscriptionTier,
 } from "../../../lib/subscription-tiers";
@@ -590,7 +591,13 @@ export default function StoreBilling() {
             <Text className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
               {storeProfile?.name || (loadingBilling ? "Loading..." : storeName)}
             </Text>
-            <Text className="text-lg font-bold text-gray-900 mt-0.5">
+            <Text
+              className={`text-lg font-bold mt-0.5 ${
+                loadingBilling && !storeProfile && !optimisticTier
+                  ? "text-gray-900"
+                  : getSubscriptionTierTheme(subscriptionSummary.tier).cardTitleClass
+              }`}
+            >
               {loadingBilling && !storeProfile && !optimisticTier
                 ? "Loading plan..."
                 : `${subscriptionSummary.tierDef.name} Plan`}
@@ -686,20 +693,27 @@ export default function StoreBilling() {
             const isSubmittingThis = updatingTier === tier.id;
             const isActiveAndCurrent = isCurrentTier && subscriptionSummary.isActivePaid;
             const isFreeTrialCurrent = isCurrentTier && subscriptionSummary.isTrialActive;
+            const tierTheme = getSubscriptionTierTheme(tier.id);
 
             return (
               <View
                 key={tier.id}
                 className={`flex-1 bg-white rounded-xl overflow-hidden border flex-col justify-between ${
-                  isCurrentTier ? "border-2 border-[#EA5410]" : "border-gray-200"
+                  isCurrentTier ? tierTheme.cardActiveBorderClass : tierTheme.cardBorderClass
                 }`}
               >
                 <View>
-                  <View className="px-4 py-4 border-b border-gray-100 bg-gray-50/70">
+                  <View className={`px-4 py-4 ${tierTheme.cardHeaderClass}`}>
                     <View className="flex-row items-center justify-between gap-2 mb-1">
-                      <Text className="text-sm font-bold text-gray-900">{tier.name}</Text>
+                      <Text className={`text-sm font-bold ${tierTheme.cardTitleClass}`}>
+                        {tier.name}
+                      </Text>
                       {isCurrentTier ? (
-                        <Text className="text-[10px] font-bold text-[#EA5410] uppercase tracking-wider">
+                        <Text
+                          className={`text-[10px] font-bold uppercase tracking-wider ${
+                            tier.id === "basic" ? "text-gray-600" : tierTheme.badgeTextClass
+                          }`}
+                        >
                           {isFreeTrialCurrent ? "Free Trial" : "Current"}
                         </Text>
                       ) : null}
@@ -720,7 +734,13 @@ export default function StoreBilling() {
                         <Ionicons
                           name="checkmark"
                           size={13}
-                          color={isCurrentTier ? "#EA5410" : "#9CA3AF"}
+                          color={
+                            tier.id === "basic"
+                              ? isCurrentTier
+                                ? "#4B5563"
+                                : "#9CA3AF"
+                              : tierTheme.accentHex
+                          }
                         />
                         <Text className="text-xs text-gray-700 flex-1">{feature}</Text>
                       </View>
@@ -735,7 +755,7 @@ export default function StoreBilling() {
                     className={`h-9 rounded-lg items-center justify-center flex-row gap-1.5 cursor-pointer ${
                       isActiveAndCurrent
                         ? "bg-gray-100 border border-gray-200"
-                        : "bg-[#EA5410] hover:bg-[#D04508]"
+                        : tierTheme.actionButtonClass
                     }`}
                   >
                     {isSubmittingThis ? <ActivityIndicator size="small" color="white" /> : null}

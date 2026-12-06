@@ -52,6 +52,7 @@ import { getOrderStatusTheme, getReservationStatusTheme } from "../../../lib/sta
 import { formatReservationDate } from "../../../lib/reservation-dates";
 import { evaluateReservationLifecycle } from "../../../lib/orders-lifecycle";
 import {
+  getSubscriptionTierTheme,
   resolveStoreSubscriptionSummary,
   canStoreViewCustomerReviews,
   canStoreAccessCommunity,
@@ -794,22 +795,29 @@ export default function StoreDashboardOverview() {
               <Text className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight" numberOfLines={1}>
                 {store?.name || "Store Dashboard"}
               </Text>
-              <Pressable
-                onPress={() => navigateMerchantTab("billing")}
-                className={`px-2 py-0.5 rounded-md border cursor-pointer ${
-                  subscriptionSummary.isTrialExpired
-                    ? "bg-rose-50 border-rose-200"
-                    : "bg-gray-50 border-gray-200"
-                }`}
-              >
-                <Text
-                  className={`text-[10px] font-semibold uppercase tracking-wider ${
-                    subscriptionSummary.isTrialExpired ? "text-rose-700" : "text-gray-600"
-                  }`}
-                >
-                  {subscriptionSummary.shortBadgeLabel}
-                </Text>
-              </Pressable>
+              {(() => {
+                const tierTheme = getSubscriptionTierTheme(subscriptionSummary.tier);
+                return (
+                  <Pressable
+                    onPress={() => navigateMerchantTab("billing")}
+                    className={`px-2 py-0.5 rounded-md border cursor-pointer ${
+                      subscriptionSummary.isTrialExpired
+                        ? "bg-rose-50 border-rose-200"
+                        : tierTheme.badgeContainerClass
+                    }`}
+                  >
+                    <Text
+                      className={`text-[10px] font-semibold uppercase tracking-wider ${
+                        subscriptionSummary.isTrialExpired
+                          ? "text-rose-700"
+                          : tierTheme.badgeTextClass
+                      }`}
+                    >
+                      {subscriptionSummary.shortBadgeLabel}
+                    </Text>
+                  </Pressable>
+                );
+              })()}
             </View>
           </View>
 
