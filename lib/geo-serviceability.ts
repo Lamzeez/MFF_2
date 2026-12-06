@@ -29,7 +29,7 @@ export const MATI_BARANGAY_CENTROIDS: Record<string, GeoCoordinates> = {
   "Buso": { latitude: 6.9750, longitude: 126.1550 },
   "Cabuaya": { latitude: 6.7850, longitude: 126.2650 },
   "Culian": { latitude: 7.0100, longitude: 126.2400 },
-  "Dahican": { latitude: 6.9180, longitude: 126.2750 },
+  "Dahican": { latitude: 6.9445, longitude: 126.2595 },
   "Danao": { latitude: 6.9050, longitude: 126.1400 },
   "Dawan": { latitude: 6.9450, longitude: 126.1200 },
   "Don Enrique Lopez": { latitude: 6.9850, longitude: 126.2150 },

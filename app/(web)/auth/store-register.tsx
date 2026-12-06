@@ -4,7 +4,6 @@ import {
   Animated,
   Image,
   Keyboard,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -56,6 +55,7 @@ import {
 import StoreMapPicker from "../../../components/auth/StoreMapPicker";
 import { MATI_CITY_HALL_COORDS } from "../../../lib/geo-serviceability";
 import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
+import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 import { TermsModal } from "../../../components/ui/TermsModal";
 import { EmailAlreadyRegisteredModal } from "../../../components/ui/EmailAlreadyRegisteredModal";
 
@@ -240,6 +240,10 @@ export default function StoreRegister() {
   const [closeTime, setCloseTime] = useState(DEFAULT_CLOSE_TIME);
   const [isOpen24Hours, setIsOpen24Hours] = useState(false);
   const [timePickerTarget, setTimePickerTarget] = useState<"open" | "close" | null>(null);
+  const [validationPrompt, setValidationPrompt] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
 
   // Location & map pinpoint
   const [barangay, setBarangay] = useState<string>(STORE_BARANGAY_OPTIONS[0]);
@@ -836,15 +840,18 @@ export default function StoreRegister() {
     ];
     const firstKey = orderedErrorKeys.find((k) => Boolean(fieldErrors[k]));
     if (firstKey && fieldErrors[firstKey]) {
-      setBanner({ type: "error", message: fieldErrors[firstKey]! });
-      scrollToTop();
+      setValidationPrompt({
+        title: "Required Field Needed",
+        message: fieldErrors[firstKey]!,
+      });
       return;
     }
 
     if (!termsAgreed) {
-      setBanner({
-        type: "error",
-        message: "Please review and agree to the Store Merchant Terms & Conditions before submitting.",
+      setValidationPrompt({
+        title: "Terms & Conditions Required",
+        message:
+          "Please review and agree to the Store Merchant Terms & Conditions before submitting.",
       });
       return;
     }
@@ -1226,7 +1233,10 @@ export default function StoreRegister() {
           ) : (
             <View className="gap-5 pb-6">
               {/* Section 1: Store Information */}
-              <View className="bg-white border border-gray-200/90 rounded-2xl p-5 shadow-2xs">
+              <View
+                className="bg-white border border-gray-200/90 rounded-2xl p-5 shadow-2xs"
+                style={{ zIndex: 30, overflow: "visible" }}
+              >
                 <View className="flex-row items-center justify-between mb-4 pb-3 border-b border-gray-100">
                   <View className="flex-row items-center gap-2">
                     <View className="w-6 h-6 rounded-md bg-orange-100 items-center justify-center">
@@ -1358,7 +1368,22 @@ export default function StoreRegister() {
                   </View>
 
                   {/* Structured Operating Hours Selector */}
-                  <View className="bg-gray-50/70 border border-gray-200/90 rounded-xl p-3.5 gap-3">
+                  <View
+                    className="bg-gray-50/70 border border-gray-200/90 rounded-xl p-3.5 gap-3"
+                    style={{ zIndex: 30, overflow: "visible" }}
+                  >
+                    {timePickerTarget !== null && (
+                      <Pressable
+                        onPress={() => setTimePickerTarget(null)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close time selector"
+                        style={
+                          Platform.OS === "web"
+                            ? ({ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, zIndex: 40 } as any)
+                            : { position: "absolute", top: -1000, left: -1000, right: -1000, bottom: -1000, zIndex: 40 }
+                        }
+                      />
+                    )}
                     <View className="flex-row items-center justify-between gap-3">
                       <View className="flex-1">
                         <Text className="text-[11px] font-semibold text-gray-800">
@@ -1380,45 +1405,164 @@ export default function StoreRegister() {
                     </View>
 
                     {!isOpen24Hours ? (
-                      <View className="flex-col md:flex-row gap-3">
-                        <View className="flex-1">
+                      <View className="flex-col md:flex-row gap-3" style={{ zIndex: 50, overflow: "visible" }}>
+                        <View
+                          className="flex-1"
+                          style={{ position: "relative", zIndex: timePickerTarget === "open" ? 50 : 10 }}
+                        >
                           <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
                             Opening Time *
                           </Text>
                           <Pressable
                             accessibilityRole="button"
                             accessibilityLabel="Select opening time"
-                            onPress={() => setTimePickerTarget("open")}
-                            className={`w-full bg-white border rounded-lg px-3 py-2.5 flex-row items-center justify-between ${
-                              getVisibleError("operatingHours") ? "border-red-400" : "border-gray-200"
+                            onPress={() =>
+                              setTimePickerTarget((prev) => (prev === "open" ? null : "open"))
+                            }
+                            className={`w-full bg-white border rounded-lg px-3 py-2.5 flex-row items-center justify-between cursor-pointer ${
+                              getVisibleError("operatingHours")
+                                ? "border-red-400"
+                                : timePickerTarget === "open"
+                                  ? "border-[#EA5410]"
+                                  : "border-gray-200"
                             }`}
                           >
                             <View className="flex-row items-center gap-2">
                               <Ionicons name="time-outline" size={14} color="#EA5410" />
                               <Text className="text-xs font-semibold text-gray-900">{openTime}</Text>
                             </View>
-                            <Ionicons name="chevron-down" size={14} color="#6B7280" />
+                            <Ionicons
+                              name={timePickerTarget === "open" ? "chevron-up" : "chevron-down"}
+                              size={14}
+                              color="#6B7280"
+                            />
                           </Pressable>
+
+                          {timePickerTarget === "open" && (
+                            <View
+                              className="bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden"
+                              style={{
+                                position: "absolute",
+                                top: "100%",
+                                left: 0,
+                                right: 0,
+                                marginTop: 4,
+                                zIndex: 50,
+                              }}
+                            >
+                              <ScrollView className="max-h-56 p-1.5" nestedScrollEnabled>
+                                {STORE_OPERATING_TIME_OPTIONS.map((slot) => {
+                                  const isSelected = slot === openTime;
+                                  return (
+                                    <Pressable
+                                      key={slot}
+                                      onPress={() => handleSelectTimeSlot(slot)}
+                                      className={`px-3 py-2 rounded-lg flex-row items-center justify-between mb-0.5 cursor-pointer ${
+                                        isSelected
+                                          ? "bg-orange-50 border border-[#EA5410]"
+                                          : "hover:bg-gray-50"
+                                      }`}
+                                    >
+                                      <Text
+                                        className={`text-xs font-semibold ${
+                                          isSelected ? "text-[#EA5410]" : "text-gray-800"
+                                        }`}
+                                      >
+                                        {slot}
+                                      </Text>
+                                      {isSelected && (
+                                        <Ionicons name="checkmark" size={14} color="#EA5410" />
+                                      )}
+                                    </Pressable>
+                                  );
+                                })}
+                              </ScrollView>
+                            </View>
+                          )}
                         </View>
 
-                        <View className="flex-1">
+                        <View
+                          className="flex-1"
+                          style={{ position: "relative", zIndex: timePickerTarget === "close" ? 50 : 10 }}
+                        >
                           <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
                             Closing Time *
                           </Text>
                           <Pressable
                             accessibilityRole="button"
                             accessibilityLabel="Select closing time"
-                            onPress={() => setTimePickerTarget("close")}
-                            className={`w-full bg-white border rounded-lg px-3 py-2.5 flex-row items-center justify-between ${
-                              getVisibleError("operatingHours") ? "border-red-400" : "border-gray-200"
+                            onPress={() =>
+                              setTimePickerTarget((prev) => (prev === "close" ? null : "close"))
+                            }
+                            className={`w-full bg-white border rounded-lg px-3 py-2.5 flex-row items-center justify-between cursor-pointer ${
+                              getVisibleError("operatingHours")
+                                ? "border-red-400"
+                                : timePickerTarget === "close"
+                                  ? "border-[#EA5410]"
+                                  : "border-gray-200"
                             }`}
                           >
                             <View className="flex-row items-center gap-2">
                               <Ionicons name="time-outline" size={14} color="#EA5410" />
                               <Text className="text-xs font-semibold text-gray-900">{closeTime}</Text>
                             </View>
-                            <Ionicons name="chevron-down" size={14} color="#6B7280" />
+                            <Ionicons
+                              name={timePickerTarget === "close" ? "chevron-up" : "chevron-down"}
+                              size={14}
+                              color="#6B7280"
+                            />
                           </Pressable>
+
+                          {timePickerTarget === "close" && (
+                            <View
+                              className="bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden"
+                              style={{
+                                position: "absolute",
+                                top: "100%",
+                                left: 0,
+                                right: 0,
+                                marginTop: 4,
+                                zIndex: 50,
+                              }}
+                            >
+                              <ScrollView className="max-h-56 p-1.5" nestedScrollEnabled>
+                                {STORE_OPERATING_TIME_OPTIONS.map((slot) => {
+                                  const isSelected = slot === closeTime;
+                                  const slotMins = parseOperatingTimeMinutes(slot);
+                                  const isEarlierOrEqual =
+                                    openMinutes !== null &&
+                                    slotMins !== null &&
+                                    slotMins <= openMinutes;
+
+                                  return (
+                                    <Pressable
+                                      key={slot}
+                                      disabled={isEarlierOrEqual}
+                                      onPress={() => handleSelectTimeSlot(slot)}
+                                      className={`px-3 py-2 rounded-lg flex-row items-center justify-between mb-0.5 ${
+                                        isSelected
+                                          ? "bg-orange-50 border border-[#EA5410] cursor-pointer"
+                                          : isEarlierOrEqual
+                                            ? "opacity-40 cursor-not-allowed"
+                                            : "hover:bg-gray-50 cursor-pointer"
+                                      }`}
+                                    >
+                                      <Text
+                                        className={`text-xs font-semibold ${
+                                          isSelected ? "text-[#EA5410]" : "text-gray-800"
+                                        }`}
+                                      >
+                                        {slot}
+                                      </Text>
+                                      {isSelected && (
+                                        <Ionicons name="checkmark" size={14} color="#EA5410" />
+                                      )}
+                                    </Pressable>
+                                  );
+                                })}
+                              </ScrollView>
+                            </View>
+                          )}
                         </View>
                       </View>
                     ) : (
@@ -1794,11 +1938,11 @@ export default function StoreRegister() {
                   accessibilityRole="button"
                   accessibilityLabel="Submit Store Application"
                   onPress={handleSubmitForm}
-                  disabled={!canSubmit}
-                  className={`w-full py-3 rounded-xl items-center shadow-sm transition-colors ${
+                  disabled={loading}
+                  className={`w-full py-3 rounded-xl items-center shadow-sm transition-colors cursor-pointer ${
                     !canSubmit
-                      ? "bg-gray-300 cursor-not-allowed opacity-60"
-                      : "bg-[#EA5410] hover:bg-[#D04508] active:opacity-90 cursor-pointer"
+                      ? "bg-gray-300 opacity-60"
+                      : "bg-[#EA5410] hover:bg-[#D04508] active:opacity-90"
                   }`}
                   style={{ opacity: !canSubmit ? 0.6 : 1 }}
                 >
@@ -1830,69 +1974,19 @@ export default function StoreRegister() {
         </View>
       </ScrollView>
 
-      {/* Curated 30-Min Time Slot Dropdown Modal */}
-      <Modal
-        visible={timePickerTarget !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setTimePickerTarget(null)}
-      >
-        <Pressable
-          onPress={() => setTimePickerTarget(null)}
-          className="flex-1 bg-black/40 justify-center items-center p-4"
-        >
-          <Pressable
-            onPress={() => {}}
-            className="w-full max-w-xs bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-xl max-h-[70%]"
-          >
-            <View className="px-4 py-3 border-b border-gray-100 flex-row items-center justify-between">
-              <Text className="text-xs font-bold text-gray-900">
-                {timePickerTarget === "open" ? "Select Opening Time" : "Select Closing Time"}
-              </Text>
-              <Pressable onPress={() => setTimePickerTarget(null)}>
-                <Ionicons name="close" size={18} color="#6B7280" />
-              </Pressable>
-            </View>
-            <ScrollView className="p-2" showsVerticalScrollIndicator={false}>
-              {STORE_OPERATING_TIME_OPTIONS.map((slot) => {
-                const isSelected =
-                  (timePickerTarget === "open" && slot === openTime) ||
-                  (timePickerTarget === "close" && slot === closeTime);
-                const slotMins = parseOperatingTimeMinutes(slot);
-                const isEarlierOrEqual =
-                  timePickerTarget === "close" &&
-                  openMinutes !== null &&
-                  slotMins !== null &&
-                  slotMins <= openMinutes;
+      <ActionSuccessModal
+        visible={Boolean(validationPrompt)}
+        title={validationPrompt?.title || "Required Field Needed"}
+        message={validationPrompt?.message}
+        buttonLabel={null}
+        autoCloseMs={3000}
+        centered
+        icon="alert-circle"
+        iconColor="#D97706"
+        iconBgColor="#FEF3C7"
+        onClose={() => setValidationPrompt(null)}
+      />
 
-                return (
-                  <Pressable
-                    key={slot}
-                    disabled={isEarlierOrEqual}
-                    onPress={() => handleSelectTimeSlot(slot)}
-                    className={`px-3.5 py-2.5 rounded-xl flex-row items-center justify-between mb-1 ${
-                      isSelected
-                        ? "bg-orange-50 border border-[#EA5410]"
-                        : isEarlierOrEqual
-                          ? "opacity-40"
-                          : "hover:bg-gray-50"
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-semibold ${
-                        isSelected ? "text-[#EA5410]" : "text-gray-800"
-                      }`}
-                    >
-                      {slot}
-                    </Text>
-                    {isSelected && <Ionicons name="checkmark" size={15} color="#EA5410" />}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
       {/* Store Merchant Terms & Conditions Modal */}
       <TermsModal
         visible={showTermsModal}

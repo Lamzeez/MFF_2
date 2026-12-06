@@ -137,7 +137,10 @@ export function filterAddressInput(raw: string): string {
 }
 
 export function filterDescriptionInput(raw: string): string {
-  return stripControlChars(raw).slice(0, 500);
+  return raw
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, "")
+    .slice(0, 500);
 }
 
 export function filterOtpInput(raw: string): string {
@@ -262,7 +265,10 @@ export function buildStoreDescription(
     ? normalizeStoreCategories(categoriesOrCuisine)
     : normalizeStoreCategories(undefined, categoriesOrCuisine as string);
   const cleanCategoryLabel = categoryList.join(", ");
-  const cleanDesc = stripControlChars(rawDescription).replace(/\s+/g, " ").trim();
+  const cleanDesc = filterDescriptionInput(rawDescription)
+    .replace(/[^\S\n]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 
   if (!cleanCategoryLabel && !cleanDesc) return "";
   if (!cleanDesc) return cleanCategoryLabel;
