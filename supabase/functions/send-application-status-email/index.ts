@@ -53,8 +53,8 @@ function buildEmailContent(
         ? `${safeSubjectName} is approved`
         : "Your courier application is approved",
       body: isStore
-        ? `Hi ${safeRecipient}, your store application for ${safeSubjectName} has been approved. You can now sign in to your Merchant Dashboard to manage your menu, hours, and orders.`
-        : `Hi ${safeRecipient}, your Mati FoodFinder courier application has been approved. You can now sign in to the Courier Portal to go online and accept deliveries.`,
+        ? `Your store application for <strong>${safeSubjectName}</strong> has been <strong>approved</strong>. You can now sign in to your Merchant Dashboard to manage your menu, hours, and orders.`
+        : `Your Mati FoodFinder courier application has been <strong>approved</strong>. You can now sign in to the Courier Portal to go online and accept deliveries.`,
     },
     rejected: {
       subject: isStore
@@ -62,8 +62,8 @@ function buildEmailContent(
         : "Update on your Mati FoodFinder courier application",
       heading: `Update on your ${roleLabel.toLowerCase()} application`,
       body: isStore
-        ? `Hi ${safeRecipient}, we were unable to approve your store application for ${safeSubjectName} at this time. Please make sure your storefront details and permit photo are clear and accurate.`
-        : `Hi ${safeRecipient}, we were unable to approve your courier application at this time. Please make sure your driver's license (front and back) and vehicle OR/CR are clear and valid.`,
+        ? `We were <strong>unable to approve</strong> your store application for <strong>${safeSubjectName}</strong> at this time. Please make sure your storefront details and permit photo are clear and accurate.`
+        : `We were <strong>unable to approve</strong> your courier application at this time. Please make sure your driver's license (front and back) and vehicle OR/CR are clear and valid.`,
     },
     suspended: {
       subject: isStore
@@ -77,10 +77,10 @@ function buildEmailContent(
           ? "Your account has been suspended"
           : "Your courier account has been suspended",
       body: isStore
-        ? `Hi ${safeRecipient}, your store ${safeSubjectName} has been temporarily suspended and hidden from discovery. Reply to this email if you have questions.`
+        ? `Your store <strong>${safeSubjectName}</strong> has been temporarily <strong>suspended</strong> and hidden from discovery. Reply to this email if you have questions.`
         : isUser
-          ? `Hi ${safeRecipient}, your Mati FoodFinder account has been temporarily suspended. Reply to this email if you have questions.`
-          : `Hi ${safeRecipient}, your Mati FoodFinder courier account has been temporarily suspended from active deliveries. Reply to this email if you have questions.`,
+          ? `Your Mati FoodFinder account has been temporarily <strong>suspended</strong>. Reply to this email if you have questions.`
+          : `Your Mati FoodFinder courier account has been temporarily <strong>suspended</strong> from active deliveries. Reply to this email if you have questions.`,
     },
     restored: {
       subject: isStore
@@ -94,22 +94,23 @@ function buildEmailContent(
           ? "Your account has been restored"
           : "Your courier account has been restored",
       body: isStore
-        ? `Hi ${safeRecipient}, your store ${safeSubjectName} has been restored on Mati FoodFinder and can resume normal operations.`
+        ? `Your store <strong>${safeSubjectName}</strong> has been <strong>restored</strong> on Mati FoodFinder and can resume normal operations.`
         : isUser
-          ? `Hi ${safeRecipient}, your Mati FoodFinder account has been restored. You can sign back in anytime.`
-          : `Hi ${safeRecipient}, your Mati FoodFinder courier account has been restored. You can sign back in to the Courier Portal to resume accepting deliveries.`,
+          ? `Your Mati FoodFinder account has been <strong>restored</strong>. You can sign back in anytime.`
+          : `Your Mati FoodFinder courier account has been <strong>restored</strong>. You can sign back in to the Courier Portal to resume accepting deliveries.`,
     },
     deleted: {
       subject: "Your Mati FoodFinder account has been deleted",
       heading: "Your account has been deleted",
-      body: `Hi ${safeRecipient}, your Mati FoodFinder account has been removed. Reply to this email if you have questions.`,
+      body: `Your Mati FoodFinder account has been <strong>deleted</strong>. Reply to this email if you have questions.`,
     },
   };
 
   const info = copyMap[status];
+  const plainBody = info.body.replace(/<[^>]+>/g, "");
 
-  const text = `${info.heading}\n\n${info.body}\n\nMati FoodFinder`;
-  const html = `<h2>${info.heading}</h2>\n<p>${info.body}</p>\n<p>Mati FoodFinder</p>`;
+  const text = `${info.heading}\n\nHi ${recipientName},\n\n${plainBody}\n\nMati FoodFinder`;
+  const html = `<h2>${info.heading}</h2>\n<p>Hi ${safeRecipient},</p>\n<p>${info.body}</p>\n<p>Mati FoodFinder</p>`;
 
   return { subject: info.subject, text, html };
 }
