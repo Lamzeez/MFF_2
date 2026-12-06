@@ -102,7 +102,7 @@ export default function ApprovalsPage() {
   ) => {
     setProcessingId(riderId);
     try {
-      const res = await reviewRiderApplication(riderId, decision);
+      const res = await reviewRiderApplication(riderId, decision, { isRestore });
       if (res.success) {
         setRiderApplications((prev) =>
           prev.map((r) =>

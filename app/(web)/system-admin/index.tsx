@@ -167,7 +167,7 @@ export default function SystemAdminDashboard() {
     decision: RiderApplicationDecision,
     isRestore = false
   ) => {
-    const res = await reviewRiderApplication(rider.id, decision);
+    const res = await reviewRiderApplication(rider.id, decision, { isRestore });
     if (res.success) {
       setRiderApplications((prev) =>
         prev.map((r) =>

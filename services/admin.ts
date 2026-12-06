@@ -242,6 +242,24 @@ export async function fetchAdminStoreApplications(): Promise<StoreApplication[]>
   return data;
 }
 
+async function notifyApplicationStatusEmail(params: {
+  applicantType: "store" | "rider";
+  status: "approved" | "rejected" | "suspended" | "restored";
+  targetId: string;
+}): Promise<void> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { error } = await supabase.functions.invoke("send-application-status-email", {
+      body: params,
+    });
+    if (error) {
+      console.warn("[services/admin] application status email notice:", error.message);
+    }
+  } catch (err: unknown) {
+    console.warn("[services/admin] application status email exception:", err);
+  }
+}
+
 /**
  * Approve or reject a store registration
  */
@@ -256,6 +274,13 @@ export async function setStoreApproval(
       new_status: newStatus,
     });
     if (error) return { success: false, error: error.message };
+    if (newStatus === "approved" || newStatus === "rejected") {
+      void notifyApplicationStatusEmail({
+        applicantType: "store",
+        status: newStatus,
+        targetId: storeId,
+      });
+    }
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message };
@@ -276,6 +301,11 @@ export async function setStoreSuspended(
       archived: suspended,
     });
     if (error) return { success: false, error: error.message };
+    void notifyApplicationStatusEmail({
+      applicantType: "store",
+      status: suspended ? "suspended" : "restored",
+      targetId: storeId,
+    });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Could not update store suspension status." };
@@ -661,7 +691,8 @@ export async function fetchAdminRiderApplications(): Promise<RiderApplicationIte
  */
 export async function reviewRiderApplication(
   userId: string,
-  decision: RiderApplicationDecision
+  decision: RiderApplicationDecision,
+  options?: { isRestore?: boolean }
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const supabase = getSupabaseClient("admin");
@@ -670,6 +701,11 @@ export async function reviewRiderApplication(
       decision,
     });
     if (error) return { success: false, error: error.message };
+    void notifyApplicationStatusEmail({
+      applicantType: "rider",
+      status: decision === "approved" && options?.isRestore ? "restored" : decision,
+      targetId: userId,
+    });
     return { success: true };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to update rider application.";
