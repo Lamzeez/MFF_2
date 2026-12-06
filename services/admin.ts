@@ -582,19 +582,28 @@ export interface RiderApplicationItem {
   license_document_url?: string;
   license_back_document_url?: string;
   vehicle_document_url?: string;
+  rider_application_status?: "pending" | "approved" | "suspended" | "rejected" | string | null;
 }
 
 export type RiderApplicationStatus = "pending" | "approved" | "suspended" | "rejected";
+export type RiderApplicationDecision = "approved" | "rejected" | "suspended";
 
 /**
  * Canonical courier application status used by both the Applications page and
  * the dashboard telemetry so their pending counts cannot drift apart.
- * Suspension takes precedence: a suspended rider loses the rider role, which
- * would otherwise make `is_approved_rider` false and look "pending".
+ * Prefers the explicit review status from the admin RPC; falls back to the
+ * legacy role/account-status derivation for older rows.
  */
 export function getRiderApplicationStatus(
-  rider: Pick<RiderApplicationItem, "account_status" | "is_approved_rider">
+  rider: Pick<
+    RiderApplicationItem,
+    "account_status" | "is_approved_rider" | "rider_application_status"
+  >
 ): RiderApplicationStatus {
+  const explicit = rider.rider_application_status;
+  if (explicit === "approved" || explicit === "rejected" || explicit === "suspended" || explicit === "pending") {
+    return explicit;
+  }
   if (rider.account_status === "suspended") return "suspended";
   if ((rider.account_status as string) === "rejected") return "rejected";
   return rider.is_approved_rider ? "approved" : "pending";
@@ -642,21 +651,36 @@ export async function fetchAdminRiderApplications(): Promise<RiderApplicationIte
 }
 
 /**
- * Approves or suspends a rider application.
+ * Review a courier application with an explicit decision.
+ * Preferred over setRiderApproval because it distinguishes rejected applicants
+ * from suspended (previously approved) riders.
+ */
+export async function reviewRiderApplication(
+  userId: string,
+  decision: RiderApplicationDecision
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { error } = await supabase.rpc("admin_review_rider_application", {
+      target_user: userId,
+      decision,
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to update rider application.";
+    return { success: false, error: message };
+  }
+}
+
+/**
+ * Approves or suspends a rider application (compat wrapper).
  */
 export async function setRiderApproval(
   userId: string,
   approved: boolean
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    const roleRes = await setAdminUserPlatformRole(userId, "rider", approved);
-    if (!roleRes.success) return roleRes;
-
-    const statusRes = await setAdminUserAccountStatus(userId, approved ? "active" : "suspended");
-    return statusRes;
-  } catch (err: any) {
-    return { success: false, error: err?.message || "Failed to update rider approval status." };
-  }
+  return reviewRiderApplication(userId, approved ? "approved" : "suspended");
 }
 
 /**

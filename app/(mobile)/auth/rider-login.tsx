@@ -45,6 +45,8 @@ export default function RiderLoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [successModalTitle, setSuccessModalTitle] = useState("Signed In Successfully");
+  const [successModalMessage, setSuccessModalMessage] = useState("Welcome back! Opening Courier Portal...");
   const isSubmittingLoginRef = useRef(false);
   const navigatedAfterLoginRef = useRef(false);
 
@@ -106,12 +108,18 @@ export default function RiderLoginScreen() {
       if (rolesError || !roles || !roles.includes("rider")) {
         const { data: userData } = await client.auth.getUser().catch(() => ({ data: { user: null } }));
         const meta = userData?.user?.user_metadata as Record<string, unknown> | undefined;
+        const reviewStatus = typeof meta?.rider_application_status === "string" ? meta.rider_application_status : "";
         const hasPendingRiderApplication = Boolean(
           meta?.license_number || meta?.license_document_url || meta?.vehicle_document_url
         );
         isSubmittingLoginRef.current = false;
         await logoutToGuest();
-        if (hasPendingRiderApplication) {
+        if (reviewStatus === "rejected") {
+          showError(
+            "Application Rejected",
+            "Your courier application was not approved. Please contact the Mati FoodFinder admin team for details or to reapply."
+          );
+        } else if (hasPendingRiderApplication) {
           showError(
             "Application Under Review",
             "Your driver application is currently under review by the Mati FoodFinder admin team. You'll be able to sign in once approved."
@@ -122,6 +130,17 @@ export default function RiderLoginScreen() {
         return;
       }
 
+      // Approved courier: show an explicit success prompt before entering dispatch.
+      const { data: approvedUser } = await client.auth.getUser().catch(() => ({ data: { user: null } }));
+      const approvedMeta = approvedUser?.user?.user_metadata as Record<string, unknown> | undefined;
+      const approvedStatus = typeof approvedMeta?.rider_application_status === "string" ? approvedMeta.rider_application_status : "";
+      if (approvedStatus === "approved") {
+        setSuccessModalTitle("Application Approved");
+        setSuccessModalMessage("Your courier application has been approved. Welcome to Mati FoodFinder Courier Portal.");
+      } else {
+        setSuccessModalTitle("Signed In Successfully");
+        setSuccessModalMessage("Welcome back! Opening Courier Portal...");
+      }
       setShowSuccessModal(true);
     } catch (err: unknown) {
       isSubmittingLoginRef.current = false;
@@ -134,6 +153,38 @@ export default function RiderLoginScreen() {
           ? (err as { message: string }).message
           : "";
       const hasCode = typeof err === "object" && err !== null && "code" in err;
+
+      // Rejected/suspended courier applications are blocked at account-status
+      // level (signIn throws). Distinguish rejection so the driver sees a clear prompt.
+      if (msg.toLowerCase().includes("cannot access signed-in features")) {
+        try {
+          const client = getSupabaseClient("rider");
+          const { data: userData } = await client.auth.getUser();
+          const meta = userData?.user?.user_metadata as Record<string, unknown> | undefined;
+          const reviewStatus = typeof meta?.rider_application_status === "string" ? meta.rider_application_status : "";
+          const hasCourierApplication = Boolean(
+            reviewStatus || meta?.license_number || meta?.license_document_url || meta?.vehicle_document_url
+          );
+          await logoutToGuest();
+          if (reviewStatus === "rejected") {
+            showError(
+              "Application Rejected",
+              "Your courier application was not approved. Please contact the Mati FoodFinder admin team for details or to reapply."
+            );
+            return;
+          }
+          if (reviewStatus === "suspended" || hasCourierApplication) {
+            showError(
+              "Account Suspended",
+              "Your courier account is currently suspended. Please contact the Mati FoodFinder admin team for assistance."
+            );
+            return;
+          }
+        } catch {
+          await logoutToGuest().catch(() => {});
+        }
+      }
+
       setErrorMessage(errMessage && !hasCode ? errMessage : msg);
     } finally {
       setLoading(false);
@@ -517,8 +568,8 @@ export default function RiderLoginScreen() {
 
       <ActionSuccessModal
         visible={showSuccessModal}
-        title="Signed In Successfully"
-        message="Welcome to Mati Courier Delivery Dispatch!"
+        title={successModalTitle}
+        message={successModalMessage}
         buttonLabel="Continue"
         autoCloseMs={1500}
         onClose={handleCloseSuccessModal}

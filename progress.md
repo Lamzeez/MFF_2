@@ -1,16 +1,26 @@
-# progress.md --- Mati FoodFinder Project Memory
+﻿# progress.md --- Mati FoodFinder Project Memory
 
 > Living project memory for Codex/agents. Update after meaningful
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-06.
 
+## Phase 111: Courier Application Reject/Approve Prompts (2026-12-06)
+
+### Completed Work
+- **Admin Courier Review (pp/(web)/system-admin/approvals.tsx)**: Pending courier rows now show **Reject** beside **Approve Courier** (suspended/rejected rows can be re-approved). Actions use an explicit decision and show success/error/info banners.
+- **Explicit Review State (hosted migration, no Docker)**: added supabase/migrations/20261206000100_admin_review_rider_application.sql defining dmin_review_rider_application(target_user, decision) (pproved|rejected|suspended) and extending dmin_list_rider_applications() with ider_application_status. Rejection/suspension both block sign-in (ccount_status='suspended') while metadata distinguishes rejected vs suspended vs approved.
+- **Driver Prompts (pp/(mobile)/auth/rider-login.tsx, pp/(mobile)/rider/index.tsx)**: rejected applicants see an "Application Rejected" error prompt; suspended accounts see "Account Suspended"; approved sign-in shows an "Application Approved" success modal before entering dispatch. In-session session-error path logs out and shows a clear courier-access-updated prompt.
+- **Types/Service (	ypes/database.ts, services/admin.ts)**: added RPC typing + eviewRiderApplication() and explicit-status-aware getRiderApplicationStatus().
+- **Verification**: 
+pm run check passed (**0 TypeScript errors, 208/208 tests**). Migration must be pushed to hosted Supabase and the app redeployed for production.
+
 ## Phase 110: System Admin Dashboard Pending Courier Approvals Fix (2026-12-06)
 
 ### Root Cause
-- The System Admin Dashboard KPI and Summary rendered only `admin_get_platform_metrics().pending_stores` (store rows), while courier applications are computed from `admin_list_rider_applications()` on the Applications page. A pending courier therefore showed `Pending Approvals 0 · All caught up` next to `Courier Applications → Pending (1)`.
+- The System Admin Dashboard KPI and Summary rendered only `admin_get_platform_metrics().pending_stores` (store rows), while courier applications are computed from `admin_list_rider_applications()` on the Applications page. A pending courier therefore showed `Pending Approvals 0 Â· All caught up` next to `Courier Applications â†’ Pending (1)`.
 
 ### Completed Work
-- **Dashboard Parity (`app/(web)/system-admin/index.tsx`)**: `loadData()` now also calls `fetchAdminRiderApplicationsWithStatus()` (in the existing `Promise.all`, with its error surfaced in the banner); the `Pending Approvals` KPI and Summary row render `metrics.pending_stores + pending courier applicants`, and the subtitle shows a `store · courier` breakdown instead of "All caught up". Existing `subscribeToAdminUsers` realtime reloads now refresh the courier count too.
+- **Dashboard Parity (`app/(web)/system-admin/index.tsx`)**: `loadData()` now also calls `fetchAdminRiderApplicationsWithStatus()` (in the existing `Promise.all`, with its error surfaced in the banner); the `Pending Approvals` KPI and Summary row render `metrics.pending_stores + pending courier applicants`, and the subtitle shows a `store Â· courier` breakdown instead of "All caught up". Existing `subscribeToAdminUsers` realtime reloads now refresh the courier count too.
 - **Canonical Status Helper (`services/admin.ts`)**: exported `getRiderApplicationStatus()` (suspended wins over missing rider role) and reused it in `app/(web)/system-admin/approvals.tsx`, replacing the duplicated local `getEffectiveRiderStatus` so dashboard and Applications counts cannot drift.
 - **Database Types (`types/database.ts`)**: added the missing `admin_list_rider_applications` Functions entry, restoring a green `npm run typecheck` (previously failing at `services/admin.ts:596`).
 - **Verification**:
@@ -18,14 +28,14 @@
   - Ran `npm run check`: **0 TypeScript errors, 208/208 unit tests passing**.
 - **Deferred**: a lightweight `pending_riders` count inside `admin_get_platform_metrics()` (avoids fetching the full rider list on every dashboard reload) remains a future optimization; no migration was required for this fix.
 
-## Phase 103–109: Mobile Dev Build, QR Download, Auth/Keyboard Polish & Courier Onboarding (2026-12-05 – 2026-12-06)
+## Phase 103â€“109: Mobile Dev Build, QR Download, Auth/Keyboard Polish & Courier Onboarding (2026-12-05 â€“ 2026-12-06)
 
 ### Current Snapshot & Completed Work
 - **Mobile Runtime & QR Gallery Download (`package.json`, `app.json`, `lib/qrPng.ts`, `lib/qr-gallery-save.ts`, `app/(web)/dashboard/profile.tsx`)**:
   - Installed `expo-dev-client`, `expo-file-system`, and `expo-media-library` (registered in `app.json`); day-to-day testing uses the EAS `development` APK + `npx expo start` (or `npx expo start --tunnel` for mobile-data GPS field tests).
-  - Replaced Store Check-In QR `"Save / Print"` with `"Download"` — Web downloads a canvas `.png`; native Android/iOS encodes a pure-TS PNG (`buildQrPngBytes`) and saves directly to the device gallery via lazily-loaded `expo-media-library` (`saveQrPngToGallery`, showing `"Update Required"` if running in Expo Go or an older APK).
+  - Replaced Store Check-In QR `"Save / Print"` with `"Download"` â€” Web downloads a canvas `.png`; native Android/iOS encodes a pure-TS PNG (`buildQrPngBytes`) and saves directly to the device gallery via lazily-loaded `expo-media-library` (`saveQrPngToGallery`, showing `"Update Required"` if running in Expo Go or an older APK).
 - **Store Admin UI, Pull-to-Refresh & Android Stability (`app/(web)/dashboard/*.tsx`, `lib/merchant-tab-refresh.ts`)**:
-  - Multi-photo dishes (up to 6 photos), **Allergy / Dietary Caution** + **Serving Size** (1–30) fields, and `★ 0.0 (0)` rating layout in `menu.tsx`; fixed native Android Fabric crash by replacing `hidden ...` on `<Text>` with `!isCompactScreen` and conditionally mounting modals; fixed mobile search + filter vertical spacing.
+  - Multi-photo dishes (up to 6 photos), **Allergy / Dietary Caution** + **Serving Size** (1â€“30) fields, and `â˜… 0.0 (0)` rating layout in `menu.tsx`; fixed native Android Fabric crash by replacing `hidden ...` on `<Text>` with `!isCompactScreen` and conditionally mounting modals; fixed mobile search + filter vertical spacing.
   - Added pull-to-refresh (`RefreshControl`) across all 6 Store Admin tabs via `lib/merchant-tab-refresh.ts`; removed duplicate headers/buttons on Billing, Revenue, Store Profile, and Foodie Community; fixed Android edge-to-edge safe-area insets in `_layout.tsx` and adaptive `maxHeight: 320` containers in `revenue.tsx`.
 - **Welcome Page & Cross-Role Auth Unification (`app/welcome.tsx`, `components/portal/LandingPage.tsx`, `app/(mobile)/auth/*`, `app/(web)/auth/*`, `components/auth/AccountScreen.tsx`, `components/auth/AccountForm.tsx`)**:
   - Added dedicated `/welcome` route (`app/welcome.tsx`) and updated all 6 Login/Registration **"Back to Welcome Page"** sticky topnav buttons to call `router.replace("/welcome")` inside `<SafeAreaView edges={["top", "bottom"]}>`.
@@ -37,14 +47,14 @@
   - Cleaned up Rider topnav/profile (removed topnav Sign Out, sub-bar, Verified badge, pill containers, and manual Live GPS toggle) and added Rider profile photo/name/phone editing (`uploadCustomerProfilePhoto` with `"rider"` scope).
   - Renamed System Admin **"Store Approvals"** to **"Applications"**, unified Courier Applications filters to `Pending / Approved / Suspended / Rejected`, and added **License (Front)**, **License (Back)**, and **OR/CR** review links.
 - **Pushed Remote Supabase Migrations**:
-  - `supabase/migrations/20261205000100_courier_docs_anon_upload_policy.sql` — allows `anon, authenticated` uploads strictly to `courier-docs/%` in `store-branding` / `foodie-uploads`.
-  - `supabase/migrations/20261205000200_admin_list_rider_applications_rpc.sql` — adds `public.admin_list_rider_applications()` RPC returning pending courier applicants and active/suspended riders with front/back license and OR/CR URLs.
+  - `supabase/migrations/20261205000100_courier_docs_anon_upload_policy.sql` â€” allows `anon, authenticated` uploads strictly to `courier-docs/%` in `store-branding` / `foodie-uploads`.
+  - `supabase/migrations/20261205000200_admin_list_rider_applications_rpc.sql` â€” adds `public.admin_list_rider_applications()` RPC returning pending courier applicants and active/suspended riders with front/back license and OR/CR URLs.
 - **Global Floating Prompts (`components/ui/FloatingErrorModal.tsx`)**:
   - Added 3-second auto-dismiss for buttonless floating error and success prompts (in addition to tap-outside dismissal).
 
 ### Next Tasks & Notes for Agents
 - **Web deployment**: Push/deploy latest `main` to Render so `mati-foodfinder.onrender.com` picks up the System Admin `"Applications"` + **License (Back)** updates.
-- **End-to-end field testing**: Test full Customer → Store Admin → Rider delivery flow (live GPS navigation + COD PIN handoff) across Web + dev APK (`npx expo start --tunnel`).
+- **End-to-end field testing**: Test full Customer â†’ Store Admin â†’ Rider delivery flow (live GPS navigation + COD PIN handoff) across Web + dev APK (`npx expo start --tunnel`).
 
 ## Phase 102: Live Pinned Map Location on Store Profile (Merchant & Customer) (2026-12-04)
 
@@ -57,7 +67,7 @@
 - **Store Admin Profile Live Map Editing (`app/(web)/dashboard/profile.tsx`)**:
   - Loaded saved `store.latitude` / `store.longitude` (with barangay centroid fallback), wired interactive `<StoreMapPicker />` (click map, drag pin, or `"Use Current Location"`), added `"Locate on Map"` address geocoding (Nominatim bounded to Mati City with barangay centroid fallback and `onSubmitEditing`), and saved updated coordinates via `updateStoreProfile`.
 - **Customer Store Profile Pinned Map Preview (`app/(mobile)/store/[id].tsx`)**:
-  - Added a read-only `MatiInteractiveMap` preview inside Establishment Info & Hours showing the store's pinned location and coordinates alongside `"View on Map →"`.
+  - Added a read-only `MatiInteractiveMap` preview inside Establishment Info & Hours showing the store's pinned location and coordinates alongside `"View on Map â†’"`.
 - **Verification**:
   - Added regression test in `tests/foundation/merchant-ops.test.ts` and ran `npm.cmd run check` (`tsc --noEmit` + 204/204 unit tests passed).
 
@@ -76,7 +86,7 @@
 - **Menu Manager Unified Container, Aligned Controls & Dish Cards (`app/(web)/dashboard/menu.tsx`, `components/merchant/MerchantFilterDropdown.tsx`)**:
   - Anchored the **Add New Item** button cleanly to the right side of the header opposite the compact plan/quota pill (avoiding duplicate `"Menu Manager"` headings on mobile).
   - Merged Search, Status & Category filters (`fullWidth` dropdowns with concise `Category: All`), and the Menu Items list into **one single unified container** with Android `paddingVertical: 0` fixing clipped search text.
-  - Rendered each mobile dish in its own clearly bounded rounded card and applied adaptive-to-fixed container height (`150px` empty/loading, snug `maxHeight: 460` for 1–3 items, fixed scrollable `460px` for 4+ items).
+  - Rendered each mobile dish in its own clearly bounded rounded card and applied adaptive-to-fixed container height (`150px` empty/loading, snug `maxHeight: 460` for 1â€“3 items, fixed scrollable `460px` for 4+ items).
 - **Fixed Menu Item Update/Add/Delete Bugs (`supabase/migrations/20261204000200_fix_menu_items_column_grants.sql`, `services/catalog.ts`, `services/storage.ts`)**:
   - Pushed remote Supabase migration granting `INSERT`/`UPDATE` on `public.menu_items.modifiers` (and reaffirming `image_url`, `category`, `archived_at`, etc.) to `authenticated`, resolving `permission denied for table menu_items`, and updated `services/catalog.ts` to omit empty modifiers and safely fall back if needed.
   - Fixed Android `mime type text/plain is not supported` and `"File not found"` 14-byte image upload bugs in `components/merchant/ImageUploadDropzone.tsx` and `services/storage.ts` by requesting `base64: true` from `expo-image-picker`, decoding verified binary `Uint8Array` bytes (`decodeBase64ToUint8Array`), validating real image magic-byte headers (`hasValidImageSignature`), and normalizing `image/*` MIME (`resolveSafeImageMimeType`).
@@ -89,13 +99,13 @@
 
 ### Completed Work
 - **Collapsible Left Sidebar Navigation, Equal-Length Pill Burger Icon, Cross-Tab Persistent Notifications & Back Navigation (`app/(web)/dashboard/_layout.tsx`, `lib/merchant-notifications.ts`, `lib/merchant-subscription-sync.ts`, `components/merchant/MerchantNotificationsModal.tsx`)**:
-  - Replaced the cramped horizontal scrolling mobile pill bar with a sleek single-row mobile top bar featuring equal-length rounded pill-bar burger lines (`16px × 1.8px`, `borderRadius: 999`), active section/store header (`Dashboard` replacing `Overview`), and a top-right Notification Bell icon with a floating unread count badge.
-  - Ordered the sidebar so **Store Profile** is always the very last item across all subscription tiers (`Dashboard` → `Menu Manager` → `Revenue` → `Billing & Plans` → `[Foodie Community]` → `Store Profile`).
-  - Lifted `<MerchantNotificationsModal />` to `_layout.tsx` and backed read status with cross-platform persistent storage (`loadMerchantReadNotifIds` / `saveMerchantReadNotifIds` via `globalThis.localStorage`, which uses Expo SQLite on Android/iOS and browser storage on Web) — fixing read notifications resetting on tab switches or app restarts AND letting merchants open notifications directly from any Store Admin tab without redirecting back to Dashboard.
-  - Polished `MerchantNotificationsModal` into a clean two-row header (never clipping the `×` Close button on narrow Android screens), category icon badges, unread indicator dots, and adaptive-to-fixed feed height.
+  - Replaced the cramped horizontal scrolling mobile pill bar with a sleek single-row mobile top bar featuring equal-length rounded pill-bar burger lines (`16px Ã— 1.8px`, `borderRadius: 999`), active section/store header (`Dashboard` replacing `Overview`), and a top-right Notification Bell icon with a floating unread count badge.
+  - Ordered the sidebar so **Store Profile** is always the very last item across all subscription tiers (`Dashboard` â†’ `Menu Manager` â†’ `Revenue` â†’ `Billing & Plans` â†’ `[Foodie Community]` â†’ `Store Profile`).
+  - Lifted `<MerchantNotificationsModal />` to `_layout.tsx` and backed read status with cross-platform persistent storage (`loadMerchantReadNotifIds` / `saveMerchantReadNotifIds` via `globalThis.localStorage`, which uses Expo SQLite on Android/iOS and browser storage on Web) â€” fixing read notifications resetting on tab switches or app restarts AND letting merchants open notifications directly from any Store Admin tab without redirecting back to Dashboard.
+  - Polished `MerchantNotificationsModal` into a clean two-row header (never clipping the `Ã—` Close button on narrow Android screens), category icon badges, unread indicator dots, and adaptive-to-fixed feed height.
   - Built a collapsible left sidebar drawer (`mobileSidebarOpen`) starting cleanly below Android's status bar (no `statusBarTranslucent`), anchored Account & Sign Out flush to the very bottom of the navbar (`paddingBottom: 0` on Android non-translucent Modal), added desktop rail collapse toggle (`desktopSidebarCollapsed`), and added Android `BackHandler` + `tabHistoryRef` stack so Back returns to the previous Store Admin screen instead of closing the app.
 - **Modern International Store Admin Dashboard & Clamped Profile Table Capacity (`app/(web)/dashboard/index.tsx`, `app/(web)/dashboard/profile.tsx`)**:
-  - Consolidated the header into a clean Store Header card with inline **Open/Closed** pill switch and **Manage Menu** action (removing redundant location/hours subtitle and duplicate Community button), upgraded KPIs to a crisp **2×2 mobile grid** + slim 1-row **Menu Availability** bar, and added a mobile **Segmented Workspace Switcher** (`Kitchen Queue` | `Table Bookings`).
+  - Consolidated the header into a clean Store Header card with inline **Open/Closed** pill switch and **Manage Menu** action (removing redundant location/hours subtitle and duplicate Community button), upgraded KPIs to a crisp **2Ã—2 mobile grid** + slim 1-row **Menu Availability** bar, and added a mobile **Segmented Workspace Switcher** (`Kitchen Queue` | `Table Bookings`).
   - Switched Search (left) and Filter dropdown (right) across both **Live Kitchen Queue** and **Table Bookings**, changed list containers to start compact when empty/short (`height: 150/140`, snug `maxHeight: 420/380`) and lock to fixed scrollable height (`420`/`380`) when populated, and redesigned Kitchen Queue order cards (stripping internal `[Merchant Re-broadcasted ...]` audit tags via `extractCustomerOrderNote`, adding a unified Status + Receipt strip and balanced 1-row action buttons).
   - Removed the duplicate **Dining Tables** input from Overview Table Bookings and hardened Store Profile's **Table Capacity** input (`app/(web)/dashboard/profile.tsx`) to immediately clamp values > `200` (preventing `999`), restore valid capacity on blur, and remove Android vertical text clipping.
 - **Verification**:
@@ -104,20 +114,20 @@
 ## Phase 98: 5-Layer Independent Rider Dispatch & 24-Hour Store Fulfillment System (2026-12-04)
 
 ### Completed Work
-- **Remote Supabase Migration (`supabase/migrations/20261204000100_five_layer_independent_rider_dispatch.sql`)** — pushed directly to hosted Supabase:
+- **Remote Supabase Migration (`supabase/migrations/20261204000100_five_layer_independent_rider_dispatch.sql`)** â€” pushed directly to hosted Supabase:
   - Created `public.rider_availability` (with strict RLS) + `upsert_rider_heartbeat` and privacy-safe `get_online_riders_summary` RPCs.
-  - Added rider early-dispatch SELECT policy (`accepted`, `preparing`, `ready_for_pickup` unassigned delivery orders), upgraded `accept_delivery_job` to pre-assign `rider_id` while preserving kitchen `accepted`/`preparing` status until `ready_for_pickup`, and added `rider_confirm_pickup` RPC (`ready_for_pickup` → `out_for_delivery`).
+  - Added rider early-dispatch SELECT policy (`accepted`, `preparing`, `ready_for_pickup` unassigned delivery orders), upgraded `accept_delivery_job` to pre-assign `rider_id` while preserving kitchen `accepted`/`preparing` status until `ready_for_pickup`, and added `rider_confirm_pickup` RPC (`ready_for_pickup` â†’ `out_for_delivery`).
   - Added fallback RPCs `switch_order_to_pickup` (customer switches unassigned delivery to Self-Pickup and waives delivery fee) and `start_store_self_delivery` (store staff delivers directly when no independent rider claims the order).
-- **Layer 1 & 2 — Distance-Based Delivery Fee & Strict Checkout Radius (`lib/geo-serviceability.ts`, `components/checkout/CheckoutSheet.tsx`, `services/orders.ts`)**:
-  - Added `calculateDistanceDeliveryFee` (₱35 base ≤2 km + ₱10/km beyond 2 km + ₱15 late-night rider incentive 10 PM – 5 AM Mati time, capped at ₱145) and wired it into both `CheckoutSheet` previews and `createOrder` totals.
+- **Layer 1 & 2 â€” Distance-Based Delivery Fee & Strict Checkout Radius (`lib/geo-serviceability.ts`, `components/checkout/CheckoutSheet.tsx`, `services/orders.ts`)**:
+  - Added `calculateDistanceDeliveryFee` (â‚±35 base â‰¤2 km + â‚±10/km beyond 2 km + â‚±15 late-night rider incentive 10 PM â€“ 5 AM Mati time, capped at â‚±145) and wired it into both `CheckoutSheet` previews and `createOrder` totals.
   - Enforced live delivery radius checks inside `CheckoutSheet` so outside-radius addresses disable Delivery and switch cleanly to Self-Pickup.
-- **Layer 3 — Early Dispatch & Unclaimed Escalation (`services/orders.ts`, `app/(mobile)/rider/index.tsx`, `app/(web)/dashboard/index.tsx`)**:
+- **Layer 3 â€” Early Dispatch & Unclaimed Escalation (`services/orders.ts`, `app/(mobile)/rider/index.tsx`, `app/(web)/dashboard/index.tsx`)**:
   - Riders now see unassigned `accepted`, `preparing`, and `ready_for_pickup` orders with clear kitchen stage badges, can pre-claim while the store cooks, and confirm physical pickup via `riderConfirmPickup` once marked Ready.
   - Added `UNCLAIMED_DELIVERY_ESCALATION_MINUTES = 15` and `isDeliveryUnclaimedEscalated(...)`.
-- **Layer 4 — Clean Fallbacks When Riders Decline (`app/(web)/dashboard/index.tsx`, `app/(mobile)/(tabs)/orders.tsx`)**:
+- **Layer 4 â€” Clean Fallbacks When Riders Decline (`app/(web)/dashboard/index.tsx`, `app/(mobile)/(tabs)/orders.tsx`)**:
   - Store Admin displays live `"Rider: <Name>"` badges on pre-claimed orders, `"Store Delivery"` fallback (`startStoreSelfDelivery`) on unassigned delivery orders, and `"Mark Delivered"` for store-staff deliveries.
   - Customer Orders displays a `"No Rider Accepted Yet"` fallback bar with 1-tap **"Switch to Self-Pickup"** (waiving the delivery fee) and **"Cancel"** when an unassigned delivery order exceeds 15 minutes or is re-broadcasted.
-- **Layer 5 — Online Rider Heartbeat & Pre-Checkout Availability Guard (`services/rider-availability.ts`, `app/(mobile)/rider/index.tsx`, `components/checkout/CheckoutSheet.tsx`, `services/orders.ts`)**:
+- **Layer 5 â€” Online Rider Heartbeat & Pre-Checkout Availability Guard (`services/rider-availability.ts`, `app/(mobile)/rider/index.tsx`, `components/checkout/CheckoutSheet.tsx`, `services/orders.ts`)**:
   - Rider Portal sends live heartbeats on mount, Online/Offline toggle, every 2 minutes while Online, and offline heartbeat on Sign Out.
   - Checkout and `createOrder` check `fetchOnlineRidersSummary(15)` and automatically disable Delivery / offer Self-Pickup when 0 independent riders are online.
 - **Verification**:
@@ -130,9 +140,9 @@
   - Removed hardcoded fake motorcycle (`"Honda Click 125i (Verified)"`) and wired real registered vehicle info from Supabase Auth `user_metadata.motorcycle_info` (displaying `"Not set"` when empty).
   - Removed fake `"5.0"` fallback rating when 0 reviews exist (now displays `"No ratings yet"`) and fetched live rider ratings automatically on mount and Profile tab focus instead of depending on a dead modal.
   - Removed the fake hardcoded hotline button (`"09171234567"`) and non-functional `"Bisaya Dispatch Audio Chimes"` toggle, removed the unreachable `profileModalVisible` modal, and wired `gpsBeaconEnabled` directly into `Location.watchPositionAsync` / `updateCourierLiveLocation` so toggling **Live GPS Tracking** genuinely starts/pauses live telemetry.
-  - Fixed `Today's Trips` vs `Total Trips` counts and removed forced `₱35` fallback inflation in earnings analytics so `0` displays accurately when no deliveries exist.
+  - Fixed `Today's Trips` vs `Total Trips` counts and removed forced `â‚±35` fallback inflation in earnings analytics so `0` displays accurately when no deliveries exist.
 - **UI Declutter, Color Consolidation, Zero Emojis & ASD-STE100 (`app/(mobile)/rider/index.tsx`, `services/quick-dispatch.ts`, `components/map/leaflet-html.ts`)**:
-  - Consolidated Rider Portal surfaces around clean white cards (`bg-white border border-gray-200`), neutral gray page background, `#EA5410` primary accent, and restrained emerald/red semantic indicators only where meaningful — removing heavy black cards, orange banner blocks, and mixed amber/rose/blue card clutter.
+  - Consolidated Rider Portal surfaces around clean white cards (`bg-white border border-gray-200`), neutral gray page background, `#EA5410` primary accent, and restrained emerald/red semantic indicators only where meaningful â€” removing heavy black cards, orange banner blocks, and mixed amber/rose/blue card clutter.
   - Fixed top bar layout so `Online/Offline` toggle and `Sign Out` never clip off narrow Android phone widths.
   - Stripped all emojis from `app/(mobile)/rider/index.tsx`, `services/quick-dispatch.ts`, and the Leaflet rider map pin (`components/map/leaflet-html.ts`), replacing them with crisp `Ionicons`/SVG icons and concise ASD-STE100 phrasing.
   - Upgraded filters with anchored `MerchantFilterDropdown` menus (`Available Orders`: All / Nearest First / Highest Fee / Urgent Only; `Shift History`: Today / Yesterday / This Week / Past 30 Days; `Restaurant Turnovers`: All Stores / Due / Settled) and bounded list sections in fixed-height scrollable containers (`height: 400`, `220`, `180`, `170`) to prevent endless page scrolling.
@@ -149,12 +159,12 @@
 ### Completed Work
 - **Full-Screen Emphasized Directions View (`app/(mobile)/(tabs)/map.tsx`, `components/map/leaflet-html.ts`, `components/map/MatiInteractiveMap.tsx`, `components/map/MatiInteractiveMap.web.tsx`)**:
   - Updated `handleComputeRouteToSpot` in `app/(mobile)/(tabs)/map.tsx` to launch a dedicated **Full-Screen Directions Modal** (`isDirectionsFullscreen`) when tapping **Directions** on any store (plus a 1-tap `"Full"` expand pill on the inline route banner when minimized).
-  - Positioned the route header (Back/Minimize, Store Name, `km · ~min` pill, `Fit Route` button) *above* the map canvas and a compact destination footer (`Clear Route`, `Reserve Table`, `Store Profile`) *below* it so the map fills the screen edge-to-edge without any overlay blocking the route.
+  - Positioned the route header (Back/Minimize, Store Name, `km Â· ~min` pill, `Fit Route` button) *above* the map canvas and a compact destination footer (`Clear Route`, `Reserve Table`, `Store Profile`) *below* it so the map fills the screen edge-to-edge without any overlay blocking the route.
   - Added `emphasizedRoute` and `borderless` support to `MatiInteractiveMap` (native + web) and `buildUnifiedLeafletHtml`: renders a multi-layer royal-blue route with outer halo, crisp white road casing, animated directional flow dashes (`mff-route-flow`), mid-route + destination arrows, focused origin/destination markers (`directionsMarkers`, hiding distracting landmarks), and calls `map.invalidateSize(false)` before tightly fitting route bounds (`[44, 44]`, `maxZoom: 18`).
 - **Commercial Store Profile Photo & Cover Photo in Community Feed (`services/community.ts`, `components/community/CustomerPublicProfileModal.tsx`, `app/(mobile)/(tabs)/community.tsx`, `app/(web)/dashboard/community.tsx`)**:
   - Added RLS-safe `resolveStoreIdentityDirectory` (cached 30s lookup against publicly readable `public.stores` `logo_url` + `cover_image_url`, plus best-effort `store_memberships` fallback) and `matchStoreIdentityByAuthorName` in `services/community.ts`.
   - Wired store logo/cover resolution across `fetchCommunityPosts` (posts + comments), `fetchPublicCustomerProfile` (setting real `avatarUrl`, `coverPhotoUrl`, `isStoreAccount`, and `storeId`), and `addCommunityComment` so Commercial Plan stores display their real store branding instead of a generic initial/blank cover.
-  - Updated `CustomerPublicProfileModal.tsx` to display `"Verified Store Partner · Mati FoodFinder"` and a `"View Store"` button (wired in `app/(mobile)/(tabs)/community.tsx` via `onOpenStore`) whenever viewing a store's community profile.
+  - Updated `CustomerPublicProfileModal.tsx` to display `"Verified Store Partner Â· Mati FoodFinder"` and a `"View Store"` button (wired in `app/(mobile)/(tabs)/community.tsx` via `onOpenStore`) whenever viewing a store's community profile.
 - **Android Expo Go Compatibility Guard (`services/device-notifications-runtime.native.ts`)**:
   - Guarded literal `require("expo-notifications")` behind an Android Expo Go check (`ExecutionEnvironment.StoreClient` / `appOwnership === "expo"`) so `npx expo start` in Expo Go SDK 57 does not throw the SDK 53+ `expo-notifications` Android Expo Go uncaught error, while preserving static Metro bundling and full push notifications in standalone EAS APK builds.
 - **Verification**:
@@ -167,7 +177,7 @@
   - Added Android package identifier (`com.matifoodfinder.app`), `versionCode: 1`, explicit runtime permissions (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `CAMERA`, `READ_MEDIA_IMAGES`, `POST_NOTIFICATIONS`), and `expo-image-picker` plugin with photo/camera usage descriptions in `app.json` (preserving `scheme: "mff"`).
   - Created `eas.json` with `development`, `preview` (`distribution: "internal"`, `android.buildType: "apk"`), and `production` (`autoIncrement: true`, `android.buildType: "apk"`) profiles with `EXPO_PUBLIC_STRICT_PLATFORM_GUARDS: "false"` so all 3 roles operate in one installable `.apk`.
 - **Native 3-Role Launcher & Guest Role Switching (`app/index.tsx`, `app/(mobile)/(tabs)/profile.tsx`)**:
-  - Added `NativeThreeRoleLauncher` on native (`Platform.OS !== "web"`) while preserving `WebIndex` unchanged on web: auto-routes persisted `expo-sqlite` sessions (`merchant` → `/(web)/dashboard`, `rider` → `/(mobile)/rider`, `customer` → `/(mobile)/(tabs)/discover`) and presents a 3-role launcher (**Customer**, **Delivery Driver**, **Store Admin**) when signed out.
+  - Added `NativeThreeRoleLauncher` on native (`Platform.OS !== "web"`) while preserving `WebIndex` unchanged on web: auto-routes persisted `expo-sqlite` sessions (`merchant` â†’ `/(web)/dashboard`, `rider` â†’ `/(mobile)/rider`, `customer` â†’ `/(mobile)/(tabs)/discover`) and presents a 3-role launcher (**Customer**, **Delivery Driver**, **Store Admin**) when signed out.
   - Added a native-only **Partner Portals** card (`Driver Sign In` / `Store Admin`) inside the Guest welcome view in `app/(mobile)/(tabs)/profile.tsx`.
 - **Store Admin Native Android Compatibility (`lib/merchant-subscription-sync.ts`, `app/(web)/dashboard/_layout.tsx`, `index.tsx`, `billing.tsx`, `profile.tsx`, `community.tsx`, `components/merchant/PrintableTableQrModal.tsx`)**:
   - Added cross-platform `emitMerchantNavigateTab` and `subscribeMerchantNavigateTab` (in-memory listeners + browser `CustomEvent`) and migrated `_layout.tsx`, `index.tsx`, `billing.tsx`, `profile.tsx`, and `community.tsx` so cross-tab shortcuts work natively on Android.
@@ -179,7 +189,7 @@
   - Updated `app/index.tsx` (`NativeIndex`) so signed-out APK launches render the exact same `<LandingPage />` Welcome Page as OnRender (hiding only the web-only `"Get Mobile App"` button on native and adding Android bottom safe-area inset to the sticky CTA dock).
   - Updated `app/(web)/dashboard/_layout.tsx` so native Android/iOS mounts only the currently active Store Admin tab (instead of all 6 tabs simultaneously) to prevent memory/OOM crashes on 4GB Android devices while keeping web's 6-tab warm cache intact.
 - **Root-Cause Android Hermes Crash Fix (`adb logcat` Confirmed: `Requiring unknown module "react-native"`) (`lib/platform-policy.ts`, `lib/platform-os.ts`, `lib/platform-os.native.ts`, `services/device-notifications.ts`, `services/device-notifications-runtime.ts`, `services/device-notifications-runtime.native.ts`, `lib/phone.ts`, `lib/phone-runtime.ts`, `lib/phone-runtime.native.ts`)**:
-  - `adb logcat` on the user's itel S23 4G proved both crashes (Build 1 login crash in `device-notifications.ts` → `initializeNotificationChannels` and Build 2 Welcome Page launch crash in `platform-policy.ts` → `getPlatformOS` → `isDesktopDevice` → `LandingPage`) were caused by indirect `const req = require; req("react-native")` calls that Metro cannot statically resolve in Hermes production bundles, causing `guardedLoadModule` to call `ErrorUtils.reportFatalError` and kill the Android process even inside `try/catch`.
+  - `adb logcat` on the user's itel S23 4G proved both crashes (Build 1 login crash in `device-notifications.ts` â†’ `initializeNotificationChannels` and Build 2 Welcome Page launch crash in `platform-policy.ts` â†’ `getPlatformOS` â†’ `isDesktopDevice` â†’ `LandingPage`) were caused by indirect `const req = require; req("react-native")` calls that Metro cannot statically resolve in Hermes production bundles, causing `guardedLoadModule` to call `ErrorUtils.reportFatalError` and kill the Android process even inside `try/catch`.
   - Replaced all 3 indirect `require()` sites (`platform-policy.ts`, `device-notifications.ts`, `phone.ts`) with Metro `.native.ts` static-import adapters + Node/Web-safe `.ts` fallbacks (and fixed `lib/phone.ts` checking `runtime.platformOS === "web"` instead of `typeof window !== "undefined"`).
 - **Post-Login & Profile Realtime Collision Fix, Native Interactive Leaflet Map & PostDetailModal Fix (`services/notifications.ts`, `services/reservations.ts`, `services/catalog.ts`, `services/community.ts`, `components/map/leaflet-html.ts`, `components/map/MatiInteractiveMap.tsx`, `components/map/MatiInteractiveMap.web.tsx`, `components/community/PostDetailModal.tsx`, `package.json`)**:
   - Fixed `cannot add 'postgres_changes' callbacks for realtime:notifications_<id> after 'subscribe()'` crash (which caused the post-login ErrorBoundary screen AND the Profile page crash on both Web/Render and Android APK because Home and Profile both subscribed to the static channel `notifications_${userId}`). Made `notifications`, `reservations`, `catalog`, and `community` Realtime channel names unique with timestamp + random suffix.
@@ -188,22 +198,22 @@
 - **Verification**:
   - Updated `tests/foundation/android-apk-readiness.test.ts` and ran `npm run check` plus Android production bundle export check.
 
-## Phase 94: Customer ↔ Store Admin ↔ Rider QA Relationship Fixes (Ordering & Table Reservations) (2026-12-03)
+## Phase 94: Customer â†” Store Admin â†” Rider QA Relationship Fixes (Ordering & Table Reservations) (2026-12-03)
 
 ### Completed Work
-- **Point 1 — DB Column Grants & Remittance UUID (`supabase/migrations/20261203000200_fix_orders_column_grants_and_remittance.sql`, `services/orders.ts`, `app/(web)/dashboard/index.tsx`, `app/(web)/dashboard/revenue.tsx`)**:
+- **Point 1 â€” DB Column Grants & Remittance UUID (`supabase/migrations/20261203000200_fix_orders_column_grants_and_remittance.sql`, `services/orders.ts`, `app/(web)/dashboard/index.tsx`, `app/(web)/dashboard/revenue.tsx`)**:
   - Pushed SQL migration granting `UPDATE` on `public.orders` telemetry (`courier_latitude`, `courier_longitude`, `courier_heading`, `courier_updated_at`), POD (`pod_image_url`, `pod_timestamp`), and COD remittance (`cod_remitted`, `cod_remitted_at`, `cod_remitted_by`) columns to `authenticated`.
   - Fixed `confirmCodRemittance` to store the authenticated merchant's UUID in `cod_remitted_by` (instead of a text store name) while keeping the store label in the audit note.
-- **Point 2 — Ordering Flow Integrity & Strict 4-Digit PIN (`app/(web)/dashboard/index.tsx`, `services/orders.ts`, `app/(mobile)/store/[id].tsx`, `app/(mobile)/(tabs)/map.tsx`, `components/checkout/CheckoutSheet.tsx`, `app/(mobile)/rider/index.tsx`)**:
+- **Point 2 â€” Ordering Flow Integrity & Strict 4-Digit PIN (`app/(web)/dashboard/index.tsx`, `services/orders.ts`, `app/(mobile)/store/[id].tsx`, `app/(mobile)/(tabs)/map.tsx`, `components/checkout/CheckoutSheet.tsx`, `app/(mobile)/rider/index.tsx`)**:
   - Added **"Mark as Picked Up"** (`delivered`) for Self-Pickup orders and removed the unassigned manual **"Hand to Rider"** action (keeping `"Waiting for Rider"` + `"Re-broadcast"` so riders claim atomically via `accept_delivery_job`).
   - Added safe `"Store Counter Pickup"` address fallback across Store/Map/Discover/orders service, disabled COD Delivery in `CheckoutSheet` when `delivery_enabled === false`, filtered Self-Pickup orders out of `calculateCodSettlement` & pending rider cash, rolled back orphan 0-item orders on `order_items` insert failure, and removed the Rider blank-PIN bypass & demo PIN leak.
-- **Point 3 — Rider Portal Web Compatibility & Real-Time (`app/(mobile)/rider/index.tsx`, `components/orders/QuickDispatchModal.tsx`, `services/quick-dispatch.ts`)**:
+- **Point 3 â€” Rider Portal Web Compatibility & Real-Time (`app/(mobile)/rider/index.tsx`, `components/orders/QuickDispatchModal.tsx`, `services/quick-dispatch.ts`)**:
   - Replaced every `Alert.alert` call in `rider/index.tsx` and `QuickDispatchModal.tsx` with `usePrompt()` so confirmations, errors, and success prompts work on web and mobile.
   - Wired the `isOnline` toggle, cleared `activeJobId` on external cancel/re-broadcast, replaced hardcoded `"2.1 km"` / `"15 min"` with real Haversine + Mati road estimates, scoped Today's Earnings strictly to today, cleaned up broadcast channels, and subscribed riders to incoming Customer Quick Dispatch messages.
-- **Point 4 — Cross-Role Notifications & Error Accuracy (`services/notifications.ts`, `services/device-notifications.ts`, `services/orders.ts`, `services/reservations.ts`, `components/checkout/CheckoutSheet.tsx`, `components/reservation/ReservationSheet.tsx`, `app/(web)/dashboard/index.tsx`)**:
+- **Point 4 â€” Cross-Role Notifications & Error Accuracy (`services/notifications.ts`, `services/device-notifications.ts`, `services/orders.ts`, `services/reservations.ts`, `components/checkout/CheckoutSheet.tsx`, `components/reservation/ReservationSheet.tsx`, `app/(web)/dashboard/index.tsx`)**:
   - Threaded caller `scope` (`"merchant"` / `"rider"` / `"customer"`) through `createNotification`, `notifyCustomerOrderLifecycle`, `dispatchRemotePushToRecipient`, `sendQuickDispatchMessage`, and `updateReservationStatus` so cross-role customer bell notifications succeed on web.
   - Stopped swallowing fetch errors as `[]` in order fetchers, awaited checkout/reservation submission before clearing cart or closing sheets, and added missing Store Admin success prompts (`Cooking Started`, `Pickup Completed`, `Order Dispatched`, `Guest Marked as Seated`).
-- **Point 5 — Reservation Integrity & Realtime Efficiency (`services/reservations.ts`, `components/reservation/ReservationSheet.tsx`, `app/(web)/dashboard/index.tsx`, `services/orders.ts`, `services/reviews.ts`, `app/(mobile)/(tabs)/orders.tsx`)**:
+- **Point 5 â€” Reservation Integrity & Realtime Efficiency (`services/reservations.ts`, `components/reservation/ReservationSheet.tsx`, `app/(web)/dashboard/index.tsx`, `services/orders.ts`, `services/reviews.ts`, `app/(mobile)/(tabs)/orders.tsx`)**:
   - Enforced `reservations_enabled`, expired subscription, and `table_capacity` guards on booking creation & approval, scoped `occupiedTables` to active non-past confirmed bookings, added server-side `filter:` to orders & reservations Realtime subscriptions, and replaced the Customer Orders N+1 review loop with a single batched `fetchOrderReviewsBatch` query.
 - **Verification**:
   - Added `tests/foundation/qa-relationship-fixes.test.ts` covering all 5 points and ran `npm run check` (`tsc --noEmit` + 189 unit tests, 100% pass).
@@ -221,22 +231,22 @@
 - **Billing, Sidebar & Portal Visual Declutter (`_layout.tsx`, `billing.tsx`, `profile.tsx`, `index.tsx`, `menu.tsx`, `PrintableTableQrModal.tsx`)**:
   - Removed the green dot before `Merchant Portal` and positioned `Revenue` between `Store Profile` and `Billing & Plans` in `_layout.tsx`.
   - Removed redundant date-range repetition and the bottom `"Rider Cash Settlement & Sales Reports"` card in `billing.tsx`, styled the rectangular `ACTIVE` badge in solid success emerald (`bg-emerald-600`), and replaced Store Profile's dotted open pill with a crisp non-dot tag.
-  - Unified action buttons and card borders around clean white/gray surfaces + `#EA5410` primary accent, shortened verbose headings/subtitles, and stripped the last remaining emoji (`🖨️` in `PrintableTableQrModal.tsx`).
+  - Unified action buttons and card borders around clean white/gray surfaces + `#EA5410` primary accent, shortened verbose headings/subtitles, and stripped the last remaining emoji (`ðŸ–¨ï¸` in `PrintableTableQrModal.tsx`).
 - **Reviews Moved to Store Profile, Centered Dialog Modals & PayMongo 401 Diagnostics (`components/merchant/StoreReviewsSection.tsx`, `app/(web)/dashboard/profile.tsx`, `app/(web)/dashboard/index.tsx`, `components/ui/FloatingErrorModal.tsx`, `components/ui/ActionSuccessModal.tsx`, `services/paymongo.ts`, `app/(web)/dashboard/billing.tsx`)**:
   - Extracted `StoreReviewsSection` and moved the Customer Reviews container from Overview (`index.tsx`) into the Store Profile page (`profile.tsx`), with Overview's `Customer Rating` KPI navigating directly to Store Profile.
   - Centered error dialogs, confirmation dialogs, and action-button modals vertically & horizontally (`justifyContent: "center"`) while keeping lightweight buttonless floating success prompts near upper-center (`paddingTop: 68`).
   - Improved `services/paymongo.ts` to attach the merchant session JWT when present and translate PayMongo HTTP 401 (`Received non-200 response: 404`) into an actionable secret-key message, and fixed `billing.tsx` to close `confirmingTier` before displaying errors and only cache pending PayMongo session state after checkout session creation succeeds.
 - **Commercial Foodie Community Tab, Instant Cross-Tab Subscription Sync & Overview Cleanup (`app/(web)/dashboard/community.tsx`, `lib/merchant-subscription-sync.ts`, `app/(web)/dashboard/_layout.tsx`, `app/(web)/dashboard/billing.tsx`, `app/(web)/dashboard/menu.tsx`, `app/(web)/dashboard/profile.tsx`, `app/(web)/dashboard/index.tsx`, `services/community.ts`, `services/storage.ts`, `components/community/CustomerPublicProfileModal.tsx`)**:
   - Built the full Commercial Plan **Foodie Community** Social Feed page (`app/(web)/dashboard/community.tsx`) unlocked right below **Billing & Plans** in `_layout.tsx`, mirroring the customer feed's exact layout, photo uploads (`uploadDishPhoto` with `"merchant"` scope), mandatory restaurant/dish tagging (`StoreTagAutofillInput` + `validateCommunityPostDraft`), `PostDetailModal`, `CustomerPublicProfileModal`, likes, comments, shares, reports, and hide/undo controls.
-  - Added `lib/merchant-subscription-sync.ts` (`emitStoreSubscriptionUpdated` + `subscribeToStoreSubscriptionChanges` combining instant cross-tab broadcast with Supabase Realtime `stores` updates) so upgrading a plan in `billing.tsx` immediately updates `Menu Manager` limits (`2/40` → `2/100`), unlocks Reviews in `Store Profile`, unlocks **Foodie Community** in `_layout.tsx`, and refreshes `Overview` without requiring a page reload.
+  - Added `lib/merchant-subscription-sync.ts` (`emitStoreSubscriptionUpdated` + `subscribeToStoreSubscriptionChanges` combining instant cross-tab broadcast with Supabase Realtime `stores` updates) so upgrading a plan in `billing.tsx` immediately updates `Menu Manager` limits (`2/40` â†’ `2/100`), unlocks Reviews in `Store Profile`, unlocks **Foodie Community** in `_layout.tsx`, and refreshes `Overview` without requiring a page reload.
   - Removed the redundant **Store Menu Highlights** container from Overview (`app/(web)/dashboard/index.tsx`) so **Live Kitchen Queue** spans full width cleanly.
 - **Verification**:
   - Added Phase 92/93 tests in `tests/foundation/merchant-ops.test.ts` and ran `npm run check` (`tsc --noEmit` + 184 unit tests, 100% pass).
 
-## Phase 91: Merchant Portal Phases A, B & C — Operations Integrity, Dedicated Revenue Page, Billing Lifecycle & Clean UI Revamp (2026-12-03)
+## Phase 91: Merchant Portal Phases A, B & C â€” Operations Integrity, Dedicated Revenue Page, Billing Lifecycle & Clean UI Revamp (2026-12-03)
 
 ### Completed Work
-- **Phase A — Overview, Real-Time Notifications, Anti-Spam Countermeasures, Checkout Guards & Revenue Page (`lib/merchant-ops.ts`, `components/merchant/MerchantNotificationsModal.tsx`, `app/(web)/dashboard/revenue.tsx`, `app/(web)/dashboard/_layout.tsx`, `app/(web)/dashboard/index.tsx`, `services/orders.ts`, `components/checkout/CheckoutSheet.tsx`, `app/(mobile)/(tabs)/orders.tsx`, `supabase/migrations/20261203000100_merchant_ops_gross_sales_and_billing_expiry.sql`)**:
+- **Phase A â€” Overview, Real-Time Notifications, Anti-Spam Countermeasures, Checkout Guards & Revenue Page (`lib/merchant-ops.ts`, `components/merchant/MerchantNotificationsModal.tsx`, `app/(web)/dashboard/revenue.tsx`, `app/(web)/dashboard/_layout.tsx`, `app/(web)/dashboard/index.tsx`, `services/orders.ts`, `components/checkout/CheckoutSheet.tsx`, `app/(mobile)/(tabs)/orders.tsx`, `supabase/migrations/20261203000100_merchant_ops_gross_sales_and_billing_expiry.sql`)**:
   - Replaced the top-right chime toggle in `/dashboard` with a real-time **Notifications** button & pop-up (`MerchantNotificationsModal`) with unread counter, click-to-mark-read persistence, category filters, sound mute control, and accurate wording (`formatReservationNoteDisplay` eliminates `"Store reply: Cancelled by customer"`).
   - Enforced the **5-minute post-approval No-Show lock** (`canMerchantMarkNoShow` with live 1-second countdown) and **3 cancellations/hour rolling anti-spam rate limit** (`evaluateCancellationRateLimit`) for both Customers (`orders.tsx`) and Store Admins (`dashboard/index.tsx`).
   - Expanded Live Kitchen Queue Receipts (`viewingTicketOrder`) with full Order Type (`Delivery` / `Self-Pickup`), full Order Date & Time, Payment Method, Assigned Rider (name & phone or awaiting/counter pickup), customer info, destination, PIN, and full pricing breakdown.
@@ -244,13 +254,13 @@
   - Enforced **saved delivery address requirement** in `CheckoutSheet.tsx` before delivery checkout, prompting customers to add & save an address in Profile first (`Go to Profile`) while keeping their cart intact.
   - Fixed **Today's Gross Sales** to sum ONLY completed (`status = 'delivered'`) orders both in SQL (`merchant_get_store_metrics`) and frontend (`computeMerchantRevenueSummary`).
   - Added dedicated **Revenue** page (`app/(web)/dashboard/revenue.tsx`) wired into the Merchant Portal sidebar/mobile nav (`_layout.tsx`), housing live completed-only Gross Sales metrics, **Rider Cash Settlement** (standardized replacement for `"COD Courier Cash Settlement"`), and fixed-height scrollable Completed Orders history.
-  - Renamed `"Dine-in Table Bookings"` / `"Dine-In Table Bookings"` to **`Table Bookings`** and added validated live numerical table capacity inputs (`1–200` tables) with auto-save in both Overview and Store Profile.
-- **Phase B — Store Admin Billing & Plan Updates (`lib/subscription-tiers.ts`, `services/paymongo.ts`, `app/(web)/dashboard/billing.tsx`, `components/merchant/MerchantCommunityModal.tsx`, `services/community.ts`)**:
+  - Renamed `"Dine-in Table Bookings"` / `"Dine-In Table Bookings"` to **`Table Bookings`** and added validated live numerical table capacity inputs (`1â€“200` tables) with auto-save in both Overview and Store Profile.
+- **Phase B â€” Store Admin Billing & Plan Updates (`lib/subscription-tiers.ts`, `services/paymongo.ts`, `app/(web)/dashboard/billing.tsx`, `components/merchant/MerchantCommunityModal.tsx`, `services/community.ts`)**:
   - Emphasized the **Active Plan Status** card with clear **Date Started**, **Date Ending**, and remaining days, plus a **7-day expiration warning** banner on Billing, Overview, and Notifications.
   - Updated **Standard Plan** (`40` menu items) and **Commercial Plan** (`100` menu items, `40` gallery photos, and live **Foodie Community Access** via `MerchantCommunityModal` backed by `"merchant"`-scoped `services/community.ts`).
   - Renamed `"Subscription Invoices & Receipts"` to **`History`** inside a fixed-height scrollable container (`max-h-[320px]`) with status filters.
   - Enforced **15-minute pending payment auto-cancellation** in SQL (`get_store_subscription_invoices` in `20261203000100_merchant_ops_gross_sales_and_billing_expiry.sql`, pushed to hosted Supabase) and client-side (`normalizeSubscriptionInvoices`), marking stale pending transactions as `Cancelled`.
-- **Phase C — Merchant Portal Clean UI, Zero Mock Data, Fixed-Height Scrollables & Upper-Centered Floating Prompts (`app/(web)/dashboard/*`, `components/ui/FloatingErrorModal.tsx`, `components/ui/ActionSuccessModal.tsx`)**:
+- **Phase C â€” Merchant Portal Clean UI, Zero Mock Data, Fixed-Height Scrollables & Upper-Centered Floating Prompts (`app/(web)/dashboard/*`, `components/ui/FloatingErrorModal.tsx`, `components/ui/ActionSuccessModal.tsx`)**:
   - Fixed the Store Profile preview bug (`profile.tsx`) by clipping cover image height (`overflow: "hidden"`) above a solid white storefront header and rendering a clean storefront icon fallback when no logo is uploaded.
   - Removed fake `5.0` default ratings and fake blurred Basic-plan review quotes (showing honest `0` / `No ratings` states), stripped emojis and excessive color mixtures across Merchant Portal pages, enforced updated menu tier caps (`15 / 40 / 100`) in `menu.tsx`, and wrapped long lists in fixed-height scrollable containers.
   - Updated `FloatingErrorModal.tsx` and `ActionSuccessModal.tsx` to compact upper-centered floating containers (`justifyContent: "flex-start"`, `paddingTop: 72`) without unnecessary buttons.
@@ -271,7 +281,7 @@
 
 ### Completed Work
 - **Fixed Clipped Profile Avatar Over Cover Photo (`components/community/CustomerPublicProfileModal.tsx`)**:
-  - Moved the cover banner inside `<ScrollView>` (keeping the `×` close button pinned top-right above the scroll viewport) so the overlapping `-mt-9` circular avatar renders cleanly over the cover photo without its top half getting clipped by the `ScrollView` viewport.
+  - Moved the cover banner inside `<ScrollView>` (keeping the `Ã—` close button pinned top-right above the scroll viewport) so the overlapping `-mt-9` circular avatar renders cleanly over the cover photo without its top half getting clipped by the `ScrollView` viewport.
   - Decoupled `onViewOwnProfile` and `onSelectPost` from `onClose` so intentional navigation from the profile card does not collide with return-to-post restoration.
 - **Return to Viewed Post on Profile Close (`app/(mobile)/(tabs)/community.tsx`)**:
   - Added `returnToPostDetailId` state so opening a user's public profile from inside a focused post or its comment section remembers that post ID and restores `PostDetailModal` immediately when the profile modal is closed (while clearing `returnToPostDetailId` if the user explicitly picks another review or opens their own profile).
@@ -311,12 +321,12 @@
 - **Verification**:
   - Extended `tests/foundation/responsive-layout.test.ts` with Phase 87 tests covering Table Bookings filters & live counts, 5-minute order and reservation cancel grace policies, floating prompt wiring, and the 5-minute RLS migration.
 
-## Phase 86: Orders Follow-Up — Merchant Auto-Expiration, Customer Drop-Off GPS Pin, Self-Pickup UI & Pre-Prep Cancellation (2026-11-30)
+## Phase 86: Orders Follow-Up â€” Merchant Auto-Expiration, Customer Drop-Off GPS Pin, Self-Pickup UI & Pre-Prep Cancellation (2026-11-30)
 
 ### Completed Work
 - **Merchant-Side Auto-Expiration & Cleanup (`services/reservations.ts`, `services/orders.ts`, `lib/orders-lifecycle.ts`, `supabase/migrations/20261130000100_orders_dropoff_coords_and_cancel_rls.sql`)**:
   - Added `reconcileExpiredStoreReservations` wired into `fetchStoreReservations(storeId)` so past-due `pending` bookings automatically expire on the Merchant Dashboard even before the customer opens `/orders`.
-  - Added `isOrderAbandonedPlaced` (`≥12h` unaccepted `placed` orders) and `reconcileAbandonedPlacedOrders` wired into both `fetchCustomerOrders()` and `fetchStoreOrders(storeId)` so abandoned orders automatically cancel cleanly.
+  - Added `isOrderAbandonedPlaced` (`â‰¥12h` unaccepted `placed` orders) and `reconcileAbandonedPlacedOrders` wired into both `fetchCustomerOrders()` and `fetchStoreOrders(storeId)` so abandoned orders automatically cancel cleanly.
   - Added `public.expire_stale_orders_and_reservations()` security-definer SQL function for optional scheduled (`pg_cron`/Edge Function) cleanup on hosted Supabase.
 - **Exact Customer Drop-Off GPS Pin (`components/checkout/CheckoutSheet.tsx`, `services/orders.ts`, `types/database.ts`, `app/(mobile)/(tabs)/discover.tsx`, `app/(mobile)/(tabs)/map.tsx`, `app/(mobile)/store/[id].tsx`, `app/(mobile)/(tabs)/orders.tsx`, `app/(mobile)/rider/index.tsx`)**:
   - Added doorstep GPS capture (`captureDropoffGps`) in Checkout Step 2 for delivery orders (auto-capturing quietly when permission is already granted, plus a 1-tap `Use GPS` / `Refresh` control).
@@ -331,13 +341,13 @@
 - **Verification**:
   - Added Phase 86 unit tests in `tests/foundation/responsive-layout.test.ts` covering abandoned order expiration, GPS tag round-trip & column precedence, cancel policy matrix, pickup ETA labels, and source contracts.
 
-## Phase 85: Orders & Bookings Revamp — Zero Mock Data, Stale/Expired Reservation Auto-Reconciliation, Customer Cancel Scope Fix & Live Tracking (2026-11-30)
+## Phase 85: Orders & Bookings Revamp â€” Zero Mock Data, Stale/Expired Reservation Auto-Reconciliation, Customer Cancel Scope Fix & Live Tracking (2026-11-30)
 
 ### Completed Work
 - **Order & Reservation Lifecycle Engine (`lib/orders-lifecycle.ts`, `services/reservations.ts`, `services/orders.ts`)**:
   - Added `evaluateReservationLifecycle`, `resolveReservationSchedule`, and `formatReservationTimeDisplay` (converting 24h times like `19:00` to `7:00 PM` and anchoring legacy `"Today"`/`"Tomorrow"` strings to `created_at` so old bookings never remain stuck showing `"Today"`).
   - Added `reconcileExpiredCustomerReservations` in `services/reservations.ts` to automatically transition past-due `pending` bookings (whose scheduled Mati City `+08:00` time elapsed without store confirmation) to `cancelled` in Supabase with `"Expired: Scheduled reservation time elapsed without store confirmation."`.
-  - Added `getLiveOrderEtaLabel` (replacing hardcoded `"~10-15 mins away"` with real status copy and live courier beacon distance ETA), `isOrderActiveStatus`, and `isOrderStaleUnaccepted` (alerting customers when a `placed` order waits ≥30 minutes without kitchen acceptance).
+  - Added `getLiveOrderEtaLabel` (replacing hardcoded `"~10-15 mins away"` with real status copy and live courier beacon distance ETA), `isOrderActiveStatus`, and `isOrderStaleUnaccepted` (alerting customers when a `placed` order waits â‰¥30 minutes without kitchen acceptance).
   - Added `storeLatitude`/`storeLongitude` from PostGIS `stores.location` in `services/orders.ts` (`fetchCustomerOrders`) so live courier tracking maps pin exact store coordinates.
 - **Orders & Bookings UI Revamp & Bug Fixes (`app/(mobile)/(tabs)/orders.tsx`)**:
   - Fixed a critical bug where customer **Cancel Order** called `updateOrderStatus(order.id, "cancelled")` without `"customer"` scope (accidentally defaulting to `"merchant"` client). Now passes `"customer"` explicitly.
@@ -346,7 +356,7 @@
 - **Verification**:
   - Extended `tests/foundation/responsive-layout.test.ts` with lifecycle tests covering expired 12-day-old pending bookings, legacy `"Today"` anchoring, past confirmed grace-period handling, truthful order ETAs, stale unaccepted order detection, and source contracts on `orders.tsx` and `services/reservations.ts`.
 
-## Phase 84: Explore Map Real Working Filters (Near Me ≤3km, Operating-Hours Open Now, Deliverable), Category Dropdown & Asia/Manila Schedule Enforcement (2026-11-30)
+## Phase 84: Explore Map Real Working Filters (Near Me â‰¤3km, Operating-Hours Open Now, Deliverable), Category Dropdown & Asia/Manila Schedule Enforcement (2026-11-30)
 
 ### Completed Work
 - **Pure Explore Map Filter Engine & Mati Local Schedule Evaluation (`lib/map-filters.ts`, `lib/geo-serviceability.ts`, `lib/reservation-dates.ts`)**:
@@ -354,16 +364,16 @@
   - Pinned real-time open/closed evaluation to Mati City local time (`Asia/Manila`, UTC+8 via `getMatiLocalMinutesOfDay`) when no explicit test date is passed.
   - Added `NEAR_ME_MAX_ROAD_KM = 3.0`, strict `matchesMapStoreCategory`, `getMapFilterCounts`, and `filterAndSortMapSpots` so every filter chip genuinely narrows both map pins and list results.
 - **Real-Time Open/Closed Badges Across Explore, Home & Store Profile (`app/(mobile)/(tabs)/map.tsx`, `app/(mobile)/(tabs)/discover.tsx`, `app/(mobile)/store/[id].tsx`)**:
-  - Added a **Category Dropdown** (`All Categories`, `Meals`, `Seafood`, `BBQ & Grill`, `Merienda`, `Beverages`) with live per-category counts alongside live-counted chips (`All (N)`, `Near Me ≤3km (N)`, `Open Now (N)`, `Deliverable (N)`) and one-tap `Reset` / `Reset Filters`.
+  - Added a **Category Dropdown** (`All Categories`, `Meals`, `Seafood`, `BBQ & Grill`, `Merienda`, `Beverages`) with live per-category counts alongside live-counted chips (`All (N)`, `Near Me â‰¤3km (N)`, `Open Now (N)`, `Deliverable (N)`) and one-tap `Reset` / `Reset Filters`.
   - Synced the `Open` / `Closed` badge in Explore Map preview, Explore List View, Home cards (`discover.tsx`), and Store Profile (`store/[id].tsx`, removing the `typeof store.isOpen === "boolean"` short-circuit) to real-time Mati City operating hours + manual `is_open` status.
 - **Verification**:
-  - Added unit tests in `tests/foundation/responsive-layout.test.ts` covering `"7AM-8PM"`, day-prefixed, `"to"`, daytime/overnight/24h operating-hours checks, `Near Me ≤3km`, `Open Now`, `Deliverable`, Category combinations, live chip counts, and Home/Store Profile hours enforcement.
+  - Added unit tests in `tests/foundation/responsive-layout.test.ts` covering `"7AM-8PM"`, day-prefixed, `"to"`, daytime/overnight/24h operating-hours checks, `Near Me â‰¤3km`, `Open Now`, `Deliverable`, Category combinations, live chip counts, and Home/Store Profile hours enforcement.
 
 ## Phase 83: Explore Map Revamp, Smaller User GPS Pin, Blue Route with Destination Arrow & Scalable Reservation Sheet (2026-11-30)
 
 ### Completed Work
 - **Smaller User Location Pin & High-Contrast Blue Route with Destination Arrow (`components/map/MatiInteractiveMap.web.tsx`, `components/map/MatiInteractiveMap.tsx`)**:
-  - Reduced the user's current location pin from a `34×34` emoji pin to a compact `16×16` blue GPS dot (`#2563EB`) with a crisp white border and subtle halo so it stays unmistakably distinct from `30×30` orange store pins even when overlapping.
+  - Reduced the user's current location pin from a `34Ã—34` emoji pin to a compact `16Ã—16` blue GPS dot (`#2563EB`) with a crisp white border and subtle halo so it stays unmistakably distinct from `30Ã—30` orange store pins even when overlapping.
   - Switched the Directions route polyline from orange (`#EA5410`) to Royal Blue (`#2563EB`) with a soft halo, added a white-filled origin circle marker at the starting point, and added a bearing-rotated SVG destination arrowhead (`computeBearingDeg`) right before the destination pin so start and destination are immediately clear.
   - Replaced emoji pins and landmark emojis with clean SVG/Ionicons icons and text pills.
 - **Explore Map & List Revamp for Guest & Registered Users (`app/(mobile)/(tabs)/map.tsx`)**:
@@ -376,7 +386,7 @@
 - **Verification**:
   - Extended `tests/foundation/responsive-layout.test.ts` covering the unified `/map` screen, compact user GPS pin, blue route polyline with destination arrow, and upgraded `ReservationSheet`.
 
-## Phase 82: Community Feed Polish — In-Place Close, Auto Live Store Star Rating, Own-Post Controls, Inline See More, Topnav & Bottom Nav Fix (2026-11-30)
+## Phase 82: Community Feed Polish â€” In-Place Close, Auto Live Store Star Rating, Own-Post Controls, Inline See More, Topnav & Bottom Nav Fix (2026-11-30)
 
 ### Completed Work
 - **Fixed In-Place Post Close (`X`) Ordering (`app/(mobile)/(tabs)/community.tsx`)**:
@@ -396,12 +406,12 @@
 
 ### Completed Work
 - **Community UI/UX Simplification & 100% Live Data (`app/(mobile)/(tabs)/community.tsx`, `services/community.ts`, `types/post.ts`)**:
-  - Aligned the `/community` header (`Mati FoodFinder` / `Community · Mati City`), neutral card styling, and simplified `#EA5410` brand accent with `/discover` for both Guest and Registered users; removed all emojis and removed `"⭐ + Rate Restaurant"` from the registered user compose card.
+  - Aligned the `/community` header (`Mati FoodFinder` / `Community Â· Mati City`), neutral card styling, and simplified `#EA5410` brand accent with `/discover` for both Guest and Registered users; removed all emojis and removed `"â­ + Rate Restaurant"` from the registered user compose card.
   - Eliminated all mock/hardcoded data from `/community` (`SEED_SOCIAL_POSTS` fallback removed from `services/community.ts`, `DEFAULT_MATI_STORES` and Unsplash stock image fallback removed from `community.tsx`).
   - Added live circular customer profile photo resolution (`foodie-uploads/customer-profiles/{userId}/avatar`) with explicit `38x38` / `36x36` / `28x28` circular styles (fixing the squashed `w-7.5 h-7.5` avatar bug) and clickable author profiles (`components/community/CustomerPublicProfileModal.tsx`) for both Guests and Registered users.
 - **Write Review Modal, Scalable Store Autofill & 5-Star Rating (`components/community/StoreTagAutofillInput.tsx`, `lib/community-validation.ts`, `app/(mobile)/(tabs)/community.tsx`)**:
   - Replaced the horizontal restaurant chip filter with `StoreTagAutofillInput` (modeled on `BarangayAutofillInput`), using prefix/word/substring ranked search capped at 25 visible matches so it scales cleanly to hundreds or thousands of registered stores, plus optional live dish autofill from the tagged store's menu.
-  - Enforced mandatory registered restaurant tagging, required 1–5 star rating (accurately rendered as visual stars + numeric score on published posts), and live validation via `validateCommunityPostDraft`; grayed out the `Publish Review` button until all fields are valid.
+  - Enforced mandatory registered restaurant tagging, required 1â€“5 star rating (accurately rendered as visual stars + numeric score on published posts), and live validation via `validateCommunityPostDraft`; grayed out the `Publish Review` button until all fields are valid.
 - **3-Line Feed Clamping, Focused Post Detail View & Guest Comment Lock (`components/community/PostDetailModal.tsx`, `app/(mobile)/(tabs)/community.tsx`)**:
   - Clamped feed descriptions to `numberOfLines={3}` with `"See More..."` on overflow; clicking `"See More..."`, the post content, the post image, or the invisible post top area opens `PostDetailModal` with the full description, full image, exact 5-star rating, and all comments sorted chronologically by date.
   - Removed the clickable comment `<TextInput>` completely for Guests in `PostDetailModal`, showing a clean sign-in prompt bar instead.
@@ -431,8 +441,8 @@
 
 ### Completed Work
 - **Home Page UI, Palette & Copy Cleanup (`app/(mobile)/(tabs)/discover.tsx`)**:
-  - Replaced `"DELIVER TO / Mati City, Davao Oriental"` in the top header with **`Mati FoodFinder` / `Home · Mati City`** to clearly anchor the Guest/Customer Home Page.
-  - Simplified the color palette (clean white cards, neutral borders, `#EA5410` primary brand accent) and removed emojis, `"Fast Mati delivery"`, `"Verified"` card clutter, delivery fees on Home cards (fees remain in checkout/order placement only), and the redundant quick-filter strip (`All Spots`, `Open Now`, `Fastest Delivery`, `Top Rated (4.8+)`, `₱ Budget Friendly`).
+  - Replaced `"DELIVER TO / Mati City, Davao Oriental"` in the top header with **`Mati FoodFinder` / `Home Â· Mati City`** to clearly anchor the Guest/Customer Home Page.
+  - Simplified the color palette (clean white cards, neutral borders, `#EA5410` primary brand accent) and removed emojis, `"Fast Mati delivery"`, `"Verified"` card clutter, delivery fees on Home cards (fees remain in checkout/order placement only), and the redundant quick-filter strip (`All Spots`, `Open Now`, `Fastest Delivery`, `Top Rated (4.8+)`, `â‚± Budget Friendly`).
   - Replaced the black horizontal category chips with a clean **Category Dropdown** filter (`All Categories`, `Meals`, `Seafood`, `BBQ & Grill`, `Merienda`, `Beverages`) paired with live store counts and one-tap reset.
 - **100% Live Supabase Data (`app/(mobile)/(tabs)/discover.tsx`, `services/catalog.ts`, `lib/geo-serviceability.ts`)**:
   - Removed all mock data seeds and fallback merges (`MATI_RESTAURANTS_DATA`, `FOOD_ITEMS`) from `discover.tsx`.
@@ -452,12 +462,12 @@
 - **Rider Registration Validation Helpers (`lib/rider-registration.ts`)**:
   - Added pure per-field validators (`validateRiderFullName`, `validateRiderBarangay`, `validateRiderMotorcycle`, `validateRiderPlate`, `validateRiderLicenseNumber`, `validateRiderLicenseExpiry`, `validateRiderRegistrationFields`) covering all required fields plus mandatory Driver's License and OR/CR document uploads.
 - **Centered Floating Error Prompt Modal (`components/ui/FloatingErrorModal.tsx`)**:
-  - Replaced all web-silent `Alert.alert(...)` calls in `app/(mobile)/auth/rider-register.tsx` with `FloatingErrorModal` — a compact centered floating prompt over a dimmed gray backdrop (`rgba(15, 23, 42, 0.55)`) that dismisses immediately when clicking/tapping anywhere outside.
+  - Replaced all web-silent `Alert.alert(...)` calls in `app/(mobile)/auth/rider-register.tsx` with `FloatingErrorModal` â€” a compact centered floating prompt over a dimmed gray backdrop (`rgba(15, 23, 42, 0.55)`) that dismisses immediately when clicking/tapping anywhere outside.
 - **Rider Form UX, Required Fields, Document Enforcement & Redundancy Cleanup (`app/(mobile)/auth/rider-register.tsx`, `components/merchant/ImageUploadDropzone.tsx`, `components/auth/FieldValidationRow.tsx`)**:
   - Extracted shared `FieldValidationRow` (`components/auth/FieldValidationRow.tsx`) and integrated live inline error/valid feedback across all courier inputs and both upload dropzones (`Driver's License Photo *`, `Vehicle Registration (OR / CR) *`).
   - Muted the `Submit Courier Application` button whenever any field is invalid, either document is missing, or the Terms checkbox is unchecked (`canSubmit = isFormValid && riderCodAgreed`), and surfaced the blocking issue in `FloatingErrorModal` when clicked while incomplete so registration cannot proceed without uploaded documents.
   - Fixed the Privacy Policy checkbox container alignment (`flex-row items-start gap-3`, `mt-0.5 shrink-0`, `flex-1 text-left leading-5`).
-  - Removed redundant wording (`Full Legal Name *` -> `Full Name *`, `Mobile Number (Active for Dispatch) *` -> `Mobile Number *`, `Email Address (Account Sign-In) *` -> `Email Address *`, `Barangay of Residence in Mati City *` -> `Barangay *`, `Plate Number / MV File No. *` -> `Plate Number *`, `Password (12+ characters) *` -> `Password *`, and duplicate `Drag & drop or click to browse • JPEG, PNG, WebP up to 5MB` line in `ImageUploadDropzone`).
+  - Removed redundant wording (`Full Legal Name *` -> `Full Name *`, `Mobile Number (Active for Dispatch) *` -> `Mobile Number *`, `Email Address (Account Sign-In) *` -> `Email Address *`, `Barangay of Residence in Mati City *` -> `Barangay *`, `Plate Number / MV File No. *` -> `Plate Number *`, `Password (12+ characters) *` -> `Password *`, and duplicate `Drag & drop or click to browse â€¢ JPEG, PNG, WebP up to 5MB` line in `ImageUploadDropzone`).
 - **Verification**:
   - Extended `tests/foundation/terms-and-conditions.test.ts` covering `lib/rider-registration.ts`, `FloatingErrorModal`, document upload enforcement, checkbox alignment, and redundant copy removal.
 
@@ -534,7 +544,7 @@
 - **Animated Carousel Transitions (`components/portal/LandingPage.tsx`)**:
   - Replaced `ScrollView` snapping inside `HighlightCarousel` with an `Animated.View` horizontal slide track (`380ms` cubic ease-out via `Animated.timing`), `Animated.spring` press scale micro-animations on the left/right arrow controls, and `PanResponder` horizontal swipe support for touch devices.
 - **Copy & Icon Cleanup (`components/portal/LandingPage.tsx`)**:
-  - Removed the heart icon from carousel photo badges (`photoBadge`), centered the 3 pagination dots while removing `"Use arrows or dots to explore"`, removed `"Pick where you want to start — browse freely, open your kitchen, or deliver locally."` above the role cards, and removed the heart icon from the `"Made for Mati City • Local kitchens, coastal soul"` footer.
+  - Removed the heart icon from carousel photo badges (`photoBadge`), centered the 3 pagination dots while removing `"Use arrows or dots to explore"`, removed `"Pick where you want to start â€” browse freely, open your kitchen, or deliver locally."` above the role cards, and removed the heart icon from the `"Made for Mati City â€¢ Local kitchens, coastal soul"` footer.
 - **Route Inventory (`pages.txt`)**:
   - Added `pages.txt` listing all application pages and live URLs.
 
@@ -551,7 +561,7 @@
   2. **Payment Channel Activation**: Ensure GCash, Maya, QR Ph, and Cards are enabled under Live Settings in the PayMongo dashboard.
   3. **Live Webhook Registration**: Register the production webhook URL (`https://tqztlckmeznbsjcszzyg.supabase.co/functions/v1/paymongo-checkout`) for `checkout_session.payment.paid` in the PayMongo Live dashboard.
   4. **Supabase Secret Update**: Set `PAYMONGO_SECRET_KEY` to the live secret key (`sk_live_...`).
-  5. **Live Verification Smoke Test**: Perform an initial ₱99 live test payment with a real e-wallet to verify end-to-end payment capture, tier activation, and payout accounting.
+  5. **Live Verification Smoke Test**: Perform an initial â‚±99 live test payment with a real e-wallet to verify end-to-end payment capture, tier activation, and payout accounting.
 - **Strategic Recommendation**:
   - For academic capstone defense, keeping test mode active avoids charging real money during live demonstrations.
   - For pilot merchant onboarding in Mati City, the system is 100% architecturally and technically ready to go live.
@@ -604,7 +614,7 @@
   - Identified root cause of the 0.2s delay where reload briefly showed dummy "YOUR STORE" and "Basic Plan (2-Month Free Trial)" before snapping to the real store profile and active plan.
   - Added `getInitialStoreProfile()` which synchronously parses `mff_cached_store_profile` from browser storage (`sessionStorage` and `localStorage`) during React initial state creation on frame 0.
   - Automatically caches the full `LiveStoreProfile` upon `fetchStoreById` completion and updates the cache immediately upon checkout creation and verification.
-  - On page reload, the real store name (`ESTOY WATAPAMPS STORE`), actual active plan (`Basic Plan (₱99/month)`), and `Active Subscription` badge render synchronously from frame 0 with zero delay.
+  - On page reload, the real store name (`ESTOY WATAPAMPS STORE`), actual active plan (`Basic Plan (â‚±99/month)`), and `Active Subscription` badge render synchronously from frame 0 with zero delay.
   - Guarded cold-loading states with neutral status spinners instead of falling back to fake trial text.
 - **Decoupled Merchant Tab Navigation & Timed URL Synchronization (`app/(web)/dashboard/_layout.tsx`)**:
   - Removed wrapping `<Link>` components around merchant navigation tabs so Expo Router's web engine no longer intercepts tab clicks and normalizes paths back to `/dashboard`.
@@ -665,8 +675,8 @@
 - **Streamlined Subscription Confirmation Modal (`components/ui/SubscriptionConfirmModal.tsx`)**:
   - Simplified dialog layout by removing visual clutter (comparison containers, bullet perk lists, blue security rows).
   - Added a clear, light-red notice callout (`bg-red-50 border-red-200 text-red-800`):
-    `Important Notice: Your active [Current Plan] will be replaced immediately, and you will be charged ₱[amount].00 for the new 30-day billing cycle.`
-  - Cleaned up user action buttons: `[ Cancel ]` and `[ Proceed to Pay (₱...) ]`.
+    `Important Notice: Your active [Current Plan] will be replaced immediately, and you will be charged â‚±[amount].00 for the new 30-day billing cycle.`
+  - Cleaned up user action buttons: `[ Cancel ]` and `[ Proceed to Pay (â‚±...) ]`.
 - **Merchant Dashboard Route Retention on Return (`app/(web)/dashboard/_layout.tsx`)**:
   - Resolved external redirect tab reset: when returning from PayMongo checkout (`?payment=success`), `pathname` hydration previously lagged, falling back to `overview`.
   - Added robust detection inspecting `window.location.pathname + window.location.search` to keep the merchant on the **Billing & Plans** tab seamlessly.
@@ -684,11 +694,11 @@
 ### Completed Work
 - **Strict Subscription Confirmation Dialog (`components/ui/SubscriptionConfirmModal.tsx`)**:
   - Implemented an explicit confirmation dialog that triggers whenever a Store Admin clicks to subscribe, upgrade, or switch tiers (e.g. Free Trial $\rightarrow$ Standard, Standard $\rightarrow$ Commercial).
-  - Clearly compares current plan vs target new plan (e.g. `CURRENT: Standard Plan` $\rightarrow$ `NEW PLAN: Commercial Plan (₱699/mo)`).
+  - Clearly compares current plan vs target new plan (e.g. `CURRENT: Standard Plan` $\rightarrow$ `NEW PLAN: Commercial Plan (â‚±699/mo)`).
   - Explicitly states the payment amount, billing cycle duration, and unlocked perks (e.g. Unlimited menu items, Unlimited gallery photos).
-  - Prevents accidental one-click redirects or unexpected payments with clear **[ Keep Current ]** and **[ Proceed (₱...) ]** actions.
+  - Prevents accidental one-click redirects or unexpected payments with clear **[ Keep Current ]** and **[ Proceed (â‚±...) ]** actions.
 - **Timestamped Subscription Invoice Ledger (`app/(web)/dashboard/billing.tsx`)**:
-  - Enhanced the invoice receipts table to display both date and exact time (e.g. `Nov 23, 2026 • 6:28 PM`).
+  - Enhanced the invoice receipts table to display both date and exact time (e.g. `Nov 23, 2026 â€¢ 6:28 PM`).
 - **Verification**:
   - Added unit test contract verification in `tests/foundation/paymongo.test.ts`.
   - Ran `npm.cmd test`: **152/152 unit tests passing**.
@@ -732,7 +742,7 @@
   - Implemented Supabase Edge Function (`supabase/functions/paymongo-checkout/index.ts`) using the standard PayMongo API v1.
   - Keeps `PAYMONGO_SECRET_KEY` entirely on the Supabase backend with zero client bundle exposure.
   - Implements actions:
-    - `create_checkout_session`: Creates a PayMongo Checkout Session for Basic (₱99), Standard (₱299), or Commercial (₱699), returning the PayMongo hosted checkout URL.
+    - `create_checkout_session`: Creates a PayMongo Checkout Session for Basic (â‚±99), Standard (â‚±299), or Commercial (â‚±699), returning the PayMongo hosted checkout URL.
     - `verify_checkout_session`: Inspects the session on PayMongo API and invokes `confirm_subscription_payment` when status is `paid`.
   - Deployed live to Supabase (`paymongo-checkout`). Live probe verified with real PayMongo session generation.
 - **Store Billing Web Dashboard Integration (`app/(web)/dashboard/billing.tsx`)**:
@@ -907,8 +917,8 @@
   - Top Header: Integrated a `"?"` circular button (`help-circle-outline`) beside the notification bell.
   - About MFF Section: Added a dedicated "Terms & Conditions" row with review link.
   - Tapping opens the interactive `TermsModal` configured for `role="customer"`, allowing registered customers to review agreed platform policies, COD rules, and privacy terms anytime.
-- **Enhanced Notification Timestamps with Date (`mm-dd · hh:mm A`)**:
-  - `services/notifications.ts`: Added exported `formatNotificationTimestamp(dateInput)` which formats ISO strings into short `mm-dd · hh:mm A` (e.g. `11-17 · 07:24 PM`).
+- **Enhanced Notification Timestamps with Date (`mm-dd Â· hh:mm A`)**:
+  - `services/notifications.ts`: Added exported `formatNotificationTimestamp(dateInput)` which formats ISO strings into short `mm-dd Â· hh:mm A` (e.g. `11-17 Â· 07:24 PM`).
   - `app/(mobile)/(tabs)/profile.tsx` & `app/(mobile)/(tabs)/discover.tsx`: Integrated `formatNotificationTimestamp` into `displayNotifications` mapping for the `NotificationsSheet`.
 - **Verification**:
   - Extended `tests/foundation/customer-profile.test.ts` to test timestamp formatting, removed subtitle assertions, and Terms modal integration.
@@ -1195,7 +1205,7 @@
   - Updated `mapStoreToProfile` in `services/catalog.ts`:
     - Filtered out `"karenderias"` from `explicitCategories` so any historical database rows with `categories = ['Meals', 'Karenderias']` are automatically cleaned up in presentation models.
     - Updated `fallbackCategory` from `"Karenderias"` to `"Meals"`.
-    - This eliminates `"Karenderias"` from store subtitles (e.g. stores now render as `"Meals · Magsaysay St"` instead of `"Meals · Karenderias · Magsaysay St"`).
+    - This eliminates `"Karenderias"` from store subtitles (e.g. stores now render as `"Meals Â· Magsaysay St"` instead of `"Meals Â· Karenderias Â· Magsaysay St"`).
   - Updated `STORE_CUISINE_OPTIONS` in `services/merchant-registration.ts` to exclude `"Karenderias"`, standardizing store registration categories to `Meals`, `Seafood`, `BBQ & Grill`, `Merienda`, and `Beverages`.
   - Updated `mock/dishes.ts`: changed `Classic Pork Humba` and `Native Chicken Tinola` categories from `"Karenderias"` to `"Meals"`.
   - Updated `mock/restaurants.ts`: updated `Mama Letty's Karenderia` and `Aling Nena's Kitchen` category lists from `["Karenderias", "Meals"]` to `["Meals"]`, and updated `category` subtitle to `"Homecooked Meals & Soups"` and `"Traditional Filipino & Soups"`.
@@ -1247,7 +1257,7 @@
   - Implemented `parseOperatingWindow` and `generateAvailableTimeSlots` in `lib/reservation-dates.ts` to parse store operating hours (e.g. `7:00 AM - 9:00 PM Daily`, `10:30 AM - 10:00 PM Daily`).
   - **If Today is selected**:
     - Evaluates the current local device time.
-    - Filters out all past time slots; users can strictly only select remaining time slots after current time up to 15 minutes before closing (e.g. if current time is 5:00 PM for a 7AM–9PM store, slots start at 5:15 PM and end at 8:45 PM).
+    - Filters out all past time slots; users can strictly only select remaining time slots after current time up to 15 minutes before closing (e.g. if current time is 5:00 PM for a 7AMâ€“9PM store, slots start at 5:15 PM and end at 8:45 PM).
     - If the store is already closed or closing in < 15 minutes for today, displays a friendly notice (*"Same-day reservations for today are closed. Please select tomorrow or an upcoming date."*) and disables submission until a valid date is picked.
   - **If Tomorrow or any succeeding date is selected**:
     - Users can select any time between the store's opening and closing hours (up to 15 minutes before close, e.g. 7:00 AM to 8:45 PM).
@@ -1282,7 +1292,7 @@
   - Tapping opens an inline scrollable vertical list of available dining times (`5:00 PM` through `9:30 PM`).
   - Selecting a time slot immediately updates the state and closes the dropdown.
 - **Compact 3-Pill Seating Area**:
-  - Replaced the 3 massive full-width cards with a single sleek row of 3 side-by-side pills: `[ 🌊 Outdoor ] [ ❄️ Indoor AC ] [ 👨‍👩‍👧 Family Booth ]`.
+  - Replaced the 3 massive full-width cards with a single sleek row of 3 side-by-side pills: `[ ðŸŒŠ Outdoor ] [ â„ï¸ Indoor AC ] [ ðŸ‘¨â€ðŸ‘©â€ðŸ‘§ Family Booth ]`.
 - **Decluttered Form Layout & Header**:
   - Reduced overall visual height and clutter, allowing the entire reservation form and CTA to fit comfortably on mobile viewports without cutoffs.
 
@@ -1297,15 +1307,15 @@
   - Reconfigured the map canvas container dynamically: on mobile with a selected restaurant, the canvas takes `flex-1` with `MatiInteractiveMap` taking `height="100%"`, bringing the Leaflet map all the way down directly to the card with zero gap.
   - When no store is selected, the map takes `h-[280px]` with `height="100%"`, sitting seamlessly atop the scrollable recommendations feed.
 - **Realistic Road Distance & Travel Time Recalibration**:
-  - Removed artificial 10-minute kitchen cooking buffer (`prepBuffer = 10`) and artificial minimum clamp (`Math.max(10, ...)`) from travel time calculations that caused short 0.5km–2.6km trips to display absurd times like `~14-22 min road trip`.
-  - Recalibrated travel speeds to realistic Mati City tricycle / motorbike speeds (~25–30 km/h, ~2.65 min per road km).
-  - Updated all chips and map popups to display both actual road distance and realistic transit time (e.g. `3.3 km · ~7–11 mins` instead of `~14-22 min road trip`; and for close spots `0.9 km · ~2–4 mins`).
+  - Removed artificial 10-minute kitchen cooking buffer (`prepBuffer = 10`) and artificial minimum clamp (`Math.max(10, ...)`) from travel time calculations that caused short 0.5kmâ€“2.6km trips to display absurd times like `~14-22 min road trip`.
+  - Recalibrated travel speeds to realistic Mati City tricycle / motorbike speeds (~25â€“30 km/h, ~2.65 min per road km).
+  - Updated all chips and map popups to display both actual road distance and realistic transit time (e.g. `3.3 km Â· ~7â€“11 mins` instead of `~14-22 min road trip`; and for close spots `0.9 km Â· ~2â€“4 mins`).
 
 ### Verification
 - `cmd.exe /c "npm run typecheck"` (`tsc --noEmit`): Passed with 0 errors across the entire codebase.
 - `cmd.exe /c "npm test"` (Unit tests): Passed 119/119 tests across all test suites.
 
-## Phase 40: Explore Map Initial State Polish — Live Location Hub & Nearest Dining Spots Feed (`app/(mobile)/(tabs)/map.tsx`) (2026-11-17)
+## Phase 40: Explore Map Initial State Polish â€” Live Location Hub & Nearest Dining Spots Feed (`app/(mobile)/(tabs)/map.tsx`) (2026-11-17)
 
 ### Completed Work
 - **Eliminated Empty Void on Explore Map**:
@@ -1315,7 +1325,7 @@
   - Added dedicated card displaying the user's detected position, GPS accuracy status, and available Mati delivery spot count (`{count} Delivery Spots Available`).
   - Added a quick "Recenter" button to re-focus the map on the user's position at any time.
 - **"Nearest Dining Spots" Quick Recommendations**:
-  - Added a curated mini-feed featuring the 3 closest restaurants to the user's position with cover thumbnails, cuisine categories, star ratings, and road distance/ETA pills (`{roadDistance} · ~{estMinutes} mins`).
+  - Added a curated mini-feed featuring the 3 closest restaurants to the user's position with cover thumbnails, cuisine categories, star ratings, and road distance/ETA pills (`{roadDistance} Â· ~{estMinutes} mins`).
   - Tapping any recommended spot immediately animates the map camera directly to that store's pin and displays its full preview card with directions, reservations, and signature dishes.
 
 ### Verification
@@ -1327,11 +1337,11 @@
 ### Completed Work
 - **GPS Tracking Architecture & Real-Time Accuracy Fix**:
   - Upgraded location request logic to use `Location.Accuracy.High` (on native) and direct HTML5 `navigator.geolocation.getCurrentPosition` with `{ enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }` (on web), preventing stale cached locations or silent timeouts.
-  - Implemented dynamic Mati region detection: displays live precision accuracy (`±Xm`) if inside Mati City, and explicit coordinate/outside notice if outside Mati City limits.
+  - Implemented dynamic Mati region detection: displays live precision accuracy (`Â±Xm`) if inside Mati City, and explicit coordinate/outside notice if outside Mati City limits.
   - Added `cameraFocus` state with unique timestamp keys (`Date.now()`); pressing the "My Location" circle icon now explicitly triggers `CENTER_ON` in Leaflet, immediately animating and flying the map camera right to the user's coordinates.
-  - Transformed user location map marker from a generic house icon into a prominent pulsating blue GPS beacon (`.mff-pin-user`, `📍`).
+  - Transformed user location map marker from a generic house icon into a prominent pulsating blue GPS beacon (`.mff-pin-user`, `ðŸ“`).
 - **Clear Dual Segmented Toggle for Map vs List**:
-  - Replaced the ambiguous single-button switcher with a clear, dual-segmented pill control (`[ 🗺️ Map | 📋 List ]`) with the active view highlighted in an elevated white card with `#EA5410` brand styling and the inactive view softly muted.
+  - Replaced the ambiguous single-button switcher with a clear, dual-segmented pill control (`[ ðŸ—ºï¸ Map | ðŸ“‹ List ]`) with the active view highlighted in an elevated white card with `#EA5410` brand styling and the inactive view softly muted.
 - **List Page Store Redirection**:
   - Updated store cards in the List View to redirect directly to the store's full dedicated profile page (`/(mobile)/store/[id]`) with store parameters (`id` and `name`).
 
@@ -1347,10 +1357,10 @@
   - Replaced modal title `"New Delivery Location"` with **`"New Delivery Address"`**.
   - Replaced field label `"Location Name"` with simple, clean **`"Location"`**.
   - Replaced field label `"Mati Barangay"` with **`"Barangay"`** and `"Street / Landmark Description"` with **`"Street / Landmark"`**.
-  - Replaced submission button `"Save Location 📍"` with formal **`"Save Address"`** without extra emojis.
+  - Replaced submission button `"Save Location ðŸ“"` with formal **`"Save Address"`** without extra emojis.
 - **Modal Decluttering & Concise Placeholders**:
   - Removed the verbose explanatory paragraph under the modal header to eliminate excess visual clutter.
-  - Simplified location placeholder from verbose `'e.g. "Beach House", "Grandma’s", "Office"'` to clean `"e.g. Home, Office, Beach"`.
+  - Simplified location placeholder from verbose `'e.g. "Beach House", "Grandmaâ€™s", "Office"'` to clean `"e.g. Home, Office, Beach"`.
   - Simplified landmark placeholder from `"e.g. Purok 4, near Menzi Beach Park, green gate"` to `"e.g. Purok 4, near Menzi Beach Park"`.
   - Removed emoji from the address saved confirmation alert (`"Address Saved"`).
 
@@ -1391,25 +1401,25 @@
   - **Issue**: When users directly reloaded or deep-linked to a Store Profile route (`/store/[id]`), the navigation stack lacked a prior history frame. Calling `router.back()` directly triggered the React Navigation warning: `"The action 'GO_BACK' was not handled by any navigator. Is there any screen to go back to?"`.
   - **Fix**: Implemented `handleGoBack()` with `router.canGoBack() ? router.back() : router.replace("/(mobile)/(tabs)/discover")`, ensuring users never get stranded and smoothly return to the Explore / Discover feed if no prior screen exists in the stack.
 - **Removed Hardcoded Sub-Description Badges**:
-  - Removed the horizontal perk strip (`Free Sabaw Refill`, `Instant Table Confirmation`, `₱35 Flat Mati Delivery`, `Cash on Delivery (COD)`). Merchants now incorporate these details naturally in their official store bio/description.
+  - Removed the horizontal perk strip (`Free Sabaw Refill`, `Instant Table Confirmation`, `â‚±35 Flat Mati Delivery`, `Cash on Delivery (COD)`). Merchants now incorporate these details naturally in their official store bio/description.
 - **Eliminated Dark/Grey Shade Over Cover Photo**:
   - Removed artificial bottom overlay block (`backgroundColor: rgba(0,0,0,0.45)`) and dark dimming layer (`bg-black/30`), restoring 100% natural, crisp, full-color food cover photography.
   - Floating top navigation buttons (Back, Open Status, Live Map) retain their frosted glass pills with drop shadows for clean readability.
 - **Redesigned & Organized Menu Item Container**:
   - **Appetizing Thumbnail**: Increased thumbnail dimensions to 88x88 with 14px rounded corners and subtle shadow, anchoring a frosted mini-tag (`[ CATEGORY ]`) on the top-left of the image.
   - **Structured Two-Column Layout**: Left image thumbnail, right content column with dish title in bold typography (`text-sm md:text-base font-black text-gray-900`) and comfortable multi-line description.
-  - **Dedicated Bottom Action Strip**: Separated price (`₱120.00 / serving`) cleanly on the left from the `+ Add` button / quantity stepper on the right using a subtle divider, eliminating the cramped horizontal clash.
+  - **Dedicated Bottom Action Strip**: Separated price (`â‚±120.00 / serving`) cleanly on the left from the `+ Add` button / quantity stepper on the right using a subtle divider, eliminating the cramped horizontal clash.
   - **Responsive Single-Item Balancing**: When only 1 dish matches the active category, the container spans full width rather than clipping into an isolated half-screen box.
 - **Eliminated Button & Action Duplication**:
   - Removed duplicate "Make Reservation" buttons (previously displayed both in the avatar row and in the About card).
   - Consolidated into a single, prominent, unified Action Pill Bar:
-    - Primary CTA: `[ 📅 Make Reservation ]` (Bold `#EA5410` background, high contrast, calendar icon).
-    - Secondary CTA: `[ 🧭 Directions ]` (Seamlessly routes to in-app map with route active and distance auto-zoomed).
-    - Tertiary CTA: `[ 📞 Call ]` (Instant phone dialer).
+    - Primary CTA: `[ ðŸ“… Make Reservation ]` (Bold `#EA5410` background, high contrast, calendar icon).
+    - Secondary CTA: `[ ðŸ§­ Directions ]` (Seamlessly routes to in-app map with route active and distance auto-zoomed).
+    - Tertiary CTA: `[ ðŸ“ž Call ]` (Instant phone dialer).
 - **Hero Cover & Identity Header Redesign**:
-  - Elevated Identity Card overlapping the hero with store avatar, verified badge (`✓ Verified Kitchen`), star rating pill, cuisine tags, and bio.
+  - Elevated Identity Card overlapping the hero with store avatar, verified badge (`âœ“ Verified Kitchen`), star rating pill, cuisine tags, and bio.
 - **Operational Info & Operating Hours Card**:
-  - Compact, clean grid for address with "View on Map →", operating hours with "Open Today" status, and direct store telephone with "Call Now →".
+  - Compact, clean grid for address with "View on Map â†’", operating hours with "Open Today" status, and direct store telephone with "Call Now â†’".
 - **Dish Customization Modal**:
   - Integrated modal sheet for dishes with modifiers (spice levels, add-on sides) before direct order or cart addition.
 - **Floating Cart Bar Positioning**:
@@ -1432,9 +1442,9 @@
 - **Dedicated Store Profile Pages (`app/(mobile)/store/[id].tsx` & `app/(mobile)/_layout.tsx`)**:
   - Replaced `"View Menu"` buttons with **`"Store Profile"`** across Explore Map preview cards and Home Page restaurant cards.
   - Implemented a full, dedicated mobile Store Profile screen (`app/(mobile)/store/[id].tsx`):
-    - **Header & Cover**: High-res cover photo (`h-48 md:h-64`), overlapping store logo avatar (`w-20 h-20`), verified merchant badge, and operating status pill (`🟢 Open Now` / `🔴 Closed`).
+    - **Header & Cover**: High-res cover photo (`h-48 md:h-64`), overlapping store logo avatar (`w-20 h-20`), verified merchant badge, and operating status pill (`ðŸŸ¢ Open Now` / `ðŸ”´ Closed`).
     - **Identity & Contact**: Store Name, category tags, rating badge, address with directions shortcut, and telephone with **"Tap to Call"**.
-    - **Live Table Availability**: Real-time table count indicator (`🟢 N Tables Open · Instant Booking`) and prominent **"Make Reservation"** action opening `ReservationSheet`.
+    - **Live Table Availability**: Real-time table count indicator (`ðŸŸ¢ N Tables Open Â· Instant Booking`) and prominent **"Make Reservation"** action opening `ReservationSheet`.
     - **Categorized Full Menu**: Horizontal category tabs (`All`, `Meals`, `Seafood`, `BBQ & Grill`, `Merienda`, `Beverages`), rich food item cards with photo, description, price in PHP, and 1-tap `+ Add` button.
     - **Customer Feedback & Ratings**: Star sentiment summary and recent customer review cards.
     - **Cart Integration**: Sticky `FloatingCartBar` at bottom, connecting to `CheckoutSheet` for Cash on Delivery (COD) orders and `GuestGateModal` for unauthenticated visitors.
@@ -1454,14 +1464,14 @@
   - Implemented `fitRouteKey` prop and Leaflet `map.fitBounds(latLngs, { padding: [50, 50], maxZoom: 17, animate: true })` inside `MatiInteractiveMap.web.tsx`.
   - When clicking "Directions", the map automatically maximizes the viewport between device GPS and destination: if close, zooms in tightly for high street detail (up to zoom 17); if far (e.g. Dahican), zooms out to fit the full road route and both endpoints comfortably.
 - **Redesigned Explore Page Spot Preview Card (`app/(mobile)/(tabs)/map.tsx`)**:
-  - Populated previously empty spot card body with quick important info: operating status (`🟢 Open Now · hours`), live table availability (`🪑 N Tables Open`), and distance/rating.
+  - Populated previously empty spot card body with quick important info: operating status (`ðŸŸ¢ Open Now Â· hours`), live table availability (`ðŸª‘ N Tables Open`), and distance/rating.
   - Added a Signature Dishes Preview section displaying 2 top dishes with thumbnail, price, and a 1-tap `+ Add` button connected to `useCart().addItem()`.
   - Structured 3 clear primary action buttons: `Directions` / `Clear Route`, `Make Reservation`, and `View Menu`.
 - **Decluttered Full Store Profile Sheet (`components/restaurant/RestaurantProfileSheet.tsx`)**:
   - Renamed table reservation button from "Book a Dining Table" to **"Make Reservation"** with calendar icon.
-  - Removed redundant `₱35 Flat Mati Delivery` overlay banner from the top hero cover.
+  - Removed redundant `â‚±35 Flat Mati Delivery` overlay banner from the top hero cover.
   - Removed `Location / Address` block from the information grid.
-  - Removed redundant `View Location on Map 🗺️` button.
+  - Removed redundant `View Location on Map ðŸ—ºï¸` button.
   - Added menu category filter tabs (`All`, `Meals`, `Seafood`, `BBQ & Grill`, `Merienda`, `Beverages`).
 - **Eliminated Text Overlapping on Home Page Cards (`app/(mobile)/(tabs)/discover.tsx`)**:
   - Added rigid inline `style={{ width: "100%", height: 144, position: "relative" }}` to the restaurant card image container and `style={{ width: "100%", height: "100%" }}` to `<Image>`, guaranteeing the cover photo never collapses to 0 height or allows badges to overlap the restaurant title.
@@ -1482,7 +1492,7 @@
   - Implemented Facebook-style Cover Photo banner (`h-32` Dahican coastline default) with an overlay `Edit Cover` camera button.
   - Added overlapping circular profile picture (`w-18 h-18` rounded-full with white border) with a camera badge overlay.
   - Integrated `expo-image-picker` (`launchImageLibraryAsync`) with client-side permissions check, allowing customers to upload/change avatar and cover photos from their device with instant feedback and persistent local + Supabase Auth metadata synchronization.
-  - Added customer Bio section (*"Mati foodie exploring the best seaside grills and authentic karenderias 🌊🍲"*) and Favorite Mati Dish tag (*"Classic Pork Humba"*).
+  - Added customer Bio section (*"Mati foodie exploring the best seaside grills and authentic karenderias ðŸŒŠðŸ²"*) and Favorite Mati Dish tag (*"Classic Pork Humba"*).
   - Added inline "Edit Profile" modal to update display name, phone, bio, and favorite dish.
   - Added a direct "Notifications & Alerts" shortcut tile on Profile displaying unread notification count and opening the `NotificationsSheet`.
 - **Social Media Food Feed Avatar Integration (`app/(mobile)/(tabs)/community.tsx` & `types/post.ts`)**:
@@ -1492,7 +1502,7 @@
   - Verified that `"Karenderias"` was **NOT** removed from Store Admin registration: `STORE_CUISINE_OPTIONS` in `services/merchant-registration.ts` includes `Meals`, `Karenderias`, `Seafood`, `BBQ & Grill`, `Merienda`, `Beverages`.
   - Updated `fetchLiveStores()` in `services/catalog.ts` to include `.in("approval_status", ["approved", "pending"])` so newly registered stores are queryable and visible to store creators immediately without waiting for admin approval.
   - Upgraded category matching logic in `discover.tsx` to be singular/plural agnostic (`replace(/s$/, "")`), matching across `r.categories`, `r.category`, and `r.name` so selecting `"Meals"` or `"Karenderias"` reliably displays all matching stores and dishes.
-  - Added an `✕` dismiss button to the Active Order banner on `discover.tsx` so users can easily dismiss the banner when desired.
+  - Added an `âœ•` dismiss button to the Active Order banner on `discover.tsx` so users can easily dismiss the banner when desired.
 - **Customer Notifications Activation (`services/reservations.ts` & `services/orders.ts`)**:
   - Integrated `createNotification` into `createReservation` and `updateReservationStatus` in `services/reservations.ts`.
   - When a customer reserves a table or a merchant confirms/declines it, an in-app notification is automatically recorded in Supabase and displayed in real-time in the Notifications sheet on both Discover and Profile.
@@ -1520,7 +1530,7 @@
 - **Streamlined & Decluttered Explore Page (`app/(mobile)/(tabs)/map.tsx`)**:
   - Removed engineering-heavy 3-column metric breakdown (*Haversine GPS vs Road Travel Time vs Delivery Fee*), multi-line specialty descriptions, and cluttered 4-button action rows.
   - Redesigned the floating spot preview card to a clean, minimal preview:
-    - Cover photo, store name, category & area, and a single human-readable badge row (`⭐ 4.8 · ~X mins · ₱X delivery`).
+    - Cover photo, store name, category & area, and a single human-readable badge row (`â­ 4.8 Â· ~X mins Â· â‚±X delivery`).
     - Added an `X` dismiss button to allow customers to easily close the bottom card.
     - Simplified action buttons to 2 clear, balanced choices: **"Directions"** (to show/clear the road path) and **"View Menu"** (to open the full restaurant profile).
   - Cleaned up top filter chips to concise labels: `All`, `Near Me`, `Open Now`, `Deliverable`.
@@ -1555,9 +1565,9 @@
   - **Pillar 3: Advanced Sorting & Filter Chips (`app/(mobile)/(tabs)/discover.tsx`)**:
     - Added quick filter chips: `"All" | "Open Now" | "Fastest Delivery" | "Top Rated" | "Budget Friendly"`, dynamically filtering both `restaurantList` and `trendingDishes`.
   - **Pillar 4: Visual Order Timeline Stepper (`app/(mobile)/(tabs)/orders.tsx`)**:
-    - 4-step horizontal stepper (*Placed → Kitchen Prep → Courier Picked Up → At Your Door*) with status icons, step lines, and active status indicators.
+    - 4-step horizontal stepper (*Placed â†’ Kitchen Prep â†’ Courier Picked Up â†’ At Your Door*) with status icons, step lines, and active status indicators.
   - **Pillar 5: Real-time Table Availability Indicator (`components/restaurant/RestaurantProfileSheet.tsx`)**:
-    - Prominently displays live table capacity (`🟢 {availableTables} Tables Open · Instant Booking` vs `🔴 Tables Fully Booked Tonight`) in the information grid and dynamic table booking button text.
+    - Prominently displays live table capacity (`ðŸŸ¢ {availableTables} Tables Open Â· Instant Booking` vs `ðŸ”´ Tables Fully Booked Tonight`) in the information grid and dynamic table booking button text.
 
 ### Verification
 - `npm.cmd run typecheck` (`tsc --noEmit`): Passed with 0 errors across the entire codebase.
@@ -1568,7 +1578,7 @@
 ### Completed Work
 - **Live Interactive Map & Road Directions on Customer Explore Tab (`app/(mobile)/(tabs)/map.tsx`)**:
   - Replaced the legacy 32-box CSS grid placeholder with the unified `MatiInteractiveMap` cartography engine (Leaflet + OpenStreetMap) with zero external Google Maps billing or API keys.
-  - Dynamically rendered live food spots as interactive pins with food badges (🍽️) and color-coded serviceability (brand orange for selected, emerald for deliverable, gray for outside radius).
+  - Dynamically rendered live food spots as interactive pins with food badges (ðŸ½ï¸) and color-coded serviceability (brand orange for selected, emerald for deliverable, gray for outside radius).
   - Added user customer GPS puck marker ("YOU ARE HERE") with live location name.
   - Implemented live road routing using `fetchMatiRoadRoute` (OSRM):
     - When tapping "Live Route", calculates and draws the orange road route polyline from the customer's GPS position directly to the selected restaurant.
@@ -1639,13 +1649,13 @@
 - **Streamlined & Standardized "Earnings" Page (`app/(mobile)/rider/index.tsx`)**:
   - Renamed tab and navigation labels strictly to **"Earnings"** (retiring `"Earnings & COD"`).
   - Summarized delivery finances into 3 standard delivery app cards:
-    - **Today's Net Earnings**: `₱{todayEarnings}` with trips counter and 100% retained fees indicator.
-    - **Cash on Hand & Remittance Due**: Side-by-side metric tiles with total physical COD cash collected and pending store remittance (with green `All settled ✓` state when clear).
-    - **Restaurant Turnovers**: Clean list of restaurant drops with food subtotal amounts and clear `Paid ✓` or `₱{due} Due` tags.
+    - **Today's Net Earnings**: `â‚±{todayEarnings}` with trips counter and 100% retained fees indicator.
+    - **Cash on Hand & Remittance Due**: Side-by-side metric tiles with total physical COD cash collected and pending store remittance (with green `All settled âœ“` state when clear).
+    - **Restaurant Turnovers**: Clean list of restaurant drops with food subtotal amounts and clear `Paid âœ“` or `â‚±{due} Due` tags.
   - Removed verbose instructional and policy text blocks while preserving all metric tokens.
 - **Personalized Courier Profile (`app/(mobile)/rider/index.tsx`)**:
-  - Added time-aware Bisaya greeting card (`"Maayong buntag / Maayong hapon / Maayong gabii, {firstName}! 👋"`) with subtitle `"Andam na para sa mga biyahe sa Mati City"`.
-  - Added Verified Partner status badge (`Mati Central • #M-XXXX`).
+  - Added time-aware Bisaya greeting card (`"Maayong buntag / Maayong hapon / Maayong gabii, {firstName}! ðŸ‘‹"`) with subtitle `"Andam na para sa mga biyahe sa Mati City"`.
+  - Added Verified Partner status badge (`Mati Central â€¢ #M-XXXX`).
   - Added Courier Performance & Rating card showing 5.0 star average and customer compliment tags (`Friendly`, `Fast Delivery`, `Food Handled with Care`).
   - Added registered vehicle & logistics card showing motorcycle make/model and coverage zone.
   - Added interactive preference toggles:
@@ -1672,7 +1682,7 @@
     - Fixed at the bottom of the screen with safe-area insets (`useSafeAreaInsets`), active brand orange highlight (`#EA5410`), and real-time status indicators (active delivery dot on Deliveries, pending remittance dot on Earnings).
 - **Courier Registration Overhaul & Strict Input Sanitization (`app/(mobile)/auth/rider-register.tsx`)**:
   - **Clean, Uncluttered UI**:
-    - Removed marketing subtitle (`"Earn ₱65 - ₱120 per trip"`), replacing with crisp, self-explanatory sections: *Personal Information*, *Vehicle & Driver Credentials*, *Account Security*, and *Cash on Delivery Protocol Agreement*.
+    - Removed marketing subtitle (`"Earn â‚±65 - â‚±120 per trip"`), replacing with crisp, self-explanatory sections: *Personal Information*, *Vehicle & Driver Credentials*, *Account Security*, and *Cash on Delivery Protocol Agreement*.
   - **Strict Real-Time Character Masking**:
     - `riderName`: Auto-filtered to strictly reject numbers and invalid symbols in real time (`text.replace(/[^a-zA-Z\s.-]/g, "")`).
     - `riderPlate`: Auto-uppercased and filtered (`text.toUpperCase().replace(/[^A-Z0-9-\s]/g, "")`).
@@ -1692,7 +1702,7 @@
 - `npm.cmd test` (Unit tests): Passed 119/119 tests across all foundation test suites (added `Rider Navigation Tabs & Courier Registration Strict Validation` in `tests/foundation/responsive-layout.test.ts`).
 - `npm.cmd run check:client-bundle`: Bundled Android (1057 modules) and iOS (1062 modules) cleanly with 0 errors.
 
-## Phase 25: Driver Experience Transformation — Phases 1 to 5 Complete (2026-11-15)
+## Phase 25: Driver Experience Transformation â€” Phases 1 to 5 Complete (2026-11-15)
 
 ### Completed Work
 - **Hook Invariant Fix & Rider Login Stability**:
@@ -1711,21 +1721,21 @@
   - Updated `app/(mobile)/(tabs)/orders.tsx`: renders `MatiInteractiveMap` on active customer delivery screen (`out_for_delivery`) with moving courier motorcycle icon, store marker, delivery dropoff pin, and animated `< 500m` proximity alert banner notifying customer to prepare payment and 4-digit PIN.
 - **Phase 3: 1-Tap Quick-Dispatch Messaging with Bisaya Localized Pre-Messages**:
   - Added and exported `BISAYA_RIDER_DISPATCH_CHIPS` in `services/quick-dispatch.ts`: provides 6 authentic Bisaya quick status chips for Mati couriers:
-    - `🛵 Padulong na sa kan-anan`
-    - `🥡 Naghulat pa gi-pack ang pagkaon`
-    - `📍 Nakuha na ang order, padulong na diha`
-    - `🏡 Naa nako sa gawas sa inyong balay/gate`
-    - `💵 Palihug andam sa saktong bayad`
-    - `🔔 Palihug i-andam ang 4-digit PIN`
+    - `ðŸ›µ Padulong na sa kan-anan`
+    - `ðŸ¥¡ Naghulat pa gi-pack ang pagkaon`
+    - `ðŸ“ Nakuha na ang order, padulong na diha`
+    - `ðŸ¡ Naa nako sa gawas sa inyong balay/gate`
+    - `ðŸ’µ Palihug andam sa saktong bayad`
+    - `ðŸ”” Palihug i-andam ang 4-digit PIN`
   - Integrated 1-tap quick dispatch messaging in `app/(mobile)/rider/index.tsx` directly above the customer contact action, broadcasting real-time dispatch messages and logging contact attempts with zero typing required.
 - **Phase 4: Store Merchant Cash Remittance Loop Closure**:
   - Implemented `confirmCodRemittance` and `confirmStoreCodRemittance` in `services/orders.ts`: updates `cod_remitted = true`, `cod_remitted_at`, and `cod_remitted_by` with audit notes.
   - Enhanced `mapDatabaseOrderToLiveOrder` to check `row.cod_remitted` for immediate settlement synchronization.
   - Store Admin Dashboard (`app/(web)/dashboard/index.tsx`):
     - Added "Incoming Courier Cash Remittance" callout banner and `"remittance"` ("Pending Cash (N)") filter tab.
-    - Added "Confirm Cash Received (₱{subtotal})" button on delivered COD orders for cashier handover confirmation.
+    - Added "Confirm Cash Received (â‚±{subtotal})" button on delivered COD orders for cashier handover confirmation.
   - Rider App (`app/(mobile)/rider/index.tsx`):
-    - Rider COD Settlement sheet dynamically reconciles: confirmed orders immediately mark `Settled ✓` and pending cash amount drops to ₱0.
+    - Rider COD Settlement sheet dynamically reconciles: confirmed orders immediately mark `Settled âœ“` and pending cash amount drops to â‚±0.
 - **Phase 5: Shift History & Weekly Take-Home Analytics & Admin Courier Approvals Pipeline**:
   - Rider Profile Modal (`app/(mobile)/rider/index.tsx`):
     - Added interactive Shift History & Take-Home Pay analytics section with `Today`, `Yesterday`, `This Week`, and `Past 30 Days` filter chips.
@@ -1740,7 +1750,7 @@
 - `npm.cmd test` (Unit tests): Passed 118/118 tests across all test suites (including 5 dedicated driver validation tests in `tests/foundation/responsive-layout.test.ts`).
 - `npm.cmd run check:client-bundle`: Bundled Android (1060 modules) and iOS (1060 modules) with 0 errors.
 
-## Phase 24: Store Admin Phase 4 — Menu Customization & Categories (2026-11-15)
+## Phase 24: Store Admin Phase 4 â€” Menu Customization & Categories (2026-11-15)
 
 ### Completed Work
 - **Database Schema & Types (`supabase/migrations/20261115000100_menu_item_modifiers.sql`, `types/database.ts`, `types/restaurant.ts`)**:
@@ -1757,7 +1767,7 @@
 - **Dish Add-Ons & Modifiers Manager in Menu Manager (`app/(web)/dashboard/menu.tsx`)**:
   - Built an interactive Dish Customizations & Modifiers manager inside the Add/Edit Item modal.
   - Supports multiple customization groups (e.g., "Spice Level", "Add-ons & Sides", "Portion Size") with group title editing and Required vs. Optional toggles.
-  - Option management inside each group with option name, price adjustment (₱0 for baseline, +₱15, +₱20, etc.), and remove action.
+  - Option management inside each group with option name, price adjustment (â‚±0 for baseline, +â‚±15, +â‚±20, etc.), and remove action.
   - Added 1-click Preset Chips (`+ Spice Level`, `+ Extra Rice`, `+ Portion Size`, `+ Egg Add-on`) for rapid configuration.
   - Added customization badge in table item rows (`X Customizations`) and full options display in the View Item modal.
 
@@ -1766,26 +1776,26 @@
 - `npm.cmd test` (Unit tests): Passed 113/113 tests across all test suites (added Phase 4 validation test in `tests/foundation/responsive-layout.test.ts`).
 - `npm.cmd run check:client-bundle`: Bundled Android (1058 modules) and iOS (1062 modules) cleanly.
 
-## Phase 23: Store Admin Phase 3 — Customer Reviews & Reputation Management (2026-11-15)
+## Phase 23: Store Admin Phase 3 â€” Customer Reviews & Reputation Management (2026-11-15)
 
 ### Completed Work
 - **Reputation Management Engine (`services/reviews.ts`)**:
   - Defined domain interfaces `StoreReviewItem` and `StoreDetailedRatingSummary`.
-  - Implemented `computeStoreDetailedRatingSummary` to calculate total review count, exact star counts (1★ to 5★), percentage distributions, and positive diner sentiment score (% 4–5 star ratings) with zero-division protection.
+  - Implemented `computeStoreDetailedRatingSummary` to calculate total review count, exact star counts (1â˜… to 5â˜…), percentage distributions, and positive diner sentiment score (% 4â€“5 star ratings) with zero-division protection.
   - Implemented `fetchStoreReviews` to query `order_reviews` with joined customer profile data (`display_name`, `full_name`) and graceful fallback.
   - Implemented `fetchStoreDetailedRatingSummary` for aggregate rating telemetry.
 - **Plan Entitlement Gating (`lib/subscription-tiers.ts`)**:
-  - Implemented `canStoreViewCustomerReviews` function enforcing plan rules: Basic tier keeps detailed comments locked; Standard (₱299/mo) and Commercial (₱699/mo) plans unlock full review details.
+  - Implemented `canStoreViewCustomerReviews` function enforcing plan rules: Basic tier keeps detailed comments locked; Standard (â‚±299/mo) and Commercial (â‚±699/mo) plans unlock full review details.
 - **Reviews & Reputation Dashboard Section (`app/(web)/dashboard/index.tsx`)**:
   - Added a dedicated **Customer Reviews & Reputation** section directly in the Store Admin Overview tab with `#customer-reviews-section` anchor.
   - Converted the Customer Rating KPI card into an interactive button that smoothly scrolls to the reviews section when clicked.
   - **Basic Plan Gated View**: Shows overall rating pill with a blurred preview and an upgrade card directing merchants to `/dashboard/billing` to upgrade to Standard Plan.
   - **Standard & Commercial Unlocked View**:
-    - Large numerical rating score (`4.8 ★`), visual stars, and positive sentiment badge (`X% Positive Diners`).
-    - Visual star rating breakdown bars for 5★, 4★, 3★, 2★, and 1★ with percentage fills and counts.
-    - Segment filter tabs: `All (N)`, `5 ★ (N)`, `4 ★ (N)`, and `3 ★ & Below (N)`.
+    - Large numerical rating score (`4.8 â˜…`), visual stars, and positive sentiment badge (`X% Positive Diners`).
+    - Visual star rating breakdown bars for 5â˜…, 4â˜…, 3â˜…, 2â˜…, and 1â˜… with percentage fills and counts.
+    - Segment filter tabs: `All (N)`, `5 â˜… (N)`, `4 â˜… (N)`, and `3 â˜… & Below (N)`.
     - Live search input for filtering reviews by diner name or comment text.
-    - Verified review cards showing customer initials avatar, name, verified order badge, formatted timestamp, star rating, comment text, and `✨ Shared to Mati Foodie Community Feed` indicator.
+    - Verified review cards showing customer initials avatar, name, verified order badge, formatted timestamp, star rating, comment text, and `âœ¨ Shared to Mati Foodie Community Feed` indicator.
     - Clean empty state with helpful copy when a store has no customer reviews yet.
 
 ### Verification
@@ -1793,14 +1803,14 @@
 - `npm.cmd test` (Unit tests): Passed 112/112 tests across all test suites.
 - `npm.cmd run check:client-bundle`: Bundled Android (977 modules) and iOS (1062 modules) cleanly.
 
-## Phase 22: Store Admin Phase 2 — Dine-In Table Reservations & Relational Metrics (2026-11-14)
+## Phase 22: Store Admin Phase 2 â€” Dine-In Table Reservations & Relational Metrics (2026-11-14)
 
 ### Completed Work
 - **Configurable Table Capacity & Reservation Toggle in Store Profile (`supabase/migrations/20261114000100_store_table_capacity_and_reservations.sql`, `types/database.ts`, `types/restaurant.ts`, `services/catalog.ts`, `app/(web)/dashboard/profile.tsx`)**:
-  - Added `table_capacity` (integer default 8, valid range 1–50) and `reservations_enabled` (boolean default true) database columns via remote Supabase migration.
+  - Added `table_capacity` (integer default 8, valid range 1â€“50) and `reservations_enabled` (boolean default true) database columns via remote Supabase migration.
   - Updated TypeScript domain types in `types/database.ts` and `types/restaurant.ts` to include `tableCapacity` and `reservationsEnabled`.
   - Extended `updateStoreProfile` in `services/catalog.ts` with type-safe payloads and graceful error recovery.
-  - Added a dedicated "Dine-In Table Bookings & Seating Capacity" card in Store Profile (`profile.tsx`) featuring an active/paused toggle switch, an interactive table capacity stepper (`[-] / [+]` buttons with bounds 1–50), and clear helper text explaining how capacity limits prevent overbooking.
+  - Added a dedicated "Dine-In Table Bookings & Seating Capacity" card in Store Profile (`profile.tsx`) featuring an active/paused toggle switch, an interactive table capacity stepper (`[-] / [+]` buttons with bounds 1â€“50), and clear helper text explaining how capacity limits prevent overbooking.
 - **Reservation Lifecycle Actions ("Mark as Seated" & "Mark as No-Show") (`app/(web)/dashboard/index.tsx`)**:
   - Replaced generic completion with an authentic "Mark as Seated" button (`status: "completed"`) that releases table occupancy back into inventory after guests finish dining.
   - Added "Mark as No-Show" (`status: "no_show"`) with an explicit confirmation modal (`noShowConfirmTarget`) displaying diner name, reservation date/time, and guest count to prevent accidental clicks before logging guest no-shows.
@@ -1809,14 +1819,14 @@
   - Added a search input for instant table reservation filtering by customer name, phone number, guest count, or time slot.
 - **Relational KPIs & Operational Action Banner (`app/(web)/dashboard/index.tsx`)**:
   - Implemented an Operational Action Alert Banner that appears automatically whenever `pendingOrdersCount + pendingReservationsCount > 0`, showing the exact count of new orders to accept and table requests to approve.
-  - Added a live "Customer Rating" KPI card (`{store?.rating || "5.0"} ★` + review count) alongside "Dine-In Bookings", "Menu Availability", "Today's Orders", and "Today's Gross Sales" in a responsive 5-card grid.
+  - Added a live "Customer Rating" KPI card (`{store?.rating || "5.0"} â˜…` + review count) alongside "Dine-In Bookings", "Menu Availability", "Today's Orders", and "Today's Gross Sales" in a responsive 5-card grid.
 
 ### Verification
 - `npm.cmd run typecheck` (`tsc --noEmit`): Passed with 0 errors.
 - `npm.cmd test` (Unit tests): Passed 110/110 tests across all test suites.
 - `npm.cmd run check:client-bundle`: Bundled Android (1060 modules) and iOS (1062 modules) cleanly.
 
-## Phase 21: Store Admin Phase 1 — Kitchen & Operational Essentials (2026-11-14)
+## Phase 21: Store Admin Phase 1 â€” Kitchen & Operational Essentials (2026-11-14)
 
 ### Completed Work
 - **Kitchen Audio Chime Alert (`lib/kitchen-audio.ts`, `app/(web)/dashboard/index.tsx`)**:
@@ -1864,14 +1874,14 @@
   - Added street address / landmark input (`address_text`).
   - Added store delivery configuration section gated by subscription tier (`delivery_enabled` persisted to remote Supabase via `updateStoreProfile`).
 - **Subscription Tier Feature Enforcement (`app/(web)/dashboard/menu.tsx`, `app/(web)/dashboard/profile.tsx`, `lib/subscription-tiers.ts`)**:
-  - **Basic Plan** (₱99/mo, 2-month free trial upon approval): Enforced 15 menu items cap (`menuItems.length >= 15` blocks "Add New Item" with upgrade prompt), locked item-level sold-out toggle (prompts Standard upgrade while allowing store-wide Open/Closed status), and locked delivery integration.
-  - **Standard Plan** (₱299/mo): Unlocked up to 60 menu items, item-level sold-out switch toggles, and customer delivery orders.
-  - **Commercial Plan** (₱699/mo): Unlimited menu items, verified store badge on storefront preview, and priority placement.
+  - **Basic Plan** (â‚±99/mo, 2-month free trial upon approval): Enforced 15 menu items cap (`menuItems.length >= 15` blocks "Add New Item" with upgrade prompt), locked item-level sold-out toggle (prompts Standard upgrade while allowing store-wide Open/Closed status), and locked delivery integration.
+  - **Standard Plan** (â‚±299/mo): Unlocked up to 60 menu items, item-level sold-out switch toggles, and customer delivery orders.
+  - **Commercial Plan** (â‚±699/mo): Unlimited menu items, verified store badge on storefront preview, and priority placement.
   - Added live quota pill in Menu Manager header (`15/15 Items (Basic Plan)`).
 - **Post-Subscription Expiration Lifecycle Implementation (`lib/subscription-tiers.ts`, `services/catalog.ts`, `dashboard/index.tsx`, `dashboard/billing.tsx`)**:
   - **Stage 1: 7-Day Grace Period**: When a store's 2-month free trial or subscription period ends, the store enters an automatic 7-day grace period (`isGracePeriod = true`, `graceDaysRemaining`). The storefront remains live on customer discovery so active patrons are not disrupted, while amber warning banners appear across the Store Admin portal alerting the merchant.
   - **Stage 2: Marketplace Delisting ("Temporarily Offline")**: If the 7-day grace period elapses without a plan selection, the store is automatically marked `isTemporarilyOffline = true`. `mapStoreToProfile` sets `isOpen = false`, `promo = "Temporarily Offline"`, and `deliveryEnabled = false`. Diners can no longer place orders or book reservations. Zero merchant data is deleted or penalized: menu items, photos, prices, operating hours, and order histories remain 100% intact. The Store Admin is not locked out, having read-only dashboard access with clear banners directing them to Billing.
-  - **Stage 3: 1-Click Reactivation**: The merchant can click "Choose Plan" on any tier (Basic ₱99, Standard ₱299, Commercial ₱699) on the Billing & Plans page at any time. Selecting a plan calls `merchant_select_subscription_plan`, which updates `subscription_status = 'active'`, `subscribed_at = now()`, immediately clears `isTemporarilyOffline`, and restores the store live to the Mati FoodFinder customer app in real time.
+  - **Stage 3: 1-Click Reactivation**: The merchant can click "Choose Plan" on any tier (Basic â‚±99, Standard â‚±299, Commercial â‚±699) on the Billing & Plans page at any time. Selecting a plan calls `merchant_select_subscription_plan`, which updates `subscription_status = 'active'`, `subscribed_at = now()`, immediately clears `isTemporarilyOffline`, and restores the store live to the Mati FoodFinder customer app in real time.
 
 ### Verification
 - `npm run check` (`tsc --noEmit && tsx --test tests/foundation/*.test.ts`): Passed with 0 errors and 110/110 unit tests passing.
@@ -1882,9 +1892,9 @@
 ### Completed Work
 - **Guest-Only Root Landing Page & Signed-In Redirect (`components/portal/LandingPage.tsx`, `app/index.tsx`, `app/(mobile)/portal.tsx`)**:
   - Updated `app/index.tsx` and `app/(mobile)/portal.tsx` with `useSession()` gating: while `status === "loading"` renders a clean spinner (no landing flash); once authenticated (`status === "authenticated" || identity`), **every user role** (Customer, Merchant, Rider, Admin) automatically redirects to `/(mobile)/(tabs)/discover` (`/discover`) so signed-in sessions never sit on the marketing Landing Page and Admin stays safely out of `/system-admin` unless opened manually.
-  - Kept `LandingPage` strictly neutral and onboarding-focused for signed-out / guest visitors (`useAuth` removed — zero personalized `"Hi, <Name>"` header/hero state).
+  - Kept `LandingPage` strictly neutral and onboarding-focused for signed-out / guest visitors (`useAuth` removed â€” zero personalized `"Hi, <Name>"` header/hero state).
   - Removed all public `System Admin` links from the landing page and moved canonical URLs into `credentials.txt` (removing stale `mff-admin` passphrase copy).
-  - Eliminated top-bar `"Store Admin"` duplication and bloated marketing blocks: header now shows clean `Get App`, `Log in`, and `Sign up` actions; upgraded hero to a centered intro above a **full-width Showcase `HighlightCarousel`** (`460–560px` photo height on desktop, `400px` tablet, `300–380px` mobile) with the Mati City catchphrase + compact quick category pills (`Karenderias`, `Seafood`, `BBQ & Grill` filter-aligned with `CATEGORIES`); a single 3-column role section (`Customers`, `Store Owners`, `Delivery Riders`) links directly to every login/signup flow without hidden tabs, and the Android modal details $0/free Expo Go & local build options.
+  - Eliminated top-bar `"Store Admin"` duplication and bloated marketing blocks: header now shows clean `Get App`, `Log in`, and `Sign up` actions; upgraded hero to a centered intro above a **full-width Showcase `HighlightCarousel`** (`460â€“560px` photo height on desktop, `400px` tablet, `300â€“380px` mobile) with the Mati City catchphrase + compact quick category pills (`Karenderias`, `Seafood`, `BBQ & Grill` filter-aligned with `CATEGORIES`); a single 3-column role section (`Customers`, `Store Owners`, `Delivery Riders`) links directly to every login/signup flow without hidden tabs, and the Android modal details $0/free Expo Go & local build options.
   - Wired **Option B** navigation on `LandingPage`: customer food browsing (`Explore Restaurants`, `Browse Now`, category chips, carousel) navigates in the same tab for smooth Back behavior, while Partner/Auth flows (`Log in`, `Sign up`, `Merchant Sign In`, `Add Your Store`, `Kitchen Queue App`, `Rider Sign In`, `Sign Up to Deliver`) open in a new web tab (`window.open(..., "_blank", "noopener,noreferrer")`); hardened `canGoBack()` -> `/` fallback across `AccountScreen.tsx` and mobile rider/merchant auth screens for fresh-tab launches.
 - **Role Sign-Out Alignment & Exit Button Cleanup (`profile.tsx`, `merchant/index.tsx`, `rider/index.tsx`, `dashboard/_layout.tsx`, `system-admin/_layout.tsx`)**:
   - Removed non-logout `"Switch Role / Return to Portal"` and `"Exit to Portal"` shortcuts across `profile.tsx`, `merchant/index.tsx`, and `rider/index.tsx` so signed-in users exit cleanly via Sign Out (`await logoutToGuest()`, navigating web Sign Out to `/`).
@@ -1911,21 +1921,21 @@
   - Scaled typography, icons, containers, and spacing across the System Admin login gate (`components/admin/SystemAdminGate.tsx`) and console routes (`_layout.tsx`, `index.tsx`, `approvals.tsx`, `users.tsx`, `moderation.tsx`, `metrics.tsx`), and fixed overlapping Analytics `Order Volume` labels by placing bars inside an inner bounded `flex-1` plot track with separate top value and bottom month rows.
   - Replaced placeholder `Export Audit Report` banner with working web CSV export (`buildAdminCsvReport` in `lib/admin-report.ts`) downloading live platform metrics and store application rows.
 - **System Admin Live Data & Mock Removal (`app/(web)/system-admin/*`, `services/admin.ts`, `services/community.ts`, `supabase/migrations/20261013000300_*`, `20261014000200_*`)**:
-  - Eliminated synthetic `₱95k–₱195k` 9-month GMV and hardcoded `QR Check-ins (42)` / `55% / 30% / 15%` fallback data in `services/admin.ts` and `app/(web)/system-admin/metrics.tsx`; queries now aggregate live `public.orders`, `public.store_visits`, and `public.community_posts` rows via admin RLS whenever the `admin_get_monthly_gmv` / `admin_get_discovery_channels` RPCs are not yet deployed, and return real `0`s + error banners when offline or failing.
-  - Updated `calculateMonthlyGmvBarHeights` (`0%` bar height for `₱0` months, exact compact formatting like `₱1,020` under `₱10k`), aligned the `Last 9 Months` card headline with the 9-month dataset in `Asia/Manila`, and renamed `Order Sources` to `Activity Breakdown` using real `Orders`, `QR Check-ins`, and `Community Posts` counts.
-  - Removed hardcoded `14` resolved count, `REP-001` / `REP-002` mock reports, and catch-block error swallowing in `app/(web)/system-admin/moderation.tsx` (`fetchAdminModerationReportsWithStatus` in `services/community.ts`). Added explicit load error banners and non-spinning `—` error states across `index.tsx`, `approvals.tsx`, `users.tsx`, `moderation.tsx`, and `metrics.tsx`.
-  - Fixed `public.platform_roles` -> `private.platform_roles` in `20261011000100_vouchers_and_discounts.sql` and `20261013000300_pod_merchant_parity_and_admin_controls.sql`, aligned `20261014000200_admin_metrics_and_telemetry.sql` (`Asia/Manila` monthly bucketing, exact `Activity Breakdown` counts, and `admin_list_users()` returning `cod_strikes`/`cod_eligible`), repaired remote history for the 9 previously applied Sept 30–Oct 2 migrations, and pushed all 9 October 11–14 migrations via `supabase db push` (all 23 local & remote migrations now synced on `tqztlckmeznbsjcszzyg`).
+  - Eliminated synthetic `â‚±95kâ€“â‚±195k` 9-month GMV and hardcoded `QR Check-ins (42)` / `55% / 30% / 15%` fallback data in `services/admin.ts` and `app/(web)/system-admin/metrics.tsx`; queries now aggregate live `public.orders`, `public.store_visits`, and `public.community_posts` rows via admin RLS whenever the `admin_get_monthly_gmv` / `admin_get_discovery_channels` RPCs are not yet deployed, and return real `0`s + error banners when offline or failing.
+  - Updated `calculateMonthlyGmvBarHeights` (`0%` bar height for `â‚±0` months, exact compact formatting like `â‚±1,020` under `â‚±10k`), aligned the `Last 9 Months` card headline with the 9-month dataset in `Asia/Manila`, and renamed `Order Sources` to `Activity Breakdown` using real `Orders`, `QR Check-ins`, and `Community Posts` counts.
+  - Removed hardcoded `14` resolved count, `REP-001` / `REP-002` mock reports, and catch-block error swallowing in `app/(web)/system-admin/moderation.tsx` (`fetchAdminModerationReportsWithStatus` in `services/community.ts`). Added explicit load error banners and non-spinning `â€”` error states across `index.tsx`, `approvals.tsx`, `users.tsx`, `moderation.tsx`, and `metrics.tsx`.
+  - Fixed `public.platform_roles` -> `private.platform_roles` in `20261011000100_vouchers_and_discounts.sql` and `20261013000300_pod_merchant_parity_and_admin_controls.sql`, aligned `20261014000200_admin_metrics_and_telemetry.sql` (`Asia/Manila` monthly bucketing, exact `Activity Breakdown` counts, and `admin_list_users()` returning `cod_strikes`/`cod_eligible`), repaired remote history for the 9 previously applied Sept 30â€“Oct 2 migrations, and pushed all 9 October 11â€“14 migrations via `supabase db push` (all 23 local & remote migrations now synced on `tqztlckmeznbsjcszzyg`).
 - **Store Merchant Auth & Registration Overhaul (`app/(web)/auth/store-login.tsx`, `app/(web)/auth/store-register.tsx`, `app/(web)/auth/verification.tsx`, `app/(web)/dashboard/_layout.tsx`, `components/auth/StoreMapPicker*.tsx`, `services/merchant-registration.ts`, `services/storage.ts`, `assets/merchant-bg.jpg`, `supabase/migrations/20261112000100_merchant_store_registration.sql`)**:
-  - Redesigned `store-login.tsx` to match the asymmetric two-column layout of `SystemAdminGate.tsx` on a bright `#F8FAFC` / white merchant surface theme paired with lively Mati Karenderia showcase art (`assets/merchant-bg.jpg`, `810x1080`), top-left `Back to Home`, `Merchant Portal` header above the `Log In` card, and store approval gating (`pending` → `verification.tsx`, `rejected` → signed out with notice) mirrored in `app/(web)/dashboard/_layout.tsx`.
+  - Redesigned `store-login.tsx` to match the asymmetric two-column layout of `SystemAdminGate.tsx` on a bright `#F8FAFC` / white merchant surface theme paired with lively Mati Karenderia showcase art (`assets/merchant-bg.jpg`, `810x1080`), top-left `Back to Home`, `Merchant Portal` header above the `Log In` card, and store approval gating (`pending` â†’ `verification.tsx`, `rejected` â†’ signed out with notice) mirrored in `app/(web)/dashboard/_layout.tsx`.
   - Replaced the non-functional `store-register.tsx` shell with a light-themed Store Registration flow (`Back to Home` top-left, dismissible `NotificationBanner`) collecting store details (`name`, `Meals`/`Karenderias`/`Seafood`/`BBQ & Grill`/`Merienda`/`Beverages` category, `description`, `public_phone`, `operating_hours`), `barangay`, `address_text`, an interactive **OpenStreetMap + Leaflet** map pinpoint picker (`components/auth/StoreMapPicker.web.tsx` with draggable `#EA5410` pin, click-to-pin, Barangay centroid snap, and `"Use Current Location"` two-stage GPS fallback + stale-request/error clearing), owner account fields, storefront/permit upload (`uploadStoreVerificationDocument`), and automatic 6-digit email OTP verification.
   - Added and pushed migrations `20261112000100_merchant_store_registration.sql` (`stores.verification_document_url` + `public.merchant_submit_store_application`) and `20261112000200_store_categories_and_strict_registration.sql` (`stores.categories text[]` multi-category storage + strict backend validation for name, Mati barangay, street address, PH mobile/(087) landline, structured hours/`Open 24 Hours`, Mati coordinate bounds, and HTTPS storage URL) with `types/database.ts`, `services/catalog.ts`, `mock/restaurants.ts`, and `app/(mobile)/(tabs)/discover.tsx` synced for multi-category Discovery filtering.
-  - Upgraded `app/(web)/auth/store-register.tsx` with top-left `Back to Home` + top-right `Mati FoodFinder` branding (removing the redundant top-right `Log In`), multi-select **Choose Store Categories** (`categories: string[]`), curated 30-min AM/PM dropdown selectors (`05:00 AM`–`11:30 PM`, default `07:00 AM – 08:00 PM`) plus `Open 24 Hours` toggle, strict field character masking/sanitization (`filterOwnerNameInput`, `filterPhoneInput` enforcing 11-digit `09XX XXX XXXX` across all phone inputs in `store-register.tsx`, `AccountForm.tsx`, `rider-register.tsx`, `(tabs)/profile.tsx`, and `dashboard/profile.tsx`, `filterEmailInput`, `filterOtpInput`), `0912 345 6789` phone placeholders, inline per-field validation, a Confirm Password field with live match status, and an animated per-requirement inline password strength sentence (`12+ characters`, `uppercase`, `lowercase`, `a number.`, `useNativeDriver: Platform.OS !== "web"`).
+  - Upgraded `app/(web)/auth/store-register.tsx` with top-left `Back to Home` + top-right `Mati FoodFinder` branding (removing the redundant top-right `Log In`), multi-select **Choose Store Categories** (`categories: string[]`), curated 30-min AM/PM dropdown selectors (`05:00 AM`â€“`11:30 PM`, default `07:00 AM â€“ 08:00 PM`) plus `Open 24 Hours` toggle, strict field character masking/sanitization (`filterOwnerNameInput`, `filterPhoneInput` enforcing 11-digit `09XX XXX XXXX` across all phone inputs in `store-register.tsx`, `AccountForm.tsx`, `rider-register.tsx`, `(tabs)/profile.tsx`, and `dashboard/profile.tsx`, `filterEmailInput`, `filterOtpInput`), `0912 345 6789` phone placeholders, inline per-field validation, a Confirm Password field with live match status, and an animated per-requirement inline password strength sentence (`12+ characters`, `uppercase`, `lowercase`, `a number.`, `useNativeDriver: Platform.OS !== "web"`).
   - Hardened Store Registration **Option B Email OTP Verification, Drag-and-Drop Document Upload & Reload Draft Caching (`app/(web)/auth/store-register.tsx`, `context/SessionContext.tsx`, `services/auth.ts`, `services/merchant-registration.ts`)**: detected existing confirmed Supabase Auth emails via `signUp()` (`identities: []` -> `isExistingUser`), replaced cached `getSession()` checks with server-validated `getUser()`, updated `SessionContext` so background `ScopeMismatchError` refreshes do not clear a newly verified `"merchant"` applicant's token before `merchant_submit_store_application` creates `store_memberships`, updated `authMessage` so `500` email-send errors avoid false `"hourly limit"` text, added HTML5 drag-and-drop file upload (`dropZoneRef` / `processSelectedWebFile`) alongside click upload, matched Customer OTP UX (`mail-open-outline` badge, 6-box digit grid, 60s resend countdown, auto-scroll), and persisted 24-hour non-sensitive drafts (`localStorage`) + permit `Blob` (`IndexedDB`) with `"Clear Draft"`.
-  - Added **System Admin Delete User, Store Approvals Review Modal, Store Suspension & Unified Table Toolbars (`supabase/migrations/20261112000300_admin_delete_user.sql`, `20261112000400_admin_store_applications_review.sql`, `20261112000500_admin_store_applications_archived_at.sql`, `types/database.ts`, `services/admin.ts`, `services/merchant-registration.ts`, `lib/status-tokens.ts`, `app/(web)/system-admin/users.tsx`, `app/(web)/system-admin/approvals.tsx`, `app/(web)/auth/store-login.tsx`, `app/(web)/auth/verification.tsx`, `app/(web)/dashboard/_layout.tsx`)**: implemented and pushed `public.admin_delete_user(target_user)` and `public.admin_list_store_applications()` (including `archived_at`); upgraded `/system-admin/approvals` with permit photo thumbnails/viewer, category chips, hours, store/owner contact, coordinates + OpenStreetMap link, a `Review` inspection modal, semantic `Suspend` / `Reinstate` controls (`admin_set_store_archived`) + `Suspended` filter tab replacing `"Reject"` on Approved stores, and enforced suspended-store lockouts on `store-login`, `verification`, and `dashboard/_layout`; redesigned `/system-admin/users` with fixed compact columns, single-row actions ending in a `32×32px` danger trash icon button (`Protected` on Admin rows), aligned identical left-search (`lg:w-80 h-9`) + right-filter (`min-h-[36px]`) toolbars across both `Users` and `Store Approvals`, and removed nested `max-h-[540px]` table scrollbars.
+  - Added **System Admin Delete User, Store Approvals Review Modal, Store Suspension & Unified Table Toolbars (`supabase/migrations/20261112000300_admin_delete_user.sql`, `20261112000400_admin_store_applications_review.sql`, `20261112000500_admin_store_applications_archived_at.sql`, `types/database.ts`, `services/admin.ts`, `services/merchant-registration.ts`, `lib/status-tokens.ts`, `app/(web)/system-admin/users.tsx`, `app/(web)/system-admin/approvals.tsx`, `app/(web)/auth/store-login.tsx`, `app/(web)/auth/verification.tsx`, `app/(web)/dashboard/_layout.tsx`)**: implemented and pushed `public.admin_delete_user(target_user)` and `public.admin_list_store_applications()` (including `archived_at`); upgraded `/system-admin/approvals` with permit photo thumbnails/viewer, category chips, hours, store/owner contact, coordinates + OpenStreetMap link, a `Review` inspection modal, semantic `Suspend` / `Reinstate` controls (`admin_set_store_archived`) + `Suspended` filter tab replacing `"Reject"` on Approved stores, and enforced suspended-store lockouts on `store-login`, `verification`, and `dashboard/_layout`; redesigned `/system-admin/users` with fixed compact columns, single-row actions ending in a `32Ã—32px` danger trash icon button (`Protected` on Admin rows), aligned identical left-search (`lg:w-80 h-9`) + right-filter (`min-h-[36px]`) toolbars across both `Users` and `Store Approvals`, and removed nested `max-h-[540px]` table scrollbars.
   - Consolidated legacy mobile Kitchen Queue / partner routes (`app/(mobile)/merchant/index.tsx`, `app/(mobile)/auth/merchant-login.tsx`, `app/(mobile)/auth/merchant-register.tsx`) into the responsive Store Admin Dashboard (`app/(web)/dashboard/*`) and `store-login` / `store-register`, removed the broken `"Kitchen Queue App (Phone/Tablet)"` link from `components/portal/LandingPage.tsx`, eliminated the conditional-`Redirect`-before-hooks crash, and ported `PrintableTableQrModal` (`app/(web)/dashboard/index.tsx`) and live `calculateCodSettlement` / `confirmCodRemittance` reconciliation (`app/(web)/dashboard/billing.tsx`).
   - Refined **Store Admin Dashboard Stability, Per-Store Isolation, Nav Highlight & Compact Scale (`context/SessionContext.tsx`, `app/(web)/dashboard/_layout.tsx`, `index.tsx`, `menu.tsx`, `profile.tsx`, `billing.tsx`)**: skipped web `AppState` focus refreshes and guarded `dashboard/_layout.tsx` via `checkedUserIdRef` so browser tab-switching/Alt+Tab no longer reloads pages while Supabase realtime (`subscribeToOrders`, `subscribeToStoreReservations`) stays live; fixed active nav highlighting via `isAdminNavItemActive` on a compact lively light sidebar (`w-56 bg-white`, `bg-orange-50/90 border-orange-200/90`); eliminated `DEFAULT_STORE_ID` / cross-store `fetchLiveMenuItems()` pre-loads so fresh Store Admin accounts start clean with `fetchStoreMenuItems(storeId, "merchant")`; and downscaled Store Admin typography, spacing, and card/button proportions to match System Admin.
-  - Upgraded **Store Admin Menu Item Overview Images, Profile/Cover Dual Dropzones & Strict Input Validation (`supabase/migrations/20261112000600_store_profile_logo_and_menu_item_image.sql`, `types/database.ts`, `types/restaurant.ts`, `services/storage.ts`, `services/catalog.ts`, `lib/merchant-validation.ts`, `components/merchant/ImageUploadDropzone.tsx`, `app/(web)/dashboard/menu.tsx`, `profile.tsx`, `index.tsx`)**: pushed remote migration adding `stores.logo_url` and `menu_items.image_url` with authenticated grants; built reusable `ImageUploadDropzone` with HTML5 drag-and-drop, MIME/size checks (`JPEG`/`PNG`/`WebP`), and live previews for Menu Item overview photos plus dual Store Profile (`logo_url`) and Cover (`cover_image_url`) photos; updated `"Add New Dish"` copy to `"Add New Item"` and reordered modal inputs (`Overview Image` -> `Item Name *` -> `Description` -> `Category` -> `Price (₱ PHP) *`); and enforced shared client-side validation + sanitization across Menu Manager (`filterMenuItemPriceInput`, `validateMenuItemForm`) and Store Profile (curated `STORE_OPERATING_TIME_OPTIONS` + `Open 24 Hours` toggle, `validateStoreProfileForm`, and inline field errors).
-  - Upgraded **Menu CRUD, Clear Open/Sold-Out Switches, Reservation Decline Messaging & Subscription Tiers (`supabase/migrations/20261112000700_menu_category_and_store_subscriptions.sql`, `lib/subscription-tiers.ts`, `lib/merchant-validation.ts`, `services/catalog.ts`, `app/(web)/dashboard/menu.tsx`, `index.tsx`, `billing.tsx`, `app/(mobile)/(tabs)/orders.tsx`)**: persisted `menu_items.category` with dedicated `MENU_ITEM_CATEGORIES` (removing `"Karenderias"`), replaced ambiguous pill badges with unmistakable sliding switch toggles for store Open/Closed and per-item Available/Sold Out states, added clickable item row containers to open the View modal alongside Edit / Delete (soft-archive `archived_at`) row actions on Menu Manager, removed hardcoded `Avg Prep Speed` (`12 mins`) and `TOTAL_TABLES_CAPACITY = 6` in favor of live `Menu Availability` and real `Pending • Confirmed` booking counts, added a required Decline Reason modal (`store_notes`) in `dashboard/index.tsx` surfaced directly to customers on declined cards in `(tabs)/orders.tsx`, and added DB-backed `Subscription Tiers — No Commission, Ever` (`Basic ₱99/mo` auto-activated as a 2-month free trial upon approval, `Standard ₱299/mo`, `Commercial ₱699/mo`) with suspension prevention countdown and `merchant_select_subscription_plan`.
+  - Upgraded **Store Admin Menu Item Overview Images, Profile/Cover Dual Dropzones & Strict Input Validation (`supabase/migrations/20261112000600_store_profile_logo_and_menu_item_image.sql`, `types/database.ts`, `types/restaurant.ts`, `services/storage.ts`, `services/catalog.ts`, `lib/merchant-validation.ts`, `components/merchant/ImageUploadDropzone.tsx`, `app/(web)/dashboard/menu.tsx`, `profile.tsx`, `index.tsx`)**: pushed remote migration adding `stores.logo_url` and `menu_items.image_url` with authenticated grants; built reusable `ImageUploadDropzone` with HTML5 drag-and-drop, MIME/size checks (`JPEG`/`PNG`/`WebP`), and live previews for Menu Item overview photos plus dual Store Profile (`logo_url`) and Cover (`cover_image_url`) photos; updated `"Add New Dish"` copy to `"Add New Item"` and reordered modal inputs (`Overview Image` -> `Item Name *` -> `Description` -> `Category` -> `Price (â‚± PHP) *`); and enforced shared client-side validation + sanitization across Menu Manager (`filterMenuItemPriceInput`, `validateMenuItemForm`) and Store Profile (curated `STORE_OPERATING_TIME_OPTIONS` + `Open 24 Hours` toggle, `validateStoreProfileForm`, and inline field errors).
+  - Upgraded **Menu CRUD, Clear Open/Sold-Out Switches, Reservation Decline Messaging & Subscription Tiers (`supabase/migrations/20261112000700_menu_category_and_store_subscriptions.sql`, `lib/subscription-tiers.ts`, `lib/merchant-validation.ts`, `services/catalog.ts`, `app/(web)/dashboard/menu.tsx`, `index.tsx`, `billing.tsx`, `app/(mobile)/(tabs)/orders.tsx`)**: persisted `menu_items.category` with dedicated `MENU_ITEM_CATEGORIES` (removing `"Karenderias"`), replaced ambiguous pill badges with unmistakable sliding switch toggles for store Open/Closed and per-item Available/Sold Out states, added clickable item row containers to open the View modal alongside Edit / Delete (soft-archive `archived_at`) row actions on Menu Manager, removed hardcoded `Avg Prep Speed` (`12 mins`) and `TOTAL_TABLES_CAPACITY = 6` in favor of live `Menu Availability` and real `Pending â€¢ Confirmed` booking counts, added a required Decline Reason modal (`store_notes`) in `dashboard/index.tsx` surfaced directly to customers on declined cards in `(tabs)/orders.tsx`, and added DB-backed `Subscription Tiers â€” No Commission, Ever` (`Basic â‚±99/mo` auto-activated as a 2-month free trial upon approval, `Standard â‚±299/mo`, `Commercial â‚±699/mo`) with suspension prevention countdown and `merchant_select_subscription_plan`.
 - **Updated Regression Coverage (`tests/foundation/responsive-layout.test.ts`, `tests/foundation/role-session-isolation.test.ts`, `tests/foundation/phaseE-analytics-offline-nav.test.ts`, `tests/foundation/phaseF-system-remediation.test.ts`)**:
   - Verified guest-only `LandingPage` (without `Kitchen Queue App`), `app/index.tsx` & `portal.tsx` exclusive customer redirects, System Admin dark editorial gate + Delete User confirmation/RPC + Store Merchant light auth/registration + interactive Leaflet map picker + GPS fallback + Option B OTP/draft caching/validation helpers, consolidated `/dashboard` Table QR & COD settlement reconciliation + legacy `/merchant` redirect bridges, Admin active tabs/CSV export + dotless nav, non-overlapping metrics plot, mockless admin services & moderation page, and 4-role storage/scope isolation.
 
@@ -1949,7 +1959,7 @@
 - **Regression Coverage (`tests/foundation/responsive-layout.test.ts`)**:
   - Added automated breakpoint assertions (`320`, `390`, `768`, `900`, `1024`, `1440` across web/iOS/Android) and structural regression checks across landing, tabs, modals, and dashboard layouts.
 
-## Phase 17: Phase F — Quality Gates & System Remediation Goal Finalization (2026-10-14)
+## Phase 17: Phase F â€” Quality Gates & System Remediation Goal Finalization (2026-10-14)
 
 - **Consolidated Automated Regression Suite (`tests/foundation/phaseF-system-remediation.test.ts`)**:
   - Implemented 5 targeted regression tests verifying:
@@ -1959,7 +1969,7 @@
     4. Telemetry bar height clamping (15% to 95%) and currency scaling.
     5. Discovery channel traffic ratios sum invariance (always sums to 100%).
 
-- **Remediation Milestone Summary (Phases A–F Complete)**:
+- **Remediation Milestone Summary (Phases Aâ€“F Complete)**:
   - **Phase A**: Multi-item cart unique composite item ID variation isolation & interactive 14-day ISO date selector pills for table reservations.
   - **Phase B**: Customer community post reporting modal with canonical categories & live courier and store star ratings and compliments wiring.
   - **Phase C**: Merchant cover photo uploads via Supabase Storage, live operating hours persistence, and customer personalization consent.
@@ -1972,7 +1982,7 @@
   - `npm run typecheck`: **0 TypeScript errors** (`tsc --noEmit`).
   - `npm run check:client-bundle`: Android (919 modules) and iOS (1062 modules) Metro client bundling verified.
 
-## Phase 16: Phase E — Admin Analytics Aggregation & Offline Banner (2026-10-14)
+## Phase 16: Phase E â€” Admin Analytics Aggregation & Offline Banner (2026-10-14)
 
 - **Supabase RPC Migration (`supabase/migrations/20261014000200_admin_metrics_and_telemetry.sql`)**:
   - Implemented `public.admin_get_monthly_gmv()` aggregating live order sums grouped by month over the past 9 months.
@@ -1998,7 +2008,7 @@
   - `npm run typecheck`: **0 TypeScript errors** (`tsc --noEmit`).
   - `npm run check:client-bundle`: Android (919 modules) and iOS (928 modules) Metro client bundling verified.
 
-## Phase 15: Phase D — Design Token Unification & Web Alert Modernization (2026-10-14)
+## Phase 15: Phase D â€” Design Token Unification & Web Alert Modernization (2026-10-14)
 
 - **Canonical Design Token Expansion (`lib/status-tokens.ts`)**:
   - Exported `getStoreApprovalTheme(status: string)` for `"pending" | "approved" | "rejected"`.
@@ -2030,7 +2040,7 @@
   - `npm run typecheck`: **0 TypeScript errors** (`tsc --noEmit`).
   - `npm run check:client-bundle`: Android and iOS client bundle verification passing cleanly (903 and 956 modules).
 
-## Phase 14: Phase C — Web Merchant Profile Persistence & Storage (2026-10-14)
+## Phase 14: Phase C â€” Web Merchant Profile Persistence & Storage (2026-10-14)
 
 - **Database Schema Migration (`supabase/migrations/20261014000100_store_branding_and_personalization.sql`)**:
   - Added `operating_hours` (default `'7:00 AM - 8:30 PM Daily'`) and `cover_image_url` columns to `public.stores`.
@@ -2058,7 +2068,7 @@
   - `npm run typecheck`: **0 TypeScript errors** (`tsc --noEmit`).
   - `npm run check:client-bundle`: Android and iOS client bundle verification passing cleanly.
 
-## Phase 13: Phase B — Community Moderation Trigger & Rider/Store Rating Wiring (2026-10-14)
+## Phase 13: Phase B â€” Community Moderation Trigger & Rider/Store Rating Wiring (2026-10-14)
 
 - **Customer-Facing Community Post Reporting (`app/(mobile)/(tabs)/community.tsx` & `services/community.ts`)**:
   - Exported canonical `COMMUNITY_REPORT_REASONS` with 4 agreed categories: `"Spam / Commercial Bot"`, `"Inappropriate / Offensive Content"`, `"Misleading / Fake Food Review"`, `"Harassment / Abusive Language"`.
@@ -2070,7 +2080,7 @@
 - **Rider Profile Rating & Compliments Integration (`app/(mobile)/rider/index.tsx` & `services/reviews.ts`)**:
   - Enhanced `fetchRiderRatingSummary` to return `RiderRatingSummary` including aggregated `compliments: Record<string, number>` computed via pure helper `aggregateCompliments`.
   - Connected Rider Profile modal in `app/(mobile)/rider/index.tsx` to query live courier star ratings and customer compliments via `fetchRiderRatingSummary(identity.id)`.
-  - Rendered live courier star rating badge (`⭐ X.X · Y reviews` with fallback for new couriers) and customer compliment badges (`⚡ Fast Delivery`, `🍲 Handled with Care`, etc.) with real-time feedback counts.
+  - Rendered live courier star rating badge (`â­ X.X Â· Y reviews` with fallback for new couriers) and customer compliment badges (`âš¡ Fast Delivery`, `ðŸ² Handled with Care`, etc.) with real-time feedback counts.
 
 - **Store Rating Parity in Catalog Discovery (`services/catalog.ts`)**:
   - Updated `mapStoreToProfile(store, ratingSummary)`: when `ratingSummary` is provided, dynamically outputs live average rating and review counts.
@@ -2082,7 +2092,7 @@
   - `npm run typecheck`: **0 TypeScript errors** (`tsc --noEmit`).
   - `npm run check:client-bundle`: Android and iOS client bundles verified cleanly via Metro.
 
-## Phase 12: Phase A — Critical Multi-Item Cart & Booking Bugfixes (2026-10-14)
+## Phase 12: Phase A â€” Critical Multi-Item Cart & Booking Bugfixes (2026-10-14)
 
 - **Cart Item Modifier Isolation (`context/CartContext.tsx` & `components/checkout/CheckoutSheet.tsx`)**:
   - Upgraded `CartContextType` to support polymorphic `target: string | number` for `updateQuantity`, `removeItem`, and `getItemQuantity`.
@@ -2094,7 +2104,7 @@
   - Created pure domain date utility `lib/reservation-dates.ts` defining `ReservationDateOption`, `generateUpcomingReservationDates(14)`, and `formatReservationDate`.
   - Replaced hardcoded `"Tonight"` text with interactive horizontal pill selector offering a 14-day booking horizon (*"Today"*, *"Tomorrow"*, up to 14 days ahead).
   - Serializes canonical ISO `YYYY-MM-DD` strings into `table_reservations.reservation_date` for PostgreSQL consistency.
-  - Submit action dynamically displays selected day and time (e.g., `Confirm Reservation (4 Guests · Tomorrow · 7:30 PM)`).
+  - Submit action dynamically displays selected day and time (e.g., `Confirm Reservation (4 Guests Â· Tomorrow Â· 7:30 PM)`).
   - Updated Customer Orders tab (`app/(mobile)/(tabs)/orders.tsx`) and Web Kitchen Queue (`app/(web)/dashboard/index.tsx`) to format dates via `formatReservationDate`.
 
 - **Verification**:
@@ -2106,13 +2116,13 @@
 
 - **Phase 4A: Web Merchant Parity & Real-Time Controls**:
   - Web Store Dashboard (`app/(web)/dashboard/index.tsx`):
-    - Real-time kitchen queue operations wired to `updateOrderStatus` (`Accept Order`, `Start Cooking 🍳`, `Mark Ready for Pickup 📦`, `Hand to Rider 🛵`, and `Decline`).
-    - Integrated `merchantRebroadcastOrder` (`Re-broadcast Courier 📢`) allowing merchants to re-release orders to the courier pool if an assigned rider is delayed.
+    - Real-time kitchen queue operations wired to `updateOrderStatus` (`Accept Order`, `Start Cooking ðŸ³`, `Mark Ready for Pickup ðŸ“¦`, `Hand to Rider ðŸ›µ`, and `Decline`).
+    - Integrated `merchantRebroadcastOrder` (`Re-broadcast Courier ðŸ“¢`) allowing merchants to re-release orders to the courier pool if an assigned rider is delayed.
     - Operating Status Toggle: Real-time open/closed toggle now persists to Supabase `stores.is_open` via `updateStoreOpenStatus` and RPC `set_store_open_status`.
     - Real-time Table Reservations: Live bookings feed with table capacity badge (`X of 6 Tables Free`), `Approve Table`, `Decline`, `Complete Dining`, and `No-Show` actions.
     - Unified with canonical semantic tokens from `lib/status-tokens.ts`.
   - Web Menu Catalog Management (`app/(web)/dashboard/menu.tsx`):
-    - Replaced prototype alert with interactive Add Dish Modal wired to `createStoreMenuItem`, supporting dish name, category, price in ₱ PHP, and descriptions.
+    - Replaced prototype alert with interactive Add Dish Modal wired to `createStoreMenuItem`, supporting dish name, category, price in â‚± PHP, and descriptions.
   - Customer Restaurant Profile (`components/restaurant/RestaurantProfileSheet.tsx`):
     - Dynamic "Open Now" / "Closed" badge computed from both operational `isStoreCurrentlyOpen` schedule and merchant `restaurant.isOpen` switch.
 
@@ -2124,9 +2134,9 @@
     - Added `uploadProofOfDeliveryPhoto(orderId, imageUri)` with Supabase Storage upload and local URI fallback.
     - Updated `completeDeliveryWithPin` to persist `pod_image_url` and `pod_timestamp` upon order completion.
   - Rider App Flow (`app/(mobile)/rider/index.tsx`):
-    - Added drop-off camera capture via `expo-image-picker` inside the PIN verification modal (`Take Drop-off Photo 📸`, with thumbnail preview and retake).
+    - Added drop-off camera capture via `expo-image-picker` inside the PIN verification modal (`Take Drop-off Photo ðŸ“¸`, with thumbnail preview and retake).
   - Customer Order Tracking (`app/(mobile)/(tabs)/orders.tsx`):
-    - Renders verified POD photo thumbnail (`Proof of Delivery (POD) Verified 📸`) with delivery timestamp for delivered orders.
+    - Renders verified POD photo thumbnail (`Proof of Delivery (POD) Verified ðŸ“¸`) with delivery timestamp for delivered orders.
 
 - **Phase 4D: System Admin Controls, Saved Addresses & Dish Modifiers**:
   - Database Schema (`supabase/migrations/20261013000300_pod_merchant_parity_and_admin_controls.sql`):
@@ -2148,7 +2158,7 @@
   - `npm run typecheck`: 0 TypeScript errors (`tsc --noEmit`).
   - `npm run check:client-bundle`: Android and iOS client bundles verified cleanly.
 
-## Phase 10: System-Wide Assessment Remediation (Phases 1–3) (2026-10-13)
+## Phase 10: System-Wide Assessment Remediation (Phases 1â€“3) (2026-10-13)
 
 - **Phase 1: UI & Design Token Standardization**:
   - Centralized Semantic Status Tokens (`lib/status-tokens.ts`):
@@ -2161,7 +2171,7 @@
     - Replaced emerald border/badge on `ready_for_pickup` with canonical purple palette.
     - Updated exit portal button to clean slate styling.
   - Foodie Community Feed (`app/(mobile)/(tabs)/community.tsx`):
-    - Added branded `ListEmptyComponent` with recovery CTA ("Be the first to share a review of your favorite Mati City dish! 🍽️") when the foodie feed has no posts, matching discovery and orders quality standards.
+    - Added branded `ListEmptyComponent` with recovery CTA ("Be the first to share a review of your favorite Mati City dish! ðŸ½ï¸") when the foodie feed has no posts, matching discovery and orders quality standards.
 
 - **Phase 2: Operational & Concurrency Guards**:
   - Atomic Rider Claim RPC (`supabase/migrations/20261013000100_atomic_rider_claim_and_guards.sql`):
@@ -2169,7 +2179,7 @@
     - Eliminates race conditions when multiple couriers tap "Accept Job" simultaneously; throws code `40001` if already claimed.
     - Aliased `claim_delivery_job` for backwards compatibility.
   - Store Operating Hours Enforcement (`lib/geo-serviceability.ts` & `services/orders.ts`):
-    - Implemented `isStoreCurrentlyOpen(hoursString, refDate)`: parses opening/closing windows into minutes from midnight (default: 7:00 AM – 9:00 PM Daily).
+    - Implemented `isStoreCurrentlyOpen(hoursString, refDate)`: parses opening/closing windows into minutes from midnight (default: 7:00 AM â€“ 9:00 PM Daily).
     - `createOrder` validates store operating hours prior to order insertion; throws user-actionable error if store is closed.
   - Spatial PostGIS Delivery Boundary Enforcement (`services/orders.ts`):
     - Evaluates customer delivery coordinates and barangay against store PostGIS location and serviceability radius (`evaluateStoreDeliveryServiceability`).
@@ -2187,14 +2197,14 @@
     - Created `post_reports` table with full audit trail (`reason`, `details`, `status`, `action_taken`, `resolved_by`).
     - Created RPCs `report_community_post` and `moderate_community_post` ('delete', 'hide', 'dismiss').
     - Services (`services/community.ts`): Implemented `reportCommunityPost`, `fetchAdminModerationReports`, and `moderateReportedPost`.
-    - Admin Portal (`app/(web)/system-admin/moderation.tsx`): Wired live report queries with 1-tap Delete Post 🗑️, Hide from Feed 👁️, and Dismiss/Safe ✓ actions.
+    - Admin Portal (`app/(web)/system-admin/moderation.tsx`): Wired live report queries with 1-tap Delete Post ðŸ—‘ï¸, Hide from Feed ðŸ‘ï¸, and Dismiss/Safe âœ“ actions.
 
 - **Verification**:
   - `npm test`: 65/65 unit tests passing (added `tests/foundation/phase1-3-guards.test.ts`).
   - `npm run typecheck`: 0 TypeScript errors (`tsc --noEmit`).
   - `npm run check:client-bundle`: Android and iOS client bundle verification passing cleanly.
 
-## Phase 9: Customer & Rider No-Show Safeguards, Dine-In Completion & Re-Broadcast (Steps 1–3) (2026-10-11)
+## Phase 9: Customer & Rider No-Show Safeguards, Dine-In Completion & Re-Broadcast (Steps 1â€“3) (2026-10-11)
 
 - **Step 1: Delivery Customer No-Show Safeguards & COD Strike Tracking**:
   - Database schema (`supabase/migrations/20261011000400_no_show_and_cod_eligibility.sql`):
@@ -2216,24 +2226,24 @@
 - **Step 2: Dine-In Reservation No-Show & Completion**:
   - Merchant App (`app/(mobile)/merchant/index.tsx`):
     - Dynamic Table Capacity: Tracks occupied tables from active confirmed reservations against total capacity (`TOTAL_STORE_TABLES = 6`).
-    - Added "Mark No-Show ❌" button on confirmed bookings with confirmation dialog to release table capacity back into inventory (`status: "no_show"`).
-    - Added "Dining Completed ✓" button on confirmed bookings to clear the table after dining (`status: "completed"`).
+    - Added "Mark No-Show âŒ" button on confirmed bookings with confirmation dialog to release table capacity back into inventory (`status: "no_show"`).
+    - Added "Dining Completed âœ“" button on confirmed bookings to clear the table after dining (`status: "completed"`).
     - Status badges support `"no_show"` (rose) and `"completed"` (sky/emerald).
     - Store Profile displays dynamic table inventory (`X Dining Tables (Y available)`).
   - Customer Orders & Bookings Tab (`app/(mobile)/(tabs)/orders.tsx`):
     - Reservation status badges handle `"completed"` (sky) and `"no_show"` (rose).
-    - Footer cards render clear closure notices: "Dining Completed ✓ Thank you for dining with us!" or "Table Released (No-Show) • Grace period elapsed".
+    - Footer cards render clear closure notices: "Dining Completed âœ“ Thank you for dining with us!" or "Table Released (No-Show) â€¢ Grace period elapsed".
 
 - **Step 3: Rider Inactivity & Merchant Re-Broadcast**:
   - Backend & Orders Service (`services/orders.ts`):
     - Implemented `merchantRebroadcastOrder(orderId, reason)` which clears `rider_id = null`, returns order to `ready_for_pickup`, and appends an audit note (`[Merchant Re-broadcast: ...]`).
     - Updated `isRebroadcast` detection in `mapDatabaseOrderToLiveOrder` to recognize `Merchant Re-broadcast`.
   - Merchant Kitchen KDS (`app/(mobile)/merchant/index.tsx`):
-    - In `ready_for_pickup` orders, if an assigned courier is delayed, merchant can tap "Re-broadcast 📢".
+    - In `ready_for_pickup` orders, if an assigned courier is delayed, merchant can tap "Re-broadcast ðŸ“¢".
     - Confirmation alert prompts store staff, releases the delayed courier, and re-opens the order to all active couriers across Mati City.
   - Customer Order Tracking (`app/(mobile)/(tabs)/orders.tsx`):
-    - Displays amber notice banner: *"Courier Re-assignment in Progress 📢 The restaurant re-broadcasted your order to dispatch a faster courier nearby."*
-    - Rider status card reflects *"Re-broadcasting Courier 📢"* and *"Looking for a closer Mati courier"*.
+    - Displays amber notice banner: *"Courier Re-assignment in Progress ðŸ“¢ The restaurant re-broadcasted your order to dispatch a faster courier nearby."*
+    - Rider status card reflects *"Re-broadcasting Courier ðŸ“¢"* and *"Looking for a closer Mati courier"*.
 
 - **Verification**:
   - `npm test`: 58/58 foundation tests passing (added tests in `tests/foundation/orders-edge-cases.test.ts` for Merchant Re-broadcast tag, COD strike policy thresholds, and table capacity calculation).
@@ -2243,10 +2253,10 @@
 ## Phase 8: Post-Delivery Food & Courier Rating (2026-10-11)
 
 - **Separated Rating Architecture (`services/reviews.ts`)**:
-  - Distinct evaluation for Kitchen Quality (1–5 stars) vs Courier Logistics (1–5 stars):
+  - Distinct evaluation for Kitchen Quality (1â€“5 stars) vs Courier Logistics (1â€“5 stars):
     - Food ratings measure dish flavor, packaging, and portion accuracy for the store.
     - Courier ratings measure punctuality, vehicle handling, and courtesy for the independent rider.
-  - Implemented `COURIER_COMPLIMENT_OPTIONS` chips (`⚡ Fast Delivery`, `🍲 Handled with Care`, `😊 Polite & Friendly`, `📞 Great Communication`, `🛵 Safe Driving`).
+  - Implemented `COURIER_COMPLIMENT_OPTIONS` chips (`âš¡ Fast Delivery`, `ðŸ² Handled with Care`, `ðŸ˜Š Polite & Friendly`, `ðŸ“ž Great Communication`, `ðŸ›µ Safe Driving`).
   - Added pure validators `validateStarRating` and mathematical averager `computeRatingSummary`.
   - Added service methods:
     - `submitOrderReview`: Inserts into `order_reviews` with single-review enforcement per order.
@@ -2255,17 +2265,17 @@
     - `fetchStoreRatingSummary`: Fetches or computes restaurant average stars and review count.
 
 - **1-Tap Foodie Community Feed Sharing (`services/reviews.ts` & `components/orders/PostDeliveryRatingModal.tsx`)**:
-  - Customers can toggle *"Share to Mati Foodie Feed 🌟"* upon rating submission.
+  - Customers can toggle *"Share to Mati Foodie Feed ðŸŒŸ"* upon rating submission.
   - Automatically invokes `createCommunityPost` from `services/community.ts`, publishing a verified review tagging the restaurant and dish rating directly to the public community feed.
-  - Foodie feed posts include a "Verified Order ✓" indicator, giving diners trusted recommendations without requiring manual post creation.
+  - Foodie feed posts include a "Verified Order âœ“" indicator, giving diners trusted recommendations without requiring manual post creation.
 
 - **Customer UI Integration (`components/orders/PostDeliveryRatingModal.tsx` & `app/(mobile)/(tabs)/orders.tsx`)**:
   - Designed interactive rating bottom sheet with star selectors, courier compliment chips, optional comments input, and 1-tap community share switch.
-  - In `orders.tsx`, delivered orders display a prominent `Rate Food & Courier ⭐` button if unrated, or a `Rated X ⭐ · Foodie Feed ✓` confirmation card once submitted.
+  - In `orders.tsx`, delivered orders display a prominent `Rate Food & Courier â­` button if unrated, or a `Rated X â­ Â· Foodie Feed âœ“` confirmation card once submitted.
   - Automatically presents the rating sheet once per newly delivered order upon viewing the Orders tab.
 
 - **Rider Profile & Reputation (`app/(mobile)/rider/index.tsx`)**:
-  - Courier Identity Card displays the rider's average star rating and review count (e.g., `⭐ 4.9 Rating · Top Courier`).
+  - Courier Identity Card displays the rider's average star rating and review count (e.g., `â­ 4.9 Rating Â· Top Courier`).
   - Courier Details section features a dedicated `Courier Rating` row showing cumulative customer feedback.
 
 - **Database Migration (`supabase/migrations/20261011000300_order_reviews.sql`)**:
@@ -2277,7 +2287,7 @@
 
 - **Automated Verification (`tests/foundation/reviews.test.ts`)**:
   - Unit tests verifying:
-    1. Discrete 1–5 star integer validation with out-of-bounds rejection.
+    1. Discrete 1â€“5 star integer validation with out-of-bounds rejection.
     2. Accurate average rating computation rounded to 1 decimal place with empty list fallback.
     3. Canonical courier compliment tags presence.
     4. Independent payload structure for delivery vs pickup fulfillment.
@@ -2296,13 +2306,13 @@
 
 - **Automated Lifecycle Order Triggers (`services/orders.ts`)**:
   - Automatically generates rich customer notification copy and dispatches in-system notifications during all order transitions:
-    - `placed`: *"Order Placed! 🛵 Order #{orderNumber} sent to {StoreName}. Waiting for store confirmation."*
-    - `accepted`: *"Order Confirmed! 👨‍🍳 {StoreName} has accepted your order and started food preparation."*
-    - `preparing`: *"Cooking in Progress! 🔥 Your meal is being freshly prepared in {StoreName}'s kitchen."*
-    - `ready_for_pickup`: *"Order Ready! 📦 Your food is freshly packed! A Mati rider is on their way to pick it up."*
-    - `out_for_delivery`: *"Out for Delivery! 🚀 Your rider is on the way! Prepare exact cash and your Handshake PIN: [{handshakePin}]."*
-    - `delivered`: *"Delivered! 🍽️ Your order from {StoreName} has arrived. Enjoy your meal in Mati City!"*
-    - `cancelled`: *"Order Cancelled ❌ Your order #{orderNumber} from {StoreName} was cancelled."*
+    - `placed`: *"Order Placed! ðŸ›µ Order #{orderNumber} sent to {StoreName}. Waiting for store confirmation."*
+    - `accepted`: *"Order Confirmed! ðŸ‘¨â€ðŸ³ {StoreName} has accepted your order and started food preparation."*
+    - `preparing`: *"Cooking in Progress! ðŸ”¥ Your meal is being freshly prepared in {StoreName}'s kitchen."*
+    - `ready_for_pickup`: *"Order Ready! ðŸ“¦ Your food is freshly packed! A Mati rider is on their way to pick it up."*
+    - `out_for_delivery`: *"Out for Delivery! ðŸš€ Your rider is on the way! Prepare exact cash and your Handshake PIN: [{handshakePin}]."*
+    - `delivered`: *"Delivered! ðŸ½ï¸ Your order from {StoreName} has arrived. Enjoy your meal in Mati City!"*
+    - `cancelled`: *"Order Cancelled âŒ Your order #{orderNumber} from {StoreName} was cancelled."*
   - Synchronized two-way alerts: Every transition triggers both the in-system OS banner AND persists the in-app notification record in remote Supabase `notifications` table for unread bell badge history.
 
 - **Realtime Customer Order Listener (`app/(mobile)/(tabs)/orders.tsx`)**:
@@ -2339,7 +2349,7 @@
 
 - **Persistent Floating Basket Bar (`components/cart/FloatingCartBar.tsx`)**:
   - Rendered dynamically whenever `totalCount > 0` on home discovery (`app/(mobile)/(tabs)/index.tsx`) and map exploration (`app/(mobile)/(tabs)/map.tsx`).
-  - Displays item count badge (`🛍️ X items`), active store name (`From StoreName`), and current food subtotal (`₱XXX.00`) with a "View Basket ➔" CTA.
+  - Displays item count badge (`ðŸ›ï¸ X items`), active store name (`From StoreName`), and current food subtotal (`â‚±XXX.00`) with a "View Basket âž”" CTA.
   - Tapping immediately opens the multi-item checkout sheet.
 
 - **Interactive Restaurant Menu Experience (`components/restaurant/RestaurantProfileSheet.tsx`)**:
@@ -2349,7 +2359,7 @@
 
 - **Multi-Item Checkout Sheet (`components/checkout/CheckoutSheet.tsx`)**:
   - Step 1: Displays full basket list of line items with image thumbnails, categories, unit prices, quantity steppers, item subtotal, and trash removal buttons.
-  - Fulfillment options: COD Delivery (₱35) vs Self-Pickup (Free).
+  - Fulfillment options: COD Delivery (â‚±35) vs Self-Pickup (Free).
   - Promo code / voucher validation dynamically calculated against basket food subtotal.
   - Multi-item checkout formula prominently displayed:
     - Formula: `(Food Subtotal + Delivery Fee - Discount = Total)`
@@ -2384,9 +2394,9 @@
     - Added `discount_centavos integer not null default 0`.
     - Added `voucher_code text` and `voucher_id uuid references public.vouchers(id) on delete set null`.
   - Seeded canonical Mati vouchers:
-    - `MATIFIRST`: `free_delivery` (waives ₱35 delivery fee across Mati City, 0 min spend).
-    - `MATI50`: `fixed` (₱50 discount on orders ₱200 and above).
-    - `HALAHALA10`: `percentage` (10% discount on orders ₱150 and above).
+    - `MATIFIRST`: `free_delivery` (waives â‚±35 delivery fee across Mati City, 0 min spend).
+    - `MATI50`: `fixed` (â‚±50 discount on orders â‚±200 and above).
+    - `HALAHALA10`: `percentage` (10% discount on orders â‚±150 and above).
 
 - **Domain Types & Services (`services/vouchers.ts`)**:
   - Implemented `calculateVoucherDiscount(voucher, subtotal, deliveryFee)`:
@@ -2409,27 +2419,27 @@
 
 - **CheckoutSheet Interactive UI (`components/checkout/CheckoutSheet.tsx`)**:
   - Integrated Promo Code section with instant validation:
-    - One-tap quick suggestion discovery chips (`🏷️ MATIFIRST (Free Delivery)`, `🏷️ MATI50 (₱50 Off)`).
+    - One-tap quick suggestion discovery chips (`ðŸ·ï¸ MATIFIRST (Free Delivery)`, `ðŸ·ï¸ MATI50 (â‚±50 Off)`).
     - Text input with auto-capitalization and Apply/Remove toggle buttons.
     - Loading feedback indicator and user-friendly success/error alert banners in Bisaya.
     - Auto-removes voucher if cart subtotal drops below required `min_spend`.
   - Dynamic Price Breakdown:
-    - Displays raw subtotal, delivery fee, green discount row (`-₱X.00`), and final estimated total.
+    - Displays raw subtotal, delivery fee, green discount row (`-â‚±X.00`), and final estimated total.
   - Step 2 COD box dynamically updates to reflect exact discounted payment total.
   - Connected in `app/(mobile)/(tabs)/index.tsx` and `app/(mobile)/(tabs)/map.tsx`.
 
 - **Multi-Role Discount Visibility Across App Roles**:
   - **Customer Order History (`app/(mobile)/(tabs)/orders.tsx`)**:
-    - Order header shows green `Saved ₱XX.00` tag under final price.
-    - Order items summary renders dedicated green `🏷️ Voucher Discount (CODE) -₱XX.00` pill.
+    - Order header shows green `Saved â‚±XX.00` tag under final price.
+    - Order items summary renders dedicated green `ðŸ·ï¸ Voucher Discount (CODE) -â‚±XX.00` pill.
   - **Merchant Kitchen KDS (`app/(mobile)/merchant/index.tsx`)**:
     - `KitchenOrder` captures `discount` and `voucherCode`.
-    - Kitchen prep card displays `🏷️ Voucher Applied: -₱XX.00 (CODE)` so store staff knows the promo was applied.
+    - Kitchen prep card displays `ðŸ·ï¸ Voucher Applied: -â‚±XX.00 (CODE)` so store staff knows the promo was applied.
   - **Rider Active Delivery (`app/(mobile)/rider/index.tsx`)**:
     - `RiderJob` captures `discount` and `voucherCode`.
-    - Active COD cash collection box displays `🏷️ Discount applied: -₱XX.00 (CODE)` so couriers know the exact cash to collect without confusion.
+    - Active COD cash collection box displays `ðŸ·ï¸ Discount applied: -â‚±XX.00 (CODE)` so couriers know the exact cash to collect without confusion.
   - **Schema Fallback Handling (`services/orders.ts`)**:
-    - If remote Supabase schema has not yet executed `20261011000100_vouchers_and_discounts.sql`, `createOrder` automatically falls back to embedding promo metadata into `notes` (`[Promo: CODE -₱XX]`) and persists the exact discounted `total_centavos` without failing.
+    - If remote Supabase schema has not yet executed `20261011000100_vouchers_and_discounts.sql`, `createOrder` automatically falls back to embedding promo metadata into `notes` (`[Promo: CODE -â‚±XX]`) and persists the exact discounted `total_centavos` without failing.
 
 - **Verification**:
   - `npm test`: 43/43 foundation unit tests passing cleanly (8 tests in `tests/foundation/vouchers.test.ts`).
@@ -2447,24 +2457,24 @@
     - Leverages riders' and customers' local unlimited call telco promos in Mati City, ensuring 100% free, latency-free voice communication without external VoIP SDK bloat (Twilio/Agora).
   - Implemented `sanitizePhoneNumber(phone)` and `isValidPhoneNumber(phone)`:
     - Normalizes Philippine mobile numbers (+63, 09xx, spaces, hyphens, and parentheses).
-    - Validates 7–15 digit lengths with user-friendly error alerts if unlisted or invalid.
+    - Validates 7â€“15 digit lengths with user-friendly error alerts if unlisted or invalid.
   - Comprehensive unit test coverage in `tests/foundation/phone.test.ts`.
 
 - **Pre-Defined One-Tap Quick Dispatch Messaging Service (`services/quick-dispatch.ts`)**:
   - Zero typing required for couriers on motorcycles and waiting customers.
   - Implemented curated, high-efficiency message pills:
     - **Courier Status Updates (Bisaya)**:
-      - 🛵 "Padulong na ko sa inyong drop-off location"
-      - 📍 "Naa na ko sa gawas / gate"
-      - 🔔 "Palihug i-andam ang 4-digit PIN ug COD cash"
-      - 💵 "Naa koy sukli sa ₱500 / ₱1,000"
-      - ⏳ "Kadiyot lang, medyo trapik / naay gamayng aberya"
+      - ðŸ›µ "Padulong na ko sa inyong drop-off location"
+      - ðŸ“ "Naa na ko sa gawas / gate"
+      - ðŸ”” "Palihug i-andam ang 4-digit PIN ug COD cash"
+      - ðŸ’µ "Naa koy sukli sa â‚±500 / â‚±1,000"
+      - â³ "Kadiyot lang, medyo trapik / naay gamayng aberya"
     - **Customer Dispatch Instructions (Bisaya)**:
-      - 📍 "Naa na ko sa gawas / gate naghulat"
-      - 💵 "Naa kay sukli sa ₱1,000 / ₱500?"
-      - 🔔 "Palihug tawag o busina pag-abot"
-      - 🚪 "Palihug ibilin lang sa guard house / reception"
-      - 🏠 "Tapad ra sa tindahan / landmark ang balay"
+      - ðŸ“ "Naa na ko sa gawas / gate naghulat"
+      - ðŸ’µ "Naa kay sukli sa â‚±1,000 / â‚±500?"
+      - ðŸ”” "Palihug tawag o busina pag-abot"
+      - ðŸšª "Palihug ibilin lang sa guard house / reception"
+      - ðŸ  "Tapad ra sa tindahan / landmark ang balay"
   - Real-time peer delivery via Supabase Realtime WebSocket broadcast (`order-dispatch-${orderId}`) with sub-50ms latency and 0 DB table lock overhead.
   - Automatic fallback logging into `public.notifications` for in-app history.
   - Realtime subscription helper `subscribeToQuickDispatch(orderId, onMessage)`.
@@ -2480,7 +2490,7 @@
   - Added "Call Store" button beside restaurant title on active orders (`callPhoneNumber(order.storePhone, restaurantTitle)`).
   - Added "Call Store" action on pending and confirmed table reservations (`callPhoneNumber(res.storePhone, restoName)`).
   - Added `"Message"` button opening the `QuickDispatchModal`.
-  - Real-time listener banner displaying incoming rider updates (`🛵 Courier Update: ...`).
+  - Real-time listener banner displaying incoming rider updates (`ðŸ›µ Courier Update: ...`).
 
 - **Restaurant Discovery & Profile Sheet (`components/restaurant/RestaurantProfileSheet.tsx`)**:
   - Wired Contact / Inquiries phone row with interactive `Pressable` and `"Tap to Call"` badge.
@@ -2491,8 +2501,8 @@
   - Added `storePhone` to `RiderJob` interface mapped from Supabase `LiveOrder`.
   - Added "Call Store" action button in the route section under `1. Pickup at Restaurant`.
   - Dynamically features "Call Store" button in the bottom communication bar when heading to store.
-  - Added prominent `"Quick Message 💬"` button on active delivery cards.
-  - Real-time listener banner displaying incoming customer dispatch instructions (`👤 Customer Message: ...`).
+  - Added prominent `"Quick Message ðŸ’¬"` button on active delivery cards.
+  - Real-time listener banner displaying incoming customer dispatch instructions (`ðŸ‘¤ Customer Message: ...`).
 
 - **Merchant Kitchen & Reservation Integration (`app/(mobile)/merchant/index.tsx`)**:
   - Added call customer action to incoming unconfirmed orders (`isPlaced`) for instant recipe/availability clarification.
@@ -2515,7 +2525,7 @@
 - **24/7 Rolling COD Remittance & Cash Reconciliation Engine (`services/orders.ts`)**:
   - Implemented `calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummary`:
     - Strict financial balancing invariant: `totalCashCollected === totalRiderFeesEarned + totalFoodSubtotalToRemit`.
-    - Distinguishes **Gross Physical Cash in Pocket** (all COD money received from customers: food subtotal + delivery fee) from **Rider Delivery Fee Kept** (₱35+ retained earnings) and **Food Subtotal Due to Merchants** (payable to stores).
+    - Distinguishes **Gross Physical Cash in Pocket** (all COD money received from customers: food subtotal + delivery fee) from **Rider Delivery Fee Kept** (â‚±35+ retained earnings) and **Food Subtotal Due to Merchants** (payable to stores).
     - Tracks `totalRemitted` vs `totalPendingRemittance` in real-time.
     - Groups settlements by restaurant (`byStore`) with per-store pending and remitted balances, plus `isFullySettled` accounting flags.
   - Implemented `confirmCodRemittance(orderId: string, confirmedBy: string)`:
@@ -2525,7 +2535,7 @@
   - 24/7 rolling ledger architecture ensures zero cutoff downtime for round-the-clock operating merchants.
 
 - **Rider App COD Settlement Sheet (`app/(mobile)/rider/index.tsx`)**:
-  - Added `"View COD Cash in Pocket & Remittance Sheet 📋"` action button on Today's Delivery Earnings card.
+  - Added `"View COD Cash in Pocket & Remittance Sheet ðŸ“‹"` action button on Today's Delivery Earnings card.
   - Implemented modal `RiderCodSettlementModal` displaying:
     - Gross physical cash currently held in pocket.
     - Earned delivery fees kept by rider.
@@ -2535,13 +2545,13 @@
     - Transparent protocol guidance on turning over physical food cash to store staff upon arrival.
 
 - **Merchant App COD Remittance & Settlement Log (`app/(mobile)/merchant/index.tsx`)**:
-  - Added dedicated `"COD Remittance & Settlement Log 📋"` action banner in the Kitchen Pipeline header.
+  - Added dedicated `"COD Remittance & Settlement Log ðŸ“‹"` action banner in the Kitchen Pipeline header.
   - Implemented modal `MerchantCodSettlementModal` displaying:
     - Total completed COD delivery orders.
     - Gross food sales generated via COD.
     - Cash remitted and received in store drawer vs cash pending courier turnover.
     - Per-order courier turnover list showing order #, courier name, customer, and food subtotal due.
-    - Interactive `"Confirm Cash Received (₱X.00) 🤝"` action button allowing merchant cashier to confirm physical cash handoff with 1 tap, automatically updating the Supabase ledger in real-time.
+    - Interactive `"Confirm Cash Received (â‚±X.00) ðŸ¤"` action button allowing merchant cashier to confirm physical cash handoff with 1 tap, automatically updating the Supabase ledger in real-time.
 
 - **Verification**:
   - `npm test`: 31/31 unit tests passing (`tests/foundation/cod-settlement.test.ts` added with 3 comprehensive financial accounting tests).
@@ -2566,7 +2576,7 @@
   - Updated `fetchCommunityPosts(page, pageSize, sortBy)` supporting both `"trending"` (smart score ranking, default) and `"recent"` (strict chronological) modes.
   - Attached `engagementScore`, `isTrending`, `isPhotoVerified`, and `isPopularEatery` metadata directly to `SocialPost`.
   - Added interactive `Trending (Smart)` vs `Latest` feed pills to the subheader in `app/(mobile)/(tabs)/community.tsx`.
-  - Added visual badges on post cards (`🔥 Trending`, `📸 Photo Verified`, `⭐ Popular Spot`).
+  - Added visual badges on post cards (`ðŸ”¥ Trending`, `ðŸ“¸ Photo Verified`, `â­ Popular Spot`).
 - **Verification**:
   - `npm test`: 28/28 tests passing (`tests/foundation/community-ranking.test.ts` added with 5 targeted unit tests).
   - `npm run typecheck`: 0 TypeScript errors across the entire codebase.
@@ -2579,13 +2589,13 @@
   - Implemented `reassignStaleDeliveryJob(orderId: string)`: automatically unassigns inactive couriers (`rider_id = null`), resets status to `ready_for_pickup`, and appends an audit trail note (`[Auto-Reassigned: Inactive courier timeout]`).
   - Updated `fetchAvailableRiderJobs()` to proactively scan and release any order stuck in `out_for_delivery` for >15 minutes so orders never get indefinitely stranded.
   - Added `releaseDeliveryJob(orderId, reason)` allowing couriers to voluntarily drop accepted jobs (e.g., flat tire, vehicle breakdown, emergency) returning the order back to the courier pool.
-  - Added `isRebroadcast?: boolean` flag detected from audit notes, rendering a prominent `"⚠️ URGENT RE-BROADCAST (Immediate Courier Needed)"` badge in the available requests pool (`app/(mobile)/rider/index.tsx`).
-  - Added "Emergency Drop / Release Job ⚠️" button to the active delivery card at the `heading_to_store` stage.
+  - Added `isRebroadcast?: boolean` flag detected from audit notes, rendering a prominent `"âš ï¸ URGENT RE-BROADCAST (Immediate Courier Needed)"` badge in the available requests pool (`app/(mobile)/rider/index.tsx`).
+  - Added "Emergency Drop / Release Job âš ï¸" button to the active delivery card at the `heading_to_store` stage.
 
 - **Verified Customer No-Show Handling with Courier GPS**:
-  - Implemented `reportCustomerNoShow(orderId, gps, reason)` in `services/orders.ts`: cancels the delivery order atomically and permanently writes the courier's verified GPS coordinates `(lat° N, lng° E)` and timestamp to `orders.notes`.
-  - In `app/(mobile)/rider/index.tsx`: added "Report Customer No-Show 📍⚠️" action button at the `arrived` stage. Requests real-time location via `expo-location` (`Location.getCurrentPositionAsync`), confirms with courier, and submits verified coordinates to the backend.
-  - Updated Customer Tracking (`app/(mobile)/(tabs)/orders.tsx`): cancelled orders now display an explicit banner explaining the cancellation reason (`"⚠️ Delivery Cancelled — Customer No-Show"`), informing the customer that the courier arrived and verified GPS coordinates at their drop-off address.
+  - Implemented `reportCustomerNoShow(orderId, gps, reason)` in `services/orders.ts`: cancels the delivery order atomically and permanently writes the courier's verified GPS coordinates `(latÂ° N, lngÂ° E)` and timestamp to `orders.notes`.
+  - In `app/(mobile)/rider/index.tsx`: added "Report Customer No-Show ðŸ“âš ï¸" action button at the `arrived` stage. Requests real-time location via `expo-location` (`Location.getCurrentPositionAsync`), confirms with courier, and submits verified coordinates to the backend.
+  - Updated Customer Tracking (`app/(mobile)/(tabs)/orders.tsx`): cancelled orders now display an explicit banner explaining the cancellation reason (`"âš ï¸ Delivery Cancelled â€” Customer No-Show"`), informing the customer that the courier arrived and verified GPS coordinates at their drop-off address.
   - Updated Merchant Kitchen view (`app/(mobile)/merchant/index.tsx`): cancelled orders clearly show `"Cancelled: Customer No-Show (GPS Verified)"` with the full audit notes string, rose styling, and real-time courier reassignment indicators.
 
 - **Verification**:
@@ -2620,7 +2630,7 @@
   - Completely eliminated hardcoded "Kuya Mark", static phone numbers, and placeholder vehicle text.
 - **Accurate Delivery Wallet & Trips**:
   - Dynamically computed today's earnings (`todayEarnings`) and completed trips (`completedTrips`) from real completed deliveries in `public.orders` via `fetchRiderDeliveries()`.
-  - Replaced the arbitrary ₱620 / 7 trips mock baseline with true delivery earnings and trip counts.
+  - Replaced the arbitrary â‚±620 / 7 trips mock baseline with true delivery earnings and trip counts.
 - **Rider Route Guard & Authentication**:
   - Added strict route guard in `app/(mobile)/rider/index.tsx`: unauthenticated users or users without the `rider` role are redirected to `/(mobile)/auth/rider-login`.
   - Added native "Sign Out of Rider Account" action in the profile modal, properly clearing session and returning to portal.
@@ -2652,7 +2662,7 @@
   - Created standalone acrylic stand generator component using `toQR` to construct mathematical SVG QR matrix (zero heavy canvas dependencies).
   - Features dining table selector presets ("Counter Stand", "Table 1" - "Table 6", "Patio A", "Patio B") constructing deep-link QR payloads (`mff://check-in?storeId=...&table=...`).
   - Formatted in standard A6 acrylic stand dimensions with a 1-tap browser print trigger (`window.print()`).
-  - Wired into `app/(mobile)/merchant/index.tsx` Stand QR tab with an "Open Table Stand Generator (A6 Print) 🖨️" button.
+  - Wired into `app/(mobile)/merchant/index.tsx` Stand QR tab with an "Open Table Stand Generator (A6 Print) ðŸ–¨ï¸" button.
 - **Verification**:
   - `npm test`: 20/20 foundation unit tests passing.
   - `npm run typecheck`: 0 TypeScript errors across the entire codebase.
@@ -2665,22 +2675,22 @@
   - Implemented `parsePostGisPoint` using standard `Uint8Array` and `DataView` (zero external dependencies, 100% universal across React Native iOS/Android, Node, and Web).
   - Robustly extracts exact geographic latitude and longitude from PostGIS `geography(Point, 4326)` Hex EWKB strings (e.g., `0101000020E6100000...`), WKT strings (`POINT(lng lat)`), and GeoJSON coordinate arrays.
   - Aligned database stores to canonical Mati City coordinates:
-    - *Mama Letty's Karenderia* (Central): 6.9550° N, 126.2165° E
-    - *Mati Baywalk Seafood Grill* (Central): 6.9490° N, 126.2250° E
-    - *Subangan Street Grills* (Sainz): 6.9600° N, 126.2200° E
-    - *Dahican Beach Bites* (Dahican): 6.9180° N, 126.2750° E
-    - *Aling Nena's Kitchen* (Sainz): 6.9580° N, 126.2190° E
+    - *Mama Letty's Karenderia* (Central): 6.9550Â° N, 126.2165Â° E
+    - *Mati Baywalk Seafood Grill* (Central): 6.9490Â° N, 126.2250Â° E
+    - *Subangan Street Grills* (Sainz): 6.9600Â° N, 126.2200Â° E
+    - *Dahican Beach Bites* (Dahican): 6.9180Â° N, 126.2750Â° E
+    - *Aling Nena's Kitchen* (Sainz): 6.9580Â° N, 126.2190Â° E
 
 - **Mati City Geo-Serviceability & Road Travel Time Engine (`lib/geo-serviceability.ts`)**:
   - Defined canonical centroids for Mati City barangays: Central (Poblacion), Sainz, Matiao, Dahican, Badas, and Mayo.
   - Implemented `evaluateStoreDeliveryServiceability` which evaluates customer GPS coordinates against store delivery radius:
     - Standard city proper restaurants (Central, Sainz, Matiao, Badas): **6.0 km** coverage.
     - Coastal / Beach establishments (Dahican strip): **12.0 km** coverage.
-  - Rigorously distinguishes **straight-line Haversine distance** (e.g., `1.4 km straight-line`) from **estimated road route distance** (`1.25x` factor) and **realistic road travel time** (`~12–18 min road trip by motorcycle/tricycle` including a 10-minute order prep buffer).
+  - Rigorously distinguishes **straight-line Haversine distance** (e.g., `1.4 km straight-line`) from **estimated road route distance** (`1.25x` factor) and **realistic road travel time** (`~12â€“18 min road trip by motorcycle/tricycle` including a 10-minute order prep buffer).
   - Assigns semantic serviceability badges:
-    - 🛵 **Within Delivery Zone** (green pill with realistic road route ETA)
-    - 📍 **Outside Delivery Zone** (amber/rose warning with delivery limit explanation)
-    - 🏪 **Dine-In & Pickup Only** (for stores with merchant delivery disabled)
+    - ðŸ›µ **Within Delivery Zone** (green pill with realistic road route ETA)
+    - ðŸ“ **Outside Delivery Zone** (amber/rose warning with delivery limit explanation)
+    - ðŸª **Dine-In & Pickup Only** (for stores with merchant delivery disabled)
 
 - **Interactive Explore Screen Dynamic Map Refactor (`app/(mobile)/(tabs)/map.tsx`)**:
   - Eliminated static mock arrays and hardcoded CSS pin percentages.
@@ -2727,13 +2737,13 @@
 ## Guest Mode Orders Tab & Member Privileges Showcase (2026-10-01)
 
 - **Registered Member Privileges Showcase Added to Guest Profile (`app/(mobile)/(tabs)/profile.tsx`)**:
-  - Implemented a prominent, high-converting "MEMBER PRIVILEGES 🌟" showcase card displayed exclusively to Guest Users (`!isLoggedIn`).
+  - Implemented a prominent, high-converting "MEMBER PRIVILEGES ðŸŒŸ" showcase card displayed exclusively to Guest Users (`!isLoggedIn`).
   - Highlights the 5 core privileges and benefits of becoming a registered Mati foodie:
-    1. 🛵 **Live Order Tracking & Dedicated Orders Tab**: Real-time kitchen-to-doorstep tracking with 4-digit PIN verification.
-    2. 📅 **Dine-in Table Reservations**: Advance seating reservations at top Mati dining spots (Baywalk, Dahican) with zero line waiting.
-    3. 💬 **Community Food Reviews & Photos**: Sharing dish reviews, rating local karenderias, and connecting with local diners.
-    4. ✨ **QR Check-in & Smart Recommendations**: In-store QR code stand scanning unlocking personalized dish recommendations and "#1 Most Visited" spots.
-    5. 📍 **Saved Delivery Addresses & Fast Checkout**: Preserving default Mati barangay and delivery landmarks for 1-tap checkout.
+    1. ðŸ›µ **Live Order Tracking & Dedicated Orders Tab**: Real-time kitchen-to-doorstep tracking with 4-digit PIN verification.
+    2. ðŸ“… **Dine-in Table Reservations**: Advance seating reservations at top Mati dining spots (Baywalk, Dahican) with zero line waiting.
+    3. ðŸ’¬ **Community Food Reviews & Photos**: Sharing dish reviews, rating local karenderias, and connecting with local diners.
+    4. âœ¨ **QR Check-in & Smart Recommendations**: In-store QR code stand scanning unlocking personalized dish recommendations and "#1 Most Visited" spots.
+    5. ðŸ“ **Saved Delivery Addresses & Fast Checkout**: Preserving default Mati barangay and delivery landmarks for 1-tap checkout.
   - Features quick-action CTAs: 1-tap "Create Free Account in 30 Seconds" and "Sign In to Your Account".
   - Automatically hidden when an authenticated session is active (`isLoggedIn === true`).
 - **Personalization & Delivery Sections Exclusively for Authenticated Customers (`app/(mobile)/(tabs)/profile.tsx`)**:
@@ -2877,7 +2887,7 @@ The platform has completely transitioned from in-memory prototypes and mock data
   - Profile screen (`app/(mobile)/(tabs)/profile.tsx`) supports interactive Display Name and Phone Number edits persisted directly to the remote `profiles` table via `services/auth.ts`.
 - **World-Class Foodie App Registration & Sign-In Standards (Uber Eats / Foodpanda / Grab UI)**:
   - Added password visibility toggles (`eye-outline` / `eye-off-outline`) across Customer, Merchant, and Rider authentication screens.
-  - Integrated Philippine mobile phone number support with `+63` 🇵🇭 country prefix pill and auto-formatting (`formatPhilippineDisplay`, `cleanPhilippineNumber`).
+  - Integrated Philippine mobile phone number support with `+63` ðŸ‡µðŸ‡­ country prefix pill and auto-formatting (`formatPhilippineDisplay`, `cleanPhilippineNumber`).
   - Added live password strength validation indicator with 12+ character requirement chips.
   - Designed interactive 6-digit OTP verification screen with 6 digit boxes, auto-focus, and a 60-second resend cooldown timer.
   - Added explicit Terms of Service and Privacy Policy agreement disclosures.
@@ -2904,7 +2914,7 @@ The platform has completely transitioned from in-memory prototypes and mock data
   - `GuestGateModal.tsx`: Added `Pressable` backdrop tap-outside dismissal and status bar translucency.
 - **Feed / Community Screen Brand Unification (`app/(mobile)/(tabs)/community.tsx`)**:
   - Unified the entire Feed page with the Mati brand theme (`#EA5410` warm orange, `#111827` charcoal, rounded-3xl cards).
-  - Guest Experience: Added a clean "Mati Foodie Community 🍽️" welcome card with "GUEST MODE" chip, 1-tap "Sign In" header pill, and protected interaction gates. Guests can browse reviews and comments freely without friction.
+  - Guest Experience: Added a clean "Mati Foodie Community ðŸ½ï¸" welcome card with "GUEST MODE" chip, 1-tap "Sign In" header pill, and protected interaction gates. Guests can browse reviews and comments freely without friction.
   - Registered User Experience: Personalized interactive compose card ("What did you eat in Mati, [Name]?"), avatar badge, and 1-tap "Write Review" button.
   - Replaced wireframe cartoon placeholders with high-resolution food photography across all community review posts (`mock/posts.ts`), complete with full-bleed photo cards, subtle dark overlays, and camera caption tags.
   - Upgraded "Share Food Review" and "Comments" modals to native `BottomSheetModal` with smooth fade backdrops, tap-outside dismissal, brand orange rating stars, restaurant chips, and send buttons.
@@ -2912,7 +2922,7 @@ The platform has completely transitioned from in-memory prototypes and mock data
 - **Explore / Map Screen Brand Unification (`app/(mobile)/(tabs)/map.tsx`)**:
   - Brand header with "MATI EXPLORE" tag, view mode toggle ("Map" / "List"), live GPS locate button, and 1-tap "Sign In" header pill for guests.
   - Added live GPS location strip with blue pulsing indicator and `{openCount} open near you` status pill.
-  - Enhanced Mati map visualization with landmarks (Pujada Bay 🌊, Dahican Beach 🏖️, Mati City Hall 🏛️, Subangan Museum 🏛️), GPS "YOU ARE HERE" pin with pulsing radar ring, and brand orange selected pins with distance tags.
+  - Enhanced Mati map visualization with landmarks (Pujada Bay ðŸŒŠ, Dahican Beach ðŸ–ï¸, Mati City Hall ðŸ›ï¸, Subangan Museum ðŸ›ï¸), GPS "YOU ARE HERE" pin with pulsing radar ring, and brand orange selected pins with distance tags.
   - Floating bottom card for selected restaurant featuring real food photography thumbnail, rating, open status, and direct buttons to `View Details & Menu` or `Route`.
   - Proximity-sorted List view with high-res food photos, delivery fee badges, and Guest Mode discovery banner.
   - Embedded `RestaurantProfileSheet`, `CheckoutSheet`, `ReservationSheet`, and `GuestGateModal` directly on the Explore screen so users can view menus, order COD, and book tables without navigating away.
@@ -2931,7 +2941,7 @@ The platform has completely transitioned from in-memory prototypes and mock data
   - Overhauled the authenticated welcome screen ([AccountScreen.tsx](file:///e:/Documents/Capstone/MFF_2%20-%20Copy/components/auth/AccountScreen.tsx)):
     - Replaced the pale green card and dark green button with a 5-star welcome card featuring an `ACTIVE SESSION` badge, `#111827` avatar with verified account badge, and warm `#EA5410` action button ("Start Exploring Mati Food").
     - Added secondary quick action ("View Orders & Table Bookings") and an explicit "Switch Account or Sign Out" button.
-    - Fixed the broken arrow glyph (`→`) that rendered as `'n` on Android devices by replacing it with a typed `<Ionicons name="arrow-forward" size={14} color="#6b7280" />` component.
+    - Fixed the broken arrow glyph (`â†’`) that rendered as `'n` on Android devices by replacing it with a typed `<Ionicons name="arrow-forward" size={14} color="#6b7280" />` component.
     - Conditioned the "Continue browsing as Guest" link to only render when the user is actually unauthenticated.
   - Overhauled [AccountForm.tsx](file:///e:/Documents/Capstone/MFF_2%20-%20Copy/components/auth/AccountForm.tsx):
     - Replaced all legacy emerald green branding (`bg-emerald-700`, `text-emerald-700`, `border-emerald-700`) with warm orange (`#EA5410`).
@@ -2945,8 +2955,8 @@ The platform has completely transitioned from in-memory prototypes and mock data
     - Updated bottom dock with full-width CTA to browse restaurants.
     - Updated `app/(web)/auth/verification.tsx` to link to `/portal`.
 - **Driver Registration & Sign In Layout Alignment with Store Admin (`app/(mobile)/auth/*`)**:
-  - `rider-register.tsx`: Cleaned up to mirror the Store Admin Registration Page (`store-register.tsx`) layout directly — removed the overkill Honda Click banner and preset chips in favor of clean, standardized input cards on `max-w-[920px]` responsive canvas (`bg-[#F8FAFC]`) with top navigation strip (`Back to Home` + MFF logo).
-  - `rider-login.tsx`: Overhauled to mirror Store Admin's Sign In Page (`store-login.tsx`) — two-column responsive desktop layout (`max-w-[1160px]`), compact left column with clean login card (`Back to Home` pill, MFF logo, email & password inputs with icons, `#EA5410` primary button, `Apply to deliver` link), and right column with dedicated courier delivery showcase artwork (`assets/rider-bg.jpg`).
+  - `rider-register.tsx`: Cleaned up to mirror the Store Admin Registration Page (`store-register.tsx`) layout directly â€” removed the overkill Honda Click banner and preset chips in favor of clean, standardized input cards on `max-w-[920px]` responsive canvas (`bg-[#F8FAFC]`) with top navigation strip (`Back to Home` + MFF logo).
+  - `rider-login.tsx`: Overhauled to mirror Store Admin's Sign In Page (`store-login.tsx`) â€” two-column responsive desktop layout (`max-w-[1160px]`), compact left column with clean login card (`Back to Home` pill, MFF logo, email & password inputs with icons, `#EA5410` primary button, `Apply to deliver` link), and right column with dedicated courier delivery showcase artwork (`assets/rider-bg.jpg`).
 - **Driver Registration Live Password Validator & Confirmation (`app/(mobile)/auth/rider-register.tsx`)**:
   - Integrated `AnimatedRulePhrase` and `LivePasswordSentence` (using `evaluateMerchantPassword` from `services/merchant-registration.ts`) providing real-time animated requirement tracking (`12+ characters`, `uppercase`, `lowercase`, `a number.`, and no edge spaces) as the driver types.
   - Added live `Passwords match.` / `Passwords do not match.` indicator on the Confirm Password field.
@@ -3160,7 +3170,7 @@ Current Explore logic requests GPS and calculates Haversine distance to
 hardcoded restaurant coordinates.
 
 **Target:** - persisted PostGIS store locations - map implementation -
-serviceability/delivery zones - road routing/ETA (e.g. OSRM or chosen
+serviceability/delivery zones - road routing/ETA (e.g.Â OSRM or chosen
 provider) - graceful permission/offline behavior
 
 ### P1 --- Automated quality gates
@@ -3276,3 +3286,4 @@ diary.
 **Known issues** - ...
 
 **Next** 1. ... 2. ... 3. ...
+

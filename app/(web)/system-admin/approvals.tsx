@@ -17,12 +17,13 @@ import {
   fetchAdminRiderApplicationsWithStatus,
   setStoreApproval,
   setStoreSuspended,
-  setRiderApproval,
+  reviewRiderApplication,
   subscribeToAdminStores,
   subscribeToAdminUsers,
   getRiderApplicationStatus as getEffectiveRiderStatus,
   type StoreApplication,
   type RiderApplicationItem,
+  type RiderApplicationDecision,
 } from "../../../services/admin";
 import { getStoreApprovalTheme } from "../../../lib/status-tokens";
 import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
@@ -75,27 +76,31 @@ export default function ApprovalsPage() {
     };
   }, []);
 
-  const handleRiderAction = async (riderId: string, approve: boolean) => {
+  const handleRiderAction = async (riderId: string, decision: RiderApplicationDecision) => {
     setProcessingId(riderId);
     try {
-      const res = await setRiderApproval(riderId, approve);
+      const res = await reviewRiderApplication(riderId, decision);
       if (res.success) {
         setRiderApplications((prev) =>
           prev.map((r) =>
             r.id === riderId
               ? {
                   ...r,
-                  account_status: approve ? "active" : "suspended",
-                  is_approved_rider: approve,
+                  account_status: decision === "approved" ? "active" : "suspended",
+                  is_approved_rider: decision === "approved",
+                  rider_application_status: decision,
                 }
               : r
           )
         );
         setBanner({
-          type: approve ? "success" : "info",
-          message: approve
-            ? "Rider application approved and courier dispatch access activated."
-            : "Rider account suspended from active delivery dispatches.",
+          type: decision === "approved" ? "success" : decision === "rejected" ? "error" : "info",
+          message:
+            decision === "approved"
+              ? "Rider application approved and courier dispatch access activated."
+              : decision === "rejected"
+                ? "Rider application rejected. The rider will be notified when they sign in."
+                : "Rider account suspended from active delivery dispatches.",
         });
       } else {
         setBanner({
@@ -549,19 +554,30 @@ export default function ApprovalsPage() {
                         {isActive ? (
                           <Pressable
                             disabled={isProcessing}
-                            onPress={() => handleRiderAction(rider.id, false)}
+                            onPress={() => handleRiderAction(rider.id, "suspended")}
                             className="h-8 px-3 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                           >
                             <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
                           </Pressable>
                         ) : (
-                          <Pressable
-                            disabled={isProcessing}
-                            onPress={() => handleRiderAction(rider.id, true)}
-                            className="h-8 px-3 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors items-center justify-center shadow-2xs cursor-pointer"
-                          >
-                            <Text className="text-white font-bold text-[11px]">Approve Courier</Text>
-                          </Pressable>
+                          <>
+                            {riderStatus === "pending" && (
+                              <Pressable
+                                disabled={isProcessing}
+                                onPress={() => handleRiderAction(rider.id, "rejected")}
+                                className="h-8 px-3 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
+                              >
+                                <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
+                              </Pressable>
+                            )}
+                            <Pressable
+                              disabled={isProcessing}
+                              onPress={() => handleRiderAction(rider.id, "approved")}
+                              className="h-8 px-3 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors items-center justify-center shadow-2xs cursor-pointer"
+                            >
+                              <Text className="text-white font-bold text-[11px]">Approve Courier</Text>
+                            </Pressable>
+                          </>
                         )}
                       </View>
                     </View>

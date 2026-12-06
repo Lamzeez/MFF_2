@@ -111,9 +111,10 @@ export default function MobileRiderMode() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { identity, status, logoutToGuest, updateProfile } = useSession("rider");
+  const { identity, status, error: sessionError, logoutToGuest, updateProfile } = useSession("rider");
   const { showError, showSuccess, showPrompt } = usePrompt();
   const isLoading = status === "loading";
+  const [sessionNoticeShown, setSessionNoticeShown] = useState(false);
 
   const [editingRiderProfile, setEditingRiderProfile] = useState(false);
   const [editRiderName, setEditRiderName] = useState("");
@@ -951,6 +952,38 @@ export default function MobileRiderMode() {
       <SafeAreaView className="flex-1 bg-white items-center justify-center p-6">
         <ActivityIndicator size="large" color="#EA5410" />
         <Text className="text-xs text-gray-500 font-semibold mt-3">Loading Rider Dispatch...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  // If an admin rejected/suspended this courier while the session is active,
+  // the session store surfaces an error (account blocked / role removed). Show a
+  // clear prompt and return to the rider login screen.
+  if (status === "error" && !sessionNoticeShown) {
+    setSessionNoticeShown(true);
+    const msg = (sessionError || "").toLowerCase();
+    const isReviewBlock = msg.includes("cannot access signed-in features") || msg.includes("not authorized");
+    void (async () => {
+      try {
+        await logoutToGuest();
+      } catch {
+        // ignore; redirect still happens
+      } finally {
+        if (isReviewBlock) {
+          showError(
+            "Courier Access Updated",
+            "Your courier application was not approved or your account is suspended. Please contact the Mati FoodFinder admin team for assistance."
+          );
+        } else {
+          showError("Session Error", sessionError || "Please sign in again.");
+        }
+        router.replace("/(mobile)/auth/rider-login");
+      }
+    })();
+    return (
+      <SafeAreaView className="flex-1 bg-white items-center justify-center p-6">
+        <ActivityIndicator size="large" color="#EA5410" />
+        <Text className="text-xs text-gray-500 font-semibold mt-3">Checking account status...</Text>
       </SafeAreaView>
     );
   }

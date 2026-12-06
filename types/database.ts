@@ -1017,7 +1017,11 @@ isOneToOne: false
     license_document_url: string;
     license_back_document_url: string;
     vehicle_document_url: string;
+    rider_application_status: string;
   }[]
+                           },
+"admin_review_rider_application":
+{ Args: { target_user: string; decision: string }; Returns: undefined
                            },
 "admin_get_platform_metrics":
 { Args: Record<PropertyKey, never>; Returns: {
