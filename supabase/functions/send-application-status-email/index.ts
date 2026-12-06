@@ -43,114 +43,73 @@ function buildEmailContent(
 
   const copyMap: Record<
     ApplicationStatus,
-    { subject: string; badge: string; badgeBg: string; badgeColor: string; heading: string; body: string }
+    { subject: string; heading: string; body: string }
   > = {
     approved: {
       subject: isStore
-        ? `Approved: ${subjectName} is now live on Mati FoodFinder`
-        : "Approved: Your Mati FoodFinder Courier Application",
-      badge: "APPROVED",
-      badgeBg: "#ECFDF5",
-      badgeColor: "#047857",
+        ? `${subjectName} is approved on Mati FoodFinder`
+        : "Your Mati FoodFinder courier application is approved",
       heading: isStore
-        ? `Welcome aboard, ${safeSubjectName}!`
-        : "Your courier application is approved!",
+        ? `${safeSubjectName} is approved`
+        : "Your courier application is approved",
       body: isStore
-        ? `Great news, ${safeRecipient}! Your store application for <strong>${safeSubjectName}</strong> has been approved by System Administration. You can now sign in to your Merchant Dashboard to manage your menu, hours, and incoming orders.`
-        : `Great news, ${safeRecipient}! Your Mati FoodFinder delivery courier application has been approved. You can now sign in to the Courier Portal to go online and accept deliveries in Mati City.`,
+        ? `Hi ${safeRecipient}, your store application for ${safeSubjectName} has been approved. You can now sign in to your Merchant Dashboard to manage your menu, hours, and orders.`
+        : `Hi ${safeRecipient}, your Mati FoodFinder courier application has been approved. You can now sign in to the Courier Portal to go online and accept deliveries.`,
     },
     rejected: {
       subject: isStore
-        ? `Application Update: ${subjectName} on Mati FoodFinder`
-        : "Update on Your Mati FoodFinder Courier Application",
-      badge: "REJECTED",
-      badgeBg: "#FEF2F2",
-      badgeColor: "#B91C1C",
+        ? `Update on ${subjectName} on Mati FoodFinder`
+        : "Update on your Mati FoodFinder courier application",
       heading: `Update on your ${roleLabel.toLowerCase()} application`,
       body: isStore
-        ? `Hi ${safeRecipient}, after reviewing your submission for <strong>${safeSubjectName}</strong>, our team was unable to approve the store application at this time. Please ensure your storefront details and verification permit are clear and accurate, or contact Mati FoodFinder support for assistance.`
-        : `Hi ${safeRecipient}, after reviewing your courier registration, our team was unable to approve your application at this time. Please ensure your driver's license (front & back) and vehicle OR/CR are clear and valid, or contact Mati FoodFinder support for assistance.`,
+        ? `Hi ${safeRecipient}, we were unable to approve your store application for ${safeSubjectName} at this time. Please make sure your storefront details and permit photo are clear and accurate.`
+        : `Hi ${safeRecipient}, we were unable to approve your courier application at this time. Please make sure your driver's license (front and back) and vehicle OR/CR are clear and valid.`,
     },
     suspended: {
       subject: isStore
-        ? `Account Notice: ${subjectName} has been suspended`
+        ? `${subjectName} has been suspended on Mati FoodFinder`
         : isUser
-          ? "Account Notice: Your Mati FoodFinder Account Has Been Suspended"
-          : "Account Notice: Your Mati FoodFinder Courier Account",
-      badge: "SUSPENDED",
-      badgeBg: "#FFFBEB",
-      badgeColor: "#B45309",
+          ? "Your Mati FoodFinder account has been suspended"
+          : "Your Mati FoodFinder courier account has been suspended",
       heading: isStore
         ? `${safeSubjectName} has been suspended`
         : isUser
           ? "Your account has been suspended"
           : "Your courier account has been suspended",
       body: isStore
-        ? `Hi ${safeRecipient}, your store <strong>${safeSubjectName}</strong> has been temporarily suspended by System Administration and hidden from customer discovery. Please reach out to Mati FoodFinder support if you have questions.`
+        ? `Hi ${safeRecipient}, your store ${safeSubjectName} has been temporarily suspended and hidden from discovery. Reply to this email if you have questions.`
         : isUser
-          ? `Hi ${safeRecipient}, your Mati FoodFinder account has been temporarily suspended by System Administration. Please reach out to Mati FoodFinder support if you have questions.`
-          : `Hi ${safeRecipient}, your Mati FoodFinder courier account has been temporarily suspended from active delivery dispatches. Please reach out to Mati FoodFinder support if you have questions.`,
+          ? `Hi ${safeRecipient}, your Mati FoodFinder account has been temporarily suspended. Reply to this email if you have questions.`
+          : `Hi ${safeRecipient}, your Mati FoodFinder courier account has been temporarily suspended from active deliveries. Reply to this email if you have questions.`,
     },
     restored: {
       subject: isStore
-        ? `Restored: ${subjectName} is active again on Mati FoodFinder`
+        ? `${subjectName} is active again on Mati FoodFinder`
         : isUser
-          ? "Restored: Your Mati FoodFinder Account Is Active Again"
-          : "Restored: Your Mati FoodFinder Courier Account",
-      badge: "RESTORED",
-      badgeBg: "#ECFDF5",
-      badgeColor: "#047857",
+          ? "Your Mati FoodFinder account has been restored"
+          : "Your Mati FoodFinder courier account has been restored",
       heading: isStore
         ? `${safeSubjectName} has been restored`
         : isUser
           ? "Your account has been restored"
           : "Your courier account has been restored",
       body: isStore
-        ? `Good news, ${safeRecipient}! Your store <strong>${safeSubjectName}</strong> has been restored by System Administration and can resume normal operations on Mati FoodFinder.`
+        ? `Hi ${safeRecipient}, your store ${safeSubjectName} has been restored on Mati FoodFinder and can resume normal operations.`
         : isUser
-          ? `Good news, ${safeRecipient}! Your Mati FoodFinder account has been restored by System Administration. You can sign back in anytime.`
-          : `Good news, ${safeRecipient}! Your Mati FoodFinder courier account has been restored. You can sign back in to the Courier Portal to resume accepting deliveries.`,
+          ? `Hi ${safeRecipient}, your Mati FoodFinder account has been restored. You can sign back in anytime.`
+          : `Hi ${safeRecipient}, your Mati FoodFinder courier account has been restored. You can sign back in to the Courier Portal to resume accepting deliveries.`,
     },
     deleted: {
-      subject: "Account Notice: Your Mati FoodFinder Account Has Been Deleted",
-      badge: "DELETED",
-      badgeBg: "#FEF2F2",
-      badgeColor: "#B91C1C",
+      subject: "Your Mati FoodFinder account has been deleted",
       heading: "Your account has been deleted",
-      body: `Hi ${safeRecipient}, your Mati FoodFinder account has been permanently deleted by System Administration. If you believe this was a mistake, please contact Mati FoodFinder support.`,
+      body: `Hi ${safeRecipient}, your Mati FoodFinder account has been removed. Reply to this email if you have questions.`,
     },
   };
 
   const info = copyMap[status];
 
-  const text = `${info.heading.replace(/<[^>]+>/g, "")}\n\n${info.body.replace(/<[^>]+>/g, "")}\n\n— Mati FoodFinder`;
-  const html = `
-<!DOCTYPE html>
-<html>
-  <body style="margin:0;padding:0;background-color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#111827;">
-    <table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px;">
-      <tr>
-        <td align="center">
-          <table width="100%" cellpadding="0" cellspacing="0" style="max-width:540px;background-color:#FFFFFF;border:1px solid #E5E7EB;border-radius:16px;overflow:hidden;">
-            <tr>
-              <td style="padding:24px 28px;border-bottom:1px solid #F3F4F6;background-color:#FFFFFF;">
-                <span style="font-size:16px;font-weight:800;color:#EA5410;letter-spacing:-0.2px;">Mati FoodFinder</span>
-                <span style="display:inline-block;margin-left:10px;padding:3px 10px;border-radius:999px;font-size:10px;font-weight:700;background-color:${info.badgeBg};color:${info.badgeColor};vertical-align:middle;">${info.badge}</span>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:28px;">
-                <h1 style="margin:0 0 12px;font-size:19px;font-weight:700;color:#111827;">${info.heading}</h1>
-                <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#4B5563;">${info.body}</p>
-                <p style="margin:0;font-size:12px;color:#9CA3AF;">This is an automated status notice from Mati FoodFinder System Administration.</p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`.trim();
+  const text = `${info.heading}\n\n${info.body}\n\nMati FoodFinder`;
+  const html = `<h2>${info.heading}</h2>\n<p>${info.body}</p>\n<p>Mati FoodFinder</p>`;
 
   return { subject: info.subject, text, html };
 }
@@ -322,6 +281,7 @@ serve(async (req) => {
 
     const info = await transporter.sendMail({
       from: fromEmail,
+      replyTo: smtpUser,
       to: recipientEmail,
       subject: emailContent.subject,
       text: emailContent.text,
