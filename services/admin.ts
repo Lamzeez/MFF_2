@@ -188,11 +188,16 @@ export async function deleteAdminUser(userId: string): Promise<{
 }> {
   try {
     const supabase = getSupabaseClient("admin");
-    const { data: userProfile } = await supabase
-      .from("profiles")
-      .select("email, display_name")
-      .eq("id", userId)
-      .maybeSingle();
+    let recipientEmail: string | undefined;
+    let recipientName: string | undefined;
+    const { data: adminUsers } = await supabase.rpc("admin_list_users");
+    if (Array.isArray(adminUsers)) {
+      const target = (adminUsers as Array<{ id?: string; email?: string; display_name?: string }>).find(
+        (u) => u.id === userId
+      );
+      if (target?.email) recipientEmail = target.email;
+      if (target?.display_name) recipientName = target.display_name;
+    }
 
     const { data, error } = await supabase.rpc("admin_delete_user", {
       target_user: userId,
@@ -200,13 +205,13 @@ export async function deleteAdminUser(userId: string): Promise<{
     if (error) {
       return { success: false, error: error.message };
     }
-    if (userProfile?.email) {
+    if (recipientEmail) {
       void notifyApplicationStatusEmail({
         applicantType: "user",
         status: "deleted",
         targetId: userId,
-        recipientEmail: userProfile.email,
-        recipientName: userProfile.display_name || undefined,
+        recipientEmail,
+        recipientName,
       });
     }
     return {

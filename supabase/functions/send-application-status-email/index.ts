@@ -178,21 +178,21 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 
     const authHeader = req.headers.get("Authorization") || "";
-    if (!authHeader) {
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!token) {
       return new Response(JSON.stringify({ error: "Missing Authorization header." }), {
         status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    // Verify caller identity using their JWT
-    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: authHeader } },
-    });
+    const adminClient = createClient(supabaseUrl, supabaseServiceKey);
+
+    // Verify caller identity using their explicit JWT
     const {
       data: { user: caller },
       error: authError,
-    } = await userClient.auth.getUser();
+    } = await adminClient.auth.getUser(token);
 
     if (authError || !caller) {
       return new Response(JSON.stringify({ error: "Unauthorized." }), {
@@ -201,17 +201,13 @@ serve(async (req) => {
       });
     }
 
-    const adminClient = createClient(supabaseUrl, supabaseServiceKey);
+    // Verify caller holds the admin platform role via private.require_admin()-guarded RPC
+    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    });
+    const { error: roleError } = await userClient.rpc("admin_get_platform_metrics");
 
-    // Ensure caller holds the admin platform role
-    const { data: adminRole, error: roleError } = await adminClient
-      .from("platform_roles")
-      .select("role")
-      .eq("user_id", caller.id)
-      .eq("role", "admin")
-      .maybeSingle();
-
-    if (roleError || !adminRole) {
+    if (roleError) {
       return new Response(JSON.stringify({ error: "Admin privileges required." }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -275,27 +271,24 @@ serve(async (req) => {
         if (membership?.user_id) {
           const { data: ownerProfile } = await adminClient
             .from("profiles")
-            .select("display_name, email")
+            .select("display_name")
             .eq("id", membership.user_id)
             .maybeSingle();
 
           if (ownerProfile?.display_name) {
             recipientName = ownerProfile.display_name;
           }
-          recipientEmail = ownerProfile?.email || null;
 
-          if (!recipientEmail) {
-            const { data: authUser } = await adminClient.auth.admin.getUserById(
-              membership.user_id
-            );
-            recipientEmail = authUser?.user?.email || null;
-          }
+          const { data: authUser } = await adminClient.auth.admin.getUserById(
+            membership.user_id
+          );
+          recipientEmail = authUser?.user?.email || null;
         }
       }
     } else if (!recipientEmail) {
       const { data: profileRow } = await adminClient
         .from("profiles")
-        .select("display_name, email")
+        .select("display_name")
         .eq("id", targetId)
         .maybeSingle();
 
@@ -303,12 +296,9 @@ serve(async (req) => {
         recipientName = profileRow.display_name;
         subjectName = profileRow.display_name;
       }
-      recipientEmail = profileRow?.email || null;
 
-      if (!recipientEmail) {
-        const { data: authUser } = await adminClient.auth.admin.getUserById(targetId);
-        recipientEmail = authUser?.user?.email || null;
-      }
+      const { data: authUser } = await adminClient.auth.admin.getUserById(targetId);
+      recipientEmail = authUser?.user?.email || null;
     }
 
     if (!recipientEmail) {
