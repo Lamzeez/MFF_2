@@ -7,6 +7,7 @@ import {
   Pressable,
   ScrollView,
   Share,
+  StyleSheet,
   Text,
   TextInput,
   useWindowDimensions,
@@ -95,6 +96,17 @@ import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFil
 import { playKitchenChimeAudio } from "../../../lib/kitchen-audio";
 import type { FoodItem } from "../../../types/restaurant";
 import type { OrderStatus } from "../../../types/order";
+
+function formatPlainOrderNote(raw?: string | null): string {
+  if (!raw) return "";
+  return raw
+    .replace(/\]\s*\[/g, "\n")
+    .replace(/[\[\]]/g, "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n");
+}
 
 export const ORDER_DECLINE_REASONS = [
   "Ingredients out of stock",
@@ -1183,11 +1195,9 @@ export default function StoreDashboardOverview() {
           <View className="px-4 py-3.5 border-b border-gray-100">
             <View className="flex-row justify-between items-center gap-2 mb-2.5">
               <Text className="text-sm font-bold text-gray-900">Live Kitchen Queue</Text>
-              <View className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-100">
-                <Text className="text-[11px] font-semibold text-[#EA5410] tabular-nums">
-                  {activeOrders.length} Active
-                </Text>
-              </View>
+              <Text className="text-[11px] font-semibold text-[#EA5410] tabular-nums">
+                {activeOrders.length} Active
+              </Text>
             </View>
 
             {/* Compact Single-Row Search (Left) & Filter (Right) */}
@@ -1379,12 +1389,11 @@ export default function StoreDashboardOverview() {
                         </View>
                       </View>
 
-                      {/* Customer Cooking / Special Instruction Callout (Internal audit tags stripped) */}
+                      {/* Customer Cooking / Special Instruction Callout (Plain human-readable) */}
                       {customerNote && order.status !== "cancelled" ? (
-                        <View className="mt-2 bg-amber-50/80 border border-amber-200/80 px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5">
-                          <Ionicons name="chatbubble-ellipses-outline" size={12} color="#B45309" />
-                          <Text className="text-[11px] text-amber-900 font-medium flex-1" numberOfLines={2}>
-                            {customerNote}
+                        <View className="mt-2 bg-amber-50/80 border border-amber-200/80 px-2.5 py-1.5 rounded-lg">
+                          <Text className="text-[11px] text-amber-900 font-medium leading-4">
+                            {formatPlainOrderNote(customerNote)}
                           </Text>
                         </View>
                       ) : null}
@@ -1396,63 +1405,41 @@ export default function StoreDashboardOverview() {
                           <Text className="text-[11px] text-rose-800 font-medium flex-1" numberOfLines={2}>
                             {order.notes.startsWith("[Store Declined:")
                               ? order.notes.replace("[Store Declined:", "Reason:").replace(/\]$/, "")
-                              : `Reason: ${order.notes}`}
-                          </Text>
-                        </View>
-                      ) : null}
-
-                      {order.podImageUrl ? (
-                        <View className="flex-row items-center gap-1 mt-2 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md self-start">
-                          <Ionicons name="camera-outline" size={11} color="#047857" />
-                          <Text className="text-[10px] font-semibold text-emerald-800">
-                            Drop-off photo on file
+                              : `Reason: ${formatPlainOrderNote(order.notes)}`}
                           </Text>
                         </View>
                       ) : null}
                     </Pressable>
 
-                    {/* Clean Status + Receipt Strip */}
-                    <View className="mt-2.5 px-2.5 py-1.5 rounded-lg bg-gray-50 border border-gray-200/70 flex-row items-center justify-between gap-2">
-                      <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
+                    {/* Clean Status Strip (Click to open Receipt) */}
+                    <Pressable
+                      onPress={() => setViewingTicketOrder(order)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Open order receipt"
+                      className="mt-2.5 px-2.5 py-1.5 rounded-lg bg-gray-50 border border-gray-200/70 flex-row items-center gap-1.5 cursor-pointer hover:bg-gray-100/70"
+                    >
+                      {order.status === "ready_for_pickup" && !order.riderId && order.fulfillmentType !== "pickup" ? (
+                        <Ionicons name="time-outline" size={13} color="#B45309" />
+                      ) : order.riderId || order.status === "out_for_delivery" ? (
                         <Ionicons
-                          name={
-                            order.status === "ready_for_pickup" && !order.riderId && order.fulfillmentType !== "pickup"
-                              ? "time-outline"
-                              : order.riderId || order.status === "out_for_delivery"
-                                ? "bicycle-outline"
-                                : "receipt-outline"
-                          }
+                          name="bicycle-outline"
                           size={13}
-                          color={
-                            order.status === "ready_for_pickup" && !order.riderId && order.fulfillmentType !== "pickup"
-                              ? "#B45309"
-                              : order.riderId
-                                ? "#059669"
-                                : "#6B7280"
-                          }
+                          color={order.riderId ? "#059669" : "#6B7280"}
                         />
-                        <Text
-                          className={`text-[11px] font-semibold flex-1 ${
-                            order.status === "ready_for_pickup" && !order.riderId && order.fulfillmentType !== "pickup"
-                              ? "text-amber-800"
-                              : order.riderId
-                                ? "text-emerald-700"
-                                : "text-gray-600"
-                          }`}
-                          numberOfLines={1}
-                        >
-                          {dispatchSummary}
-                        </Text>
-                      </View>
-
-                      <Pressable
-                        onPress={() => setViewingTicketOrder(order)}
-                        className="flex-row items-center gap-0.5 pl-2 cursor-pointer shrink-0"
+                      ) : null}
+                      <Text
+                        className={`text-[11px] font-semibold flex-1 ${
+                          order.status === "ready_for_pickup" && !order.riderId && order.fulfillmentType !== "pickup"
+                            ? "text-amber-800"
+                            : order.riderId
+                              ? "text-emerald-700"
+                              : "text-gray-600"
+                        }`}
+                        numberOfLines={1}
                       >
-                        <Text className="text-[11px] font-semibold text-gray-700">Receipt</Text>
-                        <Ionicons name="chevron-forward" size={12} color="#6B7280" />
-                      </Pressable>
-                    </View>
+                        {dispatchSummary}
+                      </Text>
+                    </Pressable>
 
                     {/* Balanced Action Buttons Row */}
                     {order.status === "placed" && (
@@ -1623,11 +1610,9 @@ export default function StoreDashboardOverview() {
         <View className="pb-3.5 border-b border-gray-100 mb-3.5">
           <View className="flex-row justify-between items-center gap-2 mb-2.5">
             <Text className="text-sm font-bold text-gray-900">Table Bookings</Text>
-            <View className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-100">
-              <Text className="text-[11px] font-semibold text-[#EA5410] tabular-nums">
-                {pendingReservationsCount} Active
-              </Text>
-            </View>
+            <Text className="text-[11px] font-semibold text-[#EA5410] tabular-nums">
+              {pendingReservationsCount} Active
+            </Text>
           </View>
 
           {/* Compact Single-Row Search (Left) & Filter (Right) */}
@@ -2007,6 +1992,12 @@ export default function StoreDashboardOverview() {
         onRequestClose={() => setViewingTicketOrder(null)}
       >
         <View className="flex-1 bg-black/55 justify-center items-center p-4">
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setViewingTicketOrder(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Close receipt"
+          />
           {viewingTicketOrder ? (
             <View className="bg-white rounded-2xl w-full max-w-lg border border-gray-200 shadow-2xl overflow-hidden max-h-[90vh]">
               {/* Chit Header */}
@@ -2043,7 +2034,7 @@ export default function StoreDashboardOverview() {
               <ScrollView className="p-5">
                 {/* Store & Customer Details Box */}
                 <View className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 mb-4">
-                  <View className="flex-row justify-between items-start mb-2 pb-2 border-b border-gray-200">
+                  <View className="flex-row justify-between items-center mb-2 pb-2 border-b border-gray-200">
                     <View>
                       <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
                         Kitchen Storefront
@@ -2052,16 +2043,16 @@ export default function StoreDashboardOverview() {
                         {store?.name || "Merchant Store"}
                       </Text>
                     </View>
-                    <View className="items-end">
-                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                        Status
-                      </Text>
-                      <View className="mt-0.5">
-                        <Text className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-orange-100 text-[#EA5410]">
-                          {viewingTicketOrder.status.replace(/_/g, " ")}
-                        </Text>
-                      </View>
-                    </View>
+                    {(() => {
+                      const ticketToken = getOrderStatusTheme(viewingTicketOrder.status);
+                      return (
+                        <View className={`px-2 py-0.5 rounded-md border border-black/5 shrink-0 ${ticketToken.badgeBg}`}>
+                          <Text className={`text-[9px] font-bold uppercase tracking-wider ${ticketToken.badgeText}`}>
+                            {ticketToken.label}
+                          </Text>
+                        </View>
+                      );
+                    })()}
                   </View>
 
                   <View className="flex-row flex-wrap gap-3 mb-2 pb-2 border-b border-gray-200">
@@ -2110,7 +2101,7 @@ export default function StoreDashboardOverview() {
                           ? "Counter Pickup (No rider)"
                           : viewingTicketOrder.riderName
                             ? `${viewingTicketOrder.riderName}${viewingTicketOrder.riderPhone ? ` (${viewingTicketOrder.riderPhone})` : ""}`
-                            : "Awaiting rider acceptance"}
+                            : "Store Staff Self-Delivery"}
                       </Text>
                     </View>
                   </View>
@@ -2149,33 +2140,15 @@ export default function StoreDashboardOverview() {
                   {/* Delivery Handshake PIN */}
                   {viewingTicketOrder.handshakePin ? (
                     <View className="mt-3 pt-2.5 border-t border-gray-200 flex-row items-center justify-between bg-indigo-50/80 -mx-3.5 -mb-3.5 p-3 rounded-b-xl border-t border-indigo-100">
-                      <View className="flex-row items-center gap-1.5">
-                        <Ionicons name="key-outline" size={14} color="#4338CA" />
-                        <Text className="text-xs font-bold text-indigo-950">
-                          Handshake Completion PIN
-                        </Text>
-                      </View>
+                      <Text className="text-xs font-bold text-indigo-950">
+                        Handshake Completion PIN
+                      </Text>
                       <Text className="text-sm font-extrabold tracking-widest text-indigo-700 bg-white px-2.5 py-0.5 rounded-lg border border-indigo-200 tabular-nums">
                         {viewingTicketOrder.handshakePin}
                       </Text>
                     </View>
                   ) : null}
                 </View>
-
-                {/* Special Instructions / Cooking Notes Callout */}
-                {viewingTicketOrder.notes && (
-                  <View className="mb-4 bg-amber-50 border border-amber-200 rounded-xl p-3 flex-row items-start gap-2.5">
-                    <Ionicons name="chatbubble-ellipses" size={16} color="#B45309" style={{ marginTop: 1 }} />
-                    <View className="flex-1">
-                      <Text className="text-[10px] font-bold text-amber-900 uppercase tracking-wider">
-                        Customer Cooking / Hand-off Note
-                      </Text>
-                      <Text className="text-xs font-semibold text-amber-950 mt-0.5 leading-snug">
-                        {viewingTicketOrder.notes}
-                      </Text>
-                    </View>
-                  </View>
-                )}
 
                 {/* Items List */}
                 <View className="mb-4">
@@ -2256,6 +2229,18 @@ export default function StoreDashboardOverview() {
                     </Text>
                   </View>
                 </View>
+
+                {/* Special Instructions / Cooking Notes Callout (Below Total COD Amount) */}
+                {viewingTicketOrder.notes ? (
+                  <View className="mt-4 mb-4 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                    <Text className="text-[10px] font-bold text-amber-900 uppercase tracking-wider">
+                      Customer Cooking / Hand-off Note
+                    </Text>
+                    <Text className="text-xs font-medium text-amber-950 mt-1.5 leading-5">
+                      {formatPlainOrderNote(viewingTicketOrder.notes)}
+                    </Text>
+                  </View>
+                ) : null}
 
                 {/* Rider Info if assigned */}
                 {viewingTicketOrder.riderName ? (
