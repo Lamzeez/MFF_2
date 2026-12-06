@@ -3,10 +3,12 @@ import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator } from 
 import { Ionicons } from "@expo/vector-icons";
 import {
   fetchAdminUsersWithStatus,
+  fetchPlatformMetricsWithStatus,
   setAdminUserAccountStatus,
   setAdminUserPlatformRole,
   adminResetCustomerCodStrikes,
   deleteAdminUser,
+  subscribeToAdminStores,
   subscribeToAdminUsers,
   type AdminUserItem,
 } from "../../../services/admin";
@@ -39,6 +41,7 @@ export default function UsersPage() {
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("All");
   const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [activeStoresCount, setActiveStoresCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<UserConfirmAction | null>(null);
@@ -50,12 +53,16 @@ export default function UsersPage() {
 
   const loadUsers = async () => {
     setLoading(true);
-    const { data, error } = await fetchAdminUsersWithStatus();
-    setUsers(data);
-    if (error) {
+    const [usersRes, metricsRes] = await Promise.all([
+      fetchAdminUsersWithStatus(),
+      fetchPlatformMetricsWithStatus(),
+    ]);
+    setUsers(usersRes.data);
+    setActiveStoresCount(metricsRes.data?.total_stores ?? null);
+    if (usersRes.error || metricsRes.error) {
       setBanner({
         type: "error",
-        message: `Could not load users: ${error}`,
+        message: `Could not load users: ${usersRes.error || metricsRes.error}`,
       });
     }
     setLoading(false);
@@ -63,9 +70,11 @@ export default function UsersPage() {
 
   useEffect(() => {
     loadUsers();
-    const unsub = subscribeToAdminUsers(loadUsers);
+    const unsubUsers = subscribeToAdminUsers(loadUsers);
+    const unsubStores = subscribeToAdminStores(loadUsers);
     return () => {
-      unsub();
+      unsubUsers();
+      unsubStores();
     };
   }, []);
 
@@ -205,9 +214,6 @@ export default function UsersPage() {
   });
 
   const totalRiders = users.filter((u) => u.role === "Rider").length;
-  const strikedCustomers = users.filter(
-    (u) => (u.cod_strikes && u.cod_strikes > 0) || u.cod_eligible === false
-  ).length;
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
@@ -260,6 +266,21 @@ export default function UsersPage() {
         <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200/80 shadow-2xs flex-row items-start justify-between">
           <View>
             <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
+              Active Stores
+            </Text>
+            <Text className="text-xl lg:text-2xl font-bold text-[#EA5410] tabular-nums">
+              {activeStoresCount ?? "—"}
+            </Text>
+            <Text className="text-[11px] text-gray-500 mt-1">Approved stores</Text>
+          </View>
+          <View className="w-8 h-8 rounded-xl bg-orange-50 items-center justify-center">
+            <Ionicons name="storefront-outline" size={16} color="#EA5410" />
+          </View>
+        </View>
+
+        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200/80 shadow-2xs flex-row items-start justify-between">
+          <View>
+            <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
               Active Riders
             </Text>
             <Text className="text-xl lg:text-2xl font-bold text-blue-600 tabular-nums">
@@ -269,21 +290,6 @@ export default function UsersPage() {
           </View>
           <View className="w-8 h-8 rounded-xl bg-blue-50 items-center justify-center">
             <Ionicons name="bicycle-outline" size={16} color="#2563EB" />
-          </View>
-        </View>
-
-        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl border border-gray-200/80 shadow-2xs flex-row items-start justify-between">
-          <View>
-            <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-              Flagged Accounts
-            </Text>
-            <Text className="text-xl lg:text-2xl font-bold text-amber-600 tabular-nums">
-              {strikedCustomers}
-            </Text>
-            <Text className="text-[11px] text-gray-500 mt-1">Cash on delivery restrictions</Text>
-          </View>
-          <View className="w-8 h-8 rounded-xl bg-amber-50 items-center justify-center">
-            <Ionicons name="alert-circle-outline" size={16} color="#D97706" />
           </View>
         </View>
       </View>

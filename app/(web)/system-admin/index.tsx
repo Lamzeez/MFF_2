@@ -6,6 +6,7 @@ import {
   fetchPlatformMetricsWithStatus,
   fetchAdminStoreApplicationsWithStatus,
   fetchAdminRiderApplicationsWithStatus,
+  fetchAdminUsersWithStatus,
   getRiderApplicationStatus,
   setStoreApproval,
   setStoreSuspended,
@@ -16,6 +17,7 @@ import {
   type StoreApplication,
   type RiderApplicationItem,
   type RiderApplicationDecision,
+  type AdminUserItem,
 } from "../../../services/admin";
 import { subscribeToOrders } from "../../../services/orders";
 import { buildAdminCsvReport } from "../../../lib/admin-report";
@@ -27,6 +29,7 @@ export default function SystemAdminDashboard() {
   const [metrics, setMetrics] = useState<PlatformMetrics | null>(null);
   const [approvals, setApprovals] = useState<StoreApplication[]>([]);
   const [riderApplications, setRiderApplications] = useState<RiderApplicationItem[]>([]);
+  const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const [successPrompt, setSuccessPrompt] = useState<{ title: string; message: string } | null>(null);
@@ -40,15 +43,17 @@ export default function SystemAdminDashboard() {
 
   const loadData = async () => {
     setLoading(true);
-    const [metricsRes, appsRes, ridersRes] = await Promise.all([
+    const [metricsRes, appsRes, ridersRes, usersRes] = await Promise.all([
       fetchPlatformMetricsWithStatus(),
       fetchAdminStoreApplicationsWithStatus(),
       fetchAdminRiderApplicationsWithStatus(),
+      fetchAdminUsersWithStatus(),
     ]);
     setMetrics(metricsRes.data);
     setApprovals(appsRes.data);
     setRiderApplications(ridersRes.data);
-    const loadError = metricsRes.error || appsRes.error || ridersRes.error;
+    setUsers(usersRes.data);
+    const loadError = metricsRes.error || appsRes.error || ridersRes.error || usersRes.error;
     if (loadError) {
       setBanner({
         type: "error",
@@ -286,21 +291,6 @@ export default function SystemAdminDashboard() {
         <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl shadow-2xs border border-gray-200/80">
           <View className="flex-row justify-between items-center mb-2">
             <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
-              Active Stores
-            </Text>
-            <View className="w-7 h-7 rounded-lg bg-orange-100 items-center justify-center">
-              <Ionicons name="storefront" size={14} color="#EA5410" />
-            </View>
-          </View>
-          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-            {loading ? <ActivityIndicator size="small" color="#EA5410" /> : metrics ? metrics.total_stores : "—"}
-          </Text>
-          <Text className="text-gray-500 font-medium text-[11px] mt-1">Approved stores</Text>
-        </View>
-
-        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl shadow-2xs border border-gray-200/80">
-          <View className="flex-row justify-between items-center mb-2">
-            <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
               Pending Approvals
             </Text>
             <View className="w-7 h-7 rounded-lg bg-amber-100 items-center justify-center">
@@ -314,6 +304,25 @@ export default function SystemAdminDashboard() {
             {pendingApprovalsCount > 0
               ? `${metrics?.pending_stores ?? 0} store · ${pendingRiderApps.length} courier`
               : "All caught up"}
+          </Text>
+        </View>
+
+        <View className="w-full sm:w-auto sm:flex-1 sm:min-w-[175px] bg-white p-4 rounded-2xl shadow-2xs border border-gray-200/80">
+          <View className="flex-row justify-between items-center mb-2">
+            <Text className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
+              Flagged Accounts
+            </Text>
+            <View className="w-7 h-7 rounded-lg bg-amber-100 items-center justify-center">
+              <Ionicons name="alert-circle" size={14} color="#D97706" />
+            </View>
+          </View>
+          <Text className="text-xl lg:text-2xl font-bold text-amber-600 tracking-tight">
+            {loading
+              ? <ActivityIndicator size="small" color="#D97706" />
+              : users.filter((u) => (u.cod_strikes && u.cod_strikes > 0) || u.cod_eligible === false).length}
+          </Text>
+          <Text className="text-gray-500 font-medium text-[11px] mt-1">
+            Cash on delivery restrictions
           </Text>
         </View>
 
