@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator, Modal } from "react-native";
+import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import {
   fetchAdminUsersWithStatus,
@@ -12,6 +12,14 @@ import {
 } from "../../../services/admin";
 import { getUserAccountStatusTheme, getUserRoleTheme } from "../../../lib/status-tokens";
 import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
+import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
+import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+
+type UserConfirmAction =
+  | { type: "toggle_status"; user: AdminUserItem }
+  | { type: "toggle_rider"; user: AdminUserItem; isRider: boolean }
+  | { type: "reset_strikes"; user: AdminUserItem }
+  | { type: "delete"; user: AdminUserItem };
 
 const USER_ROLE_FILTERS = [
   { value: "All", label: "All" },
@@ -33,8 +41,11 @@ export default function UsersPage() {
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<string | null>(null);
-  const [deleteCandidate, setDeleteCandidate] = useState<AdminUserItem | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<UserConfirmAction | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+  const [successPrompt, setSuccessPrompt] = useState<{ title: string; message: string } | null>(
+    null
+  );
   const [banner, setBanner] = useState<BannerMessage | null>(null);
 
   const loadUsers = async () => {
@@ -75,8 +86,8 @@ export default function UsersPage() {
         prev.map((u) => (u.id === id ? { ...u, account_status: currentStatus } : u))
       );
     } else {
-      setBanner({
-        type: "success",
+      setSuccessPrompt({
+        title: nextStatus === "suspended" ? "Account Suspended" : "Account Restored",
         message: `Account marked as ${nextStatus}.`,
       });
     }
@@ -88,9 +99,9 @@ export default function UsersPage() {
     try {
       const res = await setAdminUserPlatformRole(userId, "rider", nextGrant);
       if (res.success) {
-        setBanner({
-          type: "success",
-          message: nextGrant ? "Rider role assigned." : "Rider role removed.",
+        setSuccessPrompt({
+          title: nextGrant ? "Rider Role Assigned" : "Rider Role Revoked",
+          message: nextGrant ? "User can now access Courier Dispatch." : "Rider dispatch role removed.",
         });
         await loadUsers();
       } else {
@@ -114,9 +125,9 @@ export default function UsersPage() {
     try {
       const res = await adminResetCustomerCodStrikes(userId);
       if (res.success) {
-        setBanner({
-          type: "success",
-          message: "COD strikes reset to 0.",
+        setSuccessPrompt({
+          title: "COD Strikes Reset",
+          message: "Customer COD strikes have been reset to 0.",
         });
         await loadUsers();
       } else {
@@ -135,40 +146,52 @@ export default function UsersPage() {
     }
   };
 
-  const handleConfirmDeleteUser = async () => {
-    if (!deleteCandidate) return;
-    const target = deleteCandidate;
-    setDeleting(true);
+  const handleConfirmDeleteUser = async (target: AdminUserItem) => {
     setProcessingId(target.id);
     try {
       const res = await deleteAdminUser(target.id);
       if (res.success) {
-        setDeleteCandidate(null);
         setUsers((prev) => prev.filter((u) => u.id !== target.id));
         const storeNote =
           res.deletedStoresCount && res.deletedStoresCount > 0
             ? ` and ${res.deletedStoresCount} owned store(s)`
             : "";
-        setBanner({
-          type: "success",
+        setSuccessPrompt({
+          title: "User Deleted",
           message: `Deleted ${target.display_name} (${target.email})${storeNote} permanently.`,
         });
       } else {
-        setDeleteCandidate(null);
         setBanner({
           type: "error",
           message: `Failed to delete user: ${res.error || "Unknown error"}`,
         });
       }
     } catch (err: any) {
-      setDeleteCandidate(null);
       setBanner({
         type: "error",
         message: `Delete user error: ${err?.message || "Unknown error"}`,
       });
     } finally {
-      setDeleting(false);
       setProcessingId(null);
+    }
+  };
+
+  const runConfirmedUserAction = async () => {
+    if (!confirmAction) return;
+    setConfirmLoading(true);
+    try {
+      if (confirmAction.type === "toggle_status") {
+        await toggleStatus(confirmAction.user.id, confirmAction.user.account_status);
+      } else if (confirmAction.type === "toggle_rider") {
+        await handleToggleRiderRole(confirmAction.user.id, confirmAction.isRider);
+      } else if (confirmAction.type === "reset_strikes") {
+        await handleResetCodStrikes(confirmAction.user.id);
+      } else if (confirmAction.type === "delete") {
+        await handleConfirmDeleteUser(confirmAction.user);
+      }
+      setConfirmAction(null);
+    } finally {
+      setConfirmLoading(false);
     }
   };
 
@@ -452,7 +475,7 @@ export default function UsersPage() {
                     {hasStrikes && (
                       <Pressable
                         disabled={isProcessing}
-                        onPress={() => handleResetCodStrikes(user.id)}
+                        onPress={() => setConfirmAction({ type: "reset_strikes", user })}
                         className="h-8 px-2.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 items-center justify-center flex-row gap-1 cursor-pointer"
                       >
                         <Ionicons name="refresh" size={11} color="#B45309" />
@@ -465,7 +488,7 @@ export default function UsersPage() {
                     {(isRider || isCustomer) && (
                       <Pressable
                         disabled={isProcessing}
-                        onPress={() => handleToggleRiderRole(user.id, isRider)}
+                        onPress={() => setConfirmAction({ type: "toggle_rider", user, isRider })}
                         className={`h-8 px-2.5 rounded-lg border items-center justify-center flex-row gap-1.5 cursor-pointer ${
                           isRider
                             ? "bg-blue-50 border-blue-200 hover:bg-blue-100"
@@ -496,7 +519,7 @@ export default function UsersPage() {
                       <>
                         <Pressable
                           disabled={isProcessing}
-                          onPress={() => toggleStatus(user.id, user.account_status)}
+                          onPress={() => setConfirmAction({ type: "toggle_status", user })}
                           className={`h-8 px-3 rounded-lg border transition-colors items-center justify-center cursor-pointer ${
                             user.account_status === "active"
                               ? "bg-amber-50 border-amber-200 hover:bg-amber-100"
@@ -516,7 +539,7 @@ export default function UsersPage() {
                           accessibilityRole="button"
                           accessibilityLabel={`Delete ${user.display_name}`}
                           disabled={isProcessing}
-                          onPress={() => setDeleteCandidate(user)}
+                          onPress={() => setConfirmAction({ type: "delete", user })}
                           className="w-8 h-8 rounded-lg border border-red-200/80 bg-white hover:bg-red-50 hover:border-red-300 items-center justify-center cursor-pointer transition-colors"
                         >
                           <Ionicons name="trash-outline" size={14} color="#DC2626" />
@@ -531,77 +554,72 @@ export default function UsersPage() {
         )}
       </View>
 
-      {/* Delete User Confirmation Modal */}
-      <Modal
-        visible={Boolean(deleteCandidate)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!deleting) setDeleteCandidate(null);
+      <AdminConfirmModal
+        visible={Boolean(confirmAction)}
+        title={
+          confirmAction?.type === "delete"
+            ? "Delete User"
+            : confirmAction?.type === "reset_strikes"
+              ? "Reset COD Strikes"
+              : confirmAction?.type === "toggle_rider"
+                ? confirmAction.isRider
+                  ? "Revoke Rider Role"
+                  : "Assign Rider Role"
+                : confirmAction?.user.account_status === "active"
+                  ? "Suspend Account"
+                  : "Restore Account"
+        }
+        message={
+          confirmAction?.type === "delete"
+            ? `Permanently delete ${confirmAction.user.display_name} (${confirmAction.user.email})? This cannot be undone.`
+            : confirmAction?.type === "reset_strikes"
+              ? `Reset COD strikes to 0 for ${confirmAction.user.display_name}?`
+              : confirmAction?.type === "toggle_rider"
+                ? confirmAction.isRider
+                  ? `Remove delivery rider access from ${confirmAction.user.display_name}?`
+                  : `Grant delivery rider access to ${confirmAction.user.display_name}?`
+                : confirmAction?.user.account_status === "active"
+                  ? `Suspend ${confirmAction.user.display_name}'s account?`
+                  : `Restore ${confirmAction?.user.display_name}'s account?`
+        }
+        confirmLabel={
+          confirmAction?.type === "delete"
+            ? "Delete User"
+            : confirmAction?.type === "reset_strikes"
+              ? "Reset"
+              : confirmAction?.type === "toggle_rider"
+                ? confirmAction.isRider
+                  ? "Revoke"
+                  : "Assign"
+                : confirmAction?.user.account_status === "active"
+                  ? "Suspend"
+                  : "Restore"
+        }
+        tone={confirmAction?.type === "delete" ? "danger" : "primary"}
+        icon={
+          confirmAction?.type === "delete"
+            ? "trash-outline"
+            : confirmAction?.type === "reset_strikes"
+              ? "refresh-outline"
+              : confirmAction?.type === "toggle_rider"
+                ? "bicycle-outline"
+                : "person-outline"
+        }
+        loading={confirmLoading}
+        onCancel={() => {
+          if (!confirmLoading) setConfirmAction(null);
         }}
-      >
-        <Pressable
-          onPress={() => {
-            if (!deleting) setDeleteCandidate(null);
-          }}
-          className="flex-1 bg-black/50 items-center justify-center p-4"
-        >
-          <Pressable
-            onPress={() => {}}
-            className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-6 shadow-xl"
-          >
-            <View className="flex-row items-center gap-3 mb-3">
-              <View className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 items-center justify-center">
-                <Ionicons name="warning-outline" size={20} color="#DC2626" />
-              </View>
-              <View className="flex-1">
-                <Text className="text-base font-bold text-gray-900">Permanently Delete User</Text>
-                <Text className="text-xs text-gray-500">This action cannot be undone</Text>
-              </View>
-            </View>
+        onConfirm={runConfirmedUserAction}
+      />
 
-            {deleteCandidate ? (
-              <View className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 mb-4">
-                <Text className="text-xs font-bold text-gray-900">{deleteCandidate.display_name}</Text>
-                <Text className="text-[11px] text-gray-500 font-mono mt-0.5">{deleteCandidate.email}</Text>
-                <Text className="text-[11px] font-semibold text-gray-600 mt-1">
-                  Role: {displayRoleLabel(deleteCandidate.role, deleteCandidate.role)}
-                </Text>
-              </View>
-            ) : null}
-
-            <Text className="text-xs text-gray-600 leading-relaxed mb-5">
-              Deleting this account permanently removes their login credentials along with their
-              profile, orders, table reservations, community posts, notifications, and any store
-              exclusively owned by this account.
-            </Text>
-
-            <View className="flex-row justify-end gap-2.5">
-              <Pressable
-                disabled={deleting}
-                onPress={() => setDeleteCandidate(null)}
-                className="px-4 py-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-100"
-              >
-                <Text className="text-xs font-semibold text-gray-700">Cancel</Text>
-              </Pressable>
-              <Pressable
-                disabled={deleting}
-                onPress={handleConfirmDeleteUser}
-                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 flex-row items-center gap-1.5"
-              >
-                {deleting ? (
-                  <ActivityIndicator size="small" color="white" />
-                ) : (
-                  <Ionicons name="trash-outline" size={13} color="white" />
-                )}
-                <Text className="text-xs font-bold text-white">
-                  {deleting ? "Deleting..." : "Delete User"}
-                </Text>
-              </Pressable>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <ActionSuccessModal
+        visible={Boolean(successPrompt)}
+        title={successPrompt?.title || "Action Completed"}
+        message={successPrompt?.message}
+        buttonLabel={null}
+        autoCloseMs={3000}
+        onClose={() => setSuccessPrompt(null)}
+      />
     </View>
   );
 }

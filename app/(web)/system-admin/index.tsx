@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, Pressable, ScrollView, ActivityIndicator, Platform, Modal } from "react-native";
+import { View, Text, Pressable, ScrollView, ActivityIndicator, Platform } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Link } from "expo-router";
 import {
@@ -20,6 +20,8 @@ import {
 import { subscribeToOrders } from "../../../services/orders";
 import { buildAdminCsvReport } from "../../../lib/admin-report";
 import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
+import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
+import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 
 export default function SystemAdminDashboard() {
   const [metrics, setMetrics] = useState<PlatformMetrics | null>(null);
@@ -27,7 +29,9 @@ export default function SystemAdminDashboard() {
   const [riderApplications, setRiderApplications] = useState<RiderApplicationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const [successPrompt, setSuccessPrompt] = useState<{ title: string; message: string } | null>(null);
   const [confirmAction, setConfirmAction] = useState<
+    | { scope: "export" }
     | { scope: "store"; kind: "approve" | "reject" | "suspend" | "reinstate"; app: StoreApplication }
     | { scope: "rider"; kind: RiderApplicationDecision; rider: RiderApplicationItem }
     | null
@@ -80,7 +84,10 @@ export default function SystemAdminDashboard() {
         link.click();
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
-        setBanner({ type: "success", message: "CSV report downloaded." });
+        setSuccessPrompt({
+          title: "Report Downloaded",
+          message: "CSV report downloaded.",
+        });
         return;
       } catch {
         setBanner({ type: "error", message: "Could not download the CSV report." });
@@ -96,7 +103,10 @@ export default function SystemAdminDashboard() {
       setApprovals((prev) =>
         prev.map((a) => (a.id === id ? { ...a, approval_status: "approved", archived_at: null } : a))
       );
-      setBanner({ type: "success", message: `${name} has been approved.` });
+      setSuccessPrompt({
+        title: "Store Approved",
+        message: `${name} has been approved.`,
+      });
       loadData();
     } else {
       setBanner({
@@ -112,7 +122,10 @@ export default function SystemAdminDashboard() {
       setApprovals((prev) =>
         prev.map((a) => (a.id === id ? { ...a, approval_status: "rejected" } : a))
       );
-      setBanner({ type: "info", message: `${name} has been rejected.` });
+      setSuccessPrompt({
+        title: "Store Rejected",
+        message: `${name} has been rejected.`,
+      });
       loadData();
     } else {
       setBanner({
@@ -129,8 +142,8 @@ export default function SystemAdminDashboard() {
       setApprovals((prev) =>
         prev.map((a) => (a.id === app.id ? { ...a, archived_at: nextArchivedAt } : a))
       );
-      setBanner({
-        type: suspend ? "info" : "success",
+      setSuccessPrompt({
+        title: suspend ? "Store Suspended" : "Store Reinstated",
         message: suspend
           ? `${app.name} has been suspended.`
           : `${app.name} has been reinstated.`,
@@ -160,8 +173,13 @@ export default function SystemAdminDashboard() {
         )
       );
       const name = rider.display_name || "Courier";
-      setBanner({
-        type: decision === "approved" ? "success" : decision === "rejected" ? "error" : "info",
+      setSuccessPrompt({
+        title:
+          decision === "approved"
+            ? "Courier Approved"
+            : decision === "rejected"
+              ? "Courier Rejected"
+              : "Courier Suspended",
         message:
           decision === "approved"
             ? `${name} has been approved as a courier.`
@@ -182,7 +200,9 @@ export default function SystemAdminDashboard() {
     if (!confirmAction) return;
     setActionLoading(true);
     try {
-      if (confirmAction.scope === "store") {
+      if (confirmAction.scope === "export") {
+        handleExportCsv();
+      } else if (confirmAction.scope === "store") {
         const { kind, app } = confirmAction;
         if (kind === "approve") await handleApprove(app.id, app.name);
         else if (kind === "reject") await handleReject(app.id, app.name);
@@ -227,7 +247,7 @@ export default function SystemAdminDashboard() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Export CSV report"
-          onPress={handleExportCsv}
+          onPress={() => setConfirmAction({ scope: "export" })}
           className="bg-[#111827] px-3.5 py-2 rounded-xl hover:bg-black transition-colors shadow-2xs flex-row items-center gap-1.5"
         >
           <Ionicons name="download-outline" size={14} color="white" />
@@ -546,114 +566,98 @@ export default function SystemAdminDashboard() {
         </View>
       </View>
 
-      {/* Confirm Application Action Modal */}
-      <Modal
-        visible={Boolean(confirmAction)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!actionLoading) setConfirmAction(null);
-        }}
-      >
-        <Pressable
-          onPress={() => {
-            if (!actionLoading) setConfirmAction(null);
-          }}
-          className="flex-1 bg-black/50 items-center justify-center p-4"
-        >
-          <Pressable onPress={() => {}} className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-6 shadow-xl">
-            {confirmAction ? (() => {
-              const isStore = confirmAction.scope === "store";
-              const kind = confirmAction.kind;
-              const isSuspend = kind === "suspend" || kind === "suspended";
-              const isApprove = kind === "approve" || kind === "approved";
-              const isReject = kind === "reject" || kind === "rejected";
-              const isReinstate = kind === "reinstate";
-              const subject = isStore ? "Store" : "Courier";
-              const title = isApprove
-                ? `Approve ${subject} Application`
-                : isReject
-                  ? `Reject ${subject} Application`
-                  : isSuspend
-                    ? `Suspend ${subject === "Store" ? "Approved Store" : "Courier Account"}`
-                    : `Reinstate ${subject}`;
-              const subtitle = isApprove
-                ? isStore ? "Store will gain merchant dashboard access" : "Courier will gain dispatch access"
-                : isReject
-                  ? "Applicant will be marked as rejected"
-                  : isSuspend
-                    ? isStore ? "Store can be reinstated at any time" : "Courier access can be restored later"
-                    : isStore ? "Store returns to active operations" : "Courier access will be restored";
-              const body = isStore
-                ? (isApprove
-                    ? "Approving this store allows the merchant to access the dashboard and operate on Mati FoodFinder."
-                    : isReject
-                      ? "Rejecting this application keeps the store out of public discovery. You can approve it later if needed."
-                      : isSuspend
-                        ? "Suspending this store immediately removes it from public discovery and blocks merchant dashboard access until reinstated."
-                        : "Reinstating this store restores it to active operations and public discovery (subject to approval status).")
-                : (isApprove
-                    ? "Approving this courier grants dispatch access. The rider will be notified on next sign-in."
-                    : isReject
-                      ? "Rejecting this courier application blocks access and shows a rejection notice when the rider signs in."
-                      : "Suspending this courier removes dispatch access until an administrator approves them again.");
-              const confirmLabel = isApprove
-                ? `Approve ${subject}`
-                : isReject
-                  ? "Reject Application"
-                  : isSuspend
-                    ? `Suspend ${subject}`
-                    : `Reinstate ${subject}`;
-              const icon = isApprove || isReinstate ? "checkmark-circle-outline" : isSuspend ? "ban-outline" : "close-circle-outline";
-              const iconColor = isApprove || isReinstate ? "#047857" : isSuspend ? "#B45309" : "#B91C1C";
-              const iconWrap = isApprove || isReinstate ? "bg-emerald-50 border-emerald-200" : isSuspend ? "bg-amber-50 border-amber-200" : "bg-red-50 border-red-200";
-              const confirmBtn = isApprove || isReinstate ? "bg-emerald-600 hover:bg-emerald-700" : isSuspend ? "bg-amber-600 hover:bg-amber-700" : "bg-red-600 hover:bg-red-700";
-              const name = isStore ? confirmAction.app.name : confirmAction.rider.display_name;
-              const detail = isStore
-                ? `${confirmAction.app.owner_name || "Store Owner"} · ${confirmAction.app.barangay || "Mati City"}`
-                : `${confirmAction.rider.phone_number || confirmAction.rider.email || "No contact"} · ${confirmAction.rider.barangay || "Mati City"}`;
-              return (
-                <>
-                  <View className="flex-row items-center gap-3 mb-3">
-                    <View className={`w-10 h-10 rounded-xl border items-center justify-center ${iconWrap}`}> 
-                      <Ionicons name={icon as any} size={20} color={iconColor} />
-                    </View>
-                    <View className="flex-1">
-                      <Text className="text-base font-bold text-gray-900">{title}</Text>
-                      <Text className="text-xs text-gray-500">{subtitle}</Text>
-                    </View>
-                  </View>
+      {/* Confirm Application / Export Action Modal */}
+      {(() => {
+        if (!confirmAction) return null;
+        if (confirmAction.scope === "export") {
+          return (
+            <AdminConfirmModal
+              visible
+              title="Export CSV Report"
+              message="Are you sure you want to download the platform metrics and applications CSV report?"
+              confirmLabel="Export CSV"
+              tone="primary"
+              icon="download-outline"
+              loading={actionLoading}
+              onCancel={() => {
+                if (!actionLoading) setConfirmAction(null);
+              }}
+              onConfirm={() => void runConfirmedAction()}
+            />
+          );
+        }
 
-                  <View className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 mb-4">
-                    <Text className="text-xs font-bold text-gray-900">{name}</Text>
-                    <Text className="text-[11px] text-gray-500 mt-0.5">{detail}</Text>
-                  </View>
+        const isStore = confirmAction.scope === "store";
+        const kind = confirmAction.kind;
+        const isSuspend = kind === "suspend" || kind === "suspended";
+        const isApprove = kind === "approve" || kind === "approved";
+        const isReject = kind === "reject" || kind === "rejected";
+        const isReinstate = kind === "reinstate";
+        const subject = isStore ? "Store" : "Courier";
+        const name = isStore ? confirmAction.app.name : confirmAction.rider.display_name || "this courier";
 
-                  <Text className="text-xs text-gray-600 leading-relaxed mb-5">{body}</Text>
+        const title = isApprove
+          ? `Approve ${subject}`
+          : isReject
+            ? `Reject ${subject}`
+            : isSuspend
+              ? `Suspend ${subject}`
+              : `Reinstate ${subject}`;
 
-                  <View className="flex-row justify-end gap-2.5">
-                    <Pressable
-                      disabled={actionLoading}
-                      onPress={() => setConfirmAction(null)}
-                      className="px-4 py-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 cursor-pointer"
-                    >
-                      <Text className="text-xs font-semibold text-gray-700">Cancel</Text>
-                    </Pressable>
-                    <Pressable
-                      disabled={actionLoading}
-                      onPress={() => void runConfirmedAction()}
-                      className={`px-4 py-2 rounded-lg flex-row items-center gap-1.5 cursor-pointer ${confirmBtn}`}
-                    >
-                      {actionLoading ? <ActivityIndicator size="small" color="white" /> : <Ionicons name={icon as any} size={13} color="white" />}
-                      <Text className="text-xs font-bold text-white">{actionLoading ? "Please wait..." : confirmLabel}</Text>
-                    </Pressable>
-                  </View>
-                </>
-              );
-            })() : null}
-          </Pressable>
-        </Pressable>
-      </Modal>
+        const message = isStore
+          ? isApprove
+            ? `Approve ${name} so the merchant can access the dashboard and operate on Mati FoodFinder?`
+            : isReject
+              ? `Reject ${name}'s application? It will remain out of public discovery.`
+              : isSuspend
+                ? `Suspend ${name}? This removes it from public discovery and blocks merchant access until reinstated.`
+                : `Reinstate ${name} to active operations and public discovery?`
+          : isApprove
+            ? `Approve ${name} as a courier and grant dispatch access?`
+            : isReject
+              ? `Reject ${name}'s courier application?`
+              : `Suspend ${name}'s courier account and remove dispatch access?`;
+
+        const confirmLabel = isApprove
+          ? "Approve"
+          : isReject
+            ? "Reject"
+            : isSuspend
+              ? "Suspend"
+              : "Reinstate";
+
+        const tone = isApprove || isReinstate ? "success" : "danger";
+        const icon = isApprove || isReinstate
+          ? "checkmark-circle-outline"
+          : isSuspend
+            ? "ban-outline"
+            : "close-circle-outline";
+
+        return (
+          <AdminConfirmModal
+            visible
+            title={title}
+            message={message}
+            confirmLabel={confirmLabel}
+            tone={tone}
+            icon={icon}
+            loading={actionLoading}
+            onCancel={() => {
+              if (!actionLoading) setConfirmAction(null);
+            }}
+            onConfirm={() => void runConfirmedAction()}
+          />
+        );
+      })()}
+
+      <ActionSuccessModal
+        visible={Boolean(successPrompt)}
+        title={successPrompt?.title || "Action Completed"}
+        message={successPrompt?.message}
+        buttonLabel={null}
+        autoCloseMs={3000}
+        onClose={() => setSuccessPrompt(null)}
+      />
     </View>
   );
 }

@@ -27,6 +27,16 @@ import {
 } from "../../../services/admin";
 import { getStoreApprovalTheme } from "../../../lib/status-tokens";
 import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
+import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
+import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+
+type ApprovalsConfirmAction =
+  | { scope: "rider"; rider: RiderApplicationItem; decision: RiderApplicationDecision }
+  | {
+      scope: "store";
+      store: StoreApplication;
+      kind: "approved" | "rejected" | "suspend" | "reinstate";
+    };
 
 type StoreFilterTab = "pending" | "approved" | "suspended" | "rejected";
 type RiderFilterTab = "pending" | "approved" | "suspended" | "rejected";
@@ -46,7 +56,11 @@ export default function ApprovalsPage() {
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [reviewCandidate, setReviewCandidate] = useState<StoreApplication | null>(null);
-  const [suspendCandidate, setSuspendCandidate] = useState<StoreApplication | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ApprovalsConfirmAction | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+  const [successPrompt, setSuccessPrompt] = useState<{ title: string; message: string } | null>(
+    null
+  );
   const [banner, setBanner] = useState<BannerMessage | null>(null);
 
   const loadData = async () => {
@@ -93,8 +107,13 @@ export default function ApprovalsPage() {
               : r
           )
         );
-        setBanner({
-          type: decision === "approved" ? "success" : decision === "rejected" ? "error" : "info",
+        setSuccessPrompt({
+          title:
+            decision === "approved"
+              ? "Courier Approved"
+              : decision === "rejected"
+                ? "Courier Rejected"
+                : "Courier Suspended",
           message:
             decision === "approved"
               ? "Rider application approved and courier dispatch access activated."
@@ -128,9 +147,12 @@ export default function ApprovalsPage() {
             ? { ...prev, approval_status: action, archived_at: null }
             : prev
         );
-        setBanner({
-          type: action === "approved" ? "success" : "info",
-          message: `Store marked as ${action}.`,
+        setSuccessPrompt({
+          title: action === "approved" ? "Store Approved" : "Store Rejected",
+          message:
+            action === "approved"
+              ? "Store application approved and merchant dashboard access activated."
+              : "Store application marked as rejected.",
         });
       } else {
         setBanner({
@@ -157,15 +179,13 @@ export default function ApprovalsPage() {
         setReviewCandidate((prev) =>
           prev && prev.id === store.id ? { ...prev, archived_at: nextArchivedAt } : prev
         );
-        setSuspendCandidate(null);
-        setBanner({
-          type: suspend ? "info" : "success",
+        setSuccessPrompt({
+          title: suspend ? "Store Suspended" : "Store Reinstated",
           message: suspend
             ? `${store.name} has been suspended and hidden from customer discovery.`
             : `${store.name} has been reinstated and restored to active operations.`,
         });
       } else {
-        setSuspendCandidate(null);
         setBanner({
           type: "error",
           message: `Failed to update suspension: ${res.error || "Unknown error"}`,
@@ -173,6 +193,23 @@ export default function ApprovalsPage() {
       }
     } finally {
       setProcessingId(null);
+    }
+  };
+
+  const runConfirmedApprovalAction = async () => {
+    if (!confirmAction) return;
+    setConfirmLoading(true);
+    try {
+      if (confirmAction.scope === "rider") {
+        await handleRiderAction(confirmAction.rider.id, confirmAction.decision);
+      } else if (confirmAction.kind === "approved" || confirmAction.kind === "rejected") {
+        await handleAction(confirmAction.store.id, confirmAction.kind);
+      } else {
+        await handleSuspension(confirmAction.store, confirmAction.kind === "suspend");
+      }
+      setConfirmAction(null);
+    } finally {
+      setConfirmLoading(false);
     }
   };
 
@@ -554,7 +591,9 @@ export default function ApprovalsPage() {
                         {isActive ? (
                           <Pressable
                             disabled={isProcessing}
-                            onPress={() => handleRiderAction(rider.id, "suspended")}
+                            onPress={() =>
+                              setConfirmAction({ scope: "rider", rider, decision: "suspended" })
+                            }
                             className="h-8 px-3 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                           >
                             <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
@@ -563,7 +602,9 @@ export default function ApprovalsPage() {
                           <>
                             <Pressable
                               disabled={isProcessing}
-                              onPress={() => handleRiderAction(rider.id, "approved")}
+                              onPress={() =>
+                                setConfirmAction({ scope: "rider", rider, decision: "approved" })
+                              }
                               className="h-8 px-3 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors items-center justify-center shadow-2xs cursor-pointer"
                             >
                               <Text className="text-white font-bold text-[11px]">Approve Courier</Text>
@@ -571,7 +612,9 @@ export default function ApprovalsPage() {
                             {riderStatus === "pending" && (
                               <Pressable
                                 disabled={isProcessing}
-                                onPress={() => handleRiderAction(rider.id, "rejected")}
+                                onPress={() =>
+                                  setConfirmAction({ scope: "rider", rider, decision: "rejected" })
+                                }
                                 className="h-8 px-3 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                               >
                                 <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
@@ -748,14 +791,18 @@ export default function ApprovalsPage() {
                       <>
                         <Pressable
                           disabled={isProcessing}
-                          onPress={() => handleAction(app.id, "approved")}
+                          onPress={() =>
+                            setConfirmAction({ scope: "store", store: app, kind: "approved" })
+                          }
                           className="h-8 px-3 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors items-center justify-center shadow-2xs cursor-pointer"
                         >
                           <Text className="text-white font-bold text-[11px]">Approve</Text>
                         </Pressable>
                         <Pressable
                           disabled={isProcessing}
-                          onPress={() => handleAction(app.id, "rejected")}
+                          onPress={() =>
+                            setConfirmAction({ scope: "store", store: app, kind: "rejected" })
+                          }
                           className="h-8 px-3 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                         >
                           <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
@@ -766,7 +813,9 @@ export default function ApprovalsPage() {
                     {effectiveStatus === "approved" && (
                       <Pressable
                         disabled={isProcessing}
-                        onPress={() => setSuspendCandidate(app)}
+                        onPress={() =>
+                          setConfirmAction({ scope: "store", store: app, kind: "suspend" })
+                        }
                         className="h-8 px-3 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                       >
                         <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
@@ -776,7 +825,9 @@ export default function ApprovalsPage() {
                     {effectiveStatus === "suspended" && (
                       <Pressable
                         disabled={isProcessing}
-                        onPress={() => handleSuspension(app, false)}
+                        onPress={() =>
+                          setConfirmAction({ scope: "store", store: app, kind: "reinstate" })
+                        }
                         className="h-8 px-3 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                       >
                         <Text className="text-emerald-700 font-bold text-[11px]">Reinstate</Text>
@@ -1041,7 +1092,13 @@ export default function ApprovalsPage() {
                           <>
                             <Pressable
                               disabled={Boolean(processingId)}
-                              onPress={() => handleAction(reviewCandidate.id, "approved")}
+                              onPress={() =>
+                                setConfirmAction({
+                                  scope: "store",
+                                  store: reviewCandidate,
+                                  kind: "approved",
+                                })
+                              }
                               className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 flex-row items-center gap-1.5 shadow-2xs cursor-pointer"
                             >
                               {processingId === reviewCandidate.id ? (
@@ -1053,7 +1110,13 @@ export default function ApprovalsPage() {
                             </Pressable>
                             <Pressable
                               disabled={Boolean(processingId)}
-                              onPress={() => handleAction(reviewCandidate.id, "rejected")}
+                              onPress={() =>
+                                setConfirmAction({
+                                  scope: "store",
+                                  store: reviewCandidate,
+                                  kind: "rejected",
+                                })
+                              }
                               className="px-4 py-2 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 flex-row items-center gap-1.5 cursor-pointer"
                             >
                               {processingId === reviewCandidate.id ? (
@@ -1072,7 +1135,7 @@ export default function ApprovalsPage() {
                             onPress={() => {
                               const target = reviewCandidate;
                               setReviewCandidate(null);
-                              setSuspendCandidate(target);
+                              setConfirmAction({ scope: "store", store: target, kind: "suspend" });
                             }}
                             className="px-4 py-2 rounded-lg bg-amber-50 border border-amber-200 hover:bg-amber-100 flex-row items-center gap-1.5 cursor-pointer"
                           >
@@ -1084,7 +1147,13 @@ export default function ApprovalsPage() {
                         {modalStatus === "suspended" && (
                           <Pressable
                             disabled={Boolean(processingId)}
-                            onPress={() => handleSuspension(reviewCandidate, false)}
+                            onPress={() =>
+                              setConfirmAction({
+                                scope: "store",
+                                store: reviewCandidate,
+                                kind: "reinstate",
+                              })
+                            }
                             className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 flex-row items-center gap-1.5 shadow-2xs cursor-pointer"
                           >
                             {processingId === reviewCandidate.id ? (
@@ -1099,7 +1168,13 @@ export default function ApprovalsPage() {
                         {modalStatus === "rejected" && (
                           <Pressable
                             disabled={Boolean(processingId)}
-                            onPress={() => handleAction(reviewCandidate.id, "approved")}
+                            onPress={() =>
+                              setConfirmAction({
+                                scope: "store",
+                                store: reviewCandidate,
+                                kind: "approved",
+                              })
+                            }
                             className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 flex-row items-center gap-1.5 shadow-2xs cursor-pointer"
                           >
                             {processingId === reviewCandidate.id ? (
@@ -1120,78 +1195,78 @@ export default function ApprovalsPage() {
         </Pressable>
       </Modal>
 
-      {/* Suspend Store Confirmation Modal */}
-      <Modal
-        visible={Boolean(suspendCandidate)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!processingId) setSuspendCandidate(null);
+      <AdminConfirmModal
+        visible={Boolean(confirmAction)}
+        title={
+          confirmAction?.scope === "rider"
+            ? confirmAction.decision === "approved"
+              ? "Approve Courier"
+              : confirmAction.decision === "rejected"
+                ? "Reject Courier"
+                : "Suspend Courier"
+            : confirmAction?.kind === "approved"
+              ? "Approve Store"
+              : confirmAction?.kind === "rejected"
+                ? "Reject Store"
+                : confirmAction?.kind === "suspend"
+                  ? "Suspend Store"
+                  : "Reinstate Store"
+        }
+        message={
+          confirmAction?.scope === "rider"
+            ? confirmAction.decision === "approved"
+              ? `Approve ${confirmAction.rider.display_name || "this courier"} and grant delivery dispatch access?`
+              : confirmAction.decision === "rejected"
+                ? `Reject ${confirmAction.rider.display_name || "this courier"}'s application?`
+                : `Suspend ${confirmAction.rider.display_name || "this courier"} from active deliveries?`
+            : confirmAction?.kind === "approved"
+              ? `Approve ${confirmAction.store.name} for customer discovery and merchant dashboard access?`
+              : confirmAction?.kind === "rejected"
+                ? `Reject ${confirmAction.store.name}'s application?`
+                : confirmAction?.kind === "suspend"
+                  ? `Suspend ${confirmAction.store.name} from public discovery until reinstated?`
+                  : `Reinstate ${confirmAction?.store.name || "this store"} to active operations?`
+        }
+        confirmLabel={
+          confirmAction?.scope === "rider"
+            ? confirmAction.decision === "approved"
+              ? "Approve"
+              : confirmAction.decision === "rejected"
+                ? "Reject"
+                : "Suspend"
+            : confirmAction?.kind === "approved"
+              ? "Approve"
+              : confirmAction?.kind === "rejected"
+                ? "Reject"
+                : confirmAction?.kind === "suspend"
+                  ? "Suspend"
+                  : "Reinstate"
+        }
+        tone={
+          (confirmAction?.scope === "rider" && confirmAction.decision === "rejected") ||
+          (confirmAction?.scope === "store" && confirmAction.kind === "rejected")
+            ? "danger"
+            : (confirmAction?.scope === "rider" && confirmAction.decision === "approved") ||
+                (confirmAction?.scope === "store" &&
+                  (confirmAction.kind === "approved" || confirmAction.kind === "reinstate"))
+              ? "success"
+              : "primary"
+        }
+        loading={confirmLoading}
+        onCancel={() => {
+          if (!confirmLoading) setConfirmAction(null);
         }}
-      >
-        <Pressable
-          onPress={() => {
-            if (!processingId) setSuspendCandidate(null);
-          }}
-          className="flex-1 bg-black/50 items-center justify-center p-4"
-        >
-          <Pressable
-            onPress={() => {}}
-            className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-6 shadow-xl"
-          >
-            <View className="flex-row items-center gap-3 mb-3">
-              <View className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 items-center justify-center">
-                <Ionicons name="ban-outline" size={20} color="#B45309" />
-              </View>
-              <View className="flex-1">
-                <Text className="text-base font-bold text-gray-900">Suspend Approved Store</Text>
-                <Text className="text-xs text-gray-500">Store can be reinstated at any time</Text>
-              </View>
-            </View>
+        onConfirm={runConfirmedApprovalAction}
+      />
 
-            {suspendCandidate ? (
-              <View className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 mb-4">
-                <Text className="text-xs font-bold text-gray-900">{suspendCandidate.name}</Text>
-                <Text className="text-[11px] text-gray-500 mt-0.5">
-                  {suspendCandidate.owner_name || "Store Owner"} •{" "}
-                  {suspendCandidate.barangay || "Mati City"}
-                </Text>
-              </View>
-            ) : null}
-
-            <Text className="text-xs text-gray-600 leading-relaxed mb-5">
-              Suspending this store immediately removes it from public Mati FoodFinder discovery and
-              blocks merchant dashboard access until an administrator reinstates it.
-            </Text>
-
-            <View className="flex-row justify-end gap-2.5">
-              <Pressable
-                disabled={Boolean(processingId)}
-                onPress={() => setSuspendCandidate(null)}
-                className="px-4 py-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 cursor-pointer"
-              >
-                <Text className="text-xs font-semibold text-gray-700">Cancel</Text>
-              </Pressable>
-              <Pressable
-                disabled={Boolean(processingId)}
-                onPress={() => {
-                  if (suspendCandidate) void handleSuspension(suspendCandidate, true);
-                }}
-                className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 flex-row items-center gap-1.5 cursor-pointer"
-              >
-                {processingId === suspendCandidate?.id ? (
-                  <ActivityIndicator size="small" color="white" />
-                ) : (
-                  <Ionicons name="ban-outline" size={13} color="white" />
-                )}
-                <Text className="text-xs font-bold text-white">
-                  {processingId === suspendCandidate?.id ? "Suspending..." : "Suspend Store"}
-                </Text>
-              </Pressable>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <ActionSuccessModal
+        visible={Boolean(successPrompt)}
+        title={successPrompt?.title || "Action Completed"}
+        message={successPrompt?.message}
+        buttonLabel={null}
+        autoCloseMs={3000}
+        onClose={() => setSuccessPrompt(null)}
+      />
     </View>
   );
 }

@@ -249,8 +249,8 @@ export default function SystemAdminLayout() {
         visible={showLogoutSuccess}
         title="Signed Out"
         message="You have safely signed out of System Administration."
-        buttonLabel="Continue"
-        autoCloseMs={1500}
+        buttonLabel={null}
+        autoCloseMs={3000}
         onClose={handleLogoutSuccessClose}
       />
 
@@ -259,8 +259,8 @@ export default function SystemAdminLayout() {
         visible={showLoginSuccess}
         title="Admin Access Verified"
         message="Welcome to Mati FoodFinder System Administration."
-        buttonLabel="Open Console"
-        autoCloseMs={1500}
+        buttonLabel={null}
+        autoCloseMs={3000}
         onClose={() => setShowLoginSuccess(false)}
       />
     </View>

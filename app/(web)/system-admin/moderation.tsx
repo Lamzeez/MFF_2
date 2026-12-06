@@ -7,6 +7,13 @@ import {
   ModerationReport,
 } from "../../../services/community";
 import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
+import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
+import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+
+type ModerationConfirmState = {
+  reportId: string;
+  action: "hide" | "delete" | "dismiss";
+};
 
 export default function ModerationPage() {
   const [reports, setReports] = useState<ModerationReport[]>([]);
@@ -14,6 +21,10 @@ export default function ModerationPage() {
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
   const [resolvedCount, setResolvedCount] = useState<number>(0);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const [confirmState, setConfirmState] = useState<ModerationConfirmState | null>(null);
+  const [successPrompt, setSuccessPrompt] = useState<{ title: string; message: string } | null>(
+    null
+  );
 
   const loadReports = async () => {
     setIsLoading(true);
@@ -49,22 +60,31 @@ export default function ModerationPage() {
     loadReports();
   }, []);
 
-  const handleAction = async (reportId: string, action: "hide" | "delete" | "dismiss") => {
+  const handleConfirmAction = async () => {
+    if (!confirmState) return;
+    const { reportId, action } = confirmState;
     setActionInProgress(reportId);
     try {
       await moderateReportedPost(reportId, action);
       setReports((prev) => prev.filter((r) => r.id !== reportId));
       setResolvedCount((c) => c + 1);
-      setBanner({
-        type: "success",
+      setConfirmState(null);
+      setSuccessPrompt({
+        title:
+          action === "delete"
+            ? "Post Deleted"
+            : action === "hide"
+              ? "Post Hidden"
+              : "Report Dismissed",
         message:
           action === "delete"
-            ? "Post deleted."
+            ? "The reported post has been permanently removed."
             : action === "hide"
-            ? "Post hidden."
-            : "Report dismissed.",
+              ? "The reported post has been hidden from the community feed."
+              : "The moderation report has been dismissed.",
       });
     } catch (err: unknown) {
+      setConfirmState(null);
       const message =
         err instanceof Error ? err.message : "Failed to update moderation report.";
       setBanner({
@@ -175,7 +195,7 @@ export default function ModerationPage() {
                   <View className="flex-row flex-wrap gap-2 mt-4 pt-3 border-t border-gray-100">
                     <Pressable
                       disabled={actionInProgress === report.id}
-                      onPress={() => handleAction(report.id, "delete")}
+                      onPress={() => setConfirmState({ reportId: report.id, action: "delete" })}
                       className="px-3.5 py-2 bg-rose-600 rounded-lg hover:bg-rose-700 active:bg-rose-800 transition-colors flex-1 md:flex-none items-center shadow-2xs"
                     >
                       <Text className="text-white font-semibold text-xs">Delete Post</Text>
@@ -183,7 +203,7 @@ export default function ModerationPage() {
 
                     <Pressable
                       disabled={actionInProgress === report.id}
-                      onPress={() => handleAction(report.id, "hide")}
+                      onPress={() => setConfirmState({ reportId: report.id, action: "hide" })}
                       className="px-3.5 py-2 bg-amber-600 rounded-lg hover:bg-amber-700 active:bg-amber-800 transition-colors flex-1 md:flex-none items-center shadow-2xs"
                     >
                       <Text className="text-white font-semibold text-xs">Hide Post</Text>
@@ -191,7 +211,7 @@ export default function ModerationPage() {
 
                     <Pressable
                       disabled={actionInProgress === report.id}
-                      onPress={() => handleAction(report.id, "dismiss")}
+                      onPress={() => setConfirmState({ reportId: report.id, action: "dismiss" })}
                       className="px-3.5 py-2 bg-gray-100 rounded-lg hover:bg-gray-200 active:bg-gray-300 transition-colors flex-1 md:flex-none items-center border border-gray-200"
                     >
                       <Text className="text-gray-700 font-semibold text-xs">Dismiss</Text>
@@ -203,6 +223,51 @@ export default function ModerationPage() {
           </View>
         )}
       </ScrollView>
+
+      <AdminConfirmModal
+        visible={Boolean(confirmState)}
+        title={
+          confirmState?.action === "delete"
+            ? "Delete Reported Post"
+            : confirmState?.action === "hide"
+              ? "Hide Reported Post"
+              : "Dismiss Report"
+        }
+        message={
+          confirmState?.action === "delete"
+            ? "Are you sure you want to permanently delete this community post?"
+            : confirmState?.action === "hide"
+              ? "Are you sure you want to hide this post from the community feed?"
+              : "Are you sure you want to dismiss this moderation report?"
+        }
+        confirmLabel={
+          confirmState?.action === "delete"
+            ? "Delete Post"
+            : confirmState?.action === "hide"
+              ? "Hide Post"
+              : "Dismiss"
+        }
+        tone={confirmState?.action === "delete" ? "danger" : "primary"}
+        icon={
+          confirmState?.action === "delete"
+            ? "trash-outline"
+            : confirmState?.action === "hide"
+              ? "eye-off-outline"
+              : "checkmark-done-outline"
+        }
+        loading={Boolean(confirmState && actionInProgress === confirmState.reportId)}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={handleConfirmAction}
+      />
+
+      <ActionSuccessModal
+        visible={Boolean(successPrompt)}
+        title={successPrompt?.title || "Action Completed"}
+        message={successPrompt?.message}
+        buttonLabel={null}
+        autoCloseMs={3000}
+        onClose={() => setSuccessPrompt(null)}
+      />
     </View>
   );
 }
