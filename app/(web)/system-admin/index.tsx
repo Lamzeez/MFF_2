@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, Pressable, ScrollView, ActivityIndicator, Platform } from "react-native";
+import { View, Text, Pressable, ScrollView, ActivityIndicator, Platform, Modal } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Link } from "expo-router";
 import {
@@ -8,6 +8,7 @@ import {
   fetchAdminRiderApplicationsWithStatus,
   getRiderApplicationStatus,
   setStoreApproval,
+  setStoreSuspended,
   subscribeToAdminStores,
   subscribeToAdminUsers,
   type PlatformMetrics,
@@ -24,6 +25,11 @@ export default function SystemAdminDashboard() {
   const [riderApplications, setRiderApplications] = useState<RiderApplicationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    kind: "approve" | "reject" | "suspend" | "reinstate";
+    app: StoreApplication;
+  } | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -85,12 +91,9 @@ export default function SystemAdminDashboard() {
     const res = await setStoreApproval(id, "approved");
     if (res.success) {
       setApprovals((prev) =>
-        prev.map((a) => (a.id === id ? { ...a, approval_status: "approved" } : a))
+        prev.map((a) => (a.id === id ? { ...a, approval_status: "approved", archived_at: null } : a))
       );
-      setBanner({
-        type: "success",
-        message: `${name} has been approved.`,
-      });
+      setBanner({ type: "success", message: `${name} has been approved.` });
       loadData();
     } else {
       setBanner({
@@ -106,16 +109,50 @@ export default function SystemAdminDashboard() {
       setApprovals((prev) =>
         prev.map((a) => (a.id === id ? { ...a, approval_status: "rejected" } : a))
       );
-      setBanner({
-        type: "info",
-        message: `${name} has been rejected.`,
-      });
+      setBanner({ type: "info", message: `${name} has been rejected.` });
       loadData();
     } else {
       setBanner({
         type: "error",
         message: `Failed to reject store: ${res.error || "Unknown error"}`,
       });
+    }
+  };
+
+  const handleSuspension = async (app: StoreApplication, suspend: boolean) => {
+    const res = await setStoreSuspended(app.id, suspend);
+    if (res.success) {
+      const nextArchivedAt = suspend ? new Date().toISOString() : null;
+      setApprovals((prev) =>
+        prev.map((a) => (a.id === app.id ? { ...a, archived_at: nextArchivedAt } : a))
+      );
+      setBanner({
+        type: suspend ? "info" : "success",
+        message: suspend
+          ? `${app.name} has been suspended.`
+          : `${app.name} has been reinstated.`,
+      });
+      loadData();
+    } else {
+      setBanner({
+        type: "error",
+        message: `Failed to ${suspend ? "suspend" : "reinstate"} store: ${res.error || "Unknown error"}`,
+      });
+    }
+  };
+
+  const runConfirmedAction = async () => {
+    if (!confirmAction) return;
+    const { kind, app } = confirmAction;
+    setActionLoading(true);
+    try {
+      if (kind === "approve") await handleApprove(app.id, app.name);
+      else if (kind === "reject") await handleReject(app.id, app.name);
+      else if (kind === "suspend") await handleSuspension(app, true);
+      else if (kind === "reinstate") await handleSuspension(app, false);
+    } finally {
+      setActionLoading(false);
+      setConfirmAction(null);
     }
   };
 
@@ -267,27 +304,28 @@ export default function SystemAdminDashboard() {
                   <View className="flex-1 pr-2">
                     <View className="flex-row items-center gap-2 mb-0.5">
                       <Text className="font-bold text-gray-900 text-sm">{app.name}</Text>
-                      <View
-                        className={`px-2 py-0.5 rounded-full ${
-                          app.approval_status === "approved"
-                            ? "bg-emerald-100"
-                            : app.approval_status === "rejected"
+                      {(() => {
+                        const statusLabel = app.archived_at ? "suspended" : app.approval_status;
+                        const badgeBg = statusLabel === "approved"
+                          ? "bg-emerald-100"
+                          : statusLabel === "rejected"
                             ? "bg-red-100"
-                            : "bg-amber-100"
-                        }`}
-                      >
-                        <Text
-                          className={`text-[9px] font-bold uppercase ${
-                            app.approval_status === "approved"
-                              ? "text-emerald-800"
-                              : app.approval_status === "rejected"
-                              ? "text-red-800"
-                              : "text-amber-800"
-                          }`}
-                        >
-                          {app.approval_status}
-                        </Text>
-                      </View>
+                            : statusLabel === "suspended"
+                              ? "bg-amber-100"
+                              : "bg-amber-100";
+                        const badgeText = statusLabel === "approved"
+                          ? "text-emerald-800"
+                          : statusLabel === "rejected"
+                            ? "text-red-800"
+                            : "text-amber-800";
+                        return (
+                          <View className={`px-2 py-0.5 rounded-full ${badgeBg}`}>
+                            <Text className={`text-[9px] font-bold uppercase ${badgeText}`}>
+                              {statusLabel}
+                            </Text>
+                          </View>
+                        );
+                      })()}
                     </View>
                     <Text className="text-[11px] text-gray-500 font-medium">
                       {app.barangay ? `${app.barangay} • ` : ""}
@@ -299,22 +337,55 @@ export default function SystemAdminDashboard() {
                   </View>
 
                   <View className="flex-row items-center gap-2">
-                    {app.approval_status !== "approved" && (
-                      <Pressable
-                        onPress={() => handleApprove(app.id, app.name)}
-                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
-                      >
-                        <Text className="text-white font-bold text-[11px]">Approve</Text>
-                      </Pressable>
-                    )}
-                    {app.approval_status !== "rejected" && (
-                      <Pressable
-                        onPress={() => handleReject(app.id, app.name)}
-                        className="px-3 py-1.5 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors"
-                      >
-                        <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
-                      </Pressable>
-                    )}
+                    {(() => {
+                      const isSuspended = Boolean(app.archived_at);
+                      const isApproved = app.approval_status === "approved" && !isSuspended;
+                      const isPending = app.approval_status === "pending" && !isSuspended;
+                      const isRejected = app.approval_status === "rejected" && !isSuspended;
+
+                      if (isApproved) {
+                        return (
+                          <Pressable
+                            onPress={() => setConfirmAction({ kind: "suspend", app })}
+                            className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors"
+                          >
+                            <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
+                          </Pressable>
+                        );
+                      }
+
+                      if (isSuspended) {
+                        return (
+                          <Pressable
+                            onPress={() => setConfirmAction({ kind: "reinstate", app })}
+                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
+                          >
+                            <Text className="text-white font-bold text-[11px]">Reinstate</Text>
+                          </Pressable>
+                        );
+                      }
+
+                      return (
+                        <>
+                          {(isPending || isRejected) && (
+                            <Pressable
+                              onPress={() => setConfirmAction({ kind: "approve", app })}
+                              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
+                            >
+                              <Text className="text-white font-bold text-[11px]">Approve</Text>
+                            </Pressable>
+                          )}
+                          {isPending && (
+                            <Pressable
+                              onPress={() => setConfirmAction({ kind: "reject", app })}
+                              className="px-3 py-1.5 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors"
+                            >
+                              <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
+                            </Pressable>
+                          )}
+                        </>
+                      );
+                    })()}
                   </View>
                 </View>
               ))}
@@ -369,6 +440,103 @@ export default function SystemAdminDashboard() {
           </Link>
         </View>
       </View>
+
+      {/* Confirm Store Action Modal */}
+      <Modal
+        visible={Boolean(confirmAction)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!actionLoading) setConfirmAction(null);
+        }}
+      >
+        <Pressable
+          onPress={() => {
+            if (!actionLoading) setConfirmAction(null);
+          }}
+          className="flex-1 bg-black/50 items-center justify-center p-4"
+        >
+          <Pressable onPress={() => {}} className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-6 shadow-xl">
+            {confirmAction ? (() => {
+              const isSuspend = confirmAction.kind === "suspend";
+              const isReinstate = confirmAction.kind === "reinstate";
+              const isApprove = confirmAction.kind === "approve";
+              const title = isApprove
+                ? "Approve Store Application"
+                : confirmAction.kind === "reject"
+                  ? "Reject Store Application"
+                  : isSuspend
+                    ? "Suspend Approved Store"
+                    : "Reinstate Store";
+              const subtitle = isApprove
+                ? "Store will gain merchant dashboard access"
+                : confirmAction.kind === "reject"
+                  ? "Applicant will be marked as rejected"
+                  : isSuspend
+                    ? "Store can be reinstated at any time"
+                    : "Store returns to active operations";
+              const body = isApprove
+                ? "Approving this store allows the merchant to access the dashboard and operate on Mati FoodFinder."
+                : confirmAction.kind === "reject"
+                  ? "Rejecting this application keeps the store out of public discovery. You can approve it later if needed."
+                  : isSuspend
+                    ? "Suspending this store immediately removes it from public discovery and blocks merchant dashboard access until reinstated."
+                    : "Reinstating this store restores it to active operations and public discovery (subject to approval status).";
+              const confirmLabel = isApprove
+                ? "Approve Store"
+                : confirmAction.kind === "reject"
+                  ? "Reject Application"
+                  : isSuspend
+                    ? "Suspend Store"
+                    : "Reinstate Store";
+              const icon = isApprove || isReinstate ? "checkmark-circle-outline" : isSuspend ? "ban-outline" : "close-circle-outline";
+              const iconColor = isApprove || isReinstate ? "#047857" : isSuspend ? "#B45309" : "#B91C1C";
+              const iconWrap = isApprove || isReinstate ? "bg-emerald-50 border-emerald-200" : isSuspend ? "bg-amber-50 border-amber-200" : "bg-red-50 border-red-200";
+              const confirmBtn = isApprove || isReinstate ? "bg-emerald-600 hover:bg-emerald-700" : isSuspend ? "bg-amber-600 hover:bg-amber-700" : "bg-red-600 hover:bg-red-700";
+              return (
+                <>
+                  <View className="flex-row items-center gap-3 mb-3">
+                    <View className={`w-10 h-10 rounded-xl border items-center justify-center ${iconWrap}`}>
+                      <Ionicons name={icon as any} size={20} color={iconColor} />
+                    </View>
+                    <View className="flex-1">
+                      <Text className="text-base font-bold text-gray-900">{title}</Text>
+                      <Text className="text-xs text-gray-500">{subtitle}</Text>
+                    </View>
+                  </View>
+
+                  <View className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 mb-4">
+                    <Text className="text-xs font-bold text-gray-900">{confirmAction.app.name}</Text>
+                    <Text className="text-[11px] text-gray-500 mt-0.5">
+                      {confirmAction.app.owner_name || "Store Owner"} · {confirmAction.app.barangay || "Mati City"}
+                    </Text>
+                  </View>
+
+                  <Text className="text-xs text-gray-600 leading-relaxed mb-5">{body}</Text>
+
+                  <View className="flex-row justify-end gap-2.5">
+                    <Pressable
+                      disabled={actionLoading}
+                      onPress={() => setConfirmAction(null)}
+                      className="px-4 py-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 cursor-pointer"
+                    >
+                      <Text className="text-xs font-semibold text-gray-700">Cancel</Text>
+                    </Pressable>
+                    <Pressable
+                      disabled={actionLoading}
+                      onPress={() => void runConfirmedAction()}
+                      className={`px-4 py-2 rounded-lg flex-row items-center gap-1.5 cursor-pointer ${confirmBtn}`}
+                    >
+                      {actionLoading ? <ActivityIndicator size="small" color="white" /> : <Ionicons name={icon as any} size={13} color="white" />}
+                      <Text className="text-xs font-bold text-white">{actionLoading ? "Please wait..." : confirmLabel}</Text>
+                    </Pressable>
+                  </View>
+                </>
+              );
+            })() : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
