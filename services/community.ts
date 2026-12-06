@@ -1020,7 +1020,13 @@ export async function moderateReportedPost(
   });
 
   if (error) {
-    throw new Error(error.message || `Failed to execute ${action} on report.`);
+    const rawMessage = error.message || "";
+    if (error.code === "P0002" || rawMessage.toLowerCase().includes("report not found")) {
+      throw new Error(
+        "This report is no longer available because the post was already deleted or the report was already resolved."
+      );
+    }
+    throw new Error(rawMessage || `Failed to execute ${action} on report.`);
   }
 }
 

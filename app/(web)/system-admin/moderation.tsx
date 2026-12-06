@@ -63,11 +63,16 @@ export default function ModerationPage() {
   const handleConfirmAction = async () => {
     if (!confirmState) return;
     const { reportId, action } = confirmState;
+    const targetReport = reports.find((r) => r.id === reportId);
     setActionInProgress(reportId);
     try {
       await moderateReportedPost(reportId, action);
-      setReports((prev) => prev.filter((r) => r.id !== reportId));
-      setResolvedCount((c) => c + 1);
+      if (action === "delete" && targetReport?.postId) {
+        setReports((prev) => prev.filter((r) => r.postId !== targetReport.postId));
+      } else {
+        setReports((prev) => prev.filter((r) => r.id !== reportId));
+        setResolvedCount((c) => c + 1);
+      }
       setConfirmState(null);
       setSuccessPrompt({
         title:
@@ -85,12 +90,25 @@ export default function ModerationPage() {
       });
     } catch (err: unknown) {
       setConfirmState(null);
-      const message =
+      const rawMessage =
         err instanceof Error ? err.message : "Failed to update moderation report.";
-      setBanner({
-        type: "error",
-        message,
-      });
+      const isStaleReport =
+        rawMessage.toLowerCase().includes("no longer available") ||
+        rawMessage.toLowerCase().includes("report not found");
+
+      if (isStaleReport) {
+        await loadReports();
+        setBanner({
+          type: "error",
+          message:
+            "This report is no longer available because the post was already deleted or the report was already resolved. The list has been refreshed.",
+        });
+      } else {
+        setBanner({
+          type: "error",
+          message: rawMessage,
+        });
+      }
     } finally {
       setActionInProgress(null);
     }
