@@ -164,7 +164,7 @@ export default function StoreRevenue() {
       <View className="flex-row flex-wrap gap-3 mb-5">
         <View className="flex-1 min-w-[180px] bg-white border border-gray-200 rounded-xl p-4">
           <Text className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
-            Today's Gross Sales
+            Today's Sales
           </Text>
           <Text className="text-2xl font-bold text-gray-900 mt-1 tabular-nums">
             ₱{revenueSummary.todayGrossSales.toFixed(2)}
@@ -176,7 +176,7 @@ export default function StoreRevenue() {
 
         <View className="flex-1 min-w-[180px] bg-white border border-gray-200 rounded-xl p-4">
           <Text className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
-            Total Completed Sales
+            Total Gross Sales
           </Text>
           <Text className="text-2xl font-bold text-gray-900 mt-1 tabular-nums">
             ₱{revenueSummary.allTimeGrossSales.toFixed(2)}

@@ -149,8 +149,8 @@ export default function StoreDashboardOverview() {
   const [selectedOrderDeclineReason, setSelectedOrderDeclineReason] = useState<string>(ORDER_DECLINE_REASONS[0]);
   const [customOrderDeclineText, setCustomOrderDeclineText] = useState("");
 
-  // Table Capacity & Reservation Filter States
-  const [resFilterTab, setResFilterTab] = useState<"all" | "pending" | "confirmed" | "completed">("all");
+  // Table Reservation Filter States
+  const [resFilterTab, setResFilterTab] = useState<"all" | "pending" | "confirmed" | "completed">("pending");
   const [resSearchQuery, setResSearchQuery] = useState("");
   const [viewingReservation, setViewingReservation] = useState<ReservationRow | null>(null);
   const [noShowConfirmTarget, setNoShowConfirmTarget] = useState<ReservationRow | null>(null);
@@ -388,12 +388,10 @@ export default function StoreDashboardOverview() {
     [reservations, nowTick]
   );
   const confirmedReservationsCount = activeConfirmedReservations.length;
-
-  // Table Capacity & Occupancy (counts active, non-expired confirmed bookings only)
-  const totalTables = store?.tableCapacity ?? store?.table_capacity ?? 8;
-  const occupiedTables = activeConfirmedReservations.length;
-  const availableTables = Math.max(0, totalTables - occupiedTables);
-  const occupancyPercent = Math.min(100, Math.round((occupiedTables / Math.max(1, totalTables)) * 100));
+  const todayLocalDateKey = new Date().toLocaleDateString("en-CA");
+  const todayBookingsCount = reservations.filter(
+    (r) => r.reservation_date === todayLocalDateKey
+  ).length;
 
   const pastReservationsCount = useMemo(
     () =>
@@ -695,22 +693,6 @@ export default function StoreDashboardOverview() {
   ) => {
     if (!storeId) return;
 
-    if (nextStatus === "confirmed") {
-      const targetRes = reservations.find((r) => r.id === resId);
-      if (targetRes) {
-        const sameDateActiveConfirmed = activeConfirmedReservations.filter(
-          (r) => r.id !== resId && r.reservation_date === targetRes.reservation_date
-        ).length;
-        if (sameDateActiveConfirmed >= totalTables) {
-          showError(
-            "No Tables Available",
-            `All ${totalTables} dining tables are already confirmed for ${formatReservationDate(targetRes.reservation_date)}. Increase table capacity or complete an existing booking first.`
-          );
-          return;
-        }
-      }
-    }
-
     if (nextStatus === "declined" || nextStatus === "cancelled") {
       const rateLimit = evaluateCancellationRateLimit(
         loadActorCancellationTimestamps(`merchant:${storeId}`),
@@ -873,12 +855,20 @@ export default function StoreDashboardOverview() {
 
         {/* Quick Actions Strip */}
         <View className="flex-row items-center gap-2 mt-3 pt-3 border-t border-gray-100">
+          <Pressable
+            onPress={() => navigateMerchantTab("menu")}
+            className="flex-1 sm:flex-none h-9 bg-[#EA5410] px-3.5 rounded-xl hover:bg-[#D04508] transition-colors flex-row items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Ionicons name="add" size={15} color="white" />
+            <Text className="text-white font-bold text-[11px]">Manage Menu</Text>
+          </Pressable>
+
           {!isCompactScreen && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Open store notifications"
               onPress={() => emitMerchantOpenNotifications()}
-              className="h-9 px-3 rounded-xl flex-row items-center justify-center gap-1.5 border border-gray-200 bg-gray-50/70 hover:bg-gray-100 transition-colors cursor-pointer"
+              className="sm:ml-auto h-9 px-3 rounded-xl flex-row items-center justify-center gap-1.5 border border-gray-200 bg-gray-50/70 hover:bg-gray-100 transition-colors cursor-pointer"
             >
               <Ionicons name="notifications-outline" size={15} color="#374151" />
               <Text className="text-[11px] font-semibold text-gray-800">Notifications</Text>
@@ -891,14 +881,6 @@ export default function StoreDashboardOverview() {
               ) : null}
             </Pressable>
           )}
-
-          <Pressable
-            onPress={() => navigateMerchantTab("menu")}
-            className="flex-1 sm:flex-none sm:ml-auto h-9 bg-[#EA5410] px-3.5 rounded-xl hover:bg-[#D04508] transition-colors flex-row items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Ionicons name="add" size={15} color="white" />
-            <Text className="text-white font-bold text-[11px]">Manage Menu</Text>
-          </Pressable>
         </View>
       </View>
 
@@ -1008,7 +990,7 @@ export default function StoreDashboardOverview() {
           >
             <View className="flex-row justify-between items-center mb-1.5">
               <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
-                Gross Sales
+                Today's Sales
               </Text>
               <View className="w-6 h-6 rounded-lg bg-orange-50 border border-orange-100 items-center justify-center">
                 <Ionicons name="cash-outline" size={13} color="#EA5410" />
@@ -1033,17 +1015,17 @@ export default function StoreDashboardOverview() {
           >
             <View className="flex-row justify-between items-center mb-1.5">
               <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
-                Table Bookings
+                Today's Bookings
               </Text>
               <View className="w-6 h-6 rounded-lg bg-gray-50 border border-gray-100 items-center justify-center">
                 <Ionicons name="calendar-outline" size={13} color="#4B5563" />
               </View>
             </View>
             <Text className="text-lg sm:text-xl font-bold text-gray-900 tabular-nums">
-              {reservations.length}
+              {todayBookingsCount}
             </Text>
             <Text className="text-gray-500 font-medium text-[11px] mt-0.5" numberOfLines={1}>
-              {occupiedTables}/{totalTables} occupied ({availableTables} free)
+              {pendingReservationsCount} active · {confirmedReservationsCount} confirmed
             </Text>
           </Pressable>
 
@@ -1054,7 +1036,7 @@ export default function StoreDashboardOverview() {
           >
             <View className="flex-row justify-between items-center mb-1.5">
               <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
-                Customer Rating
+                Store Rating
               </Text>
               <View className="w-6 h-6 rounded-lg bg-gray-50 border border-gray-100 items-center justify-center">
                 <Ionicons name="star-outline" size={13} color="#4B5563" />
@@ -1640,15 +1622,15 @@ export default function StoreDashboardOverview() {
       </View>
       )}
 
-      {/* Table Bookings Section (Clean Capacity Stepper + Unified QR Button + Single-Row Filter/Search + Scrollable Container) */}
+      {/* Table Bookings Section (Single-Row Filter/Search + Scrollable Container) */}
       {(!isCompactScreen || mobileWorkspaceTab === "bookings") && (
       <View className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5 mb-6">
         <View className="pb-3.5 border-b border-gray-100 mb-3.5">
-          <View className="flex-row items-center gap-2 mb-3">
+          <View className="flex-row justify-between items-center gap-2 mb-2.5">
             <Text className="text-sm font-bold text-gray-900">Table Bookings</Text>
-            <View className="px-2 py-0.5 rounded-full bg-gray-100 border border-gray-200/70">
-              <Text className="text-[10px] font-semibold text-gray-600 tabular-nums">
-                {occupiedTables}/{totalTables} occupied
+            <View className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-100">
+              <Text className="text-[11px] font-semibold text-[#EA5410] tabular-nums">
+                {pendingReservationsCount} Active
               </Text>
             </View>
           </View>
@@ -1676,13 +1658,13 @@ export default function StoreDashboardOverview() {
                 label={isCompactScreen ? undefined : "Status"}
                 value={resFilterTab}
                 options={[
-                  { value: "all", label: `All (${reservations.length})` },
-                  { value: "pending", label: `Pending (${pendingReservationsCount})` },
+                  { value: "pending", label: `Active (${pendingReservationsCount})` },
                   { value: "confirmed", label: `Confirmed (${confirmedReservationsCount})` },
                   { value: "completed", label: `Past (${pastReservationsCount})` },
+                  { value: "all", label: `All (${reservations.length})` },
                 ]}
                 onChange={setResFilterTab}
-                minWidth={isCompactScreen ? 128 : 165}
+                minWidth={isCompactScreen ? 132 : 175}
               />
             </View>
           </View>

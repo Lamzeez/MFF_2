@@ -684,8 +684,8 @@ type DishGalleryPhoto = {
             loading || filteredItems.length === 0
               ? { height: 150 }
               : filteredItems.length >= 4
-                ? { height: 460 }
-                : { maxHeight: 460 }
+                ? { height: isCompactScreen ? 480 : 580 }
+                : { maxHeight: isCompactScreen ? 480 : 580 }
           }
         >
           {loading ? (
@@ -805,11 +805,7 @@ type DishGalleryPhoto = {
                           accessibilityLabel={`Toggle ${item.name} availability`}
                           accessibilityState={{ checked: item.available }}
                           onPress={() => toggleAvailability(item.id)}
-                          className={`h-8 pl-2 pr-2.5 rounded-full border flex-row items-center gap-1.5 cursor-pointer ${
-                            item.available
-                              ? "bg-emerald-50/70 border-emerald-200 active:bg-emerald-100"
-                              : "bg-gray-100 border-gray-200 active:bg-gray-200"
-                          }`}
+                          className="py-1 flex-row items-center gap-2 cursor-pointer"
                         >
                           <View
                             className={`w-7 h-4 rounded-full p-0.5 flex-row items-center ${
@@ -932,11 +928,7 @@ type DishGalleryPhoto = {
                         accessibilityLabel={`Toggle ${item.name} availability`}
                         accessibilityState={{ checked: item.available }}
                         onPress={() => toggleAvailability(item.id)}
-                        className={`self-start h-8 pl-2 pr-3 rounded-full border flex-row items-center gap-2 transition-colors cursor-pointer ${
-                          item.available
-                            ? "bg-emerald-50/80 border-emerald-200 hover:bg-emerald-100/80"
-                            : "bg-gray-100 border-gray-300 hover:bg-gray-200/80"
-                        }`}
+                        className="self-start py-1 flex-row items-center gap-2 cursor-pointer"
                       >
                         <View
                           className={`w-7 h-4 rounded-full p-0.5 flex-row items-center ${
@@ -999,7 +991,7 @@ type DishGalleryPhoto = {
           />
 
           <View
-            className="bg-white rounded-2xl w-full max-w-md border border-gray-200 overflow-hidden"
+            className="bg-white rounded-2xl w-full max-w-xl border border-gray-200 overflow-hidden"
             style={{
               maxHeight: "90%",
               shadowColor: "#0F172A",
@@ -1342,7 +1334,7 @@ type DishGalleryPhoto = {
 
           {viewingItem ? (
             <View
-              className="bg-white rounded-2xl w-full max-w-sm border border-gray-200 overflow-hidden"
+              className="bg-white rounded-2xl w-full max-w-lg border border-gray-200 overflow-hidden"
               style={{
                 shadowColor: "#0F172A",
                 shadowOffset: { width: 0, height: 14 },
@@ -1368,7 +1360,7 @@ type DishGalleryPhoto = {
                           ? { uri: activeHeroUrl }
                           : require("../../../assets/food/welcome-feast.jpg")
                       }
-                      className="w-full h-48 bg-gray-100"
+                      className="w-full h-48 sm:h-56 bg-gray-100"
                       resizeMode="cover"
                     />
 

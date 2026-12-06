@@ -59,27 +59,6 @@ export async function createReservation(input: CreateReservationInput): Promise<
           `[Booking Guard] ${storeInfo.name || "This restaurant"} is not currently accepting table reservations.`
         );
       }
-      const capacity = typeof storeInfo.table_capacity === "number" ? storeInfo.table_capacity : 8;
-      if (capacity <= 0) {
-        throw new Error(
-          `[Booking Guard] ${storeInfo.name || "This restaurant"} currently has no tables available for online booking.`
-        );
-      }
-      const { data: existingConfirmed } = await supabase
-        .from("table_reservations")
-        .select("id, status, reservation_date, reservation_time, created_at, store_notes")
-        .eq("store_id", input.storeId)
-        .eq("reservation_date", input.reservationDate)
-        .eq("status", "confirmed");
-
-      const activeForDate = (existingConfirmed || []).filter(
-        (r) => evaluateReservationLifecycle(r).isActiveBooking
-      ).length;
-      if (activeForDate >= capacity) {
-        throw new Error(
-          `[Booking Guard] All ${capacity} dining tables at ${storeInfo.name || "this restaurant"} are already booked for ${input.reservationDate}. Please select another date.`
-        );
-      }
     }
   } catch (guardErr: unknown) {
     if (guardErr instanceof Error && guardErr.message.startsWith("[Booking Guard]")) {

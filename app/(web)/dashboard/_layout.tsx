@@ -582,11 +582,17 @@ export default function StoreAdminLayout() {
         <View>
           {/* Logo & Store Branding + Collapse Toggle */}
           <View
-            className={`p-3.5 border-b border-gray-100 flex-row items-center ${
-              desktopSidebarCollapsed ? "justify-center" : "justify-between gap-2"
+            className={`p-3.5 border-b border-gray-100 ${
+              desktopSidebarCollapsed
+                ? "flex-col items-center gap-2.5"
+                : "flex-row items-center justify-between gap-2"
             }`}
           >
-            <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+            <View
+              className={`flex-row items-center ${
+                desktopSidebarCollapsed ? "justify-center" : "gap-2.5 flex-1 min-w-0"
+              }`}
+            >
               <View className="w-8 h-8 bg-white rounded-xl items-center justify-center border border-gray-200 p-0.5 overflow-hidden shadow-2xs shrink-0">
                 <Image
                   source={mffLogo}

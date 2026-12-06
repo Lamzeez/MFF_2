@@ -867,10 +867,6 @@ export default function MerchantCommunityScreen() {
             </Text>
           </Pressable>
         </View>
-
-        <Text className="text-xs font-medium text-gray-500">
-          {activeReviewCount} {activeReviewCount === 1 ? "post" : "posts"}
-        </Text>
       </View>
 
       {/* Feed List */}
@@ -1515,7 +1511,7 @@ const styles = StyleSheet.create({
   },
   createModalCard: {
     width: "100%",
-    maxWidth: 460,
+    maxWidth: Platform.OS === "web" ? 640 : 460,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 14 },
     shadowOpacity: 0.25,
