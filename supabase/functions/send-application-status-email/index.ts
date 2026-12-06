@@ -282,7 +282,6 @@ serve(async (req) => {
 
     const info = await transporter.sendMail({
       from: fromEmail,
-      replyTo: smtpUser,
       to: recipientEmail,
       subject: emailContent.subject,
       text: emailContent.text,
