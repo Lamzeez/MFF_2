@@ -1100,21 +1100,13 @@ export default function StoreProfile() {
                       Customer Delivery Orders
                     </Text>
                   </View>
-                  <View
-                    className={`px-2.5 py-0.5 rounded-full border ${
-                      deliveryEnabled
-                        ? "bg-emerald-50 border-emerald-200"
-                        : "bg-gray-100 border-gray-200"
+                  <Text
+                    className={`text-[11px] font-bold ${
+                      deliveryEnabled ? "text-emerald-700" : "text-gray-600"
                     }`}
                   >
-                    <Text
-                      className={`text-[10px] font-bold ${
-                        deliveryEnabled ? "text-emerald-700" : "text-gray-600"
-                      }`}
-                    >
-                      {deliveryEnabled ? "Active" : "Paused"}
-                    </Text>
-                  </View>
+                    {deliveryEnabled ? "Active" : "Paused"}
+                  </Text>
                 </View>
 
                 <View className="flex-row items-center justify-between py-1.5 border-t border-gray-200/60">
@@ -1125,25 +1117,17 @@ export default function StoreProfile() {
                         Table Bookings
                       </Text>
                       <Text className="text-[10px] text-gray-500">
-                        Capacity: {tableCapacity} dining {tableCapacity === 1 ? "table" : "tables"}
+                        {reservationsEnabled ? "Accepting booking requests" : "Paused"}
                       </Text>
                     </View>
                   </View>
-                  <View
-                    className={`px-2.5 py-0.5 rounded-full border ${
-                      reservationsEnabled
-                        ? "bg-orange-50 border-orange-200"
-                        : "bg-gray-100 border-gray-200"
+                  <Text
+                    className={`text-[11px] font-bold ${
+                      reservationsEnabled ? "text-[#EA5410]" : "text-gray-600"
                     }`}
                   >
-                    <Text
-                      className={`text-[10px] font-bold ${
-                        reservationsEnabled ? "text-[#EA5410]" : "text-gray-600"
-                      }`}
-                    >
-                      {reservationsEnabled ? "Accepting" : "Paused"}
-                    </Text>
-                  </View>
+                    {reservationsEnabled ? "Accepting" : "Paused"}
+                  </Text>
                 </View>
               </View>
             </View>

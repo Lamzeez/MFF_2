@@ -566,7 +566,7 @@ type DishGalleryPhoto = {
               Menu Manager
             </Text>
           ) : null}
-          <View className="px-2.5 py-1.5 rounded-xl border bg-white border-gray-200/90 flex-row items-center gap-1.5">
+          <View className="flex-row items-center gap-1.5">
             <Ionicons name="restaurant-outline" size={13} color="#EA5410" />
             <Text className="text-[11px] font-semibold text-gray-700 tabular-nums" numberOfLines={1}>
               {menuItems.length}/{maxMenuItems} Items · {tierDef.name}
@@ -752,9 +752,12 @@ type DishGalleryPhoto = {
                             >
                               {item.name}
                             </Text>
-                            <Text className="font-bold text-[#EA5410] text-sm tabular-nums shrink-0">
-                              ₱{item.price.toFixed(2)}
-                            </Text>
+                            <View className="items-end shrink-0">
+                              <Text className="font-bold text-[#EA5410] text-sm tabular-nums">
+                                ₱{item.price.toFixed(2)}
+                              </Text>
+                              <Text className="text-[9px] text-gray-400">as for today</Text>
+                            </View>
                           </View>
 
                           <View className="flex-row items-center flex-wrap gap-1.5 mt-1">
@@ -919,6 +922,7 @@ type DishGalleryPhoto = {
                         <Text className="font-bold text-[#EA5410] text-sm tabular-nums">
                           ₱{item.price.toFixed(2)}
                         </Text>
+                        <Text className="text-[9px] text-gray-400">as for today</Text>
                       </View>
                     </Pressable>
 
@@ -1364,18 +1368,6 @@ type DishGalleryPhoto = {
                       resizeMode="cover"
                     />
 
-                    <View
-                      className={`absolute top-3 left-3 px-2.5 py-1 rounded-full border ${
-                        viewingItem.available
-                          ? "bg-emerald-600/95 border-emerald-500"
-                          : "bg-slate-800/90 border-slate-700"
-                      }`}
-                    >
-                      <Text className="text-[10px] font-bold uppercase tracking-wider text-white">
-                        {viewingItem.available ? "Available" : "Sold Out"}
-                      </Text>
-                    </View>
-
                     <Pressable
                       onPress={() => setViewingItem(null)}
                       accessibilityRole="button"
@@ -1435,10 +1427,11 @@ type DishGalleryPhoto = {
                     </View>
                   </View>
 
-                  <View className="px-3 py-1.5 rounded-xl bg-orange-50 border border-orange-200/80 shrink-0">
+                  <View className="items-end shrink-0">
                     <Text className="text-base font-extrabold text-[#EA5410] tabular-nums">
                       ₱{viewingItem.price.toFixed(2)}
                     </Text>
+                    <Text className="text-[10px] text-gray-400">as for today</Text>
                   </View>
                 </View>
 
@@ -1499,7 +1492,7 @@ type DishGalleryPhoto = {
                 ) : null}
 
                 {/* Quick Availability Toggle Strip */}
-                <View className="bg-gray-50 border border-gray-200/80 rounded-xl px-3 py-2.5 flex-row items-center justify-between gap-2">
+                <View className="py-1 flex-row items-center justify-between gap-2">
                   <View className="flex-1 min-w-0">
                     <Text className="text-xs font-semibold text-gray-800">Menu Availability</Text>
                     <Text className="text-[10px] text-gray-500">
@@ -1513,11 +1506,7 @@ type DishGalleryPhoto = {
                     accessibilityLabel={`Toggle ${viewingItem.name} availability`}
                     accessibilityState={{ checked: viewingItem.available }}
                     onPress={() => toggleAvailability(viewingItem.id)}
-                    className={`h-8 pl-2 pr-2.5 rounded-full border flex-row items-center gap-1.5 cursor-pointer shrink-0 ${
-                      viewingItem.available
-                        ? "bg-emerald-50 border-emerald-200"
-                        : "bg-white border-gray-300"
-                    }`}
+                    className="py-1 flex-row items-center gap-2 cursor-pointer shrink-0"
                   >
                     <View
                       className={`w-7 h-4 rounded-full p-0.5 flex-row items-center ${
@@ -1539,13 +1528,13 @@ type DishGalleryPhoto = {
                 </View>
 
                 {/* Customer Dish Reviews */}
-                <View className="bg-gray-50 border border-gray-200/80 rounded-xl p-3">
+                <View className="pt-2 border-t border-gray-100">
                   <View className="flex-row items-center justify-between mb-2">
                     <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
                       Customer Dish Reviews
                     </Text>
-                    <View className="flex-row items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80">
-                      <Ionicons name="star" size={10} color="#D97706" />
+                    <View className="flex-row items-center gap-1">
+                      <Ionicons name="star" size={11} color="#D97706" />
                       <Text className="text-[10px] font-bold text-amber-800">
                         {(viewingItem.reviewCount ?? 0) > 0 && viewingItem.rating
                           ? `${viewingItem.rating} (${viewingItem.reviewCount})`

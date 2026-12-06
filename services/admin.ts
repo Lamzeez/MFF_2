@@ -811,3 +811,71 @@ export function subscribeToAdminUsers(onChange: () => void): () => void {
   };
 }
 
+export interface RiderRemittanceReportItem {
+  id: string;
+  order_id: string;
+  order_number: string;
+  store_id: string;
+  store_name: string;
+  rider_id: string | null;
+  rider_name: string;
+  rider_email: string;
+  amount_centavos: number;
+  reason: string;
+  details: string | null;
+  status: "pending" | "resolved" | "dismissed";
+  admin_action: string | null;
+  admin_notes: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export async function fetchAdminRemittanceReportsWithStatus(): Promise<{
+  data: RiderRemittanceReportItem[];
+  error?: string;
+}> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { data, error } = await supabase.rpc("admin_list_remittance_reports");
+    if (error) {
+      return { data: [], error: error.message || "Could not load rider cash reports." };
+    }
+    return { data: (data || []) as RiderRemittanceReportItem[] };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Could not load rider cash reports.";
+    return { data: [], error: message };
+  }
+}
+
+export type RemittanceReportResolutionAction = "suspend_rider" | "mark_settled" | "dismiss";
+
+export async function resolveAdminRemittanceReport(
+  reportId: string,
+  action: RemittanceReportResolutionAction,
+  options?: { riderId?: string | null; notes?: string }
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { error } = await supabase.rpc("admin_resolve_remittance_report", {
+      p_report_id: reportId,
+      p_action: action,
+      p_notes: options?.notes || null,
+    });
+    if (error) return { success: false, error: error.message };
+
+    if (action === "suspend_rider" && options?.riderId) {
+      void notifyApplicationStatusEmail({
+        applicantType: "rider",
+        status: "suspended",
+        targetId: options.riderId,
+      });
+    }
+    return { success: true };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Failed to resolve rider cash report.";
+    return { success: false, error: message };
+  }
+}
+

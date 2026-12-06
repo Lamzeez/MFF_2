@@ -44,7 +44,7 @@ export async function createReservation(input: CreateReservationInput): Promise<
   try {
     const { data: storeInfo } = await supabase
       .from("stores")
-      .select("name, reservations_enabled, subscription_status, table_capacity")
+      .select("name, is_open, reservations_enabled, subscription_status")
       .eq("id", input.storeId)
       .maybeSingle();
 
@@ -57,6 +57,12 @@ export async function createReservation(input: CreateReservationInput): Promise<
       if (storeInfo.reservations_enabled === false) {
         throw new Error(
           `[Booking Guard] ${storeInfo.name || "This restaurant"} is not currently accepting table reservations.`
+        );
+      }
+      const todayLocalKey = new Date().toLocaleDateString("en-CA");
+      if (storeInfo.is_open === false && input.reservationDate === todayLocalKey) {
+        throw new Error(
+          `[Booking Guard] ${storeInfo.name || "This restaurant"} is closed today. Please choose another date.`
         );
       }
     }

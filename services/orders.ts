@@ -1431,3 +1431,57 @@ export async function confirmCodRemittance(
 
 export const confirmStoreCodRemittance = confirmCodRemittance;
 
+export interface StoreRemittanceReport {
+  id: string;
+  orderId: string;
+  status: "pending" | "resolved" | "dismissed";
+  reason: string;
+  createdAt: string;
+}
+
+/**
+ * Fetches existing rider cash remittance reports for a store.
+ */
+export async function fetchStoreRemittanceReports(
+  storeId: string
+): Promise<StoreRemittanceReport[]> {
+  try {
+    const client = getSupabaseClient("merchant");
+    const { data, error } = await (client.from("rider_remittance_reports") as any)
+      .select("id, order_id, status, reason, created_at")
+      .eq("store_id", storeId)
+      .order("created_at", { ascending: false });
+
+    if (error || !Array.isArray(data)) return [];
+    return data.map((row: any) => ({
+      id: row.id,
+      orderId: row.order_id,
+      status: row.status,
+      reason: row.reason,
+      createdAt: row.created_at,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Store Admin reports a rider for failing to remit COD food cash >= 24 hours after delivery.
+ */
+export async function submitRiderRemittanceReport(
+  orderId: string,
+  reason: string,
+  details?: string
+): Promise<void> {
+  const client = getSupabaseClient("merchant");
+  const { error } = await client.rpc("submit_rider_remittance_report", {
+    p_order_id: orderId,
+    p_reason: reason,
+    p_details: details || null,
+  });
+
+  if (error) {
+    throw new Error(error.message || "Failed to submit rider cash report.");
+  }
+}
+

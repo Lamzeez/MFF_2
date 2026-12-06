@@ -53,7 +53,7 @@ export function StoreReviewsSection({
           Customer Reviews & Reputation
         </Text>
 
-        <View className="flex-row items-center gap-2 bg-gray-50 border border-gray-200 px-3 py-1 rounded-lg">
+        <View className="flex-row items-center gap-1.5">
           <Ionicons name="star" size={13} color="#EA5410" />
           <Text className="text-xs font-bold text-gray-900 tabular-nums">
             {detailedRating.totalReviews > 0 ? detailedRating.averageRating.toFixed(1) : "0.0"}
@@ -227,7 +227,7 @@ export function StoreReviewsSection({
                           </View>
                         </View>
 
-                        <View className="flex-row items-center gap-1 bg-gray-50 px-2 py-1 rounded-md border border-gray-200">
+                        <View className="flex-row items-center gap-1">
                           <Text className="text-xs font-bold text-gray-800">
                             {rev.foodRating}.0
                           </Text>

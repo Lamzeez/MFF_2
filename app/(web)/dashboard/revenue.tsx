@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
@@ -13,14 +13,26 @@ import {
   calculateCodSettlement,
   confirmCodRemittance,
   fetchStoreOrders,
+  fetchStoreRemittanceReports,
+  submitRiderRemittanceReport,
   subscribeToOrders,
+  type CodSettlementOrder,
   type LiveOrder,
+  type StoreRemittanceReport,
 } from "../../../services/orders";
 import { computeMerchantRevenueSummary } from "../../../lib/merchant-ops";
 import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
 
 type SettlementFilter = "all" | "pending" | "remitted";
 type HistoryFilter = "all" | "delivery" | "pickup";
+
+const REMITTANCE_REPORT_REASONS = [
+  "Rider has not remitted food cash after 24 hours",
+  "Partial or incorrect cash amount remitted",
+  "Rider unreachable after order completion",
+] as const;
+
+const REPORT_UNLOCK_MS = 24 * 60 * 60 * 1000;
 
 export default function StoreRevenue() {
   const { identity } = useSession("merchant");
@@ -29,6 +41,7 @@ export default function StoreRevenue() {
   const [storeId, setStoreId] = useState<string | null>(null);
   const [storeProfile, setStoreProfile] = useState<LiveStoreProfile | null>(null);
   const [orders, setOrders] = useState<LiveOrder[]>([]);
+  const [remittanceReports, setRemittanceReports] = useState<StoreRemittanceReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -36,6 +49,12 @@ export default function StoreRevenue() {
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const [pendingConfirmOrderId, setPendingConfirmOrderId] = useState<string | null>(null);
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
+  const [reportingOrder, setReportingOrder] = useState<CodSettlementOrder | null>(null);
+  const [selectedReportReason, setSelectedReportReason] = useState<string>(
+    REMITTANCE_REPORT_REASONS[0]
+  );
+  const [reportDetails, setReportDetails] = useState("");
+  const [submittingReport, setSubmittingReport] = useState(false);
 
   const loadRevenueData = useCallback(
     async (isRefresh = false) => {
@@ -51,15 +70,18 @@ export default function StoreRevenue() {
         setStoreId(targetStoreId);
         if (!targetStoreId) {
           setOrders([]);
+          setRemittanceReports([]);
           setStoreProfile(null);
           return;
         }
-        const [store, storeOrders] = await Promise.all([
+        const [store, storeOrders, storeReports] = await Promise.all([
           fetchStoreById(targetStoreId),
           fetchStoreOrders(targetStoreId),
+          fetchStoreRemittanceReports(targetStoreId),
         ]);
         setStoreProfile(store);
         setOrders(storeOrders || []);
+        setRemittanceReports(storeReports || []);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Could not load revenue data.";
         showError("Revenue Error", msg);
@@ -114,6 +136,43 @@ export default function StoreRevenue() {
     }
     return completed;
   }, [orders, historyFilter]);
+
+  const reportedOrderMap = useMemo(() => {
+    const map = new Map<string, StoreRemittanceReport>();
+    remittanceReports.forEach((rep) => {
+      if (!map.has(rep.orderId)) map.set(rep.orderId, rep);
+    });
+    return map;
+  }, [remittanceReports]);
+
+  const handleOpenReportModal = (ord: CodSettlementOrder) => {
+    setSelectedReportReason(REMITTANCE_REPORT_REASONS[0]);
+    setReportDetails("");
+    setReportingOrder(ord);
+  };
+
+  const handleSubmitRiderReport = async () => {
+    if (!reportingOrder) return;
+    setSubmittingReport(true);
+    try {
+      await submitRiderRemittanceReport(
+        reportingOrder.orderId,
+        selectedReportReason,
+        reportDetails.trim() || undefined
+      );
+      setReportingOrder(null);
+      await loadRevenueData(true);
+      showSuccess(
+        "Report Submitted",
+        "Your unremitted cash report has been sent to System Administration for review."
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Could not submit rider cash report.";
+      showError("Report Failed", msg);
+    } finally {
+      setSubmittingReport(false);
+    }
+  };
 
   const handleConfirmRemittance = async (orderId: string, foodAmount: number) => {
     setConfirmingOrderId(orderId);
@@ -251,6 +310,10 @@ export default function StoreRevenue() {
               {filteredSettlementOrders.map((ord) => {
                 const isPendingConfirm = pendingConfirmOrderId === ord.orderId;
                 const isConfirming = confirmingOrderId === ord.orderId;
+                const existingReport = reportedOrderMap.get(ord.orderId);
+                const completedMs = Date.parse(ord.updatedAt || ord.createdAt);
+                const elapsedMs = Number.isFinite(completedMs) ? Date.now() - completedMs : 0;
+                const canReportAfter24h = elapsedMs >= REPORT_UNLOCK_MS;
 
                 return (
                   <View
@@ -268,15 +331,25 @@ export default function StoreRevenue() {
                         >
                           {ord.isRemitted ? "Settled" : "Pending"}
                         </Text>
+                        {existingReport ? (
+                          <Text className="text-[10px] font-bold uppercase text-rose-700">
+                            · {existingReport.status === "pending" ? "Reported" : `Report ${existingReport.status}`}
+                          </Text>
+                        ) : null}
                       </View>
                       <Text className="text-[11px] text-gray-500 mt-1">
                         Rider: {ord.riderName || "Independent Rider"} · Food Amount:{" "}
                         <Text className="font-bold text-gray-900">₱{ord.subtotal.toFixed(2)}</Text>
                       </Text>
+                      {!ord.isRemitted && !existingReport && !canReportAfter24h ? (
+                        <Text className="text-[10px] text-gray-400 mt-0.5">
+                          Report rider unlocks 24h after completion
+                        </Text>
+                      ) : null}
                     </View>
 
                     {!ord.isRemitted && (
-                      <View className="flex-row items-center gap-1.5 shrink-0">
+                      <View className="flex-row items-center gap-1.5 flex-wrap shrink-0">
                         {isPendingConfirm ? (
                           <>
                             <Pressable
@@ -298,12 +371,24 @@ export default function StoreRevenue() {
                             </Pressable>
                           </>
                         ) : (
-                          <Pressable
-                            onPress={() => setPendingConfirmOrderId(ord.orderId)}
-                            className="h-8 px-3 rounded-lg bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
-                          >
-                            <Text className="text-[11px] font-bold text-white">Confirm Cash</Text>
-                          </Pressable>
+                          <>
+                            {!existingReport && canReportAfter24h ? (
+                              <Pressable
+                                onPress={() => handleOpenReportModal(ord)}
+                                className="h-8 px-3 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 items-center justify-center cursor-pointer"
+                              >
+                                <Text className="text-[11px] font-bold text-rose-700">
+                                  Report Rider
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                            <Pressable
+                              onPress={() => setPendingConfirmOrderId(ord.orderId)}
+                              className="h-8 px-3 rounded-lg bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
+                            >
+                              <Text className="text-[11px] font-bold text-white">Confirm Cash</Text>
+                            </Pressable>
+                          </>
                         )}
                       </View>
                     )}
@@ -396,6 +481,111 @@ export default function StoreRevenue() {
           )}
         </View>
       </View>
+
+      {/* Report Unremitted Rider Cash Modal */}
+      <Modal
+        visible={Boolean(reportingOrder)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!submittingReport) setReportingOrder(null);
+        }}
+      >
+        <Pressable
+          onPress={() => {
+            if (!submittingReport) setReportingOrder(null);
+          }}
+          className="flex-1 bg-black/50 items-center justify-center p-4"
+        >
+          <Pressable
+            onPress={() => {}}
+            className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-5 shadow-xl"
+          >
+            <View className="flex-row items-center justify-between mb-3">
+              <View className="flex-row items-center gap-2">
+                <View className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-200 items-center justify-center">
+                  <Ionicons name="flag-outline" size={16} color="#BE123C" />
+                </View>
+                <View>
+                  <Text className="text-sm font-bold text-gray-900">Report Unremitted Cash</Text>
+                  <Text className="text-[11px] text-gray-500">
+                    {reportingOrder?.orderNumber} · ₱{reportingOrder?.subtotal.toFixed(2)}
+                  </Text>
+                </View>
+              </View>
+              <Pressable
+                onPress={() => {
+                  if (!submittingReport) setReportingOrder(null);
+                }}
+                className="w-7 h-7 rounded-lg bg-gray-100 items-center justify-center cursor-pointer"
+              >
+                <Ionicons name="close" size={14} color="#6B7280" />
+              </Pressable>
+            </View>
+
+            <Text className="text-[11px] font-semibold text-gray-700 mb-2">
+              Reason for report
+            </Text>
+            <View className="gap-1.5 mb-3">
+              {REMITTANCE_REPORT_REASONS.map((reason) => {
+                const selected = selectedReportReason === reason;
+                return (
+                  <Pressable
+                    key={reason}
+                    onPress={() => setSelectedReportReason(reason)}
+                    className={`px-3 py-2 rounded-xl border cursor-pointer ${
+                      selected
+                        ? "bg-rose-50 border-rose-300"
+                        : "bg-gray-50 border-gray-200 hover:bg-gray-100"
+                    }`}
+                  >
+                    <Text
+                      className={`text-xs ${
+                        selected ? "font-bold text-rose-800" : "font-medium text-gray-700"
+                      }`}
+                    >
+                      {reason}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text className="text-[11px] font-semibold text-gray-700 mb-1">
+              Additional Details (Optional)
+            </Text>
+            <TextInput
+              value={reportDetails}
+              onChangeText={setReportDetails}
+              multiline
+              numberOfLines={3}
+              maxLength={300}
+              placeholder="Include any notes for System Administration..."
+              placeholderTextColor="#9CA3AF"
+              style={{ minHeight: 72, textAlignVertical: "top" }}
+              className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-900 mb-4 outline-none"
+            />
+
+            <View className="flex-row justify-end gap-2">
+              <Pressable
+                disabled={submittingReport}
+                onPress={() => setReportingOrder(null)}
+                className="px-4 py-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 cursor-pointer"
+              >
+                <Text className="text-xs font-semibold text-gray-700">Cancel</Text>
+              </Pressable>
+              <Pressable
+                disabled={submittingReport}
+                onPress={() => void handleSubmitRiderReport()}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 flex-row items-center gap-1.5 cursor-pointer"
+              >
+                {submittingReport && <ActivityIndicator size="small" color="white" />}
+                <Text className="text-xs font-bold text-white">Submit Report</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }

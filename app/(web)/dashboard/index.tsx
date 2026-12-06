@@ -820,12 +820,10 @@ export default function StoreDashboardOverview() {
             accessibilityState={{ checked: isOpen }}
             onPress={handleToggleOpen}
             disabled={togglingOpen || !storeId || subscriptionSummary.isTemporarilyOffline}
-            className={`h-8 pl-2 pr-2.5 rounded-full flex-row items-center gap-1.5 border transition-colors cursor-pointer shrink-0 ${
+            className={`py-1 flex-row items-center gap-2 shrink-0 ${
               subscriptionSummary.isTemporarilyOffline
-                ? "bg-gray-100 border-gray-200 opacity-60"
-                : isOpen
-                  ? "bg-emerald-50/70 border-emerald-200 hover:bg-emerald-50"
-                  : "bg-rose-50/70 border-rose-200 hover:bg-rose-50"
+                ? "opacity-60 cursor-not-allowed"
+                : "cursor-pointer"
             }`}
           >
             <View
@@ -960,33 +958,9 @@ export default function StoreDashboardOverview() {
       {/* KPI Metrics Grid — Compact 2x2 + Slim Menu Bar on Mobile, Clean 5-Column Row on Desktop */}
       <View className="mb-4">
         <View className="flex-row flex-wrap justify-between md:flex-nowrap md:gap-3 gap-y-2.5">
-          <Pressable
-            onPress={() => {
-              if (isCompactScreen) setMobileWorkspaceTab("orders");
-            }}
+          <View
             style={isCompactScreen ? { width: "48.6%" } : undefined}
             className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90"
-          >
-            <View className="flex-row justify-between items-center mb-1.5">
-              <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
-                Today's Orders
-              </Text>
-              <View className="w-6 h-6 rounded-lg bg-gray-50 border border-gray-100 items-center justify-center">
-                <Ionicons name="receipt-outline" size={13} color="#4B5563" />
-              </View>
-            </View>
-            <Text className="text-lg sm:text-xl font-bold text-gray-900 tabular-nums">
-              {metrics?.orders_today ?? orders.length}
-            </Text>
-            <Text className="text-gray-500 font-medium text-[11px] mt-0.5" numberOfLines={1}>
-              {activeOrders.length} active in kitchen
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => navigateMerchantTab("revenue")}
-            style={isCompactScreen ? { width: "48.6%" } : undefined}
-            className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90 hover:border-[#EA5410] cursor-pointer"
           >
             <View className="flex-row justify-between items-center mb-1.5">
               <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
@@ -1004,12 +978,29 @@ export default function StoreDashboardOverview() {
             <Text className="text-[#EA5410] font-semibold text-[11px] mt-0.5" numberOfLines={1}>
               {revenueSummary.todayCompletedOrders} completed · Revenue
             </Text>
-          </Pressable>
+          </View>
 
-          <Pressable
-            onPress={() => {
-              if (isCompactScreen) setMobileWorkspaceTab("bookings");
-            }}
+          <View
+            style={isCompactScreen ? { width: "48.6%" } : undefined}
+            className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90"
+          >
+            <View className="flex-row justify-between items-center mb-1.5">
+              <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
+                Today's Orders
+              </Text>
+              <View className="w-6 h-6 rounded-lg bg-gray-50 border border-gray-100 items-center justify-center">
+                <Ionicons name="receipt-outline" size={13} color="#4B5563" />
+              </View>
+            </View>
+            <Text className="text-lg sm:text-xl font-bold text-gray-900 tabular-nums">
+              {metrics?.orders_today ?? orders.length}
+            </Text>
+            <Text className="text-gray-500 font-medium text-[11px] mt-0.5" numberOfLines={1}>
+              {activeOrders.length} active in kitchen
+            </Text>
+          </View>
+
+          <View
             style={isCompactScreen ? { width: "48.6%" } : undefined}
             className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90"
           >
@@ -1027,12 +1018,11 @@ export default function StoreDashboardOverview() {
             <Text className="text-gray-500 font-medium text-[11px] mt-0.5" numberOfLines={1}>
               {pendingReservationsCount} active · {confirmedReservationsCount} confirmed
             </Text>
-          </Pressable>
+          </View>
 
-          <Pressable
-            onPress={() => navigateMerchantTab("profile")}
+          <View
             style={isCompactScreen ? { width: "48.6%" } : undefined}
-            className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90 hover:border-[#EA5410] cursor-pointer"
+            className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90"
           >
             <View className="flex-row justify-between items-center mb-1.5">
               <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
@@ -1050,13 +1040,10 @@ export default function StoreDashboardOverview() {
             <Text className="text-gray-500 font-medium text-[11px] mt-0.5" numberOfLines={1}>
               {detailedRating.totalReviews} {detailedRating.totalReviews === 1 ? "review" : "reviews"}
             </Text>
-          </Pressable>
+          </View>
 
           {!isCompactScreen ? (
-            <Pressable
-              onPress={() => navigateMerchantTab("menu")}
-              className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90 hover:border-[#EA5410] cursor-pointer"
-            >
+            <View className="md:flex-1 bg-white p-3 sm:p-3.5 rounded-2xl border border-gray-200/90">
               <View className="flex-row justify-between items-center mb-1.5">
                 <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider" numberOfLines={1}>
                   Menu Availability
@@ -1071,7 +1058,7 @@ export default function StoreDashboardOverview() {
               <Text className="text-gray-500 font-medium text-[11px] mt-0.5" numberOfLines={1}>
                 {availableMenuItemsCount} available · {soldOutMenuItemsCount} sold out
               </Text>
-            </Pressable>
+            </View>
           ) : null}
         </View>
 
