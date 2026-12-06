@@ -8,6 +8,7 @@ import "../lib/crypto-polyfill";
 import { AuthProvider } from "../context/AuthContext";
 import { PromptProvider } from "../context/PromptContext";
 import { OfflineBanner } from "../components/ui/OfflineBanner";
+import { SessionGuardAndTimer } from "../components/auth/SessionGuardAndTimer";
 
 // Suppress known non-breaking development warning banners from blocking the screen
 LogBox.ignoreAllLogs(true);
@@ -38,11 +39,11 @@ export default function RootLayout() {
   return (
     <AuthProvider>
       <PromptProvider>
-        <View className="flex-1 bg-white">
+        <SessionGuardAndTimer>
           <StatusBar style="dark" />
           <OfflineBanner />
           <Slot />
-        </View>
+        </SessionGuardAndTimer>
       </PromptProvider>
     </AuthProvider>
   );

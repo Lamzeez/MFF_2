@@ -308,8 +308,12 @@ export default function MobileRiderMode() {
   useEffect(() => {
     if (activeTab === "profile") {
       void loadRiderRatings();
+    } else {
+      setEditingRiderProfile(false);
+      setEditRiderName(identity?.profile?.display_name || "");
+      setEditRiderPhone(identity?.profile?.contact_phone || "");
     }
-  }, [activeTab, loadRiderRatings]);
+  }, [activeTab, loadRiderRatings, identity?.profile?.display_name, identity?.profile?.contact_phone]);
 
   const formatOrderAge = (isoDate?: string | null): string => {
     if (!isoDate) return "Just now";
@@ -1773,7 +1777,7 @@ export default function MobileRiderMode() {
           <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-3">
             <View className="flex-row items-center justify-between gap-2 pb-3 border-b border-gray-100 mb-3">
               <Text className="text-sm font-bold text-gray-900 flex-1" numberOfLines={1}>
-                Shift History & Take-Home Pay
+                Earnings History
               </Text>
               <MerchantFilterDropdown<ShiftPeriodFilter>
                 value={shiftTimeRange}
@@ -2302,7 +2306,10 @@ export default function MobileRiderMode() {
         onRequestClose={() => setShowSettlementModal(false)}
       >
         <View className="flex-1 justify-end bg-black/55">
-          <View className="w-full max-w-xl self-center bg-white rounded-t-3xl p-5 max-h-[88%]">
+          <View
+            className="w-full max-w-xl self-center bg-white rounded-t-3xl px-5 pt-5 max-h-[88%]"
+            style={{ paddingBottom: insets.bottom > 0 ? insets.bottom + 8 : 16 }}
+          >
             <View className="flex-row justify-between items-center pb-3 border-b border-gray-100">
               <View className="flex-row items-center gap-2">
                 <View className="w-8 h-8 rounded-full bg-orange-50 border border-orange-200 items-center justify-center">
@@ -2454,14 +2461,16 @@ export default function MobileRiderMode() {
                   </ScrollView>
                 )}
               </View>
+            </ScrollView>
 
+            <View className="pt-3 border-t border-gray-100">
               <Pressable
                 onPress={() => setShowSettlementModal(false)}
-                className="w-full py-3 bg-gray-100 active:bg-gray-200 rounded-xl items-center mb-2 cursor-pointer"
+                className="w-full py-3 bg-gray-100 active:bg-gray-200 rounded-xl items-center cursor-pointer"
               >
                 <Text className="text-gray-800 font-bold text-xs">Close</Text>
               </Pressable>
-            </ScrollView>
+            </View>
           </View>
         </View>
       </Modal>
@@ -2483,14 +2492,15 @@ export default function MobileRiderMode() {
           >
             <View
               style={{
+                position: "relative",
                 alignItems: "center",
                 justifyContent: "center",
-                width: 44,
-                height: 28,
-                borderRadius: 14,
+                width: 54,
+                height: 30,
+                borderRadius: 999,
+                overflow: "hidden",
                 backgroundColor: activeTab === "deliveries" ? "#FEF1E8" : "transparent",
               }}
-              className="relative"
             >
               <Ionicons
                 name={activeTab === "deliveries" ? "bicycle" : "bicycle-outline"}
@@ -2520,14 +2530,15 @@ export default function MobileRiderMode() {
           >
             <View
               style={{
+                position: "relative",
                 alignItems: "center",
                 justifyContent: "center",
-                width: 44,
-                height: 28,
-                borderRadius: 14,
+                width: 54,
+                height: 30,
+                borderRadius: 999,
+                overflow: "hidden",
                 backgroundColor: activeTab === "earnings" ? "#FEF1E8" : "transparent",
               }}
-              className="relative"
             >
               <Ionicons
                 name={activeTab === "earnings" ? "wallet" : "wallet-outline"}
@@ -2559,9 +2570,10 @@ export default function MobileRiderMode() {
               style={{
                 alignItems: "center",
                 justifyContent: "center",
-                width: 44,
-                height: 28,
-                borderRadius: 14,
+                width: 54,
+                height: 30,
+                borderRadius: 999,
+                overflow: "hidden",
                 backgroundColor: activeTab === "profile" ? "#FEF1E8" : "transparent",
               }}
             >

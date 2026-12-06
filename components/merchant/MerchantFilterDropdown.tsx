@@ -5,7 +5,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  StatusBar,
   Text,
   View,
 } from "react-native";
@@ -69,11 +68,7 @@ export function MerchantFilterDropdown<T extends string = string>({
 
     if (node && typeof node.measureInWindow === "function") {
       node.measureInWindow((x: number, y: number, width: number, height: number) => {
-        // On Android, Modal with statusBarTranslucent starts at physical y=0 (behind status bar),
-        // while measureInWindow reports y relative to the app window below the status bar.
-        const androidStatusBarOffset =
-          Platform.OS === "android" ? StatusBar.currentHeight ?? 0 : 0;
-        setAnchor({ x, y: y + androidStatusBarOffset, width, height });
+        setAnchor({ x, y, width, height });
         setOpen(true);
       });
       return;
@@ -101,7 +96,7 @@ export function MerchantFilterDropdown<T extends string = string>({
       };
     }
 
-    const spaceBelow = viewport.height - (anchor.y + anchor.height + 6);
+    const spaceBelow = viewport.height - (anchor.y + anchor.height + 4);
     const openAbove = spaceBelow < estimatedHeight && anchor.y > estimatedHeight + 12;
 
     // Match the trigger button's exact left & right edges (clamped safely to viewport bounds)
@@ -109,8 +104,8 @@ export function MerchantFilterDropdown<T extends string = string>({
     const rawLeft = fitsLeftAligned ? anchor.x : anchor.x + anchor.width - menuWidth;
     const clampedLeft = Math.max(12, Math.min(rawLeft, viewport.width - menuWidth - 12));
     const top = openAbove
-      ? Math.max(12, anchor.y - estimatedHeight - 6)
-      : Math.min(anchor.y + anchor.height + 6, viewport.height - estimatedHeight - 12);
+      ? Math.max(12, anchor.y - estimatedHeight - 4)
+      : Math.min(anchor.y + anchor.height + 4, viewport.height - estimatedHeight - 12);
 
     return {
       position: "absolute" as const,

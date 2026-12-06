@@ -55,6 +55,15 @@ const UNAVAILABLE_ERROR =
 const UNCONFIGURED_ERROR =
   "Sign-in is not configured on this device yet. You can still browse as a guest.";
 
+export interface ActivePortalSession {
+  activeScope: AuthPortalScope | null;
+  loading: boolean;
+  homeHref: string | null;
+  signOutActive: () => Promise<void>;
+}
+
+const ALL_SCOPES: readonly AuthPortalScope[] = ["admin", "merchant", "rider", "customer"];
+
 const Context = createContext<SessionManager | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
@@ -145,7 +154,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     disposedRef.current = false;
-    ensureScope("customer");
+    ALL_SCOPES.forEach((s) => ensureScope(s));
 
     return () => {
       disposedRef.current = true;
@@ -155,6 +164,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       });
     };
   }, [ensureScope]);
+
+  const signOutOtherScopes = useCallback(
+    async (keepScope: AuthPortalScope) => {
+      await Promise.all(
+        ALL_SCOPES.filter((s) => s !== keepScope).map(async (otherScope) => {
+          const ctrl = controllersRef.current[otherScope];
+          if (ctrl?.service) {
+            await ctrl.service.signOut().catch(() => {});
+          }
+        })
+      );
+    },
+    []
+  );
 
   const manager = useMemo<SessionManager>(
     () => ({
@@ -182,12 +205,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const store = () => ensureScope(scope).store;
 
         return {
-          signIn: (email, password) => api().signIn(email, password),
+          signIn: async (email, password) => {
+            const result = await api().signIn(email, password);
+            await signOutOtherScopes(scope);
+            return result;
+          },
           signUp: (name, email, password, phone, extraMetadata) =>
             api().signUp(name, email, password, phone, extraMetadata),
           resendConfirmation: (email) => api().resendConfirmation(email),
           requestRecovery: (email) => api().requestRecovery(email),
-          verifyCode: (email, code, type) => api().verifyCode(email, code, type),
+          verifyCode: async (email, code, type) => {
+            const result = await api().verifyCode(email, code, type);
+            await signOutOtherScopes(scope);
+            return result;
+          },
           updatePassword: async (password) => {
             await api().updatePassword(password);
             store()?.finishRecovery();
@@ -203,7 +234,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         };
       },
     }),
-    [ensureScope]
+    [ensureScope, signOutOtherScopes]
   );
 
   return <Context.Provider value={manager}>{children}</Context.Provider>;
@@ -226,4 +257,67 @@ export function useSession(scope: AuthPortalScope = "customer"): SessionContextV
   const actions = useMemo(() => manager.getActions(scope), [manager, scope]);
 
   return { ...snapshot, ...actions };
+}
+
+export function useActivePortalSession(): ActivePortalSession {
+  const adminSession = useSession("admin");
+  const merchantSession = useSession("merchant");
+  const riderSession = useSession("rider");
+  const customerSession = useSession("customer");
+
+  const loading =
+    adminSession.status === "loading" ||
+    merchantSession.status === "loading" ||
+    riderSession.status === "loading" ||
+    customerSession.status === "loading";
+
+  if (adminSession.status === "authenticated" && adminSession.identity?.roles.includes("admin")) {
+    return {
+      activeScope: "admin",
+      loading,
+      homeHref: "/(web)/system-admin",
+      signOutActive: adminSession.logoutToGuest,
+    };
+  }
+
+  if (
+    merchantSession.status === "authenticated" &&
+    merchantSession.identity?.roles.includes("merchant")
+  ) {
+    return {
+      activeScope: "merchant",
+      loading,
+      homeHref: "/(web)/dashboard",
+      signOutActive: merchantSession.logoutToGuest,
+    };
+  }
+
+  if (riderSession.status === "authenticated" && riderSession.identity?.roles.includes("rider")) {
+    return {
+      activeScope: "rider",
+      loading,
+      homeHref: "/(mobile)/rider",
+      signOutActive: riderSession.logoutToGuest,
+    };
+  }
+
+  if (
+    customerSession.status === "authenticated" &&
+    customerSession.identity?.roles.includes("customer") &&
+    !customerSession.identity.roles.some((r) => r === "admin" || r === "merchant" || r === "rider")
+  ) {
+    return {
+      activeScope: "customer",
+      loading,
+      homeHref: "/(mobile)/(tabs)/discover",
+      signOutActive: customerSession.logoutToGuest,
+    };
+  }
+
+  return {
+    activeScope: null,
+    loading,
+    homeHref: null,
+    signOutActive: async () => {},
+  };
 }

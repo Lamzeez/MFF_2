@@ -3,7 +3,7 @@ import { ActivityIndicator, Image, Platform, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Redirect } from "expo-router";
 import LandingPage from "../components/portal/LandingPage";
-import { useSession } from "../context/SessionContext";
+import { useActivePortalSession, useSession } from "../context/SessionContext";
 import { isExclusiveCustomerIdentity } from "../services/auth";
 
 const mffLogo = require("../assets/logo.jpg");
@@ -91,17 +91,15 @@ export default function Index() {
 }
 
 function WebIndex() {
-  const { status, identity } = useSession("customer");
+  const { activeScope, loading, homeHref } = useActivePortalSession();
 
-  // Authenticated exclusive customers cannot linger on the guest Landing Page
-  // and are routed straight into customer discovery; partner/admin sessions stay isolated.
-  if (status === "authenticated" && isExclusiveCustomerIdentity(identity)) {
-    return <Redirect href="/(mobile)/(tabs)/discover" />;
+  if (activeScope && homeHref) {
+    return <Redirect href={homeHref as any} />;
   }
 
   // Wait for session verification only if browser storage actually holds an active token.
   // Signed-out visitors render LandingPage immediately with zero loading-spinner delay.
-  if (status === "loading" && hasBrowserSessionHint()) {
+  if (loading && hasBrowserSessionHint()) {
     return (
       <View className="flex-1 bg-[#F8FAFC] items-center justify-center">
         <ActivityIndicator size="large" color="#EA5410" />

@@ -213,7 +213,9 @@ export default function UsersPage() {
     return matchesSearch && user.role === roleFilter;
   });
 
-  const totalRiders = users.filter((u) => u.role === "Rider").length;
+  const totalRiders = users.filter(
+    (u) => u.role === "Rider" && u.account_status === "active"
+  ).length;
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
