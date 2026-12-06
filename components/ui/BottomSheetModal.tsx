@@ -8,6 +8,7 @@ import {
   StyleSheet,
   BackHandler,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 interface BottomSheetModalProps {
   visible: boolean;
@@ -23,6 +24,7 @@ export function BottomSheetModal({
   children,
 }: BottomSheetModalProps) {
   const { height: screenHeight, width: screenWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const sheetHeight = Math.round(screenHeight * heightPercent);
   const isWideViewport = screenWidth >= 768;
 
@@ -142,6 +144,7 @@ export function BottomSheetModal({
             isWideViewport && styles.sheetWide,
             {
               height: sheetHeight,
+              paddingBottom: insets.bottom,
               transform: [{ translateY: slideAnim }],
             },
           ]}

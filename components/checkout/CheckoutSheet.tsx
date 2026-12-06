@@ -28,6 +28,7 @@ import {
 import { checkCustomerCodEligibility } from "../../services/orders";
 import { fetchOnlineRidersSummary, type OnlineRidersSummary } from "../../services/rider-availability";
 import { getSavedAddresses, SavedAddress } from "../../lib/saved-addresses";
+import { resolveStoreSubscriptionSummary } from "../../lib/subscription-tiers";
 import { getSupabaseClient } from "../../lib/supabase/client";
 import {
   MATI_BARANGAY_CENTROIDS,
@@ -208,7 +209,9 @@ export function CheckoutSheet({
         const [{ data }, riderSummary] = await Promise.all([
           client
             .from("stores")
-            .select("name, is_open, operating_hours, subscription_status, delivery_enabled, barangay, location")
+            .select(
+              "name, is_open, operating_hours, subscription_tier, subscription_status, trial_started_at, trial_ends_at, subscribed_at, delivery_enabled, barangay, location"
+            )
             .eq("id", targetStoreId)
             .maybeSingle(),
           fetchOnlineRidersSummary(15, "customer"),
@@ -229,8 +232,17 @@ export function CheckoutSheet({
         if (!deliveryAllowed || (riderSummary.verified && riderSummary.onlineCount === 0)) {
           setFulfillment("pickup");
         }
-        if (data.subscription_status === "expired") {
-          setStoreClosedNotice(`${data.name || "This store"} is temporarily unavailable for online orders.`);
+        const subSummary = resolveStoreSubscriptionSummary({
+          subscriptionTier: data.subscription_tier,
+          subscriptionStatus: data.subscription_status,
+          trialStartedAt: data.trial_started_at,
+          trialEndsAt: data.trial_ends_at,
+          subscribedAt: data.subscribed_at,
+        });
+        if (subSummary.isTemporarilyOffline) {
+          setStoreClosedNotice(
+            `${data.name || "This store"} is temporarily unavailable for online orders (subscription expired).`
+          );
           return;
         }
         if (data.is_open === false) {
@@ -451,7 +463,8 @@ export function CheckoutSheet({
       return;
     }
     if (fulfillment === "delivery" && !hasSavedDeliveryAddress) {
-      promptRequireProfileAddress();
+      onClose();
+      router.push("/(mobile)/(tabs)/profile");
       return;
     }
     setStep(2);
@@ -490,7 +503,8 @@ export function CheckoutSheet({
       return;
     }
     if (fulfillment === "delivery" && !hasSavedDeliveryAddress) {
-      promptRequireProfileAddress();
+      onClose();
+      router.push("/(mobile)/(tabs)/profile");
       return;
     }
     if (fulfillment === "delivery" && !address.trim()) {
@@ -570,17 +584,22 @@ export function CheckoutSheet({
           <View className="flex-row justify-between items-center pb-2.5 border-b border-gray-100">
             <View className="flex-1 mr-2">
               <View className="flex-row items-center gap-1.5 mb-0.5">
-                <View className="bg-orange-100 px-2 py-0.2 rounded-full">
-                  <Text className="text-[9px] font-black text-[#EA5410] uppercase tracking-wider">
-                    Step {step} of 2
-                  </Text>
-                </View>
+                <Text className="text-[10px] font-black text-[#EA5410] uppercase tracking-wider">
+                  Step {step} of 2
+                </Text>
+                <Text className="text-[10px] text-gray-300">·</Text>
                 <Text className="text-[11px] text-gray-500 font-bold" numberOfLines={1}>
                   {effectiveStoreName}
                 </Text>
               </View>
               <Text className="text-base font-black text-gray-900 tracking-tight">
-                {step === 1 ? `Review Basket (${effectiveTotalCount} ${effectiveTotalCount === 1 ? "item" : "items"})` : "Delivery Address & COD"}
+                {step === 1
+                  ? `Review Basket (${effectiveTotalCount} ${effectiveTotalCount === 1 ? "item" : "items"})`
+                  : fulfillment === "pickup"
+                  ? "Pickup Summary & Payment"
+                  : fulfillment === "dine_in"
+                  ? "Dine-In Summary & Payment"
+                  : "Delivery Address & COD"}
               </Text>
             </View>
 
@@ -632,24 +651,23 @@ export function CheckoutSheet({
                           >
                             {item.name}
                           </Text>
-                          <View className="flex-row items-center gap-1 mt-0.5">
+                          <View className="flex-row items-center gap-1.5 mt-0.5">
                             {item.category ? (
-                              <View className="bg-orange-50 border border-orange-200 px-1 py-0.2 rounded">
-                                <Text className="text-[8px] font-bold text-[#EA5410]">
+                              <>
+                                <Text className="text-[10px] font-bold text-[#EA5410]">
                                   {item.category}
                                 </Text>
-                              </View>
+                                <Text className="text-[10px] text-gray-300">·</Text>
+                              </>
                             ) : null}
                             <Text className="text-[10px] font-bold text-gray-500">
                               ₱{item.price.toFixed(2)} each
                             </Text>
                           </View>
                           {item.modifierSummary ? (
-                            <View className="bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded mt-0.5 self-start">
-                              <Text className="text-[9px] font-black text-amber-800">
-                                ⚙️ {item.modifierSummary}
-                              </Text>
-                            </View>
+                            <Text className="text-[10px] font-bold text-amber-800 mt-0.5">
+                              {item.modifierSummary}
+                            </Text>
                           ) : null}
                           <Text className="text-xs font-black text-[#EA5410] mt-0.5">
                             ₱{(item.price * item.quantity).toFixed(2)}
@@ -902,14 +920,14 @@ export function CheckoutSheet({
                     <View className="flex-row flex-wrap gap-1 mb-1.5">
                       <Pressable
                         onPress={() => handleApplyPromoCode("MATIFIRST")}
-                        className="bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-md flex-row items-center gap-1 active:bg-orange-100"
+                        className="bg-red-50/40 border border-red-400 px-2 py-0.5 rounded-md flex-row items-center gap-1 active:bg-red-50"
                       >
                         <Text className="text-[10px] font-black text-[#EA5410]">🏷️ MATIFIRST</Text>
                         <Text className="text-[9px] font-bold text-gray-600">(Free Delivery)</Text>
                       </Pressable>
                       <Pressable
                         onPress={() => handleApplyPromoCode("MATI50")}
-                        className="bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-md flex-row items-center gap-1 active:bg-gray-200"
+                        className="bg-red-50/40 border border-red-400 px-2 py-0.5 rounded-md flex-row items-center gap-1 active:bg-red-50"
                       >
                         <Text className="text-[10px] font-black text-gray-800">🏷️ MATI50</Text>
                         <Text className="text-[9px] font-bold text-gray-600">(₱50 Off)</Text>
@@ -988,11 +1006,9 @@ export function CheckoutSheet({
 
                 {/* Multi-Item Checkout Summary: (Food Subtotal + Delivery Fee - Discount = Total) */}
                 <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl mb-4">
-                  <View className="bg-orange-50/70 border border-orange-200/60 rounded px-2 py-0.5 mb-2 self-start">
-                    <Text className="text-[9px] font-black text-[#EA5410] uppercase tracking-wider">
-                      Food Subtotal + Delivery Fee - Discount = Total
-                    </Text>
-                  </View>
+                  <Text className="text-[9px] font-black text-[#EA5410] uppercase tracking-wider mb-2">
+                    Food Subtotal + Delivery Fee - Discount = Total
+                  </Text>
 
                   <View className="flex-row justify-between mb-1">
                     <Text className="text-xs text-gray-600 font-medium">
@@ -1088,129 +1104,158 @@ export function CheckoutSheet({
                 </Pressable>
               </View>
             ) : (
-              /* STEP 2: ADDRESS, BARANGAY & COD CONFIRMATION */
+              /* STEP 2: ADDRESS/SUMMARY & PAYMENT CONFIRMATION */
               <View>
-                {/* Pillar 2: 1-Tap Saved Mati Delivery Addresses Chips */}
-                {savedAddresses.length > 0 && (
-                  <View className="mb-3">
-                    <View className="flex-row items-center gap-1 mb-1.5">
-                      <Ionicons name="location" size={13} color="#EA5410" />
-                      <Text className="text-xs font-bold text-gray-700">1-Tap Saved Mati Address</Text>
-                    </View>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-row">
-                      <View className="flex-row items-center gap-1.5">
-                        {savedAddresses.map((addr) => {
-                          const isSelected = activeAddressId === addr.id || address === addr.landmarkDescription;
-                          return (
-                            <Pressable
-                              key={addr.id}
-                              onPress={() => handleSelectSavedAddressChip(addr)}
-                              className={`px-3 py-1.5 rounded-xl border flex-row items-center gap-1.5 ${
-                                isSelected
-                                  ? "bg-orange-50 border-[#EA5410]"
-                                  : "bg-gray-50 border-gray-200"
-                              }`}
-                            >
-                              <Ionicons
-                                name={
-                                  addr.icon === "home"
-                                    ? "home"
-                                    : addr.icon === "briefcase"
-                                    ? "briefcase"
-                                    : addr.icon === "water"
-                                    ? "water"
-                                    : "location"
-                                }
-                                size={12}
-                                color={isSelected ? "#EA5410" : "#6B7280"}
-                              />
-                              <Text
-                                className={`text-[11px] font-black ${
-                                  isSelected ? "text-[#EA5410]" : "text-gray-800"
-                                }`}
-                              >
-                                {addr.label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
+                {fulfillment === "delivery" ? (
+                  <>
+                    {/* Pillar 2: 1-Tap Saved Mati Delivery Addresses Chips */}
+                    {savedAddresses.length > 0 && (
+                      <View className="mb-3">
+                        <View className="flex-row items-center gap-1 mb-1.5">
+                          <Ionicons name="location" size={13} color="#EA5410" />
+                          <Text className="text-xs font-bold text-gray-700">1-Tap Saved Mati Address</Text>
+                        </View>
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-row">
+                          <View className="flex-row items-center gap-1.5">
+                            {savedAddresses.map((addr) => {
+                              const isSelected = activeAddressId === addr.id || address === addr.landmarkDescription;
+                              return (
+                                <Pressable
+                                  key={addr.id}
+                                  onPress={() => handleSelectSavedAddressChip(addr)}
+                                  className={`px-3 py-1.5 rounded-xl border flex-row items-center gap-1.5 ${
+                                    isSelected
+                                      ? "bg-orange-50 border-[#EA5410]"
+                                      : "bg-gray-50 border-gray-200"
+                                  }`}
+                                >
+                                  <Ionicons
+                                    name={
+                                      addr.icon === "home"
+                                        ? "home"
+                                        : addr.icon === "briefcase"
+                                        ? "briefcase"
+                                        : addr.icon === "water"
+                                        ? "water"
+                                        : "location"
+                                    }
+                                    size={12}
+                                    color={isSelected ? "#EA5410" : "#6B7280"}
+                                  />
+                                  <Text
+                                    className={`text-[11px] font-black ${
+                                      isSelected ? "text-[#EA5410]" : "text-gray-800"
+                                    }`}
+                                  >
+                                    {addr.label}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        </ScrollView>
                       </View>
-                    </ScrollView>
-                  </View>
-                )}
+                    )}
 
-                {/* Delivery Barangay Autofill Input */}
-                <BarangayAutofillInput
-                  value={selectedBarangay}
-                  onSelectBarangay={setSelectedBarangay}
-                  label="Delivery Barangay *"
-                  placeholder="Type to search official Mati barangay..."
-                  containerClassName="mb-2.5"
-                />
+                    {/* Delivery Barangay Autofill Input */}
+                    <BarangayAutofillInput
+                      value={selectedBarangay}
+                      onSelectBarangay={setSelectedBarangay}
+                      label="Delivery Barangay *"
+                      placeholder="Type to search official Mati barangay..."
+                      containerClassName="mb-2.5"
+                    />
 
-                {/* Delivery Landmark / Street */}
-                <Text className="text-xs font-bold text-gray-700 mb-1">
-                  Street / Landmark Description *
-                </Text>
-                <TextInput
-                  placeholder="e.g. Near Baywalk Pavilion, blue gate, Purok 3"
-                  value={address}
-                  onChangeText={setAddress}
-                  className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-900 mb-2.5 font-medium"
-                  placeholderTextColor="#9CA3AF"
-                />
+                    {/* Delivery Landmark / Street */}
+                    <Text className="text-xs font-bold text-gray-700 mb-1">
+                      Street / Landmark Description *
+                    </Text>
+                    <TextInput
+                      placeholder="e.g. Near Baywalk Pavilion, blue gate, Purok 3"
+                      value={address}
+                      onChangeText={setAddress}
+                      className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-900 mb-2.5 font-medium"
+                      placeholderTextColor="#9CA3AF"
+                    />
 
-                {/* Doorstep GPS Pin for Exact Rider Navigation & <500m Proximity Alerts */}
-                {fulfillment === "delivery" && (
-                  <View className="flex-row items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 mb-2.5">
-                    <View className="flex-row items-center gap-2 flex-1 min-w-0">
+                    {/* Doorstep GPS Pin for Exact Rider Navigation & <500m Proximity Alerts */}
+                    <View className="flex-row items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 mb-2.5">
+                      <View className="flex-row items-center gap-2 flex-1 min-w-0">
+                        <Ionicons
+                          name={dropoffCoords ? "locate" : "location-outline"}
+                          size={15}
+                          color={dropoffCoords ? "#2563EB" : "#6B7280"}
+                        />
+                        <View className="flex-1 min-w-0">
+                          <Text className="text-[11px] font-bold text-gray-800" numberOfLines={1}>
+                            {dropoffCoords ? "Exact Doorstep GPS Pin Attached" : "Pin Exact Doorstep GPS"}
+                          </Text>
+                          <Text className="text-[10px] text-gray-500" numberOfLines={1}>
+                            {dropoffCoords
+                              ? `${dropoffCoords.latitude.toFixed(5)}, ${dropoffCoords.longitude.toFixed(5)}`
+                              : "Improves courier ETA & nearby arrival alerts"}
+                          </Text>
+                        </View>
+                      </View>
+                      <Pressable
+                        onPress={() => void captureDropoffGps(true)}
+                        disabled={isLocatingDropoff}
+                        accessibilityRole="button"
+                        accessibilityLabel="Capture doorstep GPS pin"
+                        className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg active:bg-gray-100 cursor-pointer shrink-0"
+                      >
+                        {isLocatingDropoff ? (
+                          <ActivityIndicator size="small" color="#2563EB" />
+                        ) : (
+                          <Text className="text-[11px] font-bold text-[#2563EB]">
+                            {dropoffCoords ? "Refresh" : "Use GPS"}
+                          </Text>
+                        )}
+                      </Pressable>
+                    </View>
+                  </>
+                ) : (
+                  <View className="bg-gray-50 border border-gray-200 rounded-xl p-3 mb-3 flex-row items-center gap-2.5">
+                    <View className="w-8 h-8 rounded-lg bg-orange-100 items-center justify-center shrink-0">
                       <Ionicons
-                        name={dropoffCoords ? "locate" : "location-outline"}
-                        size={15}
-                        color={dropoffCoords ? "#2563EB" : "#6B7280"}
+                        name={fulfillment === "pickup" ? "bag-handle" : "restaurant"}
+                        size={16}
+                        color="#EA5410"
                       />
-                      <View className="flex-1 min-w-0">
-                        <Text className="text-[11px] font-bold text-gray-800" numberOfLines={1}>
-                          {dropoffCoords ? "Exact Doorstep GPS Pin Attached" : "Pin Exact Doorstep GPS"}
-                        </Text>
-                        <Text className="text-[10px] text-gray-500" numberOfLines={1}>
-                          {dropoffCoords
-                            ? `${dropoffCoords.latitude.toFixed(5)}, ${dropoffCoords.longitude.toFixed(5)}`
-                            : "Improves courier ETA & nearby arrival alerts"}
-                        </Text>
-                      </View>
                     </View>
-                    <Pressable
-                      onPress={() => void captureDropoffGps(true)}
-                      disabled={isLocatingDropoff}
-                      accessibilityRole="button"
-                      accessibilityLabel="Capture doorstep GPS pin"
-                      className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg active:bg-gray-100 cursor-pointer shrink-0"
-                    >
-                      {isLocatingDropoff ? (
-                        <ActivityIndicator size="small" color="#2563EB" />
-                      ) : (
-                        <Text className="text-[11px] font-bold text-[#2563EB]">
-                          {dropoffCoords ? "Refresh" : "Use GPS"}
-                        </Text>
-                      )}
-                    </Pressable>
+                    <View className="flex-1 min-w-0">
+                      <Text className="text-xs font-black text-gray-900">
+                        {fulfillment === "pickup" ? "Self-Pickup at Store Counter" : "Dine-In at Store"}
+                      </Text>
+                      <Text className="text-[11px] text-gray-600 mt-0.5" numberOfLines={2}>
+                        {effectiveStoreName}
+                        {storeGeoInfo?.barangay ? ` · Brgy. ${storeGeoInfo.barangay}, Mati City` : " · Mati City"}
+                      </Text>
+                    </View>
                   </View>
                 )}
 
                 {/* Special Instructions */}
                 <Text className="text-xs font-bold text-gray-700 mb-1">
-                  Kitchen / Rider Instructions (Optional)
+                  {fulfillment === "delivery"
+                    ? "Kitchen / Rider Instructions (Optional)"
+                    : fulfillment === "pickup"
+                    ? "Kitchen Instructions (Optional)"
+                    : "Kitchen / Table Instructions (Optional)"}
                 </Text>
                 <TextInput
-                  placeholder="e.g. Extra spicy sauce, please call upon arrival"
+                  placeholder={
+                    fulfillment === "delivery"
+                      ? "e.g. Extra spicy sauce, please call upon arrival"
+                      : "e.g. Extra spicy sauce, less ice"
+                  }
                   value={notes}
                   onChangeText={setNotes}
                   className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-900 mb-3 font-medium"
                   placeholderTextColor="#9CA3AF"
                 />
 
-                {/* COD Cash Reminder Box or Suspended Notice */}
+                {/* Payment Reminder Box or Suspended Notice */}
                 {!codEligibility.eligible && fulfillment === "delivery" ? (
                   <View className="bg-rose-50 border border-rose-300 p-3 rounded-xl mb-4 flex-row items-center gap-2.5">
                     <View className="w-8 h-8 rounded-lg bg-rose-100 items-center justify-center">
@@ -1232,10 +1277,18 @@ export function CheckoutSheet({
                     </View>
                     <View className="flex-1">
                       <Text className="text-xs font-black text-amber-900">
-                        Cash on Delivery (COD)
+                        {fulfillment === "delivery"
+                          ? "Cash on Delivery (COD)"
+                          : fulfillment === "pickup"
+                          ? "Pay at Store Counter"
+                          : "Pay at Store"}
                       </Text>
                       <Text className="text-[10px] text-amber-800 leading-snug mt-0.5">
-                        Please prepare exact cash of ₱{total}.00 for the rider upon arrival.
+                        {fulfillment === "delivery"
+                          ? `Please prepare exact cash of ₱${total}.00 for the rider upon arrival.`
+                          : fulfillment === "pickup"
+                          ? `Please prepare ₱${total}.00 when picking up your order at the store counter.`
+                          : `Please prepare ₱${total}.00 when dining in at the store.`}
                         {appliedVoucher ? ` (${appliedVoucher.code} applied: saved ₱${discount}.00!)` : ""}
                       </Text>
                     </View>

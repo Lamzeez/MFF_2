@@ -1737,7 +1737,7 @@ export default function MobileOrdersScreen() {
               }`}
             >
               <Ionicons
-                name="bicycle-outline"
+                name="receipt-outline"
                 size={14}
                 color={activeTab === "deliveries" ? "#EA5410" : "#6B7280"}
               />
@@ -1746,7 +1746,7 @@ export default function MobileOrdersScreen() {
                   activeTab === "deliveries" ? "text-gray-900" : "text-gray-500"
                 }`}
               >
-                Deliveries
+                Orders
               </Text>
               <View
                 className={`px-1.5 py-0.5 rounded-full ${

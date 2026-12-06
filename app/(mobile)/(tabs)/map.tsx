@@ -1148,6 +1148,8 @@ export default function MobileMapScreen() {
                       </View>
                     </View>
                   )}
+
+                  <FloatingCartBar inline onPress={() => setShowCheckoutModal(true)} />
                 </View>
 
                 {/* 3 Store Actions: Directions, Reserve Table & Store Profile */}
@@ -1877,11 +1879,13 @@ export default function MobileMapScreen() {
         </View>
       </Modal>
 
-      {/* Floating Bottom Basket Pill */}
-      <FloatingCartBar
-        onPress={() => setShowCheckoutModal(true)}
-        bottomOffset={selectedSpot ? 74 : 12}
-      />
+      {/* Floating Bottom Basket Pill (only when store preview card is closed) */}
+      {!selectedSpot ? (
+        <FloatingCartBar
+          onPress={() => setShowCheckoutModal(true)}
+          bottomOffset={12}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }

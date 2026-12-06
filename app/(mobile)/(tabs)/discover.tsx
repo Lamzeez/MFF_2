@@ -893,22 +893,17 @@ export default function MobileHomeScreen() {
                 />
               </Pressable>
 
-              <View className="flex-row items-center gap-2">
-                {(selectedCategory !== "All" || searchQuery.trim().length > 0) && (
-                  <Pressable
-                    onPress={() => {
-                      setSelectedCategory("All");
-                      setSearchQuery("");
-                    }}
-                    className="px-2 py-1 cursor-pointer"
-                  >
-                    <Text className="text-xs font-semibold text-[#EA5410]">Reset</Text>
-                  </Pressable>
-                )}
-                <Text className="text-xs font-medium text-gray-500">
-                  {restaurantList.length} {restaurantList.length === 1 ? "store" : "stores"}
-                </Text>
-              </View>
+              {(selectedCategory !== "All" || searchQuery.trim().length > 0) && (
+                <Pressable
+                  onPress={() => {
+                    setSelectedCategory("All");
+                    setSearchQuery("");
+                  }}
+                  className="px-2 py-1 cursor-pointer"
+                >
+                  <Text className="text-xs font-semibold text-[#EA5410]">Reset</Text>
+                </Pressable>
+              )}
             </View>
           </View>
 

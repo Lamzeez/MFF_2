@@ -17,7 +17,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { useAuth } from "../../../context/AuthContext";
 import { useSession } from "../../../context/SessionContext";
@@ -49,7 +49,7 @@ import { StoreTagAutofillInput } from "../../../components/community/StoreTagAut
 import { PostDetailModal } from "../../../components/community/PostDetailModal";
 import { CustomerPublicProfileModal } from "../../../components/community/CustomerPublicProfileModal";
 import { ExpandablePostText } from "../../../components/community/ExpandablePostText";
-import { getCustomerProfile } from "../../../lib/customer-profile";
+import { DEFAULT_AVATAR, getCustomerProfile } from "../../../lib/customer-profile";
 import {
   type CommunityDishSearchOption,
   type CommunityStoreSearchOption,
@@ -264,22 +264,34 @@ export default function MobileCommunityScreen() {
     setIsRefreshing(false);
   };
 
-  useEffect(() => {
-    void loadInitialPosts();
+  const refreshCurrentUserAvatar = useCallback(() => {
     if (isLoggedIn && user?.id) {
       getCustomerProfile(user.id)
         .then((p) => {
-          setCurrentUserAvatarUrl(p?.avatarUrl || null);
+          setCurrentUserAvatarUrl(p?.avatarUrl || DEFAULT_AVATAR);
         })
-        .catch(() => {});
+        .catch(() => {
+          setCurrentUserAvatarUrl(DEFAULT_AVATAR);
+        });
     } else {
       setCurrentUserAvatarUrl(null);
     }
+  }, [isLoggedIn, user?.id]);
+
+  useEffect(() => {
+    void loadInitialPosts();
+    refreshCurrentUserAvatar();
     const unsub = subscribeToCommunityFeed(() => {
       void loadInitialPosts();
     });
     return () => unsub();
-  }, [isLoggedIn, user?.id, loadInitialPosts]);
+  }, [loadInitialPosts, refreshCurrentUserAvatar]);
+
+  useFocusEffect(
+    useCallback(() => {
+      refreshCurrentUserAvatar();
+    }, [refreshCurrentUserAvatar])
+  );
 
   // Feed opt-in Personalization: pull visited & ordered store affinities when enabled
   useEffect(() => {
@@ -1053,10 +1065,6 @@ export default function MobileCommunityScreen() {
             </Text>
           </Pressable>
         </View>
-
-        <Text className="text-xs font-medium text-gray-500">
-          {activeReviewCount} {activeReviewCount === 1 ? "review" : "reviews"}
-        </Text>
       </View>
     </View>
   );

@@ -6,11 +6,13 @@ import { useCart } from "../../context/CartContext";
 interface FloatingCartBarProps {
   onPress: () => void;
   bottomOffset?: number;
+  inline?: boolean;
 }
 
 export function FloatingCartBar({
   onPress,
   bottomOffset = Platform.OS === "ios" ? 14 : 12,
+  inline = false,
 }: FloatingCartBarProps) {
   const { totalCount, foodSubtotal, storeName } = useCart();
 
@@ -18,8 +20,8 @@ export function FloatingCartBar({
 
   return (
     <View
-      style={{ bottom: bottomOffset }}
-      className="absolute left-4 right-4 z-40 items-center"
+      style={inline ? undefined : { bottom: bottomOffset }}
+      className={inline ? "w-full mt-2.5 items-center" : "absolute left-4 right-4 z-40 items-center"}
       pointerEvents="box-none"
     >
       <Pressable

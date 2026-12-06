@@ -6,6 +6,7 @@ import {
   EXPIRED_PENDING_RESERVATION_NOTE,
   evaluateReservationLifecycle,
 } from "../lib/orders-lifecycle";
+import { resolveStoreSubscriptionSummary } from "../lib/subscription-tiers";
 
 export type ReservationRow = Database["public"]["Tables"]["table_reservations"]["Row"];
 export type ReservationStatus = Database["public"]["Enums"]["reservation_status"];
@@ -44,14 +45,23 @@ export async function createReservation(input: CreateReservationInput): Promise<
   try {
     const { data: storeInfo } = await supabase
       .from("stores")
-      .select("name, is_open, reservations_enabled, subscription_status")
+      .select(
+        "name, is_open, reservations_enabled, subscription_tier, subscription_status, trial_started_at, trial_ends_at, subscribed_at"
+      )
       .eq("id", input.storeId)
       .maybeSingle();
 
     if (storeInfo) {
-      if (storeInfo.subscription_status === "expired") {
+      const subSummary = resolveStoreSubscriptionSummary({
+        subscriptionTier: storeInfo.subscription_tier,
+        subscriptionStatus: storeInfo.subscription_status,
+        trialStartedAt: storeInfo.trial_started_at,
+        trialEndsAt: storeInfo.trial_ends_at,
+        subscribedAt: storeInfo.subscribed_at,
+      });
+      if (subSummary.isTemporarilyOffline) {
         throw new Error(
-          `[Booking Guard] ${storeInfo.name || "This restaurant"} is temporarily unavailable for table reservations.`
+          `[Booking Guard] ${storeInfo.name || "This restaurant"} is temporarily unavailable for table reservations (subscription expired).`
         );
       }
       if (storeInfo.reservations_enabled === false) {

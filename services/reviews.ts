@@ -369,8 +369,32 @@ export function computeStoreDetailedRatingSummary(ratings: number[]): StoreDetai
 /**
  * Fetches all customer reviews submitted for a store, ordered by newest first.
  */
-export async function fetchStoreReviews(storeId: string): Promise<StoreReviewItem[]> {
-  const supabase = getSupabaseClient("merchant");
+export async function fetchStoreReviews(
+  storeId: string,
+  scope: AuthPortalScope = "customer"
+): Promise<StoreReviewItem[]> {
+  const supabase = getSupabaseClient(scope);
+
+  try {
+    const { data: rpcData, error: rpcError } = await (supabase as any).rpc(
+      "get_store_reviews_with_authors",
+      { p_store_id: storeId }
+    );
+    if (!rpcError && Array.isArray(rpcData)) {
+      return rpcData.map((r: any) => ({
+        id: r.id,
+        orderId: r.order_id,
+        customerId: r.customer_id,
+        customerName: r.author_name || "Mati Diner",
+        foodRating: r.food_rating,
+        reviewText: r.review_text,
+        postedToCommunity: Boolean(r.posted_to_community),
+        createdAt: r.created_at,
+      }));
+    }
+  } catch (rpcErr) {
+    console.warn("[services/reviews] get_store_reviews_with_authors fallback:", rpcErr);
+  }
 
   try {
     const { data, error } = await supabase
@@ -742,6 +766,29 @@ export async function fetchMenuItemReviews(
 ): Promise<MenuItemReviewItem[]> {
   if (!menuItemId) return [];
   const supabase = getSupabaseClient(scope);
+
+  try {
+    const { data: rpcData, error: rpcError } = await (supabase as any).rpc(
+      "get_menu_item_reviews_with_authors",
+      { p_menu_item_id: menuItemId }
+    );
+    if (!rpcError && Array.isArray(rpcData)) {
+      return rpcData.map((row: any) => ({
+        id: row.id,
+        menuItemId: row.menu_item_id,
+        storeId: row.store_id,
+        customerId: row.customer_id,
+        customerName: row.author_name || "Mati Diner",
+        orderId: row.order_id,
+        rating: row.rating,
+        comment: row.comment,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }));
+    }
+  } catch (rpcErr) {
+    console.warn("[services/reviews] get_menu_item_reviews_with_authors fallback:", rpcErr);
+  }
 
   try {
     const { data, error } = await supabase

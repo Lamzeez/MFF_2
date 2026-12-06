@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "../lib/supabase/client";
+import { DEFAULT_AVATAR, DEFAULT_COVER_PHOTO } from "../lib/customer-profile";
 import type { AuthPortalScope } from "../types/auth";
 import { Database } from "../types/database";
 import { SocialPost, FeedComment } from "../types/post";
@@ -451,8 +452,9 @@ export async function fetchCommunityPosts(
     if (matchedStore) {
       const storeAvatar = matchedStore.logoUrl || matchedStore.coverPhotoUrl;
       if (storeAvatar) return storeAvatar;
+      return undefined;
     }
-    return (authorId ? avatarMap.get(authorId) : null) || undefined;
+    return (authorId ? avatarMap.get(authorId) : null) || DEFAULT_AVATAR;
   };
 
   const commentsByPost: Record<string, FeedComment[]> = {};
@@ -574,12 +576,15 @@ export async function fetchPublicCustomerProfile(
     matchedStore = await resolveStoreIdentityByUserId(authorId, scope, storeDirectory.byStoreId);
   }
 
+  const isMatchedStore = Boolean(matchedStore);
   const avatarUrl =
     (matchedStore ? matchedStore.logoUrl || matchedStore.coverPhotoUrl : null) ||
-    customerAvatarUrl;
+    customerAvatarUrl ||
+    (!isMatchedStore ? DEFAULT_AVATAR : null);
   const coverPhotoUrl =
     (matchedStore ? matchedStore.coverPhotoUrl || matchedStore.logoUrl : null) ||
-    customerCoverPhotoUrl;
+    customerCoverPhotoUrl ||
+    (!isMatchedStore ? DEFAULT_COVER_PHOTO : null);
 
   let commentsByPost: Record<string, FeedComment[]> = {};
   const userLikedPostIds = new Set<string>();

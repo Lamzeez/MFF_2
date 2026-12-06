@@ -21,6 +21,7 @@ import {
   parseCustomerDropoffCoords,
   stripCustomerDropoffCoordsTag,
 } from "../lib/orders-lifecycle";
+import { resolveStoreSubscriptionSummary } from "../lib/subscription-tiers";
 
 export interface CreateOrderPayload {
   storeId: string;
@@ -219,14 +220,23 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
     try {
       const { data: storeInfo } = await client
         .from("stores")
-        .select("is_open, operating_hours, subscription_status, delivery_enabled, location, barangay, name")
+        .select(
+          "is_open, operating_hours, subscription_tier, subscription_status, trial_started_at, trial_ends_at, subscribed_at, delivery_enabled, location, barangay, name"
+        )
         .eq("id", payload.storeId)
         .maybeSingle();
 
       if (storeInfo) {
-        if (storeInfo.subscription_status === "expired") {
+        const subSummary = resolveStoreSubscriptionSummary({
+          subscriptionTier: storeInfo.subscription_tier,
+          subscriptionStatus: storeInfo.subscription_status,
+          trialStartedAt: storeInfo.trial_started_at,
+          trialEndsAt: storeInfo.trial_ends_at,
+          subscribedAt: storeInfo.subscribed_at,
+        });
+        if (subSummary.isTemporarilyOffline) {
           throw new Error(
-            `[Store Closed] ${storeInfo.name || "This store"} is temporarily unavailable for online orders.`
+            `[Store Closed] ${storeInfo.name || "This store"} is temporarily unavailable for online orders (subscription expired).`
           );
         }
 

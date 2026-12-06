@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -984,37 +986,9 @@ export default function MobileCustomerProfileScreen() {
           {isLoggedIn && (
             <View className="bg-white rounded-2xl border border-gray-200/80 p-3.5 mb-3.5">
               <View className="flex-row items-center justify-between mb-2">
-                <View className="flex-row items-center gap-2.5 flex-1 pr-2">
-                  <View
-                    className={`w-8 h-8 rounded-xl items-center justify-center ${
-                      personalizationEnabled ? "bg-[#EA5410]/10" : "bg-gray-100"
-                    }`}
-                  >
-                    <Ionicons
-                      name={personalizationEnabled ? "sparkles" : "sparkles-outline"}
-                      size={16}
-                      color={personalizationEnabled ? "#EA5410" : "#6B7280"}
-                    />
-                  </View>
-                  <View className="flex-1">
-                    <View className="flex-row items-center gap-1.5 flex-wrap">
-                      <Text className="text-xs font-bold text-gray-900">Personalization Mode</Text>
-                      <View
-                        className={`px-1.5 py-0.5 rounded-full ${
-                          personalizationEnabled ? "bg-emerald-50" : "bg-gray-100"
-                        }`}
-                      >
-                        <Text
-                          className={`text-[9px] font-bold uppercase ${
-                            personalizationEnabled ? "text-emerald-700" : "text-gray-500"
-                          }`}
-                        >
-                          {personalizationEnabled ? "Active" : "Paused"}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-                </View>
+                <Text className="text-xs font-bold text-gray-900 flex-1 pr-2">
+                  Personalization Mode
+                </Text>
 
                 <Pressable
                   onPress={() => handleTogglePersonalizationAttempt()}
@@ -1376,21 +1350,35 @@ export default function MobileCustomerProfileScreen() {
         </View>
       </ScrollView>
 
-      {/* Floating New Delivery Address Modal (tap outside to close) */}
+      {/* Floating New Delivery Address Modal (tap outside to close; tap card background to dismiss keyboard) */}
       <Modal
         visible={showAddCustomAddress}
         transparent
         animationType="fade"
-        onRequestClose={() => setShowAddCustomAddress(false)}
+        onRequestClose={() => {
+          Keyboard.dismiss();
+          setShowAddCustomAddress(false);
+        }}
       >
-        <View className="flex-1 bg-black/50 justify-center items-center p-4">
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setShowAddCustomAddress(false)}
-            accessibilityRole="button"
-            accessibilityLabel="Close add address modal"
-          />
-          <View className="bg-white rounded-2xl p-4 w-full max-w-sm border border-gray-100">
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          className="flex-1"
+        >
+          <View className="flex-1 bg-black/50 justify-center items-center p-4">
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => {
+                Keyboard.dismiss();
+                setShowAddCustomAddress(false);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Close add address modal"
+            />
+            <Pressable
+              onPress={() => Keyboard.dismiss()}
+              accessible={false}
+              className="bg-white rounded-2xl p-4 w-full max-w-sm border border-gray-100"
+            >
             <View className="flex-row items-center justify-between mb-3">
               <View className="flex-row items-center gap-1.5">
                 <Ionicons name="location" size={16} color="#EA5410" />
@@ -1449,8 +1437,9 @@ export default function MobileCustomerProfileScreen() {
                 <Text className="text-white text-xs font-black">Save Address</Text>
               </Pressable>
             </View>
+            </Pressable>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Notifications Bottom Sheet (clicking or viewing marks notifications as read in Supabase) */}

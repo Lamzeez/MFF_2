@@ -10,7 +10,7 @@ import {
   useWindowDimensions,
   Modal,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useAuth } from "../../../context/AuthContext";
@@ -61,6 +61,7 @@ export default function StoreProfileScreen() {
   const [menuItems, setMenuItems] = useState<FoodItem[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const insets = useSafeAreaInsets();
 
   // Reviews & Ratings State
   const [reviews, setReviews] = useState<StoreReviewItem[]>([]);
@@ -426,7 +427,7 @@ export default function StoreProfileScreen() {
     <SafeAreaView edges={["top"]} className="flex-1 bg-[#F8FAFC]">
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ paddingBottom: 110 }}
+        contentContainerStyle={{ paddingBottom: 110 + insets.bottom }}
         showsVerticalScrollIndicator={false}
       >
         <View className="w-full max-w-4xl self-center">
@@ -453,24 +454,11 @@ export default function StoreProfileScreen() {
                   >
                     <Ionicons name="arrow-back" size={18} color="#111827" />
                   </Pressable>
-                  <View className="w-9 h-9 rounded-full bg-white/95 p-1 items-center justify-center shadow-md border border-white/60 overflow-hidden">
-                    <Image
-                      source={mffLogo}
-                      style={{ width: 26, height: 26, borderRadius: 13 }}
-                      resizeMode="contain"
-                      accessibilityLabel="Mati FoodFinder logo"
-                    />
-                  </View>
                 </View>
 
                 <View className="flex-row items-center gap-2">
                   {/* Status Pill on Cover */}
-                  <View className="bg-white/95 backdrop-blur-md px-3 py-1 rounded-full flex-row items-center gap-1.5 shadow-md border border-white/60">
-                    <View
-                      className={`w-2 h-2 rounded-full ${
-                        isCurrentlyOpen ? "bg-emerald-500" : "bg-rose-500"
-                      }`}
-                    />
+                  <View className="bg-white/95 backdrop-blur-md px-3 py-1 rounded-full shadow-md border border-white/60">
                     <Text
                       className={`text-[10px] font-black uppercase tracking-wider ${
                         isCurrentlyOpen ? "text-emerald-800" : "text-rose-700"
@@ -518,10 +506,10 @@ export default function StoreProfileScreen() {
               </View>
 
               {/* Badges on the right of avatar */}
-              <View className="flex-row items-center gap-1.5 flex-wrap justify-end">
-                <View className="bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full flex-row items-center gap-1">
-                  <Ionicons name="checkmark-circle" size={11} color="#047857" />
-                  <Text className="text-[9px] font-black text-emerald-800 uppercase tracking-wide">
+              <View className="flex-row items-center gap-2.5 flex-wrap justify-end">
+                <View className="flex-row items-center gap-1">
+                  <Ionicons name="checkmark-circle" size={12} color="#047857" />
+                  <Text className="text-[10px] font-black text-emerald-800 uppercase tracking-wide">
                     Verified Kitchen
                   </Text>
                 </View>
@@ -609,9 +597,9 @@ export default function StoreProfileScreen() {
                 </View>
                 <Pressable
                   onPress={handleOpenInMap}
-                  className="px-2 py-0.5 bg-orange-50 rounded-md active:bg-orange-100"
+                  className="py-0.5 active:opacity-70"
                 >
-                  <Text className="text-[10px] font-bold text-[#EA5410]">View on Map →</Text>
+                  <Text className="text-[11px] font-bold text-[#EA5410]">View on Map</Text>
                 </Pressable>
               </View>
 
@@ -625,20 +613,13 @@ export default function StoreProfileScreen() {
                     {store.hours}
                   </Text>
                 </View>
-                <View className="flex-row items-center gap-1">
-                  <View
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isCurrentlyOpen ? "bg-emerald-500" : "bg-rose-500"
-                    }`}
-                  />
-                  <Text
-                    className={`text-[10px] font-bold ${
-                      isCurrentlyOpen ? "text-emerald-700" : "text-rose-600"
-                    }`}
-                  >
-                    {isCurrentlyOpen ? "Open Today" : "Closed"}
-                  </Text>
-                </View>
+                <Text
+                  className={`text-[11px] font-bold ${
+                    isCurrentlyOpen ? "text-emerald-700" : "text-rose-600"
+                  }`}
+                >
+                  {isCurrentlyOpen ? "Open Today" : "Closed"}
+                </Text>
               </View>
 
               {/* Phone Row */}
@@ -653,9 +634,9 @@ export default function StoreProfileScreen() {
                 </View>
                 <Pressable
                   onPress={() => callPhoneNumber(store.phone, store.name)}
-                  className="px-2 py-0.5 bg-emerald-50 rounded-md active:bg-emerald-100"
+                  className="py-0.5 active:opacity-70"
                 >
-                  <Text className="text-[10px] font-bold text-emerald-800">Call Now →</Text>
+                  <Text className="text-[11px] font-bold text-emerald-700">Call Now</Text>
                 </Pressable>
               </View>
 
@@ -1094,7 +1075,7 @@ export default function StoreProfileScreen() {
       {/* 8. STICKY FLOATING CART BAR */}
       <FloatingCartBar
         onPress={() => setShowCheckoutSheet(true)}
-        bottomOffset={Platform.OS === "ios" ? 30 : 20}
+        bottomOffset={Math.max(insets.bottom, 12) + 12}
       />
 
       {/* 9. TABLE RESERVATION SHEET */}
