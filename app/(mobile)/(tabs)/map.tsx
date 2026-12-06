@@ -717,7 +717,7 @@ export default function MobileMapScreen() {
               accessibilityLabel="Recenter map to your GPS position"
               className="flex-1 min-w-0 flex-row items-center gap-2 bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-xl cursor-pointer active:bg-gray-100"
             >
-              <View className="w-2.5 h-2.5 rounded-full bg-[#2563EB] shrink-0" />
+              <Ionicons name="locate-outline" size={14} color="#2563EB" />
               <Text className="text-xs font-semibold text-gray-800 flex-1" numberOfLines={1}>
                 {locationName}
               </Text>
@@ -774,71 +774,73 @@ export default function MobileMapScreen() {
             </View>
           </View>
 
-          {/* Category Dropdown + Real Working Filter Row */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mt-2 flex-row">
-            <View className="flex-row items-center gap-1.5 pr-4">
-              {/* Category Dropdown Trigger */}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Filter map by store category"
-                onPress={() => setShowCategoryDropdown(true)}
-                className={`flex-row items-center gap-1.5 px-3 py-1.5 rounded-xl border cursor-pointer ${
-                  selectedCategory !== "All"
-                    ? "bg-orange-50/70 border-[#EA5410]"
-                    : "bg-white border-gray-200"
+          {/* Category Dropdown (Pinned) + Compact Scrollable Filter Tabs */}
+          <View className="mt-2 flex-row items-center gap-2">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Filter map by store category"
+              onPress={() => setShowCategoryDropdown(true)}
+              className={`flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shrink-0 cursor-pointer ${
+                selectedCategory !== "All"
+                  ? "bg-orange-50/70 border-[#EA5410]"
+                  : "bg-white border-gray-200"
+              }`}
+            >
+              <Ionicons
+                name={CATEGORY_ICONS[selectedCategory] || "grid-outline"}
+                size={13}
+                color={selectedCategory !== "All" ? "#EA5410" : "#4B5563"}
+              />
+              <Text
+                className={`text-xs font-semibold ${
+                  selectedCategory !== "All" ? "text-[#EA5410]" : "text-gray-700"
                 }`}
               >
-                <Ionicons
-                  name={CATEGORY_ICONS[selectedCategory] || "grid-outline"}
-                  size={13}
-                  color={selectedCategory !== "All" ? "#EA5410" : "#4B5563"}
-                />
-                <Text
-                  className={`text-xs font-semibold ${
-                    selectedCategory !== "All" ? "text-[#EA5410]" : "text-gray-700"
-                  }`}
-                >
-                  {selectedCategory === "All" ? "Category" : selectedCategory}
-                </Text>
-                <Ionicons
-                  name="chevron-down"
-                  size={13}
-                  color={selectedCategory !== "All" ? "#EA5410" : "#6B7280"}
-                />
-              </Pressable>
+                {selectedCategory === "All" ? "Category" : selectedCategory}
+              </Text>
+              <Ionicons
+                name="chevron-down"
+                size={12}
+                color={selectedCategory !== "All" ? "#EA5410" : "#6B7280"}
+              />
+            </Pressable>
 
-              {(
-                [
-                  { key: "all", label: `All (${filterCounts.all})` },
-                  {
-                    key: "closest",
-                    label: `Near Me ≤${NEAR_ME_MAX_ROAD_KM}km (${filterCounts.closest})`,
-                  },
-                  { key: "open", label: `Open Now (${filterCounts.open})` },
-                  { key: "serviceable", label: `Deliverable (${filterCounts.serviceable})` },
-                ] as const
-              ).map((tab) => {
-                const isActive = activeFilter === tab.key;
-                return (
-                  <Pressable
-                    key={tab.key}
-                    onPress={() => setActiveFilter(tab.key)}
-                    className={`px-3 py-1.5 rounded-xl border cursor-pointer ${
-                      isActive
-                        ? "bg-white border-[#EA5410]"
-                        : "bg-white border-gray-200"
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-semibold ${
-                        isActive ? "text-[#EA5410]" : "text-gray-600"
+            <View className="w-px h-5 bg-gray-200 shrink-0" />
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-1 flex-row">
+              <View className="flex-row items-center gap-1.5 pr-2">
+                {(
+                  [
+                    { key: "all", label: `All (${filterCounts.all})` },
+                    {
+                      key: "closest",
+                      label: `≤${NEAR_ME_MAX_ROAD_KM}km (${filterCounts.closest})`,
+                    },
+                    { key: "open", label: `Open (${filterCounts.open})` },
+                    { key: "serviceable", label: `Delivery (${filterCounts.serviceable})` },
+                  ] as const
+                ).map((tab) => {
+                  const isActive = activeFilter === tab.key;
+                  return (
+                    <Pressable
+                      key={tab.key}
+                      onPress={() => setActiveFilter(tab.key)}
+                      className={`px-2.5 py-1.5 rounded-xl border cursor-pointer ${
+                        isActive
+                          ? "bg-orange-50/70 border-[#EA5410]"
+                          : "bg-white border-gray-200"
                       }`}
                     >
-                      {tab.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                      <Text
+                        className={`text-xs font-semibold ${
+                          isActive ? "text-[#EA5410]" : "text-gray-600"
+                        }`}
+                      >
+                        {tab.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
 
               {hasActiveFilter && (
                 <Pressable
@@ -850,8 +852,9 @@ export default function MobileMapScreen() {
                   <Text className="text-xs font-bold text-[#EA5410]">Reset</Text>
                 </Pressable>
               )}
-            </View>
-          </ScrollView>
+              </View>
+            </ScrollView>
+          </View>
         </View>
       </View>
 
@@ -924,11 +927,9 @@ export default function MobileMapScreen() {
                       <Text className="text-xs font-bold text-gray-900 flex-1" numberOfLines={1}>
                         Route to {selectedSpot.name}
                       </Text>
-                      <View className="bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">
-                        <Text className="text-[10px] font-bold text-[#2563EB]">
-                          ~{activeRoute.estMinutes} min
-                        </Text>
-                      </View>
+                      <Text className="text-[11px] font-bold text-[#2563EB] shrink-0">
+                        ~{activeRoute.estMinutes} min
+                      </Text>
                     </View>
                     <Text className="text-[11px] text-gray-500 font-medium" numberOfLines={1}>
                       {activeRoute.roadDistanceKm.toFixed(1)} km · Blue route with destination arrow
@@ -1044,24 +1045,18 @@ export default function MobileMapScreen() {
                       </Text>
 
                       {/* Clean metadata row: Open/Closed Status, Single Star Live Rating, Distance/ETA, Available Tables */}
-                      <View className="flex-row items-center gap-1.5 flex-wrap">
-                        <View
-                          className={`px-2 py-0.5 rounded-lg border ${
-                            selectedSpot.isOpenNow
-                              ? "bg-emerald-50 border-emerald-200"
-                              : "bg-gray-100 border-gray-200"
+                      <View className="flex-row items-center gap-2 flex-wrap">
+                        <Text
+                          className={`text-[11px] font-bold ${
+                            selectedSpot.isOpenNow ? "text-emerald-700" : "text-gray-500"
                           }`}
                         >
-                          <Text
-                            className={`text-[11px] font-bold ${
-                              selectedSpot.isOpenNow ? "text-emerald-700" : "text-gray-500"
-                            }`}
-                          >
-                            {selectedSpot.isOpenNow ? "Open" : "Closed"}
-                          </Text>
-                        </View>
+                          {selectedSpot.isOpenNow ? "Open" : "Closed"}
+                        </Text>
 
-                        <View className="flex-row items-center gap-1 bg-gray-50 border border-gray-200 px-2 py-0.5 rounded-lg">
+                        <Text className="text-[11px] text-gray-300">·</Text>
+
+                        <View className="flex-row items-center gap-1">
                           <Ionicons
                             name={ratingLabel ? "star" : "star-outline"}
                             size={11}
@@ -1076,7 +1071,9 @@ export default function MobileMapScreen() {
                           </Text>
                         </View>
 
-                        <View className="bg-gray-50 border border-gray-200 px-2 py-0.5 rounded-lg flex-row items-center gap-1">
+                        <Text className="text-[11px] text-gray-300">·</Text>
+
+                        <View className="flex-row items-center gap-1">
                           <Ionicons name="navigate-outline" size={11} color="#2563EB" />
                           <Text className="text-[11px] font-semibold text-gray-700">
                             {selectedSpot.evaluation.roadDistanceKm.toFixed(1)} km ·{" "}
@@ -1084,7 +1081,9 @@ export default function MobileMapScreen() {
                           </Text>
                         </View>
 
-                        <View className="bg-gray-50 border border-gray-200 px-2 py-0.5 rounded-lg flex-row items-center gap-1">
+                        <Text className="text-[11px] text-gray-300">·</Text>
+
+                        <View className="flex-row items-center gap-1">
                           <Ionicons name="restaurant-outline" size={11} color="#4B5563" />
                           <Text className="text-[11px] font-semibold text-gray-700">
                             {liveTables} {liveTables === 1 ? "available table" : "available tables"}
@@ -1622,19 +1621,17 @@ export default function MobileMapScreen() {
               </Pressable>
 
               <View className="flex-1 min-w-0">
-                <View className="flex-row items-center gap-1.5">
-                  <View className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" />
-                  <Text className="text-sm font-black text-gray-900 flex-1" numberOfLines={1}>
-                    {selectedSpot.name}
-                  </Text>
-                </View>
+                <Text className="text-sm font-black text-gray-900" numberOfLines={1}>
+                  {selectedSpot.name}
+                </Text>
                 <View className="flex-row items-center gap-2 mt-0.5 flex-wrap">
-                  <View className="bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full flex-row items-center gap-1">
-                    <Ionicons name="navigate" size={10} color="#2563EB" />
+                  <View className="flex-row items-center gap-1">
+                    <Ionicons name="navigate" size={11} color="#2563EB" />
                     <Text className="text-[11px] font-bold text-[#2563EB]">
                       {activeRoute.roadDistanceKm.toFixed(1)} km · ~{activeRoute.estMinutes} min
                     </Text>
                   </View>
+                  <Text className="text-[11px] text-gray-300">·</Text>
                   <Text className="text-[11px] text-gray-500 font-medium" numberOfLines={1}>
                     {activeRoute.isRealRoad ? "Road route" : "Estimated route"}
                   </Text>
@@ -1739,21 +1736,13 @@ export default function MobileMapScreen() {
                     <Text className="text-sm font-black text-gray-900 flex-1" numberOfLines={1}>
                       {selectedSpot.name}
                     </Text>
-                    <View
-                      className={`px-2 py-0.5 rounded-lg border shrink-0 ${
-                        selectedSpot.isOpenNow
-                          ? "bg-emerald-50 border-emerald-200"
-                          : "bg-gray-100 border-gray-200"
+                    <Text
+                      className={`text-[11px] font-bold shrink-0 ${
+                        selectedSpot.isOpenNow ? "text-emerald-700" : "text-gray-500"
                       }`}
                     >
-                      <Text
-                        className={`text-[10px] font-bold ${
-                          selectedSpot.isOpenNow ? "text-emerald-700" : "text-gray-500"
-                        }`}
-                      >
-                        {selectedSpot.isOpenNow ? "Open" : "Closed"}
-                      </Text>
-                    </View>
+                      {selectedSpot.isOpenNow ? "Open" : "Closed"}
+                    </Text>
                   </View>
                   <Text className="text-xs text-gray-500 font-medium mt-0.5" numberOfLines={1}>
                     {selectedSpot.category} · {selectedSpot.area}
@@ -1889,7 +1878,10 @@ export default function MobileMapScreen() {
       </Modal>
 
       {/* Floating Bottom Basket Pill */}
-      <FloatingCartBar onPress={() => setShowCheckoutModal(true)} />
+      <FloatingCartBar
+        onPress={() => setShowCheckoutModal(true)}
+        bottomOffset={selectedSpot ? 74 : 12}
+      />
     </SafeAreaView>
   );
 }

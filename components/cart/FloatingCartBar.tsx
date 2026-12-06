@@ -10,7 +10,7 @@ interface FloatingCartBarProps {
 
 export function FloatingCartBar({
   onPress,
-  bottomOffset = Platform.OS === "ios" ? 85 : 70,
+  bottomOffset = Platform.OS === "ios" ? 14 : 12,
 }: FloatingCartBarProps) {
   const { totalCount, foodSubtotal, storeName } = useCart();
 

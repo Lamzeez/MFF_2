@@ -738,7 +738,7 @@ export default function MobileHomeScreen() {
 
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ paddingBottom: cartCount > 0 ? 76 : 20 }}
+        contentContainerStyle={{ paddingBottom: cartCount > 0 ? 84 : 20 }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl

@@ -342,6 +342,12 @@ export default function StoreBilling() {
                 const parsed = JSON.parse(existingRaw);
                 parsed.subscription_tier = res.data.store_subscription_tier;
                 parsed.subscription_status = "active";
+                if (
+                  normalizedConfirmedTier === "standard" ||
+                  normalizedConfirmedTier === "commercial"
+                ) {
+                  parsed.delivery_enabled = true;
+                }
                 window.sessionStorage.setItem("mff_cached_store_profile", JSON.stringify(parsed));
                 window.localStorage.setItem("mff_cached_store_profile", JSON.stringify(parsed));
               }

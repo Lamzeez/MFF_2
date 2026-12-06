@@ -786,32 +786,35 @@ export function CheckoutSheet({
 
                   <Pressable
                     onPress={() => setFulfillment("pickup")}
-                    className={`flex-1 p-2.5 rounded-xl border flex-row items-center gap-2 ${
+                    className={`flex-1 px-2 py-2.5 rounded-xl border flex-row items-center gap-1.5 ${
                       fulfillment === "pickup"
                         ? "bg-orange-50/80 border-[#EA5410]"
                         : "bg-gray-50 border-gray-200"
                     }`}
                   >
                     <View
-                      className={`w-7 h-7 rounded-lg items-center justify-center ${
+                      className={`w-7 h-7 rounded-lg items-center justify-center shrink-0 ${
                         fulfillment === "pickup" ? "bg-orange-100" : "bg-gray-100"
                       }`}
                     >
                       <Ionicons
                         name="bag-handle"
-                        size={16}
+                        size={15}
                         color={fulfillment === "pickup" ? "#EA5410" : "#6B7280"}
                       />
                     </View>
-                    <View className="flex-1">
+                    <View className="flex-1 min-w-0">
                       <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.85}
                         className={`text-xs font-black ${
                           fulfillment === "pickup" ? "text-gray-900" : "text-gray-700"
                         }`}
                       >
                         Self-Pickup
                       </Text>
-                      <Text className="text-[9px] text-gray-500">Pick up (Free)</Text>
+                      <Text className="text-[9px] text-gray-500" numberOfLines={1}>Pick up (Free)</Text>
                     </View>
                   </Pressable>
 
@@ -1073,7 +1076,13 @@ export function CheckoutSheet({
                   }`}
                 >
                   <Text className="text-white font-black text-xs">
-                    {storeClosedNotice ? "Store Currently Closed" : "Continue to Delivery Address"}
+                    {storeClosedNotice
+                      ? "Store Currently Closed"
+                      : fulfillment === "delivery"
+                      ? "Continue to Delivery Address"
+                      : fulfillment === "pickup"
+                      ? "Continue to Pickup Summary"
+                      : "Continue to Dine-In Summary"}
                   </Text>
                   {!storeClosedNotice && <Ionicons name="arrow-forward" size={14} color="white" />}
                 </Pressable>
