@@ -18,6 +18,37 @@ import { ActionSuccessModal } from "../ui/ActionSuccessModal";
 const ADMIN_TIMEOUT_MS = 5 * 60 * 1000;
 const USER_TIMEOUT_MS = 30 * 60 * 1000;
 const WARNING_WINDOW_MS = 60 * 1000;
+const ACTIVITY_STORAGE_PREFIX = "mff.last_activity_at.";
+
+function readStoredLastActivity(scope: AuthPortalScope): number | null {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return null;
+    const raw = globalThis.localStorage.getItem(`${ACTIVITY_STORAGE_PREFIX}${scope}`);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredLastActivity(scope: AuthPortalScope, timestamp: number): void {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return;
+    globalThis.localStorage.setItem(`${ACTIVITY_STORAGE_PREFIX}${scope}`, String(timestamp));
+  } catch {
+    // Ignore storage quota / availability errors
+  }
+}
+
+function clearStoredLastActivity(scope: AuthPortalScope): void {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return;
+    globalThis.localStorage.removeItem(`${ACTIVITY_STORAGE_PREFIX}${scope}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const ROOT_PORTAL_PATHS = new Set([
   "/discover",
@@ -83,21 +114,46 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
 
   const lastActivityRef = useRef<number>(Date.now());
   const loggingOutRef = useRef<boolean>(false);
+  const countdownOpenRef = useRef<boolean>(false);
   const [countdownSeconds, setCountdownSeconds] = useState<number | null>(null);
   const [timedOutNotice, setTimedOutNotice] = useState(false);
 
   const timeoutMs = activeScope === "admin" ? ADMIN_TIMEOUT_MS : USER_TIMEOUT_MS;
 
-  const markActivity = useCallback(() => {
-    lastActivityRef.current = Date.now();
-    setCountdownSeconds((prev) => (prev !== null ? null : prev));
-  }, []);
+  const markActivity = useCallback(
+    (force = false) => {
+      if (!activeScope || loggingOutRef.current) return;
+      if (countdownOpenRef.current && !force) return;
+      const now = Date.now();
+      lastActivityRef.current = now;
+      writeStoredLastActivity(activeScope, now);
+      countdownOpenRef.current = false;
+      setCountdownSeconds((prev) => (prev !== null ? null : prev));
+    },
+    [activeScope]
+  );
 
-  // Reset inactivity clock whenever an authenticated session starts or switches
+  // Initialize / restore persisted inactivity clock when an authenticated session starts or switches
   useEffect(() => {
-    lastActivityRef.current = Date.now();
     loggingOutRef.current = false;
+    countdownOpenRef.current = false;
     setCountdownSeconds(null);
+
+    if (!activeScope) {
+      (["admin", "merchant", "rider", "customer"] as AuthPortalScope[]).forEach(
+        clearStoredLastActivity
+      );
+      return;
+    }
+
+    const stored = readStoredLastActivity(activeScope);
+    const now = Date.now();
+    if (stored !== null) {
+      lastActivityRef.current = stored;
+    } else {
+      lastActivityRef.current = now;
+      writeStoredLastActivity(activeScope, now);
+    }
   }, [activeScope]);
 
   // 1. Single-session route locking: keep logged-in users out of Welcome, Login/Register, and other portals
@@ -126,7 +182,9 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
     async (scope: AuthPortalScope) => {
       if (loggingOutRef.current) return;
       loggingOutRef.current = true;
+      countdownOpenRef.current = false;
       setCountdownSeconds(null);
+      clearStoredLastActivity(scope);
       try {
         await signOutActive();
       } finally {
@@ -139,12 +197,17 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!activeScope) {
+      countdownOpenRef.current = false;
       setCountdownSeconds(null);
       return;
     }
 
     const evaluateInactivity = () => {
       if (loggingOutRef.current) return;
+      const stored = readStoredLastActivity(activeScope);
+      if (stored !== null && stored > lastActivityRef.current) {
+        lastActivityRef.current = stored;
+      }
       const elapsed = Date.now() - lastActivityRef.current;
       const remaining = timeoutMs - elapsed;
 
@@ -154,12 +217,15 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
       }
 
       if (remaining <= WARNING_WINDOW_MS) {
+        countdownOpenRef.current = true;
         setCountdownSeconds(Math.max(1, Math.ceil(remaining / 1000)));
       } else {
+        countdownOpenRef.current = false;
         setCountdownSeconds((prev) => (prev !== null ? null : prev));
       }
     };
 
+    evaluateInactivity();
     const interval = setInterval(evaluateInactivity, 1000);
 
     let lastWebEventAt = 0;
@@ -167,12 +233,11 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
       const now = Date.now();
       if (now - lastWebEventAt < 1000) return;
       lastWebEventAt = now;
-      // Do not reset if already expired while tab was sleeping
       if (now - lastActivityRef.current >= timeoutMs) {
         evaluateInactivity();
         return;
       }
-      markActivity();
+      markActivity(false);
     };
 
     const handleVisibility = () => {
@@ -182,10 +247,8 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
     };
 
     if (Platform.OS === "web" && typeof window !== "undefined") {
-      window.addEventListener("mousemove", handleWebActivity, { passive: true });
       window.addEventListener("mousedown", handleWebActivity, { passive: true });
       window.addEventListener("keydown", handleWebActivity, { passive: true });
-      window.addEventListener("scroll", handleWebActivity, { passive: true });
       window.addEventListener("touchstart", handleWebActivity, { passive: true });
       document.addEventListener("visibilitychange", handleVisibility);
     }
@@ -202,10 +265,8 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
     return () => {
       clearInterval(interval);
       if (Platform.OS === "web" && typeof window !== "undefined") {
-        window.removeEventListener("mousemove", handleWebActivity);
         window.removeEventListener("mousedown", handleWebActivity);
         window.removeEventListener("keydown", handleWebActivity);
-        window.removeEventListener("scroll", handleWebActivity);
         window.removeEventListener("touchstart", handleWebActivity);
         document.removeEventListener("visibilitychange", handleVisibility);
       }
@@ -216,7 +277,7 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
   return (
     <View
       className="flex-1 bg-white"
-      onTouchStartCapture={activeScope ? markActivity : undefined}
+      onTouchStartCapture={activeScope ? () => markActivity(false) : undefined}
     >
       {children}
 
@@ -226,12 +287,12 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
         transparent
         animationType="fade"
         statusBarTranslucent
-        onRequestClose={markActivity}
+        onRequestClose={() => markActivity(true)}
       >
         <View style={styles.overlay}>
           <Pressable
             style={StyleSheet.absoluteFill}
-            onPress={markActivity}
+            onPress={() => markActivity(true)}
             accessibilityRole="button"
             accessibilityLabel="Stay signed in"
           />
@@ -246,7 +307,7 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
               inactivity.
             </Text>
             <Pressable
-              onPress={markActivity}
+              onPress={() => markActivity(true)}
               accessibilityRole="button"
               accessibilityLabel="Stay Signed In"
               style={styles.stayButton}
