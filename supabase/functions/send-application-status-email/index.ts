@@ -1,6 +1,7 @@
 // Follow Deno and Supabase Edge Function standards
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import nodemailer from "npm:nodemailer@6.9.16";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -137,16 +138,17 @@ serve(async (req) => {
   }
 
   try {
-    const resendApiKey = Deno.env.get("RESEND_API_KEY");
-    if (!resendApiKey) {
+    const smtpUser = Deno.env.get("SMTP_USER")?.trim();
+    const smtpPass = Deno.env.get("SMTP_PASS")?.replace(/\s+/g, "");
+    if (!smtpUser || !smtpPass) {
       return new Response(
-        JSON.stringify({ sent: false, error: "RESEND_API_KEY is not configured." }),
+        JSON.stringify({ sent: false, error: "SMTP_USER or SMTP_PASS is not configured." }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
     const fromEmail =
-      Deno.env.get("RESEND_FROM_EMAIL") || "Mati FoodFinder <onboarding@resend.dev>";
+      Deno.env.get("SMTP_FROM")?.trim() || `Mati FoodFinder <${smtpUser}>`;
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -280,35 +282,26 @@ serve(async (req) => {
 
     const emailContent = buildEmailContent(applicantType, status, recipientName, subjectName);
 
-    const resendRes = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        "Content-Type": "application/json",
+    const transporter = nodemailer.createTransport({
+      host: "smtp.gmail.com",
+      port: 587,
+      secure: false,
+      auth: {
+        user: smtpUser,
+        pass: smtpPass,
       },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [recipientEmail],
-        subject: emailContent.subject,
-        html: emailContent.html,
-        text: emailContent.text,
-      }),
     });
 
-    const resendJson = await resendRes.json();
-    if (!resendRes.ok) {
-      console.error("[send-application-status-email] Resend error:", resendJson);
-      return new Response(
-        JSON.stringify({
-          sent: false,
-          error: resendJson?.message || "Resend API rejected the email request.",
-        }),
-        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
+    const info = await transporter.sendMail({
+      from: fromEmail,
+      to: recipientEmail,
+      subject: emailContent.subject,
+      text: emailContent.text,
+      html: emailContent.html,
+    });
 
     return new Response(
-      JSON.stringify({ sent: true, id: resendJson?.id || null }),
+      JSON.stringify({ sent: true, id: info?.messageId || null }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (err: unknown) {
