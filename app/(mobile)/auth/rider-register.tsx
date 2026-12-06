@@ -82,6 +82,7 @@ export default function RiderRegisterScreen() {
   const [uploadingDocs, setUploadingDocs] = useState(false);
   const [loading, setLoading] = useState(false);
   const [touchedPassword, setTouchedPassword] = useState(false);
+  const [touchedLicenseBack, setTouchedLicenseBack] = useState(false);
   const [touchedFields, setTouchedFields] = useState<
     Partial<Record<RiderRegistrationFieldKey, boolean>>
   >({});
@@ -198,6 +199,7 @@ export default function RiderRegisterScreen() {
   const handleRegister = async () => {
     setSubmitAttempted(true);
     setTouchedPassword(true);
+    setTouchedLicenseBack(true);
     setTouchedFields({
       name: true,
       phone: true,
@@ -249,10 +251,24 @@ export default function RiderRegisterScreen() {
       );
       return;
     }
-    if (!licenseAsset || !licenseBackAsset || !vehicleAsset) {
+    if (!licenseAsset) {
       showErrorPrompt(
-        "Documents Required",
-        "Please upload photos of both the front and back of your Driver's License and your Vehicle Registration (OR/CR) before submitting."
+        "Front License Required",
+        "Please upload the front photo of your Driver's License before submitting."
+      );
+      return;
+    }
+    if (!licenseBackAsset) {
+      showErrorPrompt(
+        "Back License Required",
+        "Please upload the back photo of your Driver's License before submitting."
+      );
+      return;
+    }
+    if (!vehicleAsset) {
+      showErrorPrompt(
+        "Vehicle Document Required",
+        "Please upload your Vehicle Registration (OR/CR) before submitting."
       );
       return;
     }
@@ -814,17 +830,17 @@ export default function RiderRegisterScreen() {
                     disabled={loading || uploadingDocs}
                     uploading={uploadingDocs}
                     error={
-                      (touchedFields.licenseDocument || submitAttempted) && !licenseBackAsset
+                      (touchedLicenseBack || submitAttempted) && !licenseBackAsset
                         ? "Upload the back photo of your Driver's License."
                         : null
                     }
                     onSelectAsset={(asset) => {
                       setLicenseBackAsset(asset);
-                      markTouched("licenseDocument");
+                      setTouchedLicenseBack(true);
                     }}
                     onRemoveAsset={() => {
                       setLicenseBackAsset(null);
-                      markTouched("licenseDocument");
+                      setTouchedLicenseBack(true);
                     }}
                     onValidationError={(msg) => showErrorPrompt("License Photo Error", msg)}
                   />

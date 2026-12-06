@@ -9,13 +9,15 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-type ApplicantType = "store" | "rider";
-type ApplicationStatus = "approved" | "rejected" | "suspended" | "restored";
+type ApplicantType = "store" | "rider" | "user";
+type ApplicationStatus = "approved" | "rejected" | "suspended" | "restored" | "deleted";
 
 interface EmailRequestPayload {
   applicantType?: ApplicantType;
   status?: ApplicationStatus;
   targetId?: string;
+  recipientEmail?: string;
+  recipientName?: string;
 }
 
 function escapeHtml(raw: string): string {
@@ -34,7 +36,8 @@ function buildEmailContent(
   subjectName: string
 ): { subject: string; text: string; html: string } {
   const isStore = applicantType === "store";
-  const roleLabel = isStore ? "Store Partner" : "Delivery Courier";
+  const isUser = applicantType === "user";
+  const roleLabel = isStore ? "Store Partner" : isUser ? "Account" : "Delivery Courier";
   const safeRecipient = escapeHtml(recipientName);
   const safeSubjectName = escapeHtml(subjectName);
 
@@ -71,30 +74,50 @@ function buildEmailContent(
     suspended: {
       subject: isStore
         ? `Account Notice: ${subjectName} has been suspended`
-        : "Account Notice: Your Mati FoodFinder Courier Account",
+        : isUser
+          ? "Account Notice: Your Mati FoodFinder Account Has Been Suspended"
+          : "Account Notice: Your Mati FoodFinder Courier Account",
       badge: "SUSPENDED",
       badgeBg: "#FFFBEB",
       badgeColor: "#B45309",
       heading: isStore
         ? `${safeSubjectName} has been suspended`
-        : "Your courier account has been suspended",
+        : isUser
+          ? "Your account has been suspended"
+          : "Your courier account has been suspended",
       body: isStore
         ? `Hi ${safeRecipient}, your store <strong>${safeSubjectName}</strong> has been temporarily suspended by System Administration and hidden from customer discovery. Please reach out to Mati FoodFinder support if you have questions.`
-        : `Hi ${safeRecipient}, your Mati FoodFinder courier account has been temporarily suspended from active delivery dispatches. Please reach out to Mati FoodFinder support if you have questions.`,
+        : isUser
+          ? `Hi ${safeRecipient}, your Mati FoodFinder account has been temporarily suspended by System Administration. Please reach out to Mati FoodFinder support if you have questions.`
+          : `Hi ${safeRecipient}, your Mati FoodFinder courier account has been temporarily suspended from active delivery dispatches. Please reach out to Mati FoodFinder support if you have questions.`,
     },
     restored: {
       subject: isStore
         ? `Restored: ${subjectName} is active again on Mati FoodFinder`
-        : "Restored: Your Mati FoodFinder Courier Account",
+        : isUser
+          ? "Restored: Your Mati FoodFinder Account Is Active Again"
+          : "Restored: Your Mati FoodFinder Courier Account",
       badge: "RESTORED",
       badgeBg: "#ECFDF5",
       badgeColor: "#047857",
       heading: isStore
         ? `${safeSubjectName} has been restored`
-        : "Your courier account has been restored",
+        : isUser
+          ? "Your account has been restored"
+          : "Your courier account has been restored",
       body: isStore
         ? `Good news, ${safeRecipient}! Your store <strong>${safeSubjectName}</strong> has been restored by System Administration and can resume normal operations on Mati FoodFinder.`
-        : `Good news, ${safeRecipient}! Your Mati FoodFinder courier account has been restored. You can sign back in to the Courier Portal to resume accepting deliveries.`,
+        : isUser
+          ? `Good news, ${safeRecipient}! Your Mati FoodFinder account has been restored by System Administration. You can sign back in anytime.`
+          : `Good news, ${safeRecipient}! Your Mati FoodFinder courier account has been restored. You can sign back in to the Courier Portal to resume accepting deliveries.`,
+    },
+    deleted: {
+      subject: "Account Notice: Your Mati FoodFinder Account Has Been Deleted",
+      badge: "DELETED",
+      badgeBg: "#FEF2F2",
+      badgeColor: "#B91C1C",
+      heading: "Your account has been deleted",
+      body: `Hi ${safeRecipient}, your Mati FoodFinder account has been permanently deleted by System Administration. If you believe this was a mistake, please contact Mati FoodFinder support.`,
     },
   };
 
@@ -196,14 +219,21 @@ serve(async (req) => {
     }
 
     const payload: EmailRequestPayload = await req.json();
-    const { applicantType, status, targetId } = payload;
+    const {
+      applicantType,
+      status,
+      targetId,
+      recipientEmail: providedEmail,
+      recipientName: providedName,
+    } = payload;
 
     if (
-      (applicantType !== "store" && applicantType !== "rider") ||
+      (applicantType !== "store" && applicantType !== "rider" && applicantType !== "user") ||
       (status !== "approved" &&
         status !== "rejected" &&
         status !== "suspended" &&
-        status !== "restored") ||
+        status !== "restored" &&
+        status !== "deleted") ||
       !targetId
     ) {
       return new Response(JSON.stringify({ error: "Invalid email notification payload." }), {
@@ -212,8 +242,14 @@ serve(async (req) => {
       });
     }
 
-    let recipientEmail: string | null = null;
-    let recipientName = applicantType === "store" ? "Store Owner" : "Courier Partner";
+    let recipientEmail: string | null = providedEmail?.trim() || null;
+    let recipientName =
+      providedName?.trim() ||
+      (applicantType === "store"
+        ? "Store Owner"
+        : applicantType === "user"
+          ? "Mati FoodFinder User"
+          : "Courier Partner");
     let subjectName = recipientName;
 
     if (applicantType === "store") {
@@ -227,45 +263,47 @@ serve(async (req) => {
         subjectName = storeRow.name;
       }
 
-      const { data: membership } = await adminClient
-        .from("store_memberships")
-        .select("user_id")
-        .eq("store_id", targetId)
-        .eq("role", "owner")
-        .limit(1)
-        .maybeSingle();
-
-      if (membership?.user_id) {
-        const { data: ownerProfile } = await adminClient
-          .from("profiles")
-          .select("display_name, email")
-          .eq("id", membership.user_id)
+      if (!recipientEmail) {
+        const { data: membership } = await adminClient
+          .from("store_memberships")
+          .select("user_id")
+          .eq("store_id", targetId)
+          .eq("role", "owner")
+          .limit(1)
           .maybeSingle();
 
-        if (ownerProfile?.display_name) {
-          recipientName = ownerProfile.display_name;
-        }
-        recipientEmail = ownerProfile?.email || null;
+        if (membership?.user_id) {
+          const { data: ownerProfile } = await adminClient
+            .from("profiles")
+            .select("display_name, email")
+            .eq("id", membership.user_id)
+            .maybeSingle();
 
-        if (!recipientEmail) {
-          const { data: authUser } = await adminClient.auth.admin.getUserById(
-            membership.user_id
-          );
-          recipientEmail = authUser?.user?.email || null;
+          if (ownerProfile?.display_name) {
+            recipientName = ownerProfile.display_name;
+          }
+          recipientEmail = ownerProfile?.email || null;
+
+          if (!recipientEmail) {
+            const { data: authUser } = await adminClient.auth.admin.getUserById(
+              membership.user_id
+            );
+            recipientEmail = authUser?.user?.email || null;
+          }
         }
       }
-    } else {
-      const { data: riderProfile } = await adminClient
+    } else if (!recipientEmail) {
+      const { data: profileRow } = await adminClient
         .from("profiles")
         .select("display_name, email")
         .eq("id", targetId)
         .maybeSingle();
 
-      if (riderProfile?.display_name) {
-        recipientName = riderProfile.display_name;
-        subjectName = riderProfile.display_name;
+      if (profileRow?.display_name) {
+        recipientName = profileRow.display_name;
+        subjectName = profileRow.display_name;
       }
-      recipientEmail = riderProfile?.email || null;
+      recipientEmail = profileRow?.email || null;
 
       if (!recipientEmail) {
         const { data: authUser } = await adminClient.auth.admin.getUserById(targetId);
@@ -284,8 +322,8 @@ serve(async (req) => {
 
     const transporter = nodemailer.createTransport({
       host: "smtp.gmail.com",
-      port: 587,
-      secure: false,
+      port: 465,
+      secure: true,
       auth: {
         user: smtpUser,
         pass: smtpPass,

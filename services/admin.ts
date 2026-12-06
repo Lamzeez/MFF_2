@@ -120,6 +120,11 @@ export async function setAdminUserAccountStatus(
       new_status: newStatus,
     });
     if (error) return { success: false, error: error.message };
+    void notifyApplicationStatusEmail({
+      applicantType: "user",
+      status: newStatus === "suspended" ? "suspended" : "restored",
+      targetId: userId,
+    });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message };
@@ -183,11 +188,26 @@ export async function deleteAdminUser(userId: string): Promise<{
 }> {
   try {
     const supabase = getSupabaseClient("admin");
+    const { data: userProfile } = await supabase
+      .from("profiles")
+      .select("email, display_name")
+      .eq("id", userId)
+      .maybeSingle();
+
     const { data, error } = await supabase.rpc("admin_delete_user", {
       target_user: userId,
     });
     if (error) {
       return { success: false, error: error.message };
+    }
+    if (userProfile?.email) {
+      void notifyApplicationStatusEmail({
+        applicantType: "user",
+        status: "deleted",
+        targetId: userId,
+        recipientEmail: userProfile.email,
+        recipientName: userProfile.display_name || undefined,
+      });
     }
     return {
       success: true,
@@ -243,9 +263,11 @@ export async function fetchAdminStoreApplications(): Promise<StoreApplication[]>
 }
 
 async function notifyApplicationStatusEmail(params: {
-  applicantType: "store" | "rider";
-  status: "approved" | "rejected" | "suspended" | "restored";
+  applicantType: "store" | "rider" | "user";
+  status: "approved" | "rejected" | "suspended" | "restored" | "deleted";
   targetId: string;
+  recipientEmail?: string;
+  recipientName?: string;
 }): Promise<void> {
   try {
     const supabase = getSupabaseClient("admin");
