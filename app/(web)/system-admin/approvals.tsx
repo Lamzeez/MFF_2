@@ -561,6 +561,13 @@ export default function ApprovalsPage() {
                           </Pressable>
                         ) : (
                           <>
+                            <Pressable
+                              disabled={isProcessing}
+                              onPress={() => handleRiderAction(rider.id, "approved")}
+                              className="h-8 px-3 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors items-center justify-center shadow-2xs cursor-pointer"
+                            >
+                              <Text className="text-white font-bold text-[11px]">Approve Courier</Text>
+                            </Pressable>
                             {riderStatus === "pending" && (
                               <Pressable
                                 disabled={isProcessing}
@@ -570,13 +577,6 @@ export default function ApprovalsPage() {
                                 <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
                               </Pressable>
                             )}
-                            <Pressable
-                              disabled={isProcessing}
-                              onPress={() => handleRiderAction(rider.id, "approved")}
-                              className="h-8 px-3 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors items-center justify-center shadow-2xs cursor-pointer"
-                            >
-                              <Text className="text-white font-bold text-[11px]">Approve Courier</Text>
-                            </Pressable>
                           </>
                         )}
                       </View>
@@ -1041,18 +1041,6 @@ export default function ApprovalsPage() {
                           <>
                             <Pressable
                               disabled={Boolean(processingId)}
-                              onPress={() => handleAction(reviewCandidate.id, "rejected")}
-                              className="px-4 py-2 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 flex-row items-center gap-1.5 cursor-pointer"
-                            >
-                              {processingId === reviewCandidate.id ? (
-                                <ActivityIndicator size="small" color="#B91C1C" />
-                              ) : (
-                                <Ionicons name="close-circle-outline" size={14} color="#B91C1C" />
-                              )}
-                              <Text className="text-xs font-bold text-red-700">Reject Application</Text>
-                            </Pressable>
-                            <Pressable
-                              disabled={Boolean(processingId)}
                               onPress={() => handleAction(reviewCandidate.id, "approved")}
                               className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 flex-row items-center gap-1.5 shadow-2xs cursor-pointer"
                             >
@@ -1062,6 +1050,18 @@ export default function ApprovalsPage() {
                                 <Ionicons name="checkmark-circle-outline" size={14} color="white" />
                               )}
                               <Text className="text-xs font-bold text-white">Approve Application</Text>
+                            </Pressable>
+                            <Pressable
+                              disabled={Boolean(processingId)}
+                              onPress={() => handleAction(reviewCandidate.id, "rejected")}
+                              className="px-4 py-2 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 flex-row items-center gap-1.5 cursor-pointer"
+                            >
+                              {processingId === reviewCandidate.id ? (
+                                <ActivityIndicator size="small" color="#B91C1C" />
+                              ) : (
+                                <Ionicons name="close-circle-outline" size={14} color="#B91C1C" />
+                              )}
+                              <Text className="text-xs font-bold text-red-700">Reject Application</Text>
                             </Pressable>
                           </>
                         )}
