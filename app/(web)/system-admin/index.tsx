@@ -9,11 +9,13 @@ import {
   getRiderApplicationStatus,
   setStoreApproval,
   setStoreSuspended,
+  reviewRiderApplication,
   subscribeToAdminStores,
   subscribeToAdminUsers,
   type PlatformMetrics,
   type StoreApplication,
   type RiderApplicationItem,
+  type RiderApplicationDecision,
 } from "../../../services/admin";
 import { subscribeToOrders } from "../../../services/orders";
 import { buildAdminCsvReport } from "../../../lib/admin-report";
@@ -25,10 +27,11 @@ export default function SystemAdminDashboard() {
   const [riderApplications, setRiderApplications] = useState<RiderApplicationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
-  const [confirmAction, setConfirmAction] = useState<{
-    kind: "approve" | "reject" | "suspend" | "reinstate";
-    app: StoreApplication;
-  } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    | { scope: "store"; kind: "approve" | "reject" | "suspend" | "reinstate"; app: StoreApplication }
+    | { scope: "rider"; kind: RiderApplicationDecision; rider: RiderApplicationItem }
+    | null
+  >(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   const loadData = async () => {
@@ -141,15 +144,53 @@ export default function SystemAdminDashboard() {
     }
   };
 
+  const handleRiderAction = async (rider: RiderApplicationItem, decision: RiderApplicationDecision) => {
+    const res = await reviewRiderApplication(rider.id, decision);
+    if (res.success) {
+      setRiderApplications((prev) =>
+        prev.map((r) =>
+          r.id === rider.id
+            ? {
+                ...r,
+                account_status: decision === "approved" ? "active" : "suspended",
+                is_approved_rider: decision === "approved",
+                rider_application_status: decision,
+              }
+            : r
+        )
+      );
+      const name = rider.display_name || "Courier";
+      setBanner({
+        type: decision === "approved" ? "success" : decision === "rejected" ? "error" : "info",
+        message:
+          decision === "approved"
+            ? `${name} has been approved as a courier.`
+            : decision === "rejected"
+              ? `${name}'s courier application was rejected.`
+              : `${name}'s courier account was suspended.`,
+      });
+      loadData();
+    } else {
+      setBanner({
+        type: "error",
+        message: `Failed to update courier: ${res.error || "Unknown error"}`,
+      });
+    }
+  };
+
   const runConfirmedAction = async () => {
     if (!confirmAction) return;
-    const { kind, app } = confirmAction;
     setActionLoading(true);
     try {
-      if (kind === "approve") await handleApprove(app.id, app.name);
-      else if (kind === "reject") await handleReject(app.id, app.name);
-      else if (kind === "suspend") await handleSuspension(app, true);
-      else if (kind === "reinstate") await handleSuspension(app, false);
+      if (confirmAction.scope === "store") {
+        const { kind, app } = confirmAction;
+        if (kind === "approve") await handleApprove(app.id, app.name);
+        else if (kind === "reject") await handleReject(app.id, app.name);
+        else if (kind === "suspend") await handleSuspension(app, true);
+        else if (kind === "reinstate") await handleSuspension(app, false);
+      } else {
+        await handleRiderAction(confirmAction.rider, confirmAction.kind);
+      }
     } finally {
       setActionLoading(false);
       setConfirmAction(null);
@@ -160,6 +201,15 @@ export default function SystemAdminDashboard() {
     (r) => getRiderApplicationStatus(r) === "pending"
   );
   const pendingApprovalsCount = (metrics?.pending_stores ?? 0) + pendingRiderApps.length;
+
+  type ApplicationListItem =
+    | { kind: "store"; createdAt: string; app: StoreApplication }
+    | { kind: "rider"; createdAt: string; rider: RiderApplicationItem };
+
+  const applicationItems: ApplicationListItem[] = [
+    ...approvals.map((app) => ({ kind: "store" as const, createdAt: app.created_at, app })),
+    ...riderApplications.map((rider) => ({ kind: "rider" as const, createdAt: rider.created_at, rider })),
+  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
@@ -265,13 +315,13 @@ export default function SystemAdminDashboard() {
 
       {/* Main Content Split */}
       <View className="flex-col xl:flex-row gap-5 w-full">
-        {/* Store Applications List */}
+        {/* Applications List */}
         <View className="flex-[2] bg-white rounded-2xl shadow-2xs border border-gray-200/80 overflow-hidden">
           <View className="px-5 py-3.5 border-b border-gray-100 flex-row justify-between items-center gap-2">
             <View>
-              <Text className="text-sm font-bold text-gray-900">Store Applications</Text>
+              <Text className="text-sm font-bold text-gray-900">Applications</Text>
               <Text className="text-[11px] text-gray-400">
-                Recent restaurant registrations and approval status
+                Recent store and courier applications, newest first
               </Text>
             </View>
             <Link href="/(web)/system-admin/approvals" asChild>
@@ -286,113 +336,168 @@ export default function SystemAdminDashboard() {
               <ActivityIndicator size="small" color="#EA5410" />
               <Text className="text-[11px] text-gray-400 mt-2">Loading applications...</Text>
             </View>
-          ) : approvals.length === 0 ? (
+          ) : applicationItems.length === 0 ? (
             <View className="py-12 items-center justify-center">
               <Ionicons name="checkmark-done-circle" size={32} color="#047857" />
-              <Text className="text-gray-800 font-bold text-xs mt-2.5">No store applications</Text>
+              <Text className="text-gray-800 font-bold text-xs mt-2.5">No applications</Text>
               <Text className="text-gray-400 text-[11px] mt-0.5">
-                New merchant applications will appear here.
+                New store and courier applications will appear here.
               </Text>
             </View>
           ) : (
             <ScrollView className="max-h-[380px]">
-              {approvals.slice(0, 5).map((app) => (
-                <View
-                  key={app.id}
-                  className="px-5 py-3.5 border-b border-gray-100 flex-col lg:flex-row items-start lg:items-center justify-between hover:bg-gray-50/70 transition-colors gap-2.5"
-                >
-                  <View className="flex-1 pr-2">
-                    <View className="flex-row items-center gap-2 mb-0.5">
-                      <Text className="font-bold text-gray-900 text-sm">{app.name}</Text>
-                      {(() => {
-                        const statusLabel = app.archived_at ? "suspended" : app.approval_status;
-                        const badgeBg = statusLabel === "approved"
-                          ? "bg-emerald-100"
-                          : statusLabel === "rejected"
-                            ? "bg-red-100"
-                            : statusLabel === "suspended"
-                              ? "bg-amber-100"
-                              : "bg-amber-100";
-                        const badgeText = statusLabel === "approved"
-                          ? "text-emerald-800"
-                          : statusLabel === "rejected"
-                            ? "text-red-800"
-                            : "text-amber-800";
-                        return (
-                          <View className={`px-2 py-0.5 rounded-full ${badgeBg}`}>
-                            <Text className={`text-[9px] font-bold uppercase ${badgeText}`}>
-                              {statusLabel}
-                            </Text>
+              {applicationItems.map((item) => {
+                if (item.kind === "store") {
+                  const app = item.app;
+                  const statusLabel = app.archived_at ? "suspended" : app.approval_status;
+                  const badgeBg = statusLabel === "approved"
+                    ? "bg-emerald-100"
+                    : statusLabel === "rejected"
+                      ? "bg-red-100"
+                      : "bg-amber-100";
+                  const badgeText = statusLabel === "approved"
+                    ? "text-emerald-800"
+                    : statusLabel === "rejected"
+                      ? "text-red-800"
+                      : "text-amber-800";
+                  const isSuspended = Boolean(app.archived_at);
+                  const isApproved = app.approval_status === "approved" && !isSuspended;
+                  const isPending = app.approval_status === "pending" && !isSuspended;
+                  const isRejected = app.approval_status === "rejected" && !isSuspended;
+
+                  return (
+                    <View
+                      key={`store-${app.id}`}
+                      className="px-5 py-3.5 border-b border-gray-100 flex-col lg:flex-row items-start lg:items-center justify-between hover:bg-gray-50/70 transition-colors gap-2.5"
+                    >
+                      <View className="flex-1 pr-2">
+                        <View className="flex-row items-center gap-2 mb-0.5 flex-wrap">
+                          <Text className="font-bold text-gray-900 text-sm">{app.name}</Text>
+                          <View className="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-100">
+                            <Text className="text-[9px] font-bold uppercase text-blue-700">Store</Text>
                           </View>
-                        );
-                      })()}
-                    </View>
-                    <Text className="text-[11px] text-gray-500 font-medium">
-                      {app.barangay ? `${app.barangay} • ` : ""}
-                      {app.address_text}
-                    </Text>
-                    <Text className="text-[11px] text-gray-400 mt-0.5">
-                      Phone: {app.public_phone || "Not provided"}
-                    </Text>
-                  </View>
+                          <View className={`px-2 py-0.5 rounded-full ${badgeBg}`}>
+                            <Text className={`text-[9px] font-bold uppercase ${badgeText}`}>{statusLabel}</Text>
+                          </View>
+                        </View>
+                        <Text className="text-[11px] text-gray-500 font-medium">
+                          {app.barangay ? `${app.barangay} · ` : ""}
+                          {app.address_text}
+                        </Text>
+                        <Text className="text-[11px] text-gray-400 mt-0.5">
+                          Phone: {app.public_phone || "Not provided"} · {new Date(app.created_at).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}
+                        </Text>
+                      </View>
 
-                  <View className="flex-row items-center gap-2">
-                    {(() => {
-                      const isSuspended = Boolean(app.archived_at);
-                      const isApproved = app.approval_status === "approved" && !isSuspended;
-                      const isPending = app.approval_status === "pending" && !isSuspended;
-                      const isRejected = app.approval_status === "rejected" && !isSuspended;
-
-                      if (isApproved) {
-                        return (
+                      <View className="flex-row items-center gap-2">
+                        {isApproved ? (
                           <Pressable
-                            onPress={() => setConfirmAction({ kind: "suspend", app })}
+                            onPress={() => setConfirmAction({ scope: "store", kind: "suspend", app })}
                             className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors"
                           >
                             <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
                           </Pressable>
-                        );
-                      }
-
-                      if (isSuspended) {
-                        return (
+                        ) : isSuspended ? (
                           <Pressable
-                            onPress={() => setConfirmAction({ kind: "reinstate", app })}
+                            onPress={() => setConfirmAction({ scope: "store", kind: "reinstate", app })}
                             className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
                           >
                             <Text className="text-white font-bold text-[11px]">Reinstate</Text>
                           </Pressable>
-                        );
-                      }
+                        ) : (
+                          <>
+                            {(isPending || isRejected) && (
+                              <Pressable
+                                onPress={() => setConfirmAction({ scope: "store", kind: "approve", app })}
+                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
+                              >
+                                <Text className="text-white font-bold text-[11px]">Approve</Text>
+                              </Pressable>
+                            )}
+                            {isPending && (
+                              <Pressable
+                                onPress={() => setConfirmAction({ scope: "store", kind: "reject", app })}
+                                className="px-3 py-1.5 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors"
+                              >
+                                <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
+                              </Pressable>
+                            )}
+                          </>
+                        )}
+                      </View>
+                    </View>
+                  );
+                }
 
-                      return (
+                const rider = item.rider;
+                const riderStatus = getRiderApplicationStatus(rider);
+                const badgeBg = riderStatus === "approved"
+                  ? "bg-emerald-100"
+                  : riderStatus === "rejected"
+                    ? "bg-red-100"
+                    : "bg-amber-100";
+                const badgeText = riderStatus === "approved"
+                  ? "text-emerald-800"
+                  : riderStatus === "rejected"
+                    ? "text-red-800"
+                    : "text-amber-800";
+
+                return (
+                  <View
+                    key={`rider-${rider.id}`}
+                    className="px-5 py-3.5 border-b border-gray-100 flex-col lg:flex-row items-start lg:items-center justify-between hover:bg-gray-50/70 transition-colors gap-2.5"
+                  >
+                    <View className="flex-1 pr-2">
+                      <View className="flex-row items-center gap-2 mb-0.5 flex-wrap">
+                        <Text className="font-bold text-gray-900 text-sm">{rider.display_name}</Text>
+                        <View className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-100">
+                          <Text className="text-[9px] font-bold uppercase text-[#EA5410]">Courier</Text>
+                        </View>
+                        <View className={`px-2 py-0.5 rounded-full ${badgeBg}`}>
+                          <Text className={`text-[9px] font-bold uppercase ${badgeText}`}>{riderStatus}</Text>
+                        </View>
+                      </View>
+                      <Text className="text-[11px] text-gray-500 font-medium">
+                        {rider.vehicle_info || "Motorcycle"} · {rider.barangay || "Mati City"}
+                      </Text>
+                      <Text className="text-[11px] text-gray-400 mt-0.5">
+                        {rider.phone_number || rider.email || "No contact"} · {new Date(rider.created_at).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}
+                      </Text>
+                    </View>
+
+                    <View className="flex-row items-center gap-2">
+                      {riderStatus === "approved" ? (
+                        <Pressable
+                          onPress={() => setConfirmAction({ scope: "rider", kind: "suspended", rider })}
+                          className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors"
+                        >
+                          <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
+                        </Pressable>
+                      ) : (
                         <>
-                          {(isPending || isRejected) && (
+                          <Pressable
+                            onPress={() => setConfirmAction({ scope: "rider", kind: "approved", rider })}
+                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
+                          >
+                            <Text className="text-white font-bold text-[11px]">Approve</Text>
+                          </Pressable>
+                          {riderStatus === "pending" && (
                             <Pressable
-                              onPress={() => setConfirmAction({ kind: "approve", app })}
-                              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
-                            >
-                              <Text className="text-white font-bold text-[11px]">Approve</Text>
-                            </Pressable>
-                          )}
-                          {isPending && (
-                            <Pressable
-                              onPress={() => setConfirmAction({ kind: "reject", app })}
+                              onPress={() => setConfirmAction({ scope: "rider", kind: "rejected", rider })}
                               className="px-3 py-1.5 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors"
                             >
                               <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
                             </Pressable>
                           )}
                         </>
-                      );
-                    })()}
+                      )}
+                    </View>
                   </View>
-                </View>
-              ))}
+                );
+              })}
             </ScrollView>
           )}
         </View>
-
         {/* Platform Operations Summary */}
         <View className="flex-1 bg-white rounded-2xl shadow-2xs border border-gray-200/80 p-5 flex-col justify-between">
           <View>
@@ -441,7 +546,7 @@ export default function SystemAdminDashboard() {
         </View>
       </View>
 
-      {/* Confirm Store Action Modal */}
+      {/* Confirm Application Action Modal */}
       <Modal
         visible={Boolean(confirmAction)}
         transparent
@@ -458,45 +563,59 @@ export default function SystemAdminDashboard() {
         >
           <Pressable onPress={() => {}} className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-6 shadow-xl">
             {confirmAction ? (() => {
-              const isSuspend = confirmAction.kind === "suspend";
-              const isReinstate = confirmAction.kind === "reinstate";
-              const isApprove = confirmAction.kind === "approve";
+              const isStore = confirmAction.scope === "store";
+              const kind = confirmAction.kind;
+              const isSuspend = kind === "suspend" || kind === "suspended";
+              const isApprove = kind === "approve" || kind === "approved";
+              const isReject = kind === "reject" || kind === "rejected";
+              const isReinstate = kind === "reinstate";
+              const subject = isStore ? "Store" : "Courier";
               const title = isApprove
-                ? "Approve Store Application"
-                : confirmAction.kind === "reject"
-                  ? "Reject Store Application"
+                ? `Approve ${subject} Application`
+                : isReject
+                  ? `Reject ${subject} Application`
                   : isSuspend
-                    ? "Suspend Approved Store"
-                    : "Reinstate Store";
+                    ? `Suspend ${subject === "Store" ? "Approved Store" : "Courier Account"}`
+                    : `Reinstate ${subject}`;
               const subtitle = isApprove
-                ? "Store will gain merchant dashboard access"
-                : confirmAction.kind === "reject"
+                ? isStore ? "Store will gain merchant dashboard access" : "Courier will gain dispatch access"
+                : isReject
                   ? "Applicant will be marked as rejected"
                   : isSuspend
-                    ? "Store can be reinstated at any time"
-                    : "Store returns to active operations";
-              const body = isApprove
-                ? "Approving this store allows the merchant to access the dashboard and operate on Mati FoodFinder."
-                : confirmAction.kind === "reject"
-                  ? "Rejecting this application keeps the store out of public discovery. You can approve it later if needed."
-                  : isSuspend
-                    ? "Suspending this store immediately removes it from public discovery and blocks merchant dashboard access until reinstated."
-                    : "Reinstating this store restores it to active operations and public discovery (subject to approval status).";
+                    ? isStore ? "Store can be reinstated at any time" : "Courier access can be restored later"
+                    : isStore ? "Store returns to active operations" : "Courier access will be restored";
+              const body = isStore
+                ? (isApprove
+                    ? "Approving this store allows the merchant to access the dashboard and operate on Mati FoodFinder."
+                    : isReject
+                      ? "Rejecting this application keeps the store out of public discovery. You can approve it later if needed."
+                      : isSuspend
+                        ? "Suspending this store immediately removes it from public discovery and blocks merchant dashboard access until reinstated."
+                        : "Reinstating this store restores it to active operations and public discovery (subject to approval status).")
+                : (isApprove
+                    ? "Approving this courier grants dispatch access. The rider will be notified on next sign-in."
+                    : isReject
+                      ? "Rejecting this courier application blocks access and shows a rejection notice when the rider signs in."
+                      : "Suspending this courier removes dispatch access until an administrator approves them again.");
               const confirmLabel = isApprove
-                ? "Approve Store"
-                : confirmAction.kind === "reject"
+                ? `Approve ${subject}`
+                : isReject
                   ? "Reject Application"
                   : isSuspend
-                    ? "Suspend Store"
-                    : "Reinstate Store";
+                    ? `Suspend ${subject}`
+                    : `Reinstate ${subject}`;
               const icon = isApprove || isReinstate ? "checkmark-circle-outline" : isSuspend ? "ban-outline" : "close-circle-outline";
               const iconColor = isApprove || isReinstate ? "#047857" : isSuspend ? "#B45309" : "#B91C1C";
               const iconWrap = isApprove || isReinstate ? "bg-emerald-50 border-emerald-200" : isSuspend ? "bg-amber-50 border-amber-200" : "bg-red-50 border-red-200";
               const confirmBtn = isApprove || isReinstate ? "bg-emerald-600 hover:bg-emerald-700" : isSuspend ? "bg-amber-600 hover:bg-amber-700" : "bg-red-600 hover:bg-red-700";
+              const name = isStore ? confirmAction.app.name : confirmAction.rider.display_name;
+              const detail = isStore
+                ? `${confirmAction.app.owner_name || "Store Owner"} · ${confirmAction.app.barangay || "Mati City"}`
+                : `${confirmAction.rider.phone_number || confirmAction.rider.email || "No contact"} · ${confirmAction.rider.barangay || "Mati City"}`;
               return (
                 <>
                   <View className="flex-row items-center gap-3 mb-3">
-                    <View className={`w-10 h-10 rounded-xl border items-center justify-center ${iconWrap}`}>
+                    <View className={`w-10 h-10 rounded-xl border items-center justify-center ${iconWrap}`}> 
                       <Ionicons name={icon as any} size={20} color={iconColor} />
                     </View>
                     <View className="flex-1">
@@ -506,10 +625,8 @@ export default function SystemAdminDashboard() {
                   </View>
 
                   <View className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 mb-4">
-                    <Text className="text-xs font-bold text-gray-900">{confirmAction.app.name}</Text>
-                    <Text className="text-[11px] text-gray-500 mt-0.5">
-                      {confirmAction.app.owner_name || "Store Owner"} · {confirmAction.app.barangay || "Mati City"}
-                    </Text>
+                    <Text className="text-xs font-bold text-gray-900">{name}</Text>
+                    <Text className="text-[11px] text-gray-500 mt-0.5">{detail}</Text>
                   </View>
 
                   <Text className="text-xs text-gray-600 leading-relaxed mb-5">{body}</Text>

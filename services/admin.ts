@@ -636,6 +636,10 @@ export async function fetchAdminRiderApplicationsWithStatus(): Promise<{
       license_document_url: u.license_document_url || "",
       license_back_document_url: u.license_back_document_url || "",
       vehicle_document_url: u.vehicle_document_url || "",
+      rider_application_status:
+        (u.rider_application_status as RiderApplicationStatus | null | undefined) ?? null,
+      license_number: u.license_number || "",
+      license_expiry: u.license_expiry || "",
     }));
 
     return { data: riderItems };
