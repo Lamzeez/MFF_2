@@ -592,11 +592,13 @@ export default function StoreBilling() {
               {storeProfile?.name || (loadingBilling ? "Loading..." : storeName)}
             </Text>
             <Text
-              className={`text-lg font-bold mt-0.5 ${
-                loadingBilling && !storeProfile && !optimisticTier
-                  ? "text-gray-900"
-                  : getSubscriptionTierTheme(subscriptionSummary.tier).cardTitleClass
-              }`}
+              style={{
+                color:
+                  loadingBilling && !storeProfile && !optimisticTier
+                    ? "#111827"
+                    : getSubscriptionTierTheme(subscriptionSummary.tier).titleHex,
+              }}
+              className="text-lg font-bold mt-0.5"
             >
               {loadingBilling && !storeProfile && !optimisticTier
                 ? "Loading plan..."
@@ -694,25 +696,39 @@ export default function StoreBilling() {
             const isActiveAndCurrent = isCurrentTier && subscriptionSummary.isActivePaid;
             const isFreeTrialCurrent = isCurrentTier && subscriptionSummary.isTrialActive;
             const tierTheme = getSubscriptionTierTheme(tier.id);
+            const isColoredTier = tier.id !== "basic";
 
             return (
               <View
                 key={tier.id}
-                className={`flex-1 bg-white rounded-xl overflow-hidden border flex-col justify-between ${
-                  isCurrentTier ? tierTheme.cardActiveBorderClass : tierTheme.cardBorderClass
-                }`}
+                style={{
+                  borderColor: isCurrentTier
+                    ? tierTheme.cardActiveBorderHex
+                    : tierTheme.cardBorderHex,
+                  borderWidth: isCurrentTier || isColoredTier ? 2 : 1,
+                }}
+                className="flex-1 bg-white rounded-xl overflow-hidden flex-col justify-between"
               >
                 <View>
-                  <View className={`px-4 py-4 ${tierTheme.cardHeaderClass}`}>
+                  <View
+                    style={{
+                      backgroundColor: tierTheme.cardHeaderBgHex,
+                      borderBottomColor: tierTheme.cardHeaderBorderHex,
+                      borderBottomWidth: isColoredTier ? 2 : 1,
+                    }}
+                    className="px-4 py-4"
+                  >
                     <View className="flex-row items-center justify-between gap-2 mb-1">
-                      <Text className={`text-sm font-bold ${tierTheme.cardTitleClass}`}>
+                      <Text
+                        style={{ color: tierTheme.titleHex }}
+                        className="text-sm font-bold"
+                      >
                         {tier.name}
                       </Text>
                       {isCurrentTier ? (
                         <Text
-                          className={`text-[10px] font-bold uppercase tracking-wider ${
-                            tier.id === "basic" ? "text-gray-600" : tierTheme.badgeTextClass
-                          }`}
+                          style={{ color: tierTheme.badgeTextHex }}
+                          className="text-[10px] font-bold uppercase tracking-wider"
                         >
                           {isFreeTrialCurrent ? "Free Trial" : "Current"}
                         </Text>
@@ -752,10 +768,13 @@ export default function StoreBilling() {
                   <Pressable
                     disabled={loadingBilling || Boolean(updatingTier) || isActiveAndCurrent || !storeId}
                     onPress={() => setConfirmingTier(tier)}
-                    className={`h-9 rounded-lg items-center justify-center flex-row gap-1.5 cursor-pointer ${
+                    style={
                       isActiveAndCurrent
-                        ? "bg-gray-100 border border-gray-200"
-                        : tierTheme.actionButtonClass
+                        ? undefined
+                        : { backgroundColor: tierTheme.actionButtonBgHex }
+                    }
+                    className={`h-9 rounded-lg items-center justify-center flex-row gap-1.5 cursor-pointer ${
+                      isActiveAndCurrent ? "bg-gray-100 border border-gray-200" : ""
                     }`}
                   >
                     {isSubmittingThis ? <ActivityIndicator size="small" color="white" /> : null}

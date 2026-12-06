@@ -812,17 +812,26 @@ export default function StoreDashboardOverview() {
                 return (
                   <Pressable
                     onPress={() => navigateMerchantTab("billing")}
-                    className={`px-2 py-0.5 rounded-md border cursor-pointer ${
+                    style={
                       subscriptionSummary.isTrialExpired
-                        ? "bg-rose-50 border-rose-200"
-                        : tierTheme.badgeContainerClass
+                        ? undefined
+                        : {
+                            backgroundColor: tierTheme.badgeBgHex,
+                            borderColor: tierTheme.badgeBorderHex,
+                          }
+                    }
+                    className={`px-2 py-0.5 rounded-md border cursor-pointer ${
+                      subscriptionSummary.isTrialExpired ? "bg-rose-50 border-rose-200" : ""
                     }`}
                   >
                     <Text
-                      className={`text-[10px] font-semibold uppercase tracking-wider ${
+                      style={
                         subscriptionSummary.isTrialExpired
-                          ? "text-rose-700"
-                          : tierTheme.badgeTextClass
+                          ? undefined
+                          : { color: tierTheme.badgeTextHex }
+                      }
+                      className={`text-[10px] font-semibold uppercase tracking-wider ${
+                        subscriptionSummary.isTrialExpired ? "text-rose-700" : ""
                       }`}
                     >
                       {subscriptionSummary.shortBadgeLabel}
@@ -1195,9 +1204,6 @@ export default function StoreDashboardOverview() {
           <View className="px-4 py-3.5 border-b border-gray-100">
             <View className="flex-row justify-between items-center gap-2 mb-2.5">
               <Text className="text-sm font-bold text-gray-900">Live Kitchen Queue</Text>
-              <Text className="text-[11px] font-semibold text-[#EA5410] tabular-nums">
-                {activeOrders.length} Active
-              </Text>
             </View>
 
             {/* Compact Single-Row Search (Left) & Filter (Right) */}
@@ -1220,7 +1226,6 @@ export default function StoreDashboardOverview() {
 
               <View className="sm:ml-auto shrink-0">
                 <MerchantFilterDropdown
-                  label={isCompactScreen ? undefined : "Status"}
                   value={orderFilterTab}
                   options={[
                     { value: "active", label: `Active (${activeOrders.length})` },
@@ -1270,7 +1275,7 @@ export default function StoreDashboardOverview() {
               <View className="flex-1 items-center justify-center px-4">
                 <Ionicons name="receipt-outline" size={26} color="#CBD5E1" />
                 <Text className="text-gray-600 font-semibold text-xs mt-2">
-                  {orderSearchQuery ? "No matching orders" : "No orders in this filter"}
+                  {orderSearchQuery ? "No matching orders" : "No orders yet"}
                 </Text>
               </View>
             ) : (
@@ -1391,11 +1396,9 @@ export default function StoreDashboardOverview() {
 
                       {/* Customer Cooking / Special Instruction Callout (Plain human-readable) */}
                       {customerNote && order.status !== "cancelled" ? (
-                        <View className="mt-2 bg-amber-50/80 border border-amber-200/80 px-2.5 py-1.5 rounded-lg">
-                          <Text className="text-[11px] text-amber-900 font-medium leading-4">
-                            {formatPlainOrderNote(customerNote)}
-                          </Text>
-                        </View>
+                        <Text className="mt-2 text-[11px] text-amber-900 font-medium leading-4">
+                          {formatPlainOrderNote(customerNote)}
+                        </Text>
                       ) : null}
 
                       {/* Decline Reason Callout */}
@@ -1610,9 +1613,6 @@ export default function StoreDashboardOverview() {
         <View className="pb-3.5 border-b border-gray-100 mb-3.5">
           <View className="flex-row justify-between items-center gap-2 mb-2.5">
             <Text className="text-sm font-bold text-gray-900">Table Bookings</Text>
-            <Text className="text-[11px] font-semibold text-[#EA5410] tabular-nums">
-              {pendingReservationsCount} Active
-            </Text>
           </View>
 
           {/* Compact Single-Row Search (Left) & Filter (Right) */}
@@ -1635,7 +1635,6 @@ export default function StoreDashboardOverview() {
 
             <View className="sm:ml-auto shrink-0">
               <MerchantFilterDropdown
-                label={isCompactScreen ? undefined : "Status"}
                 value={resFilterTab}
                 options={[
                   { value: "pending", label: `Active (${pendingReservationsCount})` },
@@ -1663,7 +1662,7 @@ export default function StoreDashboardOverview() {
             <View className="flex-1 bg-gray-50 border border-gray-200 rounded-xl items-center justify-center px-4">
               <Ionicons name="calendar-outline" size={24} color="#CBD5E1" />
               <Text className="text-gray-600 font-semibold text-xs mt-2">
-                {resSearchQuery ? "No matching bookings" : "No bookings in this filter"}
+                {resSearchQuery ? "No matching bookings" : "No bookings yet"}
               </Text>
             </View>
           ) : (
@@ -2229,18 +2228,6 @@ export default function StoreDashboardOverview() {
                     </Text>
                   </View>
                 </View>
-
-                {/* Special Instructions / Cooking Notes Callout (Below Total COD Amount) */}
-                {viewingTicketOrder.notes ? (
-                  <View className="mt-4 mb-4 bg-amber-50 border border-amber-200 rounded-xl p-3">
-                    <Text className="text-[10px] font-bold text-amber-900 uppercase tracking-wider">
-                      Customer Cooking / Hand-off Note
-                    </Text>
-                    <Text className="text-xs font-medium text-amber-950 mt-1.5 leading-5">
-                      {formatPlainOrderNote(viewingTicketOrder.notes)}
-                    </Text>
-                  </View>
-                ) : null}
 
                 {/* Rider Info if assigned */}
                 {viewingTicketOrder.riderName ? (
