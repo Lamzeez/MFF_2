@@ -771,7 +771,7 @@ export default function MerchantCommunityScreen() {
   // Commercial Plan Guard (automatically unlocks the instant payment completes without page refresh)
   if (!loadingStore && !hasCommunityAccess) {
     return (
-      <View className="flex-1 p-4 lg:p-6 w-full max-w-2xl self-center justify-center">
+      <View className="flex-1 p-4 lg:p-6 w-full max-w-4xl self-center justify-center">
         <View className="bg-white rounded-2xl border border-gray-200 p-8 items-center">
           <View className="w-12 h-12 rounded-2xl bg-orange-50 border border-orange-200 items-center justify-center mb-3">
             <Ionicons name="lock-closed-outline" size={22} color="#EA5410" />
@@ -795,7 +795,7 @@ export default function MerchantCommunityScreen() {
   }
 
   return (
-    <View className="flex-1 p-4 lg:p-6 w-full max-w-2xl self-center">
+    <View className="flex-1 p-4 lg:p-6 w-full max-w-4xl self-center">
       {/* Compose Card — Matches Customer Community Feed */}
       <View className="mb-3 p-3.5 bg-white border border-gray-200 rounded-2xl">
         <View className="flex-row items-center gap-2.5 mb-2.5">
