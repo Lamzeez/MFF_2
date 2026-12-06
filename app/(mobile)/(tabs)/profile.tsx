@@ -673,7 +673,10 @@ export default function MobileCustomerProfileScreen() {
           <View className="flex-row items-center gap-2 shrink-0">
             {isLoggedIn ? (
               <Pressable
-                onPress={() => setShowNotificationsSheet(true)}
+                onPress={() => {
+                  void loadProfileNotifications();
+                  setShowNotificationsSheet(true);
+                }}
                 accessibilityRole="button"
                 accessibilityLabel="Notifications"
                 className="relative w-9 h-9 rounded-full bg-gray-50 border border-gray-200/80 items-center justify-center active:bg-gray-100 shrink-0 cursor-pointer"

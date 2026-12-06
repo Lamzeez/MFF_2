@@ -111,24 +111,47 @@ export async function createNotification(
     throw new Error("Target user ID is required to create notification.");
   }
 
-  const { data, error } = await supabase
-    .from("notifications")
-    .insert({
-      user_id: targetUserId,
-      title: input.title,
-      message: input.message,
-      type: input.type || "system",
-      is_read: false,
-    })
-    .select()
-    .single();
+  const insertPayload = {
+    user_id: targetUserId,
+    title: input.title,
+    message: input.message,
+    type: input.type || "system",
+    is_read: false,
+  };
 
-  if (error || !data) {
-    console.error("[services/notifications] createNotification error:", error);
-    throw new Error(error?.message || "Failed to create notification");
+  const isSelf = Boolean(session?.user?.id && targetUserId === session.user.id);
+
+  if (isSelf) {
+    const { data, error } = await supabase
+      .from("notifications")
+      .insert(insertPayload)
+      .select()
+      .single();
+
+    if (error || !data) {
+      console.error("[services/notifications] createNotification error:", error);
+      throw new Error(error?.message || "Failed to create notification");
+    }
+
+    return data;
   }
 
-  return data;
+  // Omit .select() for cross-user notifications (e.g. merchant/rider -> customer)
+  // so PostgreSQL does not fail the INSERT against notifications_select RLS.
+  const { error } = await supabase
+    .from("notifications")
+    .insert(insertPayload);
+
+  if (error) {
+    console.error("[services/notifications] createNotification error:", error);
+    throw new Error(error.message || "Failed to create notification");
+  }
+
+  return {
+    id: "",
+    ...insertPayload,
+    created_at: new Date().toISOString(),
+  };
 }
 
 /**

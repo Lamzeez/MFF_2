@@ -2604,7 +2604,7 @@ export default function MobileRiderMode() {
         onConfirm={performSignOut}
       />
 
-      {/* Rider Logout Success Floating Prompt (Upper-Centered, No Extra Button) */}
+      {/* Rider Logout Success Floating Prompt (Centered, No Extra Button) */}
       <ActionSuccessModal
         visible={showLogoutSuccess}
         title="Signed Out"
@@ -2612,6 +2612,7 @@ export default function MobileRiderMode() {
         buttonLabel={null}
         autoCloseMs={1400}
         onClose={handleLogoutSuccessClose}
+        centered
       />
     </SafeAreaView>
   );

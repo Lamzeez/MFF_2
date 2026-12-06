@@ -197,15 +197,18 @@ export function getOrderStatusNotificationCopy(
   status: OrderStatus,
   storeName: string,
   handshakePin?: string,
-  orderNumber?: string
+  orderNumber?: string,
+  fulfillmentType: "delivery" | "pickup" | "dine_in" = "delivery"
 ): OrderStatusNotificationCopy | null {
   const cleanStore = storeName || "Restaurant";
   const numLabel = orderNumber ? ` #${orderNumber}` : "";
+  const isDineIn = fulfillmentType === "dine_in";
+  const isPickup = fulfillmentType === "pickup";
 
   switch (status) {
     case "placed":
       return {
-        title: "Order Placed! 🛵",
+        title: isDineIn ? "Dine-In Order Placed! 🍽️" : "Order Placed! 🛵",
         body: `Order${numLabel} sent to ${cleanStore}. Waiting for store confirmation.`,
       };
     case "accepted":
@@ -220,8 +223,12 @@ export function getOrderStatusNotificationCopy(
       };
     case "ready_for_pickup":
       return {
-        title: "Order Ready! 📦",
-        body: `Your food is freshly packed! A Mati rider is on their way to pick it up.`,
+        title: isDineIn ? "Dine-In Order Ready! 🍽️" : "Order Ready! 📦",
+        body: isDineIn
+          ? `Your dine-in meal at ${cleanStore} is ready to be served!`
+          : isPickup
+          ? `Your food is freshly packed and ready for pickup at ${cleanStore}.`
+          : `Your food is freshly packed! A Mati rider is on their way to pick it up.`,
       };
     case "out_for_delivery":
       return {
@@ -230,8 +237,12 @@ export function getOrderStatusNotificationCopy(
       };
     case "delivered":
       return {
-        title: "Delivered! 🍽️",
-        body: `Your order from ${cleanStore} has arrived. Enjoy your meal in Mati City!`,
+        title: isDineIn ? "Dine-In Completed! 🍽️" : isPickup ? "Picked Up! 🛍️" : "Delivered! 🍽️",
+        body: isDineIn
+          ? `Your dine-in order at ${cleanStore} has been served. Enjoy your meal in Mati City!`
+          : isPickup
+          ? `Your pickup order from ${cleanStore} is complete. Enjoy your meal in Mati City!`
+          : `Your order from ${cleanStore} has arrived. Enjoy your meal in Mati City!`,
       };
     case "cancelled":
       return {
@@ -255,12 +266,14 @@ export async function notifyCustomerOrderLifecycle(params: {
   orderId: string;
   customerId?: string;
   scope?: AuthPortalScope;
+  fulfillmentType?: "delivery" | "pickup" | "dine_in";
 }): Promise<void> {
   const copy = getOrderStatusNotificationCopy(
     params.status,
     params.storeName,
     params.handshakePin,
-    params.orderNumber
+    params.orderNumber,
+    params.fulfillmentType
   );
 
   if (!copy) return;

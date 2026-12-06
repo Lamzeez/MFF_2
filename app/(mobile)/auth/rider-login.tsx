@@ -573,6 +573,7 @@ export default function RiderLoginScreen() {
         buttonLabel="Continue"
         autoCloseMs={1500}
         onClose={handleCloseSuccessModal}
+        centered
       />
     </SafeAreaView>
   );

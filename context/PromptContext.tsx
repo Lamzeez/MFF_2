@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Alert, type AlertButton } from "react-native";
+import { usePathname } from "expo-router";
 import { FloatingErrorModal } from "../components/ui/FloatingErrorModal";
 
 export interface PromptOptions {
@@ -90,6 +91,9 @@ export function PromptProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const pathname = usePathname();
+  const isRiderRoute = pathname?.startsWith("/rider") || pathname?.startsWith("/auth/rider-");
+
   return (
     <PromptContext.Provider value={{ showPrompt, showError, showSuccess, hidePrompt }}>
       {children}
@@ -109,6 +113,8 @@ export function PromptProvider({ children }: { children: React.ReactNode }) {
             : undefined
         }
         onClose={hidePrompt}
+        centered={Boolean(isRiderRoute)}
+        showOkButton={Boolean(isRiderRoute)}
       />
     </PromptContext.Provider>
   );

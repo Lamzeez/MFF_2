@@ -1096,6 +1096,8 @@ export default function RiderRegisterScreen() {
         actionLabel={promptModal?.actionLabel}
         onAction={promptModal?.onAction}
         onClose={() => setPromptModal(null)}
+        centered
+        showOkButton
       />
 
       {/* Email Already Registered Pop-Up Modal */}

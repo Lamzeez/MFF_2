@@ -10,6 +10,8 @@ interface FloatingErrorModalProps {
   actionLabel?: string;
   onAction?: () => void;
   onClose: () => void;
+  centered?: boolean;
+  showOkButton?: boolean;
 }
 
 /**
@@ -24,20 +26,24 @@ export function FloatingErrorModal({
   actionLabel,
   onAction,
   onClose,
+  centered = false,
+  showOkButton = false,
 }: FloatingErrorModalProps) {
   const isSuccess = tone === "success";
   const hasAction = Boolean(actionLabel && onAction);
-  // Pure buttonless success prompts float cleanly near the upper-center;
+  const shouldShowOkButton = Boolean(showOkButton && !isSuccess && !hasAction);
+  const hasButton = hasAction || shouldShowOkButton;
+  // Pure buttonless success prompts float cleanly near the upper-center unless explicitly centered;
   // error dialogs and interactive confirmation/action dialogs sit centered vertically & horizontally.
-  const isUpperFloatingSuccess = isSuccess && !hasAction;
+  const isUpperFloatingSuccess = isSuccess && !hasButton && !centered;
 
   useEffect(() => {
-    if (!visible || hasAction) return;
+    if (!visible || hasButton) return;
     const timer = setTimeout(() => {
       onClose();
     }, 3000);
     return () => clearTimeout(timer);
-  }, [visible, hasAction, title, message, onClose]);
+  }, [visible, hasButton, title, message, onClose]);
 
   if (!visible) return null;
 
@@ -81,13 +87,15 @@ export function FloatingErrorModal({
               {message}
             </Text>
 
-            {hasAction ? (
+            {hasButton ? (
               <Pressable
-                onPress={onAction}
+                onPress={hasAction ? onAction : onClose}
                 accessibilityRole="button"
                 className="w-full mt-3.5 py-2.5 px-4 rounded-xl bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
               >
-                <Text className="text-xs font-bold text-white">{actionLabel}</Text>
+                <Text className="text-xs font-bold text-white">
+                  {hasAction ? actionLabel : "OK"}
+                </Text>
               </Pressable>
             ) : null}
           </View>

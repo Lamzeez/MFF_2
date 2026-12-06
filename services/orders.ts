@@ -794,6 +794,7 @@ export async function updateOrderStatus(
       orderId: updatedData.id,
       customerId: updatedData.customer_id,
       scope,
+      fulfillmentType: updatedData.fulfillment_type as "delivery" | "pickup" | "dine_in",
     }).catch((err) => console.warn("[orders] updateOrderStatus notification note:", err));
   }
 }
