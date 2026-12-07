@@ -302,27 +302,13 @@ export function getBarangayDefaultCoordinates(barangay: string): GeoCoordinates 
 }
 
 export function buildStoreDescription(
-  categoriesOrCuisine: string | readonly string[],
+  _categoriesOrCuisine: string | readonly string[],
   rawDescription: string
 ): string {
-  const categoryList = Array.isArray(categoriesOrCuisine)
-    ? normalizeStoreCategories(categoriesOrCuisine)
-    : normalizeStoreCategories(undefined, categoriesOrCuisine as string);
-  const cleanCategoryLabel = categoryList.join(", ");
-  const cleanDesc = filterDescriptionInput(rawDescription)
+  return filterDescriptionInput(rawDescription)
     .replace(/[^\S\n]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-
-  if (!cleanCategoryLabel && !cleanDesc) return "";
-  if (!cleanDesc) return cleanCategoryLabel;
-  if (
-    !cleanCategoryLabel ||
-    categoryList.every((c) => cleanDesc.toLowerCase().includes(c.toLowerCase()))
-  ) {
-    return cleanDesc;
-  }
-  return `${cleanCategoryLabel} — ${cleanDesc}`;
 }
 
 export function validateStoreRegistrationFieldErrors(

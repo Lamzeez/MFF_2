@@ -421,12 +421,9 @@ export default function StoreProfileScreen() {
     );
   }
 
-  const coverUrl =
-    (store as any).cover_image_url ||
-    store.imageUrl ||
-    "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=1200&auto=format&fit=crop&q=80";
+  const coverUrl = (store as any).cover_image_url || null;
 
-  const logoUrl = (store as any).logo_url || (store as any).logoUrl;
+  const logoUrl = (store as any).logo_url || (store as any).logoUrl || null;
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-[#F8FAFC]">
@@ -442,11 +439,17 @@ export default function StoreProfileScreen() {
               style={{ width: "100%", height: isWide ? 260 : 200 }}
               className="relative overflow-hidden bg-gray-100 md:rounded-3xl"
             >
-              <Image
-                source={{ uri: coverUrl }}
-                style={{ width: "100%", height: "100%" }}
-                resizeMode="cover"
-              />
+              {coverUrl ? (
+                <Image
+                  source={{ uri: coverUrl }}
+                  style={{ width: "100%", height: "100%" }}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View className="w-full h-full bg-gray-100 items-center justify-center">
+                  <Ionicons name="restaurant-outline" size={56} color="#111827" />
+                </View>
+              )}
 
               {/* Floating Top Nav Bar Buttons on Cover */}
               <View className="absolute top-3.5 left-3.5 right-3.5 flex-row items-center justify-between z-10">
@@ -469,7 +472,7 @@ export default function StoreProfileScreen() {
                         isCurrentlyOpen ? "text-emerald-800" : "text-rose-700"
                       }`}
                     >
-                      {isCurrentlyOpen ? "Open Now" : "Closed"}
+                      {isCurrentlyOpen ? "Open Now" : "Closed now"}
                     </Text>
                   </View>
 
@@ -501,33 +504,21 @@ export default function StoreProfileScreen() {
                     resizeMode="cover"
                   />
                 ) : (
-                  <View
-                    style={{ backgroundColor: store.bgColor || "#EA5410" }}
-                    className="w-full h-full items-center justify-center"
-                  >
-                    <Text className="text-3xl">{store.emoji || "🍲"}</Text>
+                  <View className="w-full h-full bg-gray-100 items-center justify-center">
+                    <Ionicons name="storefront-outline" size={30} color="#9CA3AF" />
                   </View>
                 )}
               </View>
 
-              {/* Badges on the right of avatar */}
-              <View className="flex-row items-center gap-2.5 flex-wrap justify-end">
-                <View className="flex-row items-center gap-1">
-                  <Ionicons name="checkmark-circle" size={12} color="#047857" />
-                  <Text className="text-[10px] font-black text-emerald-800 uppercase tracking-wide">
-                    Verified Kitchen
-                  </Text>
-                </View>
-
-                <View className="flex-row items-center gap-1 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full">
-                  <Ionicons name="star" size={11} color="#D97706" />
-                  <Text className="text-[11px] font-black text-amber-900">
-                    {store.rating}
-                  </Text>
-                  <Text className="text-[10px] text-amber-700">
-                    ({store.reviews || 95})
-                  </Text>
-                </View>
+              {/* Star Rating on the right of avatar */}
+              <View className="flex-row items-center gap-1 pb-1">
+                <Ionicons name="star" size={15} color="#D97706" />
+                <Text className="text-sm font-black text-gray-900">
+                  {store.rating}
+                </Text>
+                <Text className="text-xs font-medium text-gray-500">
+                  ({store.reviews || 0})
+                </Text>
               </View>
             </View>
 
@@ -537,7 +528,7 @@ export default function StoreProfileScreen() {
                 {store.name}
               </Text>
               <Text className="text-xs text-gray-500 font-medium mt-0.5">
-                {store.category} · {store.address || "Mati City, Davao Oriental"}
+                {store.category}
               </Text>
             </View>
 
@@ -655,7 +646,7 @@ export default function StoreProfileScreen() {
                 </View>
                 <Pressable
                   onPress={handleOpenInMap}
-                  className="py-0.5 active:opacity-70"
+                  className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 active:bg-orange-100"
                 >
                   <Text className="text-[11px] font-bold text-[#EA5410]">View on Map</Text>
                 </Pressable>
@@ -676,7 +667,7 @@ export default function StoreProfileScreen() {
                     isCurrentlyOpen ? "text-emerald-700" : "text-rose-600"
                   }`}
                 >
-                  {isCurrentlyOpen ? "Open Today" : "Closed"}
+                  {isCurrentlyOpen ? "Open Now" : "Closed now"}
                 </Text>
               </View>
 
@@ -1340,7 +1331,10 @@ export default function StoreProfileScreen() {
             onRequestClose={() => setViewingStorePhotoIndex(null)}
             statusBarTranslucent
           >
-            <View className="flex-1 bg-black/90 items-center justify-center p-4">
+            <Pressable
+              onPress={() => setViewingStorePhotoIndex(null)}
+              className="flex-1 bg-black/90 items-center justify-center p-4"
+            >
               <Pressable
                 onPress={() => setViewingStorePhotoIndex(null)}
                 className="absolute top-10 right-5 w-10 h-10 rounded-full bg-white/15 items-center justify-center z-20"
@@ -1349,7 +1343,10 @@ export default function StoreProfileScreen() {
               </Pressable>
 
               {activeUrl && viewingStorePhotoIndex !== null ? (
-                <View className="w-full max-w-2xl items-center">
+                <Pressable
+                  onPress={(e) => e.stopPropagation?.()}
+                  className="w-full max-w-2xl items-center"
+                >
                   <Image
                     source={{ uri: activeUrl }}
                     style={{ width: "100%", height: 380 }}
@@ -1390,9 +1387,9 @@ export default function StoreProfileScreen() {
                       <Text className="text-xs font-bold text-white">Next</Text>
                     </Pressable>
                   </View>
-                </View>
+                </Pressable>
               ) : null}
-            </View>
+            </Pressable>
           </Modal>
         );
       })()}

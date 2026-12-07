@@ -515,8 +515,8 @@ export async function updateStoreProfile(
     barangay?: string;
     delivery_enabled?: boolean;
     operating_hours?: string;
-    cover_image_url?: string;
-    logo_url?: string;
+    cover_image_url?: string | null;
+    logo_url?: string | null;
     gallery_urls?: string[];
     table_capacity?: number;
     reservations_enabled?: boolean;
