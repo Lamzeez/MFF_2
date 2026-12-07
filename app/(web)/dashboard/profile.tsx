@@ -1687,61 +1687,6 @@ export default function StoreProfile() {
                     />
                   </Pressable>
                 </View>
-
-                {/* Numerical Table Capacity Input (Real-Time Auto-Save + Validation) */}
-                <View className="pt-2.5 border-t border-gray-200/80 flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <View className="flex-1 pr-2">
-                    <View className="flex-row items-center gap-2">
-                      <Text className="text-xs font-semibold text-gray-800">
-                        Table Capacity
-                      </Text>
-                      {savingCapacity ? (
-                        <Text className="text-[10px] font-semibold text-[#EA5410]">Saving...</Text>
-                      ) : null}
-                    </View>
-                    <Text className="text-[11px] text-gray-500 leading-snug">
-                      Enter total dining tables ({MIN_TABLE_CAPACITY}–{MAX_TABLE_CAPACITY}). Updates automatically.
-                    </Text>
-                    {tableCapacityError ? (
-                      <Text className="text-[11px] font-semibold text-rose-600 mt-1">
-                        {tableCapacityError}
-                      </Text>
-                    ) : null}
-                  </View>
-
-                  <View className="flex-row items-center gap-1.5 bg-white border border-gray-200 rounded-lg p-1 self-start sm:self-auto">
-                    <Pressable
-                      onPress={() => handleStepTableCapacity(-1)}
-                      disabled={tableCapacity <= MIN_TABLE_CAPACITY}
-                      className="w-7 h-7 rounded bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer disabled:opacity-40"
-                    >
-                      <Ionicons name="remove" size={13} color="#374151" />
-                    </Pressable>
-
-                    <TextInput
-                      value={tableCapacityInput}
-                      onChangeText={handleTableCapacityTextChange}
-                      onBlur={handleTableCapacityBlur}
-                      keyboardType="number-pad"
-                      maxLength={3}
-                      accessibilityLabel="Dining table capacity"
-                      style={{ paddingVertical: 0, textAlignVertical: "center" }}
-                      className={`w-14 h-7 text-center text-xs font-bold rounded border outline-none ${
-                        tableCapacityError
-                          ? "border-rose-400 bg-rose-50 text-rose-700"
-                          : "border-gray-200 bg-gray-50 text-gray-900"
-                      }`}
-                    />
-
-                    <Pressable
-                      onPress={() => handleStepTableCapacity(1)}
-                      disabled={tableCapacity >= MAX_TABLE_CAPACITY}
-                      className="w-7 h-7 rounded bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer disabled:opacity-40"
-                    >
-                      <Ionicons name="add" size={13} color="#374151" />
-                    </Pressable>
-                  </View>
-                </View>
               </View>
             </View>
           )}

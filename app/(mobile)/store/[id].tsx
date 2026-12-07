@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   View,
   Text,
   ScrollView,
+  FlatList,
   Pressable,
   Image,
   ActivityIndicator,
@@ -80,6 +81,7 @@ export default function StoreProfileScreen() {
   const [ratingDish, setRatingDish] = useState<FoodItem | null>(null);
   const [viewingGalleryDish, setViewingGalleryDish] = useState<FoodItem | null>(null);
   const [viewingStorePhotoIndex, setViewingStorePhotoIndex] = useState<number | null>(null);
+  const galleryFlatListRef = useRef<FlatList<string> | null>(null);
   const [purchasedMenuItemIds, setPurchasedMenuItemIds] = useState<Set<string>>(new Set());
 
   // Customization Modal State for Dishes
@@ -172,16 +174,28 @@ export default function StoreProfileScreen() {
     };
   }, [params.id, params.name]);
 
-  // Categories extracted from menu items
+  // Categories extracted from store's registered categories and added menu items
   const menuCategories = useMemo(() => {
-    const set = new Set<string>(["All", "Meals", "Seafood", "BBQ & Grill", "Merienda", "Beverages"]);
+    const set = new Set<string>(["All"]);
+    if (store) {
+      const storeCats = Array.isArray((store as any).categories)
+        ? (store as any).categories
+        : typeof store.category === "string"
+          ? store.category.split(/[·,]/).map((c) => c.trim()).filter(Boolean)
+          : [];
+      for (const cat of storeCats) {
+        if (typeof cat === "string" && cat.trim()) {
+          set.add(cat.trim());
+        }
+      }
+    }
     for (const item of menuItems) {
       if (item.category && item.category.trim()) {
         set.add(item.category.trim());
       }
     }
     return Array.from(set);
-  }, [menuItems]);
+  }, [store, menuItems]);
 
   const filteredDishes = useMemo(() => {
     if (selectedCategory === "All") return menuItems;
@@ -592,7 +606,6 @@ export default function StoreProfileScreen() {
                 );
             const limit = getSubscriptionTierDefinition(tier).maxGalleryPhotos ?? 3;
             const visibleGallery = rawGallery.slice(0, limit);
-            if (visibleGallery.length === 0) return null;
 
             return (
               <View className="m-3.5 mt-3 mb-0 p-3.5 bg-white rounded-2xl border border-gray-100 shadow-2xs">
@@ -600,29 +613,40 @@ export default function StoreProfileScreen() {
                   <Text className="text-[11px] font-black text-gray-900 uppercase tracking-wider">
                     Store Gallery ({visibleGallery.length})
                   </Text>
-                  <Text className="text-[10px] font-semibold text-gray-400">
-                    Tap photo to view
-                  </Text>
+                  {visibleGallery.length > 0 ? (
+                    <Text className="text-[10px] font-semibold text-gray-400">
+                      Tap photo to view
+                    </Text>
+                  ) : null}
                 </View>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 8 }}
-                >
-                  {visibleGallery.map((photoUrl, idx) => (
-                    <Pressable
-                      key={`${photoUrl}-${idx}`}
-                      onPress={() => setViewingStorePhotoIndex(idx)}
-                      className="w-24 h-24 rounded-xl overflow-hidden border border-gray-200 bg-gray-100 active:opacity-85"
-                    >
-                      <Image
-                        source={{ uri: photoUrl }}
-                        style={{ width: "100%", height: "100%" }}
-                        resizeMode="cover"
-                      />
-                    </Pressable>
-                  ))}
-                </ScrollView>
+                {visibleGallery.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 8 }}
+                  >
+                    {visibleGallery.map((photoUrl, idx) => (
+                      <Pressable
+                        key={`${photoUrl}-${idx}`}
+                        onPress={() => setViewingStorePhotoIndex(idx)}
+                        className="w-24 h-24 rounded-xl overflow-hidden border border-gray-200 bg-gray-100 active:opacity-85"
+                      >
+                        <Image
+                          source={{ uri: photoUrl }}
+                          style={{ width: "100%", height: "100%" }}
+                          resizeMode="cover"
+                        />
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                ) : (
+                  <View className="py-5 px-4 rounded-xl bg-gray-50 border border-dashed border-gray-200 items-center justify-center">
+                    <Ionicons name="images-outline" size={24} color="#9CA3AF" />
+                    <Text className="text-xs font-semibold text-gray-500 mt-1.5 text-center">
+                      No gallery photos uploaded yet.
+                    </Text>
+                  </View>
+                )}
               </View>
             );
           })()}
@@ -672,7 +696,7 @@ export default function StoreProfileScreen() {
               </View>
 
               {/* Phone Row */}
-              <View className="flex-row items-center justify-between pt-2 border-t border-gray-50">
+              <View className="flex-row items-center pt-2 border-t border-gray-50">
                 <View className="flex-row items-center gap-2">
                   <View className="w-6 h-6 rounded-md bg-emerald-50 items-center justify-center shrink-0">
                     <Ionicons name="call-outline" size={12} color="#047857" />
@@ -681,12 +705,6 @@ export default function StoreProfileScreen() {
                     {store.phone || "+63 917 234 5678"}
                   </Text>
                 </View>
-                <Pressable
-                  onPress={() => callPhoneNumber(store.phone, store.name)}
-                  className="py-0.5 active:opacity-70"
-                >
-                  <Text className="text-[11px] font-bold text-emerald-700">Call Now</Text>
-                </Pressable>
               </View>
 
               {/* Pinned Store Location Map Preview */}
@@ -1324,76 +1342,121 @@ export default function StoreProfileScreen() {
             );
         const limit = getSubscriptionTierDefinition(tier).maxGalleryPhotos ?? 3;
         const visibleGallery = rawGallery.slice(0, limit);
-        const activeUrl =
-          viewingStorePhotoIndex !== null ? visibleGallery[viewingStorePhotoIndex] : null;
+        const isOpen =
+          viewingStorePhotoIndex !== null &&
+          viewingStorePhotoIndex >= 0 &&
+          viewingStorePhotoIndex < visibleGallery.length;
+
+        const goToPhoto = (nextIndex: number) => {
+          const clamped = Math.max(0, Math.min(visibleGallery.length - 1, nextIndex));
+          setViewingStorePhotoIndex(clamped);
+          galleryFlatListRef.current?.scrollToIndex({ index: clamped, animated: true });
+        };
 
         return (
           <Modal
-            visible={viewingStorePhotoIndex !== null && Boolean(activeUrl)}
+            visible={isOpen}
             transparent
             animationType="fade"
             onRequestClose={() => setViewingStorePhotoIndex(null)}
             statusBarTranslucent
           >
-            <Pressable
-              onPress={() => setViewingStorePhotoIndex(null)}
-              className="flex-1 bg-black/90 items-center justify-center p-4"
-            >
+            <View className="flex-1 bg-black/95 justify-center">
+              {/* Click backdrop to close */}
               <Pressable
                 onPress={() => setViewingStorePhotoIndex(null)}
-                className="absolute top-10 right-5 w-10 h-10 rounded-full bg-white/15 items-center justify-center z-20"
-              >
-                <Ionicons name="close" size={22} color="white" />
-              </Pressable>
+                className="absolute inset-0"
+              />
 
-              {activeUrl && viewingStorePhotoIndex !== null ? (
+              {/* Top bar: counter & close */}
+              <View className="absolute top-10 left-5 right-5 flex-row items-center justify-between z-20 pointer-events-box-none">
+                <View className="px-3 py-1.5 rounded-full bg-white/15">
+                  <Text className="text-xs font-bold text-white tabular-nums">
+                    {(viewingStorePhotoIndex ?? 0) + 1} / {visibleGallery.length}
+                  </Text>
+                </View>
                 <Pressable
-                  onPress={(e) => e.stopPropagation?.()}
-                  className="w-full max-w-2xl items-center"
+                  onPress={() => setViewingStorePhotoIndex(null)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close gallery viewer"
+                  className="w-10 h-10 rounded-full bg-white/15 items-center justify-center active:bg-white/25"
                 >
-                  <Image
-                    source={{ uri: activeUrl }}
-                    style={{ width: "100%", height: 380 }}
-                    resizeMode="contain"
-                  />
-                  <View className="flex-row items-center justify-center gap-4 mt-5">
-                    <Pressable
-                      disabled={viewingStorePhotoIndex <= 0}
-                      onPress={() =>
-                        setViewingStorePhotoIndex((prev) =>
-                          prev !== null ? Math.max(0, prev - 1) : 0
-                        )
-                      }
-                      className={`px-4 py-2 rounded-xl bg-white/15 ${
-                        viewingStorePhotoIndex <= 0 ? "opacity-40" : ""
-                      }`}
-                    >
-                      <Text className="text-xs font-bold text-white">Previous</Text>
-                    </Pressable>
-                    <Text className="text-xs font-bold text-white/85 tabular-nums">
-                      {viewingStorePhotoIndex + 1} / {visibleGallery.length}
-                    </Text>
-                    <Pressable
-                      disabled={viewingStorePhotoIndex >= visibleGallery.length - 1}
-                      onPress={() =>
-                        setViewingStorePhotoIndex((prev) =>
-                          prev !== null
-                            ? Math.min(visibleGallery.length - 1, prev + 1)
-                            : 0
-                        )
-                      }
-                      className={`px-4 py-2 rounded-xl bg-white/15 ${
-                        viewingStorePhotoIndex >= visibleGallery.length - 1
-                          ? "opacity-40"
-                          : ""
-                      }`}
-                    >
-                      <Text className="text-xs font-bold text-white">Next</Text>
-                    </Pressable>
-                  </View>
+                  <Ionicons name="close" size={22} color="white" />
                 </Pressable>
+              </View>
+
+              {isOpen && viewingStorePhotoIndex !== null ? (
+                <FlatList
+                  ref={galleryFlatListRef}
+                  data={visibleGallery}
+                  keyExtractor={(item, index) => `${item}-${index}`}
+                  horizontal
+                  pagingEnabled
+                  showsHorizontalScrollIndicator={false}
+                  initialScrollIndex={viewingStorePhotoIndex}
+                  getItemLayout={(_, index) => ({
+                    length: width,
+                    offset: width * index,
+                    index,
+                  })}
+                  onMomentumScrollEnd={(e) => {
+                    const nextIdx = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, width));
+                    if (nextIdx >= 0 && nextIdx < visibleGallery.length) {
+                      setViewingStorePhotoIndex(nextIdx);
+                    }
+                  }}
+                  renderItem={({ item }) => (
+                    <Pressable
+                      onPress={() => setViewingStorePhotoIndex(null)}
+                      style={{
+                        width,
+                        height: "100%",
+                        justifyContent: "center",
+                        alignItems: "center",
+                        paddingHorizontal: 16,
+                      }}
+                    >
+                      <Pressable
+                        onPress={(e) => e.stopPropagation?.()}
+                        style={{ width: "100%", maxWidth: 720, height: 420 }}
+                      >
+                        <Image
+                          source={{ uri: item }}
+                          style={{ width: "100%", height: "100%" }}
+                          resizeMode="contain"
+                        />
+                      </Pressable>
+                    </Pressable>
+                  )}
+                />
               ) : null}
-            </Pressable>
+
+              {/* Left / Right chevron controls for desktop & quick tap */}
+              {isOpen && viewingStorePhotoIndex !== null && visibleGallery.length > 1 ? (
+                <>
+                  {viewingStorePhotoIndex > 0 ? (
+                    <Pressable
+                      onPress={() => goToPhoto(viewingStorePhotoIndex - 1)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Previous photo"
+                      className="absolute left-4 top-1/2 -mt-5 w-10 h-10 rounded-full bg-white/15 items-center justify-center z-20 active:bg-white/25"
+                    >
+                      <Ionicons name="chevron-back" size={22} color="white" />
+                    </Pressable>
+                  ) : null}
+                  {viewingStorePhotoIndex < visibleGallery.length - 1 ? (
+                    <Pressable
+                      onPress={() => goToPhoto(viewingStorePhotoIndex + 1)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Next photo"
+                      className="absolute right-4 top-1/2 -mt-5 w-10 h-10 rounded-full bg-white/15 items-center justify-center z-20 active:bg-white/25"
+                    >
+                      <Ionicons name="chevron-forward" size={22} color="white" />
+                    </Pressable>
+                  ) : null}
+                </>
+              ) : null}
+            </View>
           </Modal>
         );
       })()}

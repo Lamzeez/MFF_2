@@ -953,14 +953,7 @@ export default function MobileHomeScreen() {
               <View className="px-4 flex-row flex-wrap gap-3">
                 {restaurantList.map(({ store: resto, eta, personalizationReason }) => {
                   const hasRatings = (resto.reviews ?? 0) > 0 && Boolean(resto.rating);
-                  const availableTablesCount =
-                    typeof resto.availableTables === "number" ? resto.availableTables : 0;
-                  const tablesLabel =
-                    availableTablesCount === 0
-                      ? "No available tables"
-                      : availableTablesCount === 1
-                      ? "1 available table"
-                      : `${availableTablesCount} available tables`;
+                  const coverUrl = (resto as any).cover_image_url || resto.imageUrl || null;
 
                   return (
                     <Pressable
@@ -974,18 +967,20 @@ export default function MobileHomeScreen() {
                         style={{ width: "100%", height: 148, position: "relative" }}
                         className="bg-gray-100 overflow-hidden"
                       >
-                        <Image
-                          source={{
-                            uri:
-                              resto.imageUrl ||
-                              "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=800&auto=format&fit=crop&q=80",
-                          }}
-                          style={{ width: "100%", height: "100%" }}
-                          className="w-full h-full"
-                          resizeMode="cover"
-                        />
+                        {coverUrl ? (
+                          <Image
+                            source={{ uri: coverUrl }}
+                            style={{ width: "100%", height: "100%" }}
+                            className="w-full h-full"
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <View className="w-full h-full bg-gray-100 items-center justify-center">
+                            <Ionicons name="restaurant-outline" size={44} color="#111827" />
+                          </View>
+                        )}
 
-                        {/* Subtle Status / Personalization / Table Availability Badges */}
+                        {/* Subtle Status / Personalization Badges */}
                         <View className="absolute top-2.5 left-2.5 right-2.5 flex-row items-center justify-between gap-2">
                           {!isStoreCurrentlyOpen(resto.isOpen !== false, resto.hours) ? (
                             <View className="bg-gray-900/85 px-2.5 py-1 rounded-full">
@@ -1000,15 +995,6 @@ export default function MobileHomeScreen() {
                             </View>
                           ) : (
                             <View />
-                          )}
-
-                          {resto.reservationsEnabled !== false && (
-                            <View className="bg-white/95 px-2.5 py-1 rounded-full flex-row items-center gap-1 border border-gray-200/80">
-                              <Ionicons name="restaurant-outline" size={11} color="#374151" />
-                              <Text className="text-[10px] font-bold text-gray-800">
-                                {tablesLabel}
-                              </Text>
-                            </View>
                           )}
                         </View>
                       </View>
