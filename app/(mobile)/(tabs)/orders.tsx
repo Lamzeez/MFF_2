@@ -648,7 +648,7 @@ export default function MobileOrdersScreen() {
       : ["out_for_delivery", "on_the_way", "delivered"].includes(order.status);
     const isStep4 = order.status === "delivered";
 
-    const orderTheme = getOrderStatusTheme(order.status);
+    const orderTheme = getOrderStatusTheme(order.status, order.fulfillmentType);
     const isStalePlaced = isOrderStaleUnaccepted(order.status, order.createdAt, nowTick);
     const cancelPolicy = getCustomerCancelPolicy(order.status, order.updatedAt, nowTick);
 

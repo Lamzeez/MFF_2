@@ -1192,7 +1192,7 @@ export default function StoreProfile() {
               </View>
 
               {/* Barangay Selector */}
-              <View>
+              <View style={{ zIndex: 100 }}>
                 <BarangayAutofillInput
                   value={barangay}
                   onSelectBarangay={(b) => {

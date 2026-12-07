@@ -24,7 +24,10 @@ export interface StatusTheme {
   summary: string;
 }
 
-export function getOrderStatusTheme(status: string): StatusTheme {
+export function getOrderStatusTheme(
+  status: string,
+  fulfillmentType?: "delivery" | "pickup" | "dine_in"
+): StatusTheme {
   const normalized = (status || "").toLowerCase().trim();
 
   switch (normalized) {
@@ -65,13 +68,23 @@ export function getOrderStatusTheme(status: string): StatusTheme {
 
     case "ready_for_pickup":
       return {
-        label: "Ready for Courier",
+        label:
+          fulfillmentType === "pickup"
+            ? "Ready for Pickup"
+            : fulfillmentType === "dine_in"
+            ? "Ready to Serve"
+            : "Ready for Courier",
         badgeBg: "bg-purple-100",
         badgeText: "text-purple-800",
         borderColor: "border-purple-300",
         iconName: "cube-outline",
         dotColor: "bg-purple-500",
-        summary: "Food is freshly packaged and awaiting courier dispatch.",
+        summary:
+          fulfillmentType === "pickup"
+            ? "Your food is freshly packaged and ready at the store counter."
+            : fulfillmentType === "dine_in"
+            ? "Your dine-in meal is freshly prepared and ready to be served."
+            : "Food is freshly packaged and awaiting courier dispatch.",
       };
 
     case "out_for_delivery":

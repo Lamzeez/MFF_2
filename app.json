@@ -46,6 +46,12 @@
       "expo-status-bar",
       "expo-font",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Mati FoodFinder to use your camera to scan store counter QR codes for verified check-ins."
+        }
+      ],
+      [
         "expo-location",
         {
           "locationAlwaysAndWhenInUsePermission": "Allow Mati FoodFinder to use your location to show nearby Karenderias and restaurants."

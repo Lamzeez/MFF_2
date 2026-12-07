@@ -1286,7 +1286,7 @@ export default function StoreDashboardOverview() {
                 showsVerticalScrollIndicator
               >
                 {filteredOrders.map((order) => {
-                const token = getOrderStatusTheme(order.status);
+                const token = getOrderStatusTheme(order.status, order.fulfillmentType);
                 const itemsSummary =
                   order.items?.map((i: LiveOrderItem) => `${i.quantity}x ${i.name}`).join(", ") ||
                   "Order items";
@@ -2043,7 +2043,10 @@ export default function StoreDashboardOverview() {
                       </Text>
                     </View>
                     {(() => {
-                      const ticketToken = getOrderStatusTheme(viewingTicketOrder.status);
+                      const ticketToken = getOrderStatusTheme(
+                        viewingTicketOrder.status,
+                        viewingTicketOrder.fulfillmentType
+                      );
                       return (
                         <View className={`px-2 py-0.5 rounded-md border border-black/5 shrink-0 ${ticketToken.badgeBg}`}>
                           <Text className={`text-[9px] font-bold uppercase tracking-wider ${ticketToken.badgeText}`}>
@@ -2060,7 +2063,11 @@ export default function StoreDashboardOverview() {
                         Order Type
                       </Text>
                       <Text className="text-xs font-bold text-gray-900 mt-0.5">
-                        {viewingTicketOrder.fulfillmentType === "pickup" ? "Self-Pickup" : "Delivery"}
+                        {viewingTicketOrder.fulfillmentType === "pickup"
+                          ? "Self-Pickup"
+                          : viewingTicketOrder.fulfillmentType === "dine_in"
+                          ? "Dine-In"
+                          : "Delivery"}
                       </Text>
                     </View>
                     <View className="flex-1 min-w-[130px]">
@@ -2070,7 +2077,9 @@ export default function StoreDashboardOverview() {
                       <Text className="text-xs font-bold text-gray-900 mt-0.5">
                         {viewingTicketOrder.paymentMethod === "gcash"
                           ? "GCash"
-                          : "Cash on Delivery (COD)"}
+                          : viewingTicketOrder.fulfillmentType === "delivery"
+                          ? "Cash on Delivery (COD)"
+                          : "Pay at Store"}
                       </Text>
                     </View>
                   </View>
@@ -2098,6 +2107,8 @@ export default function StoreDashboardOverview() {
                       <Text className="text-xs font-semibold text-gray-800 mt-0.5">
                         {viewingTicketOrder.fulfillmentType === "pickup"
                           ? "Counter Pickup (No rider)"
+                          : viewingTicketOrder.fulfillmentType === "dine_in"
+                          ? "Dine-In (No rider)"
                           : viewingTicketOrder.riderName
                             ? `${viewingTicketOrder.riderName}${viewingTicketOrder.riderPhone ? ` (${viewingTicketOrder.riderPhone})` : ""}`
                             : "Store Staff Self-Delivery"}
@@ -2123,11 +2134,15 @@ export default function StoreDashboardOverview() {
                       <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
                         {viewingTicketOrder.fulfillmentType === "pickup"
                           ? "Pickup Location"
+                          : viewingTicketOrder.fulfillmentType === "dine_in"
+                          ? "Dine-In Location"
                           : "Delivery Address"}
                       </Text>
                       <Text className="text-xs font-semibold text-gray-800 mt-0.5">
                         {viewingTicketOrder.fulfillmentType === "pickup"
                           ? store?.address || store?.barangay || "Store Counter"
+                          : viewingTicketOrder.fulfillmentType === "dine_in"
+                          ? store?.address || store?.barangay || "Store Dining Area"
                           : viewingTicketOrder.deliveryAddress || `Barangay ${viewingTicketOrder.barangay}`}
                       </Text>
                       <Text className="text-[11px] text-gray-500">

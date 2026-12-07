@@ -663,6 +663,7 @@ export default function MobileHomeScreen() {
         name: s.name,
         barangay: s.barangay,
         category: s.category,
+        checkinQrToken: s.checkin_qr_token ?? null,
       })),
     [allLiveStores]
   );

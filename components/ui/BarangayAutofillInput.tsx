@@ -80,7 +80,7 @@ export function BarangayAutofillInput({
   };
 
   return (
-    <View className={`relative ${containerClassName}`} style={{ zIndex: isOpen ? 50 : 1 }}>
+    <View className={`relative ${containerClassName}`} style={{ zIndex: isOpen ? 1000 : 1 }}>
       {label ? (
         <View className="flex-row items-center justify-between mb-1">
           <Text className="text-xs font-bold text-gray-700">
@@ -137,10 +137,12 @@ export function BarangayAutofillInput({
       {/* Dropdown Autofill Suggestions List */}
       {isOpen && (
         <View
-          className="absolute left-0 right-0 top-[100%] mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-50 overflow-hidden"
+          className="absolute left-0 right-0 top-[100%] mt-1 bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden"
           style={{
             maxHeight: 200,
-            elevation: 10,
+            backgroundColor: "#FFFFFF",
+            zIndex: 1000,
+            elevation: 16,
           }}
         >
           <View className="p-2 border-b border-gray-100 bg-gray-50 flex-row items-center justify-between">
