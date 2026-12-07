@@ -429,8 +429,8 @@ export default function StoreApplicationReviewPage() {
         {isViewingPastSubmission && selectedSnapshotEntry && (
           <View className="mb-4 px-1 flex-row flex-wrap items-center justify-between gap-2">
             <View className="flex-row items-center gap-1.5 flex-1 min-w-[220px]">
-              <Ionicons name="information-circle-outline" size={14} color="#6B7280" />
-              <Text className="text-xs font-medium text-gray-600 flex-1">
+              <Ionicons name="information-circle-outline" size={14} color="#4338CA" />
+              <Text className="text-xs font-semibold text-indigo-700 flex-1">
                 Note: You are viewing{" "}
                 {selectedSnapshotEntry.event_type === "resubmitted"
                   ? `Resubmission v${selectedSnapshotEntry.version_number}`
@@ -447,14 +447,30 @@ export default function StoreApplicationReviewPage() {
             </View>
             <Pressable
               onPress={() => setSelectedSnapshotEntry(null)}
-              className="px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 cursor-pointer"
+              className="px-2.5 py-1 rounded-lg border border-indigo-400 bg-indigo-50 hover:bg-indigo-100 cursor-pointer"
             >
-              <Text className="text-[11px] font-semibold text-gray-700">
+              <Text className="text-[11px] font-semibold text-indigo-700">
                 Return to Latest
               </Text>
             </Pressable>
           </View>
         )}
+
+        {!isViewingPastSubmission &&
+        effectiveStatus === "pending" &&
+        revisionMeta.revision_note ? (
+          <View className="mb-5 bg-amber-50 border border-amber-200 rounded-2xl p-4">
+            <View className="flex-row items-center gap-2 mb-1">
+              <Ionicons name="create-outline" size={15} color="#B45309" />
+              <Text className="text-xs font-bold text-amber-900 uppercase tracking-wider">
+                Revision Requested
+              </Text>
+            </View>
+            <Text className="text-xs text-amber-900 leading-relaxed whitespace-pre-wrap">
+              {revisionMeta.revision_note}
+            </Text>
+          </View>
+        ) : null}
 
         {/* Side-by-Side Document & Storefront Photos */}
         <View className="flex-col lg:flex-row gap-5 mb-5">
@@ -664,20 +680,6 @@ export default function StoreApplicationReviewPage() {
           </Text>
         </View>
 
-        {effectiveStatus === "pending" && revisionMeta.revision_note ? (
-          <View className="mt-5 bg-amber-50 border border-amber-200 rounded-2xl p-4">
-            <View className="flex-row items-center gap-2 mb-1">
-              <Ionicons name="create-outline" size={15} color="#B45309" />
-              <Text className="text-xs font-bold text-amber-900 uppercase tracking-wider">
-                Revision Requested
-              </Text>
-            </View>
-            <Text className="text-xs text-amber-900 leading-relaxed whitespace-pre-wrap">
-              {revisionMeta.revision_note}
-            </Text>
-          </View>
-        ) : null}
-
         {/* Application History & Audit Log */}
         {(() => {
           const revisionCount = history.filter(
@@ -709,7 +711,7 @@ export default function StoreApplicationReviewPage() {
                 <View className="flex-row items-center gap-2.5">
                   <Ionicons name="time-outline" size={16} color="#EA5410" />
                   <Text className="text-xs font-bold text-gray-800 uppercase tracking-wider">
-                    Application History & Audit Log
+                    Application History
                   </Text>
                   <View className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200">
                     <Text className="text-[10px] font-bold text-amber-800">
@@ -720,11 +722,18 @@ export default function StoreApplicationReviewPage() {
               </View>
 
               {history.length === 0 ? (
-                <Text className="text-xs text-gray-400 italic">
-                  No audit events recorded yet for this application.
-                </Text>
+                <View className="h-72 items-center justify-center">
+                  <Text className="text-xs text-gray-400 italic">
+                    No audit events recorded yet for this application.
+                  </Text>
+                </View>
               ) : (
-                <View className="gap-2.5">
+                <ScrollView
+                  className="h-72"
+                  nestedScrollEnabled
+                  showsVerticalScrollIndicator
+                  contentContainerStyle={{ gap: 10, paddingRight: 4 }}
+                >
                   {history.map((entry) => {
                     const badge = eventBadgeMeta(entry.event_type);
                     const isSubmission =
@@ -741,11 +750,9 @@ export default function StoreApplicationReviewPage() {
                       <>
                         <View className="flex-1 min-w-[220px]">
                           <View className="flex-row flex-wrap items-center gap-2">
-                            <View className={`px-2 py-0.5 rounded-full border ${badge.bg}`}>
-                              <Text className={`text-[10px] font-bold ${badge.text}`}>
-                                {badge.label}
-                              </Text>
-                            </View>
+                            <Text className={`text-[11px] font-bold ${badge.text}`}>
+                              {badge.label}
+                            </Text>
                             <View className="px-1.5 py-0.5 rounded bg-white border border-gray-200">
                               <Text className="text-[10px] font-mono font-semibold text-gray-600">
                                 v{entry.version_number}
@@ -817,7 +824,7 @@ export default function StoreApplicationReviewPage() {
                       </Pressable>
                     );
                   })}
-                </View>
+                </ScrollView>
               )}
             </View>
           );

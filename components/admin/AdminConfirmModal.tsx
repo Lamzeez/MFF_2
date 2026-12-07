@@ -132,12 +132,12 @@ const styles = StyleSheet.create({
   },
   card: {
     width: "100%",
-    maxWidth: 320,
+    maxWidth: 400,
     backgroundColor: "#FFFFFF",
     borderRadius: 20,
     paddingTop: 24,
-    paddingBottom: 20,
-    paddingHorizontal: 20,
+    paddingBottom: 22,
+    paddingHorizontal: 24,
     alignItems: "center",
     shadowColor: "#000000",
     shadowOffset: { width: 0, height: 10 },
@@ -193,6 +193,7 @@ const styles = StyleSheet.create({
     color: "#374151",
     fontSize: 13,
     fontWeight: "600",
+    textAlign: "center",
   },
   confirmButton: {
     flex: 1,
@@ -207,6 +208,7 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 13,
     fontWeight: "700",
+    textAlign: "center",
   },
   buttonDisabled: {
     opacity: 0.6,
