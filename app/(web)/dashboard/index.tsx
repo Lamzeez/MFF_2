@@ -93,6 +93,11 @@ import {
   extractCustomerOrderNote,
 } from "../../../lib/merchant-notifications";
 import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
+import {
+  MERCHANT_TOUR_STEPS,
+  MerchantOnboardingTour,
+  type TourTargetRect,
+} from "../../../components/merchant/MerchantOnboardingTour";
 import { playKitchenChimeAudio } from "../../../lib/kitchen-audio";
 import type { FoodItem } from "../../../types/restaurant";
 import type { OrderStatus } from "../../../types/order";
@@ -161,6 +166,79 @@ export default function StoreDashboardOverview() {
   const [decliningOrder, setDecliningOrder] = useState<LiveOrder | null>(null);
   const [selectedOrderDeclineReason, setSelectedOrderDeclineReason] = useState<string>(ORDER_DECLINE_REASONS[0]);
   const [customOrderDeclineText, setCustomOrderDeclineText] = useState("");
+
+  // First-Time Store Onboarding Tour
+  const [tourVisible, setTourVisible] = useState(false);
+  const [tourStep, setTourStep] = useState(-1);
+  const [tourTargetRect, setTourTargetRect] = useState<TourTargetRect | null>(null);
+  const planBadgeRef = useRef<View>(null);
+  const openToggleRef = useRef<View>(null);
+  const manageMenuRef = useRef<View>(null);
+  const notificationsRef = useRef<View>(null);
+  const kpiCardsRef = useRef<View>(null);
+  const kitchenQueueRef = useRef<View>(null);
+  const tableBookingsRef = useRef<View>(null);
+
+  useEffect(() => {
+    if (loading || !storeId) return;
+    try {
+      if (Platform.OS === "web" && typeof window !== "undefined" && window.localStorage) {
+        const done = window.localStorage.getItem(`mff_merchant_onboarding_done_${storeId}`);
+        if (!done) {
+          setTourStep(-1);
+          setTourVisible(true);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [loading, storeId]);
+
+  useEffect(() => {
+    if (!tourVisible || tourStep < 0) {
+      setTourTargetRect(null);
+      return;
+    }
+    const stepKey = MERCHANT_TOUR_STEPS[tourStep]?.key;
+    const refMap: Record<string, React.RefObject<View | null>> = {
+      planBadge: planBadgeRef,
+      openToggle: openToggleRef,
+      manageMenu: manageMenuRef,
+      notifications: notificationsRef,
+      kpiCards: kpiCardsRef,
+      kitchenQueue: kitchenQueueRef,
+      tableBookings: tableBookingsRef,
+    };
+    const activeRef = stepKey ? refMap[stepKey] : undefined;
+    const timer = setTimeout(() => {
+      const node = activeRef?.current as any;
+      if (node && typeof node.measureInWindow === "function") {
+        node.measureInWindow((x: number, y: number, width: number, height: number) => {
+          if (width > 0 && height > 0) {
+            setTourTargetRect({ x, y, width, height });
+          } else {
+            setTourTargetRect(null);
+          }
+        });
+      } else {
+        setTourTargetRect(null);
+      }
+    }, 90);
+    return () => clearTimeout(timer);
+  }, [tourVisible, tourStep]);
+
+  const handleFinishTour = () => {
+    setTourVisible(false);
+    setTourStep(-1);
+    setTourTargetRect(null);
+    if (storeId && Platform.OS === "web" && typeof window !== "undefined" && window.localStorage) {
+      try {
+        window.localStorage.setItem(`mff_merchant_onboarding_done_${storeId}`, "1");
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
 
   // Table Reservation Filter States
   const [resFilterTab, setResFilterTab] = useState<"all" | "pending" | "confirmed" | "completed">("pending");
@@ -811,6 +889,7 @@ export default function StoreDashboardOverview() {
                 const tierTheme = getSubscriptionTierTheme(subscriptionSummary.tier);
                 return (
                   <Pressable
+                    ref={planBadgeRef}
                     onPress={() => navigateMerchantTab("billing")}
                     style={
                       subscriptionSummary.isTrialExpired
@@ -844,6 +923,7 @@ export default function StoreDashboardOverview() {
 
           {/* Store Open / Closed Status Switch */}
           <Pressable
+            ref={openToggleRef}
             accessibilityRole="switch"
             accessibilityLabel="Toggle store open or closed status"
             accessibilityState={{ checked: isOpen }}
@@ -883,6 +963,7 @@ export default function StoreDashboardOverview() {
         {/* Quick Actions Strip */}
         <View className="flex-row items-center gap-2 mt-3 pt-3 border-t border-gray-100">
           <Pressable
+            ref={manageMenuRef}
             onPress={() => navigateMerchantTab("menu")}
             className="flex-1 sm:flex-none h-9 bg-[#EA5410] px-3.5 rounded-xl hover:bg-[#D04508] transition-colors flex-row items-center justify-center gap-1.5 cursor-pointer"
           >
@@ -890,12 +971,26 @@ export default function StoreDashboardOverview() {
             <Text className="text-white font-bold text-[11px]">Manage Menu</Text>
           </Pressable>
 
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open guided portal tour"
+            onPress={() => {
+              setTourStep(-1);
+              setTourVisible(true);
+            }}
+            className="sm:ml-auto h-9 px-3 rounded-xl flex-row items-center justify-center gap-1.5 border border-gray-200 bg-gray-50/70 hover:bg-gray-100 transition-colors cursor-pointer"
+          >
+            <Ionicons name="help-circle-outline" size={15} color="#374151" />
+            <Text className="text-[11px] font-semibold text-gray-800">Guide</Text>
+          </Pressable>
+
           {!isCompactScreen && (
             <Pressable
+              ref={notificationsRef}
               accessibilityRole="button"
               accessibilityLabel="Open store notifications"
               onPress={() => emitMerchantOpenNotifications()}
-              className="sm:ml-auto h-9 px-3 rounded-xl flex-row items-center justify-center gap-1.5 border border-gray-200 bg-gray-50/70 hover:bg-gray-100 transition-colors cursor-pointer"
+              className="h-9 px-3 rounded-xl flex-row items-center justify-center gap-1.5 border border-gray-200 bg-gray-50/70 hover:bg-gray-100 transition-colors cursor-pointer"
             >
               <Ionicons name="notifications-outline" size={15} color="#374151" />
               <Text className="text-[11px] font-semibold text-gray-800">Notifications</Text>
@@ -985,7 +1080,7 @@ export default function StoreDashboardOverview() {
       )}
 
       {/* KPI Metrics Grid — Compact 2x2 + Slim Menu Bar on Mobile, Clean 5-Column Row on Desktop */}
-      <View className="mb-4">
+      <View ref={kpiCardsRef} className="mb-4">
         <View className="flex-row flex-wrap justify-between md:flex-nowrap md:gap-3 gap-y-2.5">
           <View
             style={isCompactScreen ? { width: "48.6%" } : undefined}
@@ -1199,7 +1294,7 @@ export default function StoreDashboardOverview() {
 
       {/* Live Kitchen Queue Widget (Full-Width Fixed-Height Container + Dropdown Filter) */}
       {(!isCompactScreen || mobileWorkspaceTab === "orders") && (
-      <View className="w-full mb-5">
+      <View ref={kitchenQueueRef} className="w-full mb-5">
         <View className="bg-white rounded-2xl border border-gray-200/90 overflow-hidden">
           <View className="px-4 py-3.5 border-b border-gray-100">
             <View className="flex-row justify-between items-center gap-2 mb-2.5">
@@ -1609,7 +1704,7 @@ export default function StoreDashboardOverview() {
 
       {/* Table Bookings Section (Single-Row Filter/Search + Scrollable Container) */}
       {(!isCompactScreen || mobileWorkspaceTab === "bookings") && (
-      <View className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5 mb-6">
+      <View ref={tableBookingsRef} className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5 mb-6">
         <View className="pb-3.5 border-b border-gray-100 mb-3.5">
           <View className="flex-row justify-between items-center gap-2 mb-2.5">
             <Text className="text-sm font-bold text-gray-900">Table Bookings</Text>
@@ -2656,6 +2751,17 @@ export default function StoreDashboardOverview() {
           })() : null}
         </View>
       </Modal>
+
+      <MerchantOnboardingTour
+        visible={tourVisible}
+        storeName={store?.name || ""}
+        stepIndex={tourStep}
+        targetRect={tourTargetRect}
+        onStartTour={() => setTourStep(0)}
+        onNext={() => setTourStep((prev) => Math.min(MERCHANT_TOUR_STEPS.length - 1, prev + 1))}
+        onPrev={() => setTourStep((prev) => Math.max(0, prev - 1))}
+        onFinish={handleFinishTour}
+      />
     </View>
   );
 }
