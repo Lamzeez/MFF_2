@@ -188,7 +188,7 @@ export function calculateHaversineDistanceKm(
  * Local road navigation typically spans ~1.25x straight-line distance.
  */
 export function estimateRoadDistanceKm(straightLineKm: number): number {
-  return Number(Math.max(0.3, straightLineKm * 1.25).toFixed(2));
+  return Number(Math.max(0.05, straightLineKm * 1.25).toFixed(2));
 }
 
 /**
@@ -478,7 +478,10 @@ export function estimateDeliveryTimeFromDistance(
     minMinutes,
     maxMinutes,
     etaLabel: `${minMinutes}-${maxMinutes} min`,
-    distanceLabel: `${roadDistanceKm.toFixed(1)} km`,
+    distanceLabel:
+      roadDistanceKm < 1
+        ? `${Math.round(roadDistanceKm * 1000)} m`
+        : `${roadDistanceKm.toFixed(1)} km`,
   };
 }
 

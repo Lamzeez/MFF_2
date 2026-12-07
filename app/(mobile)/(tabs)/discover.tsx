@@ -23,7 +23,6 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { FoodItem } from "../../../types/restaurant";
 import { MATI_BARANGAYS } from "../../../mock/barangays";
 import {
-  CATEGORIES,
   LiveStoreProfile,
   fetchLiveStores,
   fetchLiveMenuItems,
@@ -31,6 +30,7 @@ import {
   subscribeToAllMenuItems,
   subscribeToCatalogLiveSignals,
 } from "../../../services/catalog";
+import { STORE_CUISINE_OPTIONS } from "../../../services/merchant-registration";
 import {
   GeoCoordinates,
   MATI_CITY_HALL_COORDS,
@@ -77,6 +77,8 @@ import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
 
 const mffLogo = require("../../../assets/logo.jpg");
 
+const HOME_CATEGORIES = ["All", ...STORE_CUISINE_OPTIONS] as const;
+
 const CATEGORY_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   All: "grid-outline",
   Meals: "restaurant-outline",
@@ -84,6 +86,10 @@ const CATEGORY_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   "BBQ & Grill": "flame-outline",
   Merienda: "fast-food-outline",
   Beverages: "cafe-outline",
+  Halal: "checkmark-circle-outline",
+  "Non-Halal": "restaurant-outline",
+  Salad: "leaf-outline",
+  Meat: "nutrition-outline",
 };
 
 const isUuid = (val?: string | null): val is string =>
@@ -115,15 +121,17 @@ export default function MobileHomeScreen() {
   const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
-    setSelectedCategory(CATEGORIES.find((item) => item === category) ?? "All");
+    setSelectedCategory(HOME_CATEGORIES.find((item) => item === category) ?? "All");
   }, [category]);
 
   // Customer GPS coordinates for real distance-based delivery ETA
   const [userCoords, setUserCoords] = useState<GeoCoordinates>(MATI_CITY_HALL_COORDS);
+  const [hasLiveGps, setHasLiveGps] = useState(false);
+  const [isLocating, setIsLocating] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    const resolveCoords = async () => {
+  const refreshUserLocation = useCallback(
+    async (manual = false) => {
+      if (manual) setIsLocating(true);
       try {
         const perm = await Location.getForegroundPermissionsAsync();
         let granted = perm.status === "granted";
@@ -131,25 +139,45 @@ export default function MobileHomeScreen() {
           const req = await Location.requestForegroundPermissionsAsync();
           granted = req.status === "granted";
         }
-        if (!granted) return;
+        if (!granted) {
+          if (manual) {
+            showError(
+              "Location Permission Needed",
+              "Allow location access in your browser or device settings to calculate exact distances from you."
+            );
+          }
+          return;
+        }
         const pos = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
+          accuracy: Location.Accuracy.High,
         });
-        if (active && pos?.coords) {
+        if (pos?.coords) {
           setUserCoords({
             latitude: pos.coords.latitude,
             longitude: pos.coords.longitude,
           });
+          setHasLiveGps(true);
+          if (manual) {
+            showSuccess("Location Updated", "Distances and nearby stores now use your current GPS location.");
+          }
         }
       } catch {
-        // Fallback to Mati City Hall centroid silently when GPS is unavailable
+        if (manual) {
+          showError(
+            "Unable to Fetch Location",
+            "Could not get your GPS coordinates right now. Using Mati City Hall as reference."
+          );
+        }
+      } finally {
+        if (manual) setIsLocating(false);
       }
-    };
-    void resolveCoords();
-    return () => {
-      active = false;
-    };
-  }, []);
+    },
+    [showError, showSuccess]
+  );
+
+  useEffect(() => {
+    void refreshUserLocation(false);
+  }, [refreshUserLocation]);
 
   // Modals visibility
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
@@ -163,7 +191,7 @@ export default function MobileHomeScreen() {
   const [showGuestGateModal, setShowGuestGateModal] = useState(false);
   const [guestGateAction, setGuestGateAction] = useState<string>("order food or reserve tables");
 
-  const categories = CATEGORIES;
+  const categories = HOME_CATEGORIES;
   const matiBarangays = MATI_BARANGAYS;
 
   // 100% live Supabase catalog state (no mock fallback records)
@@ -894,6 +922,35 @@ export default function MobileHomeScreen() {
                 />
               </Pressable>
 
+              <Pressable
+                onPress={() => void refreshUserLocation(true)}
+                disabled={isLocating}
+                accessibilityRole="button"
+                accessibilityLabel="Update current location"
+                className={`flex-row items-center gap-1.5 px-3 py-2 rounded-xl border cursor-pointer active:opacity-80 ${
+                  hasLiveGps
+                    ? "bg-emerald-50 border-emerald-200"
+                    : "bg-white border-gray-200"
+                }`}
+              >
+                <Ionicons
+                  name={hasLiveGps ? "locate" : "locate-outline"}
+                  size={14}
+                  color={hasLiveGps ? "#047857" : "#4B5563"}
+                />
+                <Text
+                  className={`text-xs font-semibold ${
+                    hasLiveGps ? "text-emerald-800" : "text-gray-700"
+                  }`}
+                >
+                  {isLocating
+                    ? "Locating..."
+                    : hasLiveGps
+                      ? "GPS Active"
+                      : "Use My Location"}
+                </Text>
+              </Pressable>
+
               {(selectedCategory !== "All" || searchQuery.trim().length > 0) && (
                 <Pressable
                   onPress={() => {
@@ -953,7 +1010,8 @@ export default function MobileHomeScreen() {
               <View className="px-4 flex-row flex-wrap gap-3">
                 {restaurantList.map(({ store: resto, eta, personalizationReason }) => {
                   const hasRatings = (resto.reviews ?? 0) > 0 && Boolean(resto.rating);
-                  const coverUrl = (resto as any).cover_image_url || resto.imageUrl || null;
+                  const coverUrl = (resto as any).cover_image_url || null;
+                  const isOpenNow = isStoreCurrentlyOpen(resto.isOpen !== false, resto.hours);
 
                   return (
                     <Pressable
@@ -982,20 +1040,24 @@ export default function MobileHomeScreen() {
 
                         {/* Subtle Status / Personalization Badges */}
                         <View className="absolute top-2.5 left-2.5 right-2.5 flex-row items-center justify-between gap-2">
-                          {!isStoreCurrentlyOpen(resto.isOpen !== false, resto.hours) ? (
-                            <View className="bg-gray-900/85 px-2.5 py-1 rounded-full">
-                              <Text className="text-[10px] font-bold text-white">Closed</Text>
-                            </View>
-                          ) : personalizationReason ? (
+                          <View className="bg-white/95 backdrop-blur-md px-3 py-1 rounded-full shadow-md border border-white/60">
+                            <Text
+                              className={`text-[10px] font-black uppercase tracking-wider ${
+                                isOpenNow ? "text-emerald-700" : "text-rose-700"
+                              }`}
+                            >
+                              {isOpenNow ? "Open Now" : "Closed now"}
+                            </Text>
+                          </View>
+
+                          {isOpenNow && personalizationReason ? (
                             <View className="bg-white/95 px-2.5 py-1 rounded-full flex-row items-center gap-1 border border-orange-200">
                               <Ionicons name="sparkles" size={10} color="#EA5410" />
                               <Text className="text-[10px] font-bold text-[#EA5410]">
                                 {personalizationReason}
                               </Text>
                             </View>
-                          ) : (
-                            <View />
-                          )}
+                          ) : null}
                         </View>
                       </View>
 
@@ -1040,8 +1102,8 @@ export default function MobileHomeScreen() {
                             <Ionicons name="time-outline" size={13} color="#6B7280" />
                             <Text className="text-xs font-semibold text-gray-700">
                               {resto.deliveryEnabled
-                                ? `${eta.etaLabel} · ${eta.distanceLabel}`
-                                : "Dine-in & pickup only"}
+                                ? `Est. delivery: ${eta.etaLabel} · ${eta.distanceLabel}`
+                                : `${eta.distanceLabel} away · Dine-in & pickup only`}
                             </Text>
                           </View>
                           <Ionicons name="chevron-forward" size={14} color="#9CA3AF" />
