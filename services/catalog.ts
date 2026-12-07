@@ -74,6 +74,7 @@ export interface LiveStoreProfile extends RestaurantProfile {
   isOpen: boolean;
   cover_image_url?: string;
   logo_url?: string;
+  gallery_urls?: string[];
   operating_hours?: string;
   subscription_tier?: string;
   subscription_status?: string;
@@ -224,6 +225,9 @@ export function mapStoreToProfile(
     isGracePeriod,
     cover_image_url: store.cover_image_url || undefined,
     logo_url: store.logo_url || undefined,
+    gallery_urls: Array.isArray((store as { gallery_urls?: unknown }).gallery_urls)
+      ? ((store as { gallery_urls?: string[] }).gallery_urls || [])
+      : [],
     operating_hours: store.operating_hours || undefined,
     subscription_tier: store.subscription_tier || "basic",
     subscription_status: store.subscription_status || "trial",
@@ -513,6 +517,7 @@ export async function updateStoreProfile(
     operating_hours?: string;
     cover_image_url?: string;
     logo_url?: string;
+    gallery_urls?: string[];
     table_capacity?: number;
     reservations_enabled?: boolean;
     categories?: string[];
@@ -524,7 +529,9 @@ export async function updateStoreProfile(
   try {
     const client = getSupabaseClient("merchant");
     const { latitude, longitude, location, ...rest } = updates;
-    const payload: Database["public"]["Tables"]["stores"]["Update"] = { ...rest };
+    const payload: Database["public"]["Tables"]["stores"]["Update"] & {
+      gallery_urls?: string[];
+    } = { ...rest };
     if (typeof location === "string" && location.trim().length > 0) {
       payload.location = location.trim();
     } else if (

@@ -111,7 +111,7 @@ export function getSubscriptionTierTheme(tier: StoreSubscriptionTier): Subscript
       badgeTextHex: "#854D0E",
       cardBorderHex: "#CA8A04",
       cardActiveBorderHex: "#A16207",
-      cardHeaderBgHex: "#FEF08A",
+      cardHeaderBgHex: "#FEF9C3",
       cardHeaderBorderHex: "#CA8A04",
       actionButtonBgHex: "#A16207",
     };
@@ -125,7 +125,7 @@ export function getSubscriptionTierTheme(tier: StoreSubscriptionTier): Subscript
       badgeTextHex: "#EA5410",
       cardBorderHex: "#FB923C",
       cardActiveBorderHex: "#EA5410",
-      cardHeaderBgHex: "#FED7AA",
+      cardHeaderBgHex: "#FDBA74",
       cardHeaderBorderHex: "#EA5410",
       actionButtonBgHex: "#EA5410",
     };
@@ -133,13 +133,13 @@ export function getSubscriptionTierTheme(tier: StoreSubscriptionTier): Subscript
   return {
     accentHex: "#6B7280",
     titleHex: "#111827",
-    badgeBgHex: "#F9FAFB",
-    badgeBorderHex: "#E5E7EB",
+    badgeBgHex: "#F3F4F6",
+    badgeBorderHex: "#D1D5DB",
     badgeTextHex: "#4B5563",
-    cardBorderHex: "#E5E7EB",
+    cardBorderHex: "#D1D5DB",
     cardActiveBorderHex: "#9CA3AF",
-    cardHeaderBgHex: "#F9FAFB",
-    cardHeaderBorderHex: "#F3F4F6",
+    cardHeaderBgHex: "#E5E7EB",
+    cardHeaderBorderHex: "#D1D5DB",
     actionButtonBgHex: "#EA5410",
   };
 }

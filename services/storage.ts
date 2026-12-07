@@ -330,6 +330,24 @@ export async function uploadStoreProfilePhoto(
 }
 
 /**
+ * Uploads a store gallery photo to 'store-branding' (with fallback to 'foodie-uploads').
+ */
+export async function uploadStoreGalleryPhoto(
+  fileOrUri: Blob | string,
+  storeId: string,
+  options?: {
+    mimeType?: string;
+    base64?: string;
+  }
+): Promise<UploadResult> {
+  return uploadMerchantAsset(fileOrUri, `gallery/${storeId}`, {
+    mimeType: options?.mimeType,
+    base64: options?.base64,
+    errorLabel: "store gallery photo",
+  });
+}
+
+/**
  * Uploads a menu item overview photo to 'store-branding' (with fallback to 'foodie-uploads').
  */
 export async function uploadMenuItemPhoto(

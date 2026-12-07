@@ -26,7 +26,11 @@ import {
   getStoreQrCooldownInfo,
   updateStoreProfile,
 } from "../../../services/catalog";
-import { uploadStoreCoverPhoto, uploadStoreProfilePhoto } from "../../../services/storage";
+import {
+  uploadStoreCoverPhoto,
+  uploadStoreGalleryPhoto,
+  uploadStoreProfilePhoto,
+} from "../../../services/storage";
 import type { SelectedMerchantImageAsset } from "../../../components/merchant/ImageUploadDropzone";
 import { filterPhoneInput, sanitizePhoneNumber } from "../../../lib/phone";
 import { BarangayAutofillInput } from "../../../components/ui/BarangayAutofillInput";
@@ -46,7 +50,10 @@ import {
   type StoreReviewItem,
 } from "../../../services/reviews";
 import { StoreReviewsSection } from "../../../components/merchant/StoreReviewsSection";
-import { normalizeSubscriptionTier } from "../../../lib/subscription-tiers";
+import {
+  getSubscriptionTierDefinition,
+  normalizeSubscriptionTier,
+} from "../../../lib/subscription-tiers";
 import {
   emitMerchantNavigateTab,
   subscribeToStoreSubscriptionChanges,
@@ -58,6 +65,7 @@ import {
   STORE_OPERATING_TIME_OPTIONS,
   buildOperatingHoursString,
   filterDescriptionInput,
+  findClosestMatiBarangay,
   filterStoreNameInput,
   getBarangayDefaultCoordinates,
 } from "../../../services/merchant-registration";
@@ -106,11 +114,15 @@ export default function StoreProfile() {
 
   const [storeName, setStoreName] = useState("");
   const [description, setDescription] = useState("");
-  const [barangay, setBarangay] = useState<string>(STORE_BARANGAY_OPTIONS[0]);
+  const [barangay, setBarangay] = useState<string>(() =>
+    findClosestMatiBarangay(
+      MATI_CITY_HALL_COORDS.latitude,
+      MATI_CITY_HALL_COORDS.longitude
+    )
+  );
   const [addressText, setAddressText] = useState("");
   const [latitude, setLatitude] = useState<number>(MATI_CITY_HALL_COORDS.latitude);
   const [longitude, setLongitude] = useState<number>(MATI_CITY_HALL_COORDS.longitude);
-  const [geocodingAddress, setGeocodingAddress] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
   const [checkinQrToken, setCheckinQrToken] = useState<string | null>(null);
@@ -123,6 +135,9 @@ export default function StoreProfile() {
   const [savingCapacity, setSavingCapacity] = useState(false);
   const [reservationsEnabled, setReservationsEnabled] = useState<boolean>(true);
   const [subscriptionTier, setSubscriptionTier] = useState<StoreSubscriptionTier>("basic");
+  const [galleryUrls, setGalleryUrls] = useState<string[]>([]);
+  const [uploadingGallery, setUploadingGallery] = useState(false);
+  const [galleryPreviewIndex, setGalleryPreviewIndex] = useState<number | null>(null);
   const [isStoreOpen, setIsStoreOpen] = useState(true);
   const [isTemporarilyOffline, setIsTemporarilyOffline] = useState(false);
   const [isGracePeriod, setIsGracePeriod] = useState(false);
@@ -247,6 +262,7 @@ export default function StoreProfile() {
           if (nextPhone) setPhone(nextPhone);
           setLogoUrl(nextLogoUrl);
           setCoverImageUrl(nextCoverUrl);
+          setGalleryUrls(Array.isArray(store.gallery_urls) ? store.gallery_urls : []);
           setBarangay(nextBarangay);
           setAddressText(nextAddressText);
           setLatitude(nextLat);
@@ -652,59 +668,79 @@ export default function StoreProfile() {
     setIsEditing(false);
   };
 
-  const handleLocateAddress = async () => {
-    const cleanAddress = addressText.trim();
-    const query = cleanAddress
-      ? `${cleanAddress}, ${barangay}, Mati City, Davao Oriental, Philippines`
-      : `${barangay}, Mati City, Davao Oriental, Philippines`;
+  const galleryLimit =
+    getSubscriptionTierDefinition(normalizeSubscriptionTier(subscriptionTier))
+      .maxGalleryPhotos ?? 3;
 
-    setMapError(null);
-    setMapNotice(null);
-    setGeocodingAddress(true);
+  const handlePickGalleryPhoto = async () => {
+    if (!storeId || uploadingGallery) return;
+    if (galleryUrls.length >= galleryLimit) {
+      showError(
+        "Gallery Limit Reached",
+        `Your current plan allows up to ${galleryLimit} gallery photos. Upgrade your plan in Billing & Plans to add more.`
+      );
+      return;
+    }
 
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&viewbox=126.08,7.08,126.38,6.74&bounded=1&q=${encodeURIComponent(
-        query
-      )}`;
-      const response = await fetch(url, {
-        headers: { Accept: "application/json" },
-      });
-      if (response.ok) {
-        const results = (await response.json()) as Array<{ lat?: string; lon?: string }>;
-        const first = Array.isArray(results) ? results[0] : null;
-        const parsedLat = first?.lat ? Number(first.lat) : NaN;
-        const parsedLng = first?.lon ? Number(first.lon) : NaN;
-        if (
-          Number.isFinite(parsedLat) &&
-          Number.isFinite(parsedLng) &&
-          parsedLat >= 6.74 &&
-          parsedLat <= 7.08 &&
-          parsedLng >= 126.08 &&
-          parsedLng <= 126.38
-        ) {
-          setLatitude(Number(parsedLat.toFixed(6)));
-          setLongitude(Number(parsedLng.toFixed(6)));
-          setMapNotice("Pin moved to matched address. Drag the pin to fine-tune.");
-          setGeocodingAddress(false);
-          return;
-        }
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        showError("Permission Needed", "Allow photo library access to upload gallery photos.");
+        return;
       }
 
-      const fallbackCoords = getBarangayDefaultCoordinates(barangay);
-      setLatitude(fallbackCoords.latitude);
-      setLongitude(fallbackCoords.longitude);
-      setMapNotice(
-        `No exact street match found. Centered on ${barangay} — click or drag the pin to adjust.`
-      );
-    } catch {
-      const fallbackCoords = getBarangayDefaultCoordinates(barangay);
-      setLatitude(fallbackCoords.latitude);
-      setLongitude(fallbackCoords.longitude);
-      setMapNotice(
-        `Address lookup unavailable offline. Centered on ${barangay} — click or drag the pin.`
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.85,
+      });
+
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      setUploadingGallery(true);
+      const uploadRes = await uploadStoreGalleryPhoto(asset.uri, storeId, {
+        mimeType: asset.mimeType || "image/jpeg",
+        base64: asset.base64 ?? undefined,
+      });
+
+      if (!uploadRes.publicUrl) {
+        showError("Upload Failed", uploadRes.error || "Could not upload gallery photo.");
+        return;
+      }
+
+      const nextUrls = [...galleryUrls, uploadRes.publicUrl].slice(0, galleryLimit);
+      const saveRes = await updateStoreProfile(storeId, { gallery_urls: nextUrls });
+      if (!saveRes.success) {
+        showError("Save Failed", saveRes.error || "Could not save gallery photo.");
+        return;
+      }
+      setGalleryUrls(nextUrls);
+      showSuccess("Gallery Updated", "Your store gallery photo has been added.");
+    } catch (err: unknown) {
+      showError(
+        "Upload Error",
+        err instanceof Error ? err.message : "Could not upload gallery photo."
       );
     } finally {
-      setGeocodingAddress(false);
+      setUploadingGallery(false);
+    }
+  };
+
+  const handleRemoveGalleryPhoto = async (indexToRemove: number) => {
+    if (!storeId || uploadingGallery) return;
+    const nextUrls = galleryUrls.filter((_, idx) => idx !== indexToRemove);
+    setUploadingGallery(true);
+    try {
+      const saveRes = await updateStoreProfile(storeId, { gallery_urls: nextUrls });
+      if (!saveRes.success) {
+        showError("Remove Failed", saveRes.error || "Could not remove gallery photo.");
+        return;
+      }
+      setGalleryUrls(nextUrls);
+      if (galleryPreviewIndex === indexToRemove) {
+        setGalleryPreviewIndex(null);
+      }
+    } finally {
+      setUploadingGallery(false);
     }
   };
 
@@ -753,6 +789,7 @@ export default function StoreProfile() {
       operating_hours,
       logo_url: logoUrl || undefined,
       cover_image_url: coverImageUrl || undefined,
+      gallery_urls: galleryUrls,
       table_capacity: capacityValidation.value,
       reservations_enabled: reservationsEnabled,
       latitude,
@@ -1001,6 +1038,88 @@ export default function StoreProfile() {
             </View>
           </View>
 
+          {/* Store Gallery Card */}
+          <View className="mb-6 rounded-2xl border border-gray-200 bg-white p-4">
+            <View className="flex-row flex-wrap items-center justify-between gap-2 mb-3">
+              <View>
+                <Text className="text-xs font-bold text-gray-900">
+                  Store Gallery
+                </Text>
+                <Text className="text-[11px] text-gray-500 mt-0.5">
+                  {galleryUrls.length} / {galleryLimit} photos used ({normalizeSubscriptionTier(subscriptionTier).toUpperCase()} Plan)
+                </Text>
+              </View>
+
+              <View className="flex-row items-center gap-2">
+                {galleryUrls.length >= galleryLimit ? (
+                  <Link href="/(web)/dashboard/billing" asChild>
+                    <Pressable className="px-3 py-1.5 rounded-lg bg-orange-50 border border-orange-200 hover:bg-orange-100 cursor-pointer">
+                      <Text className="text-[11px] font-bold text-[#EA5410]">
+                        Upgrade for More
+                      </Text>
+                    </Pressable>
+                  </Link>
+                ) : (
+                  <Pressable
+                    onPress={handlePickGalleryPhoto}
+                    disabled={uploadingGallery || loading || !storeId}
+                    className="px-3 py-1.5 rounded-lg bg-[#EA5410] hover:bg-[#D04508] flex-row items-center gap-1.5 cursor-pointer"
+                  >
+                    {uploadingGallery ? (
+                      <ActivityIndicator size="small" color="white" />
+                    ) : (
+                      <Ionicons name="add" size={14} color="white" />
+                    )}
+                    <Text className="text-[11px] font-bold text-white">
+                      {uploadingGallery ? "Uploading..." : "Add Photo"}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            </View>
+
+            {galleryUrls.length === 0 ? (
+              <View className="py-7 rounded-xl border border-dashed border-gray-200 bg-gray-50 items-center justify-center px-4">
+                <Ionicons name="images-outline" size={24} color="#9CA3AF" />
+                <Text className="text-xs font-semibold text-gray-600 mt-1.5">
+                  No gallery photos yet
+                </Text>
+                <Text className="text-[11px] text-gray-400 text-center mt-0.5">
+                  Showcase your dishes, dining space, or storefront to customers visiting your profile.
+                </Text>
+              </View>
+            ) : (
+              <View className="flex-row flex-wrap gap-2.5">
+                {galleryUrls.slice(0, galleryLimit).map((url, idx) => (
+                  <View
+                    key={`${url}-${idx}`}
+                    style={{ width: 96, height: 96 }}
+                    className="relative rounded-xl overflow-hidden border border-gray-200 bg-gray-100"
+                  >
+                    <Pressable
+                      onPress={() => setGalleryPreviewIndex(idx)}
+                      className="w-full h-full cursor-pointer"
+                    >
+                      <Image
+                        source={{ uri: url }}
+                        style={{ width: "100%", height: "100%" }}
+                        resizeMode="cover"
+                      />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => void handleRemoveGalleryPhoto(idx)}
+                      disabled={uploadingGallery}
+                      accessibilityLabel="Remove gallery photo"
+                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 items-center justify-center cursor-pointer"
+                    >
+                      <Ionicons name="close" size={12} color="white" />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+
           {loading ? (
             <View className="py-10 items-center justify-center">
               <ActivityIndicator size="small" color="#EA5410" />
@@ -1212,32 +1331,12 @@ export default function StoreProfile() {
 
               {/* Street Address / Landmark */}
               <View>
-                <View className="flex-row items-center justify-between mb-1">
-                  <Text className="font-semibold text-[11px] text-gray-700">
-                    Street Address / Landmark
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Locate entered address on map"
-                    onPress={handleLocateAddress}
-                    disabled={geocodingAddress}
-                    className="px-2 py-0.5 rounded-md bg-orange-50 border border-orange-200 hover:bg-orange-100 flex-row items-center gap-1 cursor-pointer"
-                  >
-                    {geocodingAddress ? (
-                      <ActivityIndicator size="small" color="#EA5410" />
-                    ) : (
-                      <Ionicons name="search-outline" size={11} color="#EA5410" />
-                    )}
-                    <Text className="text-[10px] font-bold text-[#EA5410]">
-                      {geocodingAddress ? "Locating..." : "Locate on Map"}
-                    </Text>
-                  </Pressable>
-                </View>
+                <Text className="font-semibold text-[11px] text-gray-700 mb-1">
+                  Street Address / Landmark
+                </Text>
                 <TextInput
                   value={addressText}
                   onChangeText={(text) => setAddressText(text.slice(0, 200))}
-                  onSubmitEditing={handleLocateAddress}
-                  returnKeyType="search"
                   maxLength={200}
                   placeholder="e.g. Rizal Extension, near Subangan Museum Grounds"
                   placeholderTextColor="#9CA3AF"
@@ -1253,7 +1352,7 @@ export default function StoreProfile() {
                       Store Pinned Location *
                     </Text>
                     <Text className="text-[10px] text-gray-500 mt-0.5">
-                      Click or drag the pin, use GPS, or tap Locate on Map after entering your address.
+                      Click or drag the pin, or use current location to pinpoint your store.
                     </Text>
                   </View>
                 </View>
@@ -1264,6 +1363,7 @@ export default function StoreProfile() {
                   onChange={(lat, lng) => {
                     setLatitude(lat);
                     setLongitude(lng);
+                    setBarangay(findClosestMatiBarangay(lat, lng));
                     setMapError(null);
                     setMapNotice(null);
                   }}
@@ -1938,6 +2038,60 @@ export default function StoreProfile() {
             </ScrollView>
           </Pressable>
         </Pressable>
+      </Modal>
+
+      {/* Store Gallery Lightbox Modal */}
+      <Modal
+        visible={galleryPreviewIndex !== null && Boolean(galleryUrls[galleryPreviewIndex ?? 0])}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setGalleryPreviewIndex(null)}
+      >
+        <View className="flex-1 bg-black/85 items-center justify-center p-4">
+          <Pressable
+            onPress={() => setGalleryPreviewIndex(null)}
+            className="absolute top-5 right-5 w-10 h-10 rounded-full bg-white/15 items-center justify-center cursor-pointer"
+          >
+            <Ionicons name="close" size={22} color="white" />
+          </Pressable>
+
+          {galleryPreviewIndex !== null && galleryUrls[galleryPreviewIndex] ? (
+            <View className="w-full max-w-3xl items-center">
+              <Image
+                source={{ uri: galleryUrls[galleryPreviewIndex] }}
+                style={{ width: "100%", height: 420 }}
+                resizeMode="contain"
+              />
+              <View className="flex-row items-center justify-center gap-4 mt-4">
+                <Pressable
+                  disabled={galleryPreviewIndex <= 0}
+                  onPress={() => setGalleryPreviewIndex((prev) => (prev !== null ? Math.max(0, prev - 1) : 0))}
+                  className={`px-3 py-1.5 rounded-lg bg-white/15 ${galleryPreviewIndex <= 0 ? "opacity-40" : "cursor-pointer"}`}
+                >
+                  <Text className="text-xs font-semibold text-white">Previous</Text>
+                </Pressable>
+                <Text className="text-xs font-semibold text-white/80">
+                  {galleryPreviewIndex + 1} / {Math.min(galleryUrls.length, galleryLimit)}
+                </Text>
+                <Pressable
+                  disabled={galleryPreviewIndex >= Math.min(galleryUrls.length, galleryLimit) - 1}
+                  onPress={() =>
+                    setGalleryPreviewIndex((prev) =>
+                      prev !== null ? Math.min(Math.min(galleryUrls.length, galleryLimit) - 1, prev + 1) : 0
+                    )
+                  }
+                  className={`px-3 py-1.5 rounded-lg bg-white/15 ${
+                    galleryPreviewIndex >= Math.min(galleryUrls.length, galleryLimit) - 1
+                      ? "opacity-40"
+                      : "cursor-pointer"
+                  }`}
+                >
+                  <Text className="text-xs font-semibold text-white">Next</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+        </View>
       </Modal>
     </View>
   );

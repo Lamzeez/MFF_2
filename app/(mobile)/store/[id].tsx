@@ -11,6 +11,10 @@ import {
   Modal,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  getSubscriptionTierDefinition,
+  normalizeSubscriptionTier,
+} from "../../../lib/subscription-tiers";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useAuth } from "../../../context/AuthContext";
@@ -75,6 +79,7 @@ export default function StoreProfileScreen() {
   const [guestGateAction, setGuestGateAction] = useState<string>("order food or reserve tables");
   const [ratingDish, setRatingDish] = useState<FoodItem | null>(null);
   const [viewingGalleryDish, setViewingGalleryDish] = useState<FoodItem | null>(null);
+  const [viewingStorePhotoIndex, setViewingStorePhotoIndex] = useState<number | null>(null);
   const [purchasedMenuItemIds, setPurchasedMenuItemIds] = useState<Set<string>>(new Set());
 
   // Customization Modal State for Dishes
@@ -577,6 +582,54 @@ export default function StoreProfileScreen() {
               </Pressable>
             </View>
           </View>
+
+          {/* 2b. STORE GALLERY PREVIEW (Plan-Capped) */}
+          {(() => {
+            const rawGallery =
+              "gallery_urls" in store && Array.isArray((store as LiveStoreProfile).gallery_urls)
+                ? ((store as LiveStoreProfile).gallery_urls || []).filter(Boolean)
+                : [];
+            const tier = normalizeSubscriptionTier(
+              "subscription_tier" in store
+                ? (store as LiveStoreProfile).subscription_tier
+                : "basic"
+            );
+            const limit = getSubscriptionTierDefinition(tier).maxGalleryPhotos ?? 3;
+            const visibleGallery = rawGallery.slice(0, limit);
+            if (visibleGallery.length === 0) return null;
+
+            return (
+              <View className="m-3.5 mt-3 mb-0 p-3.5 bg-white rounded-2xl border border-gray-100 shadow-2xs">
+                <View className="flex-row items-center justify-between mb-2.5">
+                  <Text className="text-[11px] font-black text-gray-900 uppercase tracking-wider">
+                    Store Gallery ({visibleGallery.length})
+                  </Text>
+                  <Text className="text-[10px] font-semibold text-gray-400">
+                    Tap photo to view
+                  </Text>
+                </View>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 8 }}
+                >
+                  {visibleGallery.map((photoUrl, idx) => (
+                    <Pressable
+                      key={`${photoUrl}-${idx}`}
+                      onPress={() => setViewingStorePhotoIndex(idx)}
+                      className="w-24 h-24 rounded-xl overflow-hidden border border-gray-200 bg-gray-100 active:opacity-85"
+                    >
+                      <Image
+                        source={{ uri: photoUrl }}
+                        style={{ width: "100%", height: "100%" }}
+                        resizeMode="cover"
+                      />
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            );
+          })()}
 
           {/* 3. STORE OPERATIONAL DETAILS & HOURS CARD */}
           <View className="m-3.5 mt-3 p-3.5 bg-white rounded-2xl border border-gray-100 shadow-2xs">
@@ -1251,6 +1304,87 @@ export default function StoreProfileScreen() {
           router.push("/(mobile)/auth/customer-register");
         }}
       />
+
+      {/* 13. STORE GALLERY LIGHTBOX MODAL */}
+      {(() => {
+        const rawGallery =
+          store && "gallery_urls" in store && Array.isArray((store as LiveStoreProfile).gallery_urls)
+            ? ((store as LiveStoreProfile).gallery_urls || []).filter(Boolean)
+            : [];
+        const tier = normalizeSubscriptionTier(
+          store && "subscription_tier" in store
+            ? (store as LiveStoreProfile).subscription_tier
+            : "basic"
+        );
+        const limit = getSubscriptionTierDefinition(tier).maxGalleryPhotos ?? 3;
+        const visibleGallery = rawGallery.slice(0, limit);
+        const activeUrl =
+          viewingStorePhotoIndex !== null ? visibleGallery[viewingStorePhotoIndex] : null;
+
+        return (
+          <Modal
+            visible={viewingStorePhotoIndex !== null && Boolean(activeUrl)}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setViewingStorePhotoIndex(null)}
+            statusBarTranslucent
+          >
+            <View className="flex-1 bg-black/90 items-center justify-center p-4">
+              <Pressable
+                onPress={() => setViewingStorePhotoIndex(null)}
+                className="absolute top-10 right-5 w-10 h-10 rounded-full bg-white/15 items-center justify-center z-20"
+              >
+                <Ionicons name="close" size={22} color="white" />
+              </Pressable>
+
+              {activeUrl && viewingStorePhotoIndex !== null ? (
+                <View className="w-full max-w-2xl items-center">
+                  <Image
+                    source={{ uri: activeUrl }}
+                    style={{ width: "100%", height: 380 }}
+                    resizeMode="contain"
+                  />
+                  <View className="flex-row items-center justify-center gap-4 mt-5">
+                    <Pressable
+                      disabled={viewingStorePhotoIndex <= 0}
+                      onPress={() =>
+                        setViewingStorePhotoIndex((prev) =>
+                          prev !== null ? Math.max(0, prev - 1) : 0
+                        )
+                      }
+                      className={`px-4 py-2 rounded-xl bg-white/15 ${
+                        viewingStorePhotoIndex <= 0 ? "opacity-40" : ""
+                      }`}
+                    >
+                      <Text className="text-xs font-bold text-white">Previous</Text>
+                    </Pressable>
+                    <Text className="text-xs font-bold text-white/85 tabular-nums">
+                      {viewingStorePhotoIndex + 1} / {visibleGallery.length}
+                    </Text>
+                    <Pressable
+                      disabled={viewingStorePhotoIndex >= visibleGallery.length - 1}
+                      onPress={() =>
+                        setViewingStorePhotoIndex((prev) =>
+                          prev !== null
+                            ? Math.min(visibleGallery.length - 1, prev + 1)
+                            : 0
+                        )
+                      }
+                      className={`px-4 py-2 rounded-xl bg-white/15 ${
+                        viewingStorePhotoIndex >= visibleGallery.length - 1
+                          ? "opacity-40"
+                          : ""
+                      }`}
+                    >
+                      <Text className="text-xs font-bold text-white">Next</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : null}
+            </View>
+          </Modal>
+        );
+      })()}
     </SafeAreaView>
   );
 }
