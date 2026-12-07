@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { usePathname, useRouter } from "expo-router";
+import { useGlobalSearchParams, usePathname, useRouter } from "expo-router";
 import { useActivePortalSession } from "../../context/SessionContext";
 import type { AuthPortalScope } from "../../types/auth";
 import { ActionSuccessModal } from "../ui/ActionSuccessModal";
@@ -78,12 +78,17 @@ function getLogoutRedirectHref(scope: AuthPortalScope): string {
 
 function shouldRedirectLoggedInRoute(
   activeScope: AuthPortalScope,
-  pathname: string
+  pathname: string,
+  isMerchantResubmit = false
 ): boolean {
   if (pathname === "/" || pathname === "/welcome") return true;
 
   if (pathname.startsWith("/auth")) {
-    if (activeScope === "merchant" && pathname === "/auth/verification") {
+    if (
+      activeScope === "merchant" &&
+      (pathname === "/auth/verification" ||
+        (pathname === "/auth/store-register" && isMerchantResubmit))
+    ) {
       return false;
     }
     return true;
@@ -111,6 +116,10 @@ function shouldRedirectLoggedInRoute(
 export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useGlobalSearchParams<{ mode?: string }>();
+  const isMerchantResubmit =
+    (Array.isArray(searchParams.mode) ? searchParams.mode[0] : searchParams.mode) ===
+    "resubmit";
   const { activeScope, homeHref, signOutActive } = useActivePortalSession();
 
   const lastActivityRef = useRef<number>(Date.now());
@@ -160,10 +169,10 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
   // 1. Single-session route locking: keep logged-in users out of Welcome, Login/Register, and other portals
   useEffect(() => {
     if (!activeScope || !homeHref || !pathname) return;
-    if (shouldRedirectLoggedInRoute(activeScope, pathname)) {
+    if (shouldRedirectLoggedInRoute(activeScope, pathname, isMerchantResubmit)) {
       router.replace(homeHref as any);
     }
-  }, [activeScope, homeHref, pathname, router]);
+  }, [activeScope, homeHref, pathname, isMerchantResubmit, router]);
 
   // 2. Mobile hardware Back button: exit app from root portal screens instead of returning to Welcome/Login
   useEffect(() => {
