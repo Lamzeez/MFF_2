@@ -564,7 +564,7 @@ export default function StoreRegister() {
       latitude,
       longitude,
       ownerName,
-      ownerPhone: storePhone,
+      storePhone,
       email,
       password,
       confirmPassword,

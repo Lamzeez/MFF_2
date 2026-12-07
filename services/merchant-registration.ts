@@ -189,8 +189,10 @@ export function findClosestMatiBarangay(
 
   for (const [name, coords] of Object.entries(MATI_BARANGAY_CENTROIDS)) {
     const dist = calculateHaversineDistanceKm(
-      { latitude, longitude },
-      coords
+      latitude,
+      longitude,
+      coords.latitude,
+      coords.longitude
     );
     if (dist < shortestDistanceKm) {
       shortestDistanceKm = dist;
