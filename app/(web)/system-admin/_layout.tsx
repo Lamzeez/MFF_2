@@ -382,8 +382,8 @@ export default function SystemAdminLayout() {
             accessibilityLabel="Close admin notifications"
           />
           <View
-            style={{ height: 480, maxHeight: "82vh" as any }}
-            className="bg-white rounded-2xl w-full max-w-2xl border border-gray-200 shadow-2xl overflow-hidden flex-col"
+            style={{ height: 600, maxHeight: "88vh" as any }}
+            className="bg-white rounded-2xl w-full max-w-lg border border-gray-200 shadow-2xl overflow-hidden flex-col"
           >
             <View className="px-5 py-4 border-b border-gray-100 flex-row items-center justify-between shrink-0">
               <Text className="text-base font-bold text-gray-900">
@@ -398,11 +398,11 @@ export default function SystemAdminLayout() {
             </View>
 
             <ScrollView
-              className="flex-1 p-4"
-              contentContainerStyle={{ gap: 10, flexGrow: adminNotifications.length === 0 ? 1 : 0 }}
+              className="flex-1"
+              contentContainerStyle={{ flexGrow: adminNotifications.length === 0 ? 1 : 0 }}
             >
               {adminNotifications.length === 0 ? (
-                <View className="flex-1 py-10 items-center justify-center">
+                <View className="flex-1 py-10 items-center justify-center px-4">
                   <Ionicons name="notifications-off-outline" size={28} color="#9CA3AF" />
                   <Text className="text-xs font-semibold text-gray-600 mt-2">
                     No notifications right now
@@ -419,10 +419,10 @@ export default function SystemAdminLayout() {
                         setShowNotificationsModal(false);
                         router.push("/(web)/system-admin/approvals");
                       }}
-                      className={`p-3.5 rounded-xl border flex-row items-start gap-3 cursor-pointer ${
+                      className={`w-full px-5 py-3.5 border-b border-gray-100 flex-row items-start gap-3 cursor-pointer ${
                         isRead
-                          ? "bg-gray-50 border-gray-200 opacity-75"
-                          : "bg-orange-50/50 border-orange-200/80 hover:border-[#EA5410]"
+                          ? "bg-gray-50/70 opacity-75 hover:bg-gray-100/80"
+                          : "bg-orange-50/50 hover:bg-orange-50"
                       }`}
                     >
                       <View
