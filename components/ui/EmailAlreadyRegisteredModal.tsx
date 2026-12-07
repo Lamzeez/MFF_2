@@ -9,6 +9,7 @@ export interface EmailAlreadyRegisteredModalProps {
   message?: string;
   signInLabel?: string;
   cancelLabel?: string;
+  singleAction?: boolean;
   onSignIn: () => void;
   onCancel: () => void;
 }
@@ -20,6 +21,7 @@ export function EmailAlreadyRegisteredModal({
   message,
   signInLabel = "Sign In Instead",
   cancelLabel = "Cancel",
+  singleAction = false,
   onSignIn,
   onCancel,
 }: EmailAlreadyRegisteredModalProps) {
@@ -62,17 +64,19 @@ export function EmailAlreadyRegisteredModal({
 
           {/* Action Buttons */}
           <View style={styles.buttonRow}>
-            <Pressable
-              style={({ pressed }) => [
-                styles.cancelButton,
-                pressed && styles.buttonPressed,
-              ]}
-              onPress={onCancel}
-              accessibilityRole="button"
-              accessibilityLabel={cancelLabel}
-            >
-              <Text style={styles.cancelButtonText}>{cancelLabel}</Text>
-            </Pressable>
+            {!singleAction && (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.cancelButton,
+                  pressed && styles.buttonPressed,
+                ]}
+                onPress={onCancel}
+                accessibilityRole="button"
+                accessibilityLabel={cancelLabel}
+              >
+                <Text style={styles.cancelButtonText}>{cancelLabel}</Text>
+              </Pressable>
+            )}
 
             <Pressable
               style={({ pressed }) => [
@@ -83,7 +87,9 @@ export function EmailAlreadyRegisteredModal({
               accessibilityRole="button"
               accessibilityLabel={signInLabel}
             >
-              <Ionicons name="log-in-outline" size={17} color="#FFFFFF" style={{ marginRight: 6 }} />
+              {!singleAction && (
+                <Ionicons name="log-in-outline" size={17} color="#FFFFFF" style={{ marginRight: 6 }} />
+              )}
               <Text style={styles.confirmButtonText}>{signInLabel}</Text>
             </Pressable>
           </View>

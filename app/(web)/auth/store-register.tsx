@@ -177,7 +177,11 @@ function LivePasswordSentence({
 
   return (
     <Animated.View
-      style={{ transform: [{ scale: pulseScale }] }}
+      style={{
+        transform: [{ scale: pulseScale }],
+        flexDirection: "row",
+        alignItems: "flex-start",
+      }}
       className="w-full flex-row items-start gap-1 mt-1.5 ml-0.5"
     >
       {evaluation.isValid ? (
@@ -1317,7 +1321,7 @@ export default function StoreRegister() {
     <SafeAreaView className="flex-1 bg-[#F8FAFC]" edges={["top", "bottom"]}>
       {/* Sticky Top Navigation Strip: Back to Home Top-Left & Branding Top-Right */}
       <View className="w-full bg-[#F8FAFC] border-b border-gray-200/70 z-20">
-        <View className="w-full max-w-[920px] self-center px-5 sm:px-6 lg:px-8 py-3 flex-row items-center justify-between gap-3">
+        <View className="w-full max-w-[1000px] self-center px-4 sm:px-6 lg:px-8 py-3 flex-row items-center justify-between gap-3">
           <Pressable
             accessibilityRole="button"
             hitSlop={8}
@@ -1358,7 +1362,7 @@ export default function StoreRegister() {
           paddingBottom: keyboardHeight > 0 ? keyboardHeight + 48 : 16,
         }}
       >
-        <View className="w-full max-w-[920px] self-center px-5 sm:px-6 lg:px-8 py-5">
+        <View className="w-full max-w-[1000px] self-center px-4 sm:px-6 lg:px-8 py-5">
 
           {/* Header */}
           <View className="mb-5">
@@ -2383,11 +2387,9 @@ export default function StoreRegister() {
         visible={showExistingAccountModal}
         title="Email Already Exists"
         message="Email already exists."
-        signInLabel="Sign In"
-        onSignIn={() => {
-          setShowExistingAccountModal(false);
-          router.push("/auth/store-login");
-        }}
+        signInLabel="OK"
+        singleAction
+        onSignIn={() => setShowExistingAccountModal(false)}
         onCancel={() => setShowExistingAccountModal(false)}
       />
     </SafeAreaView>
