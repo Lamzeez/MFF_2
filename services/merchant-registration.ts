@@ -123,6 +123,12 @@ function stripControlChars(raw: string): string {
   return raw.replace(/[\u0000-\u001F\u007F]/g, "");
 }
 
+function sanitizeMultilineDescription(raw: string): string {
+  return raw
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, "");
+}
+
 export function filterStoreNameInput(raw: string): string {
   return stripControlChars(raw).slice(0, 120);
 }
@@ -334,7 +340,7 @@ export function validateStoreRegistrationFieldErrors(
     errors.categories = "Select at least one store category.";
   }
 
-  const cleanDesc = stripControlChars(input.description).trim();
+  const cleanDesc = sanitizeMultilineDescription(input.description).trim();
   if (cleanDesc.length > 1000) {
     errors.description = "Keep store description under 1000 characters.";
   } else if (cleanDesc.length > 0 && (cleanDesc.length < 5 || !/[A-Za-z]/.test(cleanDesc))) {
@@ -512,7 +518,7 @@ export async function submitMerchantStoreApplication(payload: {
     p_address_text: stripControlChars(payload.addressText).replace(/\s+/g, " ").trim(),
     p_barangay: payload.barangay.trim(),
     p_public_phone: sanitizePhoneNumber(payload.publicPhone) || null,
-    p_description: stripControlChars(payload.description).trim(),
+    p_description: sanitizeMultilineDescription(payload.description).trim(),
     p_operating_hours: payload.operatingHours.trim() || "07:00 AM - 08:00 PM Daily",
     p_delivery_enabled: payload.deliveryEnabled,
     p_latitude: payload.latitude,
@@ -630,7 +636,7 @@ export async function resubmitMerchantStoreApplication(payload: {
       p_address_text: stripControlChars(payload.addressText).replace(/\s+/g, " ").trim(),
       p_barangay: payload.barangay.trim(),
       p_public_phone: sanitizePhoneNumber(payload.publicPhone) || null,
-      p_description: stripControlChars(payload.description).trim(),
+      p_description: sanitizeMultilineDescription(payload.description).trim(),
       p_operating_hours: payload.operatingHours.trim() || "07:00 AM - 08:00 PM Daily",
       p_delivery_enabled: payload.deliveryEnabled,
       p_latitude: payload.latitude,

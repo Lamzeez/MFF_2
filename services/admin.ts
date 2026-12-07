@@ -381,6 +381,61 @@ export async function fetchStoreRevisionMeta(storeId: string): Promise<{
   };
 }
 
+export interface StoreApplicationSnapshot {
+  name?: string;
+  slug?: string;
+  categories?: string[];
+  description?: string;
+  public_phone?: string | null;
+  address_text?: string;
+  barangay?: string;
+  operating_hours?: string;
+  delivery_enabled?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  verification_document_url?: string | null;
+  cover_image_url?: string | null;
+  approval_status?: string;
+  archived_at?: string | null;
+}
+
+export interface StoreApplicationHistoryItem {
+  id: string;
+  store_id: string;
+  version_number: number;
+  event_type:
+    | "submitted"
+    | "revision_requested"
+    | "resubmitted"
+    | "approved"
+    | "rejected"
+    | "suspended"
+    | "reinstated";
+  actor_user_id: string | null;
+  actor_role: "merchant" | "admin" | "system";
+  note: string | null;
+  snapshot: StoreApplicationSnapshot;
+  created_at: string;
+}
+
+export async function fetchStoreApplicationHistory(
+  storeId: string
+): Promise<StoreApplicationHistoryItem[]> {
+  const supabase = getSupabaseClient("admin");
+  const { data, error } = await supabase
+    .from("store_application_history" as never)
+    .select(
+      "id, store_id, version_number, event_type, actor_user_id, actor_role, note, snapshot, created_at"
+    )
+    .eq("store_id", storeId)
+    .order("created_at", { ascending: false });
+
+  if (error || !Array.isArray(data)) {
+    return [];
+  }
+  return data as unknown as StoreApplicationHistoryItem[];
+}
+
 /**
  * Fetch metrics for a specific store (orders, gross sales, table bookings)
  */
