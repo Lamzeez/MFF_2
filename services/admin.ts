@@ -339,6 +339,48 @@ export async function setStoreSuspended(
   }
 }
 
+export async function requestStoreRevision(
+  storeId: string,
+  note: string
+): Promise<void> {
+  const supabase = getSupabaseClient("admin");
+  const { error } = await supabase.rpc(
+    "admin_request_store_revision" as never,
+    {
+      target_store: storeId,
+      p_note: note.trim(),
+    } as never
+  );
+  if (error) {
+    throw new Error(error.message || "Could not request store revision.");
+  }
+}
+
+export async function fetchStoreRevisionMeta(storeId: string): Promise<{
+  revision_note: string | null;
+  revision_requested_at: string | null;
+}> {
+  const supabase = getSupabaseClient("admin");
+  const { data, error } = await supabase
+    .from("stores")
+    .select("revision_note, revision_requested_at")
+    .eq("id", storeId)
+    .maybeSingle();
+
+  if (error || !data) {
+    return { revision_note: null, revision_requested_at: null };
+  }
+
+  const row = data as unknown as {
+    revision_note?: string | null;
+    revision_requested_at?: string | null;
+  };
+  return {
+    revision_note: row.revision_note ?? null,
+    revision_requested_at: row.revision_requested_at ?? null,
+  };
+}
+
 /**
  * Fetch metrics for a specific store (orders, gross sales, table bookings)
  */

@@ -3,16 +3,20 @@ import {
   ActivityIndicator,
   Image,
   Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import {
   fetchAdminStoreApplicationsWithStatus,
+  fetchStoreRevisionMeta,
+  requestStoreRevision,
   setStoreApproval,
   setStoreSuspended,
   subscribeToAdminStores,
@@ -28,15 +32,45 @@ import { ActionSuccessModal } from "../../../../components/ui/ActionSuccessModal
 
 type StoreReviewConfirmKind = "approved" | "rejected" | "suspend" | "reinstate";
 
+const REVISION_QUICK_PHRASES = [
+  {
+    label: "Blurry Business Permit",
+    text: "Business Permit photo is blurry or unreadable — please upload a clearer copy.",
+  },
+  {
+    label: "Permit Details Mismatch",
+    text: "Business Permit does not match the registered store name or owner.",
+  },
+  {
+    label: "Update Store Description",
+    text: "Store Description & Specialty needs clearer or more appropriate details.",
+  },
+  {
+    label: "Fix Address / Map Pin",
+    text: "Street address or map pin does not match the selected barangay.",
+  },
+  {
+    label: "Unclear Storefront Photo",
+    text: "Storefront Photo is unclear or inappropriate — please upload a new photo.",
+  },
+] as const;
+
 export default function StoreApplicationReviewPage() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const storeId = Array.isArray(id) ? id[0] : id;
 
   const [store, setStore] = useState<StoreApplication | null>(null);
+  const [revisionMeta, setRevisionMeta] = useState<{
+    revision_note: string | null;
+    revision_requested_at: string | null;
+  }>({ revision_note: null, revision_requested_at: null });
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [confirmKind, setConfirmKind] = useState<StoreReviewConfirmKind | null>(null);
+  const [showRevisionModal, setShowRevisionModal] = useState(false);
+  const [revisionInput, setRevisionInput] = useState("");
+  const [revisionError, setRevisionError] = useState<string | null>(null);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const [successPrompt, setSuccessPrompt] = useState<{
     title: string;
@@ -49,12 +83,16 @@ export default function StoreApplicationReviewPage() {
       return;
     }
     try {
-      const result = await fetchAdminStoreApplicationsWithStatus();
+      const [result, revMeta] = await Promise.all([
+        fetchAdminStoreApplicationsWithStatus(),
+        fetchStoreRevisionMeta(storeId),
+      ]);
       if (result.error) {
         setBanner({ type: "error", message: result.error });
       }
       const match = result.data.find((item) => item.id === storeId) || null;
       setStore(match);
+      setRevisionMeta(revMeta);
     } catch (err: unknown) {
       setBanner({
         type: "error",
@@ -270,6 +308,24 @@ export default function StoreApplicationReviewPage() {
                     />
                     <Text className="text-xs font-bold text-white">
                       Approve Application
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={processing}
+                    onPress={() => {
+                      setRevisionError(null);
+                      setRevisionInput(revisionMeta.revision_note || "");
+                      setShowRevisionModal(true);
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 flex-row items-center gap-1.5 cursor-pointer"
+                  >
+                    <Ionicons
+                      name="create-outline"
+                      size={15}
+                      color="#B45309"
+                    />
+                    <Text className="text-xs font-bold text-amber-800">
+                      Request Revision
                     </Text>
                   </Pressable>
                   <Pressable
@@ -542,7 +598,161 @@ export default function StoreApplicationReviewPage() {
             {store.description || "No description provided."}
           </Text>
         </View>
+
+        {effectiveStatus === "pending" && revisionMeta.revision_note ? (
+          <View className="mt-5 bg-amber-50 border border-amber-200 rounded-2xl p-4">
+            <View className="flex-row items-center gap-2 mb-1">
+              <Ionicons name="create-outline" size={15} color="#B45309" />
+              <Text className="text-xs font-bold text-amber-900 uppercase tracking-wider">
+                Revision Requested
+              </Text>
+            </View>
+            <Text className="text-xs text-amber-900 leading-relaxed">
+              {revisionMeta.revision_note}
+            </Text>
+          </View>
+        ) : null}
       </View>
+
+      <Modal
+        visible={showRevisionModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!processing) setShowRevisionModal(false);
+        }}
+      >
+        <View className="flex-1 bg-black/50 items-center justify-center p-4">
+          <View className="bg-white rounded-2xl w-full max-w-lg p-6 border border-gray-200 shadow-xl">
+            <View className="flex-row items-center justify-between mb-3">
+              <View className="flex-row items-center gap-2">
+                <View className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200 items-center justify-center">
+                  <Ionicons name="create-outline" size={16} color="#B45309" />
+                </View>
+                <Text className="text-base font-bold text-gray-900">
+                  Request Application Revision
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  if (!processing) setShowRevisionModal(false);
+                }}
+                className="w-8 h-8 rounded-lg bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer"
+              >
+                <Ionicons name="close" size={16} color="#4B5563" />
+              </Pressable>
+            </View>
+
+            <Text className="text-xs text-gray-600 mb-3">
+              Select a quick reason or write custom instructions for {store.name}. The applicant will keep their existing details and can edit only what is needed.
+            </Text>
+
+            <Text className="text-[11px] font-semibold text-gray-700 mb-1.5">
+              Quick Reasons
+            </Text>
+            <View className="flex-row flex-wrap gap-1.5 mb-3">
+              {REVISION_QUICK_PHRASES.map((item) => {
+                const active = revisionInput.includes(item.text);
+                return (
+                  <Pressable
+                    key={item.label}
+                    onPress={() => {
+                      setRevisionError(null);
+                      setRevisionInput((prev) => {
+                        const trimmed = prev.trim();
+                        if (!trimmed) return item.text;
+                        if (trimmed.includes(item.text)) return trimmed;
+                        return `${trimmed}\n• ${item.text}`;
+                      });
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                      active
+                        ? "bg-amber-50 border-amber-400"
+                        : "bg-gray-50 border-gray-200 hover:bg-gray-100"
+                    }`}
+                  >
+                    <Text
+                      className={`text-[11px] font-semibold ${
+                        active ? "text-amber-900" : "text-gray-700"
+                      }`}
+                    >
+                      + {item.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text className="text-[11px] font-semibold text-gray-700 mb-1">
+              Instructions for Store Admin *
+            </Text>
+            <TextInput
+              value={revisionInput}
+              onChangeText={(text) => {
+                setRevisionError(null);
+                setRevisionInput(text.slice(0, 1000));
+              }}
+              maxLength={1000}
+              multiline
+              numberOfLines={4}
+              placeholder="Specify what needs to be updated or reuploaded..."
+              className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs text-gray-900 focus:border-amber-500 focus:bg-white"
+              placeholderTextColor="#9CA3AF"
+              style={{ minHeight: 96, textAlignVertical: "top" }}
+            />
+            {revisionError ? (
+              <Text className="text-[11px] font-medium text-red-600 mt-1">
+                {revisionError}
+              </Text>
+            ) : null}
+
+            <View className="flex-row items-center justify-end gap-2 mt-4">
+              <Pressable
+                disabled={processing}
+                onPress={() => setShowRevisionModal(false)}
+                className="px-4 py-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 cursor-pointer"
+              >
+                <Text className="text-xs font-semibold text-gray-700">Cancel</Text>
+              </Pressable>
+              <Pressable
+                disabled={processing}
+                onPress={async () => {
+                  const clean = revisionInput.trim();
+                  if (clean.length < 5) {
+                    setRevisionError("Please enter at least 5 characters explaining what to revise.");
+                    return;
+                  }
+                  setProcessing(true);
+                  try {
+                    await requestStoreRevision(store.id, clean);
+                    setShowRevisionModal(false);
+                    await loadStore();
+                    setSuccessPrompt({
+                      title: "Revision Requested",
+                      message: `${store.name} has been notified to update and resubmit their application.`,
+                    });
+                  } catch (err: unknown) {
+                    setRevisionError(
+                      err instanceof Error ? err.message : "Could not send revision request."
+                    );
+                  } finally {
+                    setProcessing(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 flex-row items-center gap-1.5 cursor-pointer"
+              >
+                {processing ? (
+                  <ActivityIndicator size="small" color="white" />
+                ) : (
+                  <Text className="text-xs font-bold text-white">
+                    Send Revision Request
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <AdminConfirmModal
         visible={Boolean(confirmKind)}

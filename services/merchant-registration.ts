@@ -535,6 +535,117 @@ export interface MerchantMembershipSummary {
   storeName?: string;
   approvalStatus?: Database["public"]["Enums"]["store_approval_status"];
   isSuspended?: boolean;
+  revisionNote?: string | null;
+  revisionRequestedAt?: string | null;
+}
+
+export interface OwnStoreApplicationDraft {
+  id: string;
+  name: string;
+  slug: string;
+  categories: string[];
+  description: string;
+  public_phone: string | null;
+  address_text: string;
+  barangay: string;
+  operating_hours: string;
+  delivery_enabled: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  verification_document_url: string | null;
+  cover_image_url: string | null;
+  approval_status: Database["public"]["Enums"]["store_approval_status"];
+  revision_note: string | null;
+  revision_requested_at: string | null;
+}
+
+export function stripCategoryPrefixFromDescription(
+  fullDescription: string
+): string {
+  const trimmed = (fullDescription || "").trim();
+  const sepIdx = trimmed.indexOf(" — ");
+  if (sepIdx !== -1 && sepIdx < 160) {
+    return trimmed.slice(sepIdx + 3).trim();
+  }
+  return trimmed;
+}
+
+export async function fetchOwnStoreApplication(
+  storeId?: string
+): Promise<OwnStoreApplicationDraft | null> {
+  const client = getSupabaseClient("merchant");
+  const { data, error } = await client.rpc(
+    "merchant_get_own_store_application" as never,
+    { p_store_id: storeId ?? null } as never
+  );
+  if (error) {
+    throw new Error(error.message || "Could not load your store application.");
+  }
+  return (data as OwnStoreApplicationDraft | null) ?? null;
+}
+
+export async function resubmitMerchantStoreApplication(payload: {
+  storeId: string;
+  name: string;
+  categories?: string[];
+  addressText: string;
+  barangay: string;
+  publicPhone: string;
+  description: string;
+  operatingHours: string;
+  deliveryEnabled: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  verificationDocumentUrl: string | null;
+  coverImageUrl?: string | null;
+}): Promise<StoreApplicationResult> {
+  const cleanCategories = normalizeStoreCategories(payload.categories);
+  const effectiveCategories =
+    cleanCategories.length > 0 ? cleanCategories : [STORE_CUISINE_OPTIONS[0]];
+
+  if (!isWithinMatiBounds(payload.latitude, payload.longitude)) {
+    throw new Error("Pin your store location inside Mati City before submitting.");
+  }
+
+  const storageUrlPattern =
+    /^https:\/\/[^/\s]+\/storage\/v1\/object\/public\/(store-branding|foodie-uploads)\//;
+  if (
+    !payload.verificationDocumentUrl ||
+    !storageUrlPattern.test(payload.verificationDocumentUrl)
+  ) {
+    throw new Error("Upload a valid Business Permit image before submitting.");
+  }
+
+  const validCoverImageUrl =
+    payload.coverImageUrl && storageUrlPattern.test(payload.coverImageUrl)
+      ? payload.coverImageUrl
+      : null;
+
+  const client = getSupabaseClient("merchant");
+  const { data, error } = await client.rpc(
+    "merchant_resubmit_store_application" as never,
+    {
+      p_store_id: payload.storeId,
+      p_name: stripControlChars(payload.name).replace(/\s+/g, " ").trim(),
+      p_address_text: stripControlChars(payload.addressText).replace(/\s+/g, " ").trim(),
+      p_barangay: payload.barangay.trim(),
+      p_public_phone: sanitizePhoneNumber(payload.publicPhone) || null,
+      p_description: stripControlChars(payload.description).trim(),
+      p_operating_hours: payload.operatingHours.trim() || "07:00 AM - 08:00 PM Daily",
+      p_delivery_enabled: payload.deliveryEnabled,
+      p_latitude: payload.latitude,
+      p_longitude: payload.longitude,
+      p_verification_document_url: payload.verificationDocumentUrl,
+      p_categories: effectiveCategories,
+      p_cover_image_url: validCoverImageUrl,
+    } as never
+  );
+
+  if (error || !data) {
+    throw new Error(error?.message || "Could not resubmit your store application.");
+  }
+
+  return data as StoreApplicationResult;
 }
 
 export async function fetchMerchantMembershipStatus(
@@ -543,7 +654,9 @@ export async function fetchMerchantMembershipStatus(
   const client = getSupabaseClient("merchant");
   const { data, error } = await client
     .from("store_memberships")
-    .select("store_id, is_active, role, store:stores(id, name, approval_status, archived_at)")
+    .select(
+      "store_id, is_active, role, store:stores(id, name, approval_status, archived_at, revision_note, revision_requested_at)"
+    )
     .eq("user_id", userId)
     .eq("is_active", true);
 
@@ -551,13 +664,15 @@ export async function fetchMerchantMembershipStatus(
     throw new Error(error.message || "Could not verify store membership.");
   }
 
-  const rows = (data || []) as Array<{
+  const rows = (data || []) as unknown as Array<{
     store_id: string;
     store: {
       id: string;
       name: string;
       approval_status: Database["public"]["Enums"]["store_approval_status"];
       archived_at: string | null;
+      revision_note?: string | null;
+      revision_requested_at?: string | null;
     } | null;
   }>;
 
@@ -574,6 +689,8 @@ export async function fetchMerchantMembershipStatus(
     storeName: preferred.store?.name,
     approvalStatus: preferred.store?.approval_status,
     isSuspended: Boolean(preferred.store?.archived_at),
+    revisionNote: preferred.store?.revision_note ?? null,
+    revisionRequestedAt: preferred.store?.revision_requested_at ?? null,
   };
 }
 

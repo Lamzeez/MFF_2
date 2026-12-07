@@ -13,7 +13,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { Link, useRouter } from "expo-router";
+import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -45,14 +45,17 @@ import {
   filterOtpInput,
   filterOwnerNameInput,
   filterStoreNameInput,
+  fetchOwnStoreApplication,
   findClosestMatiBarangay,
   getBarangayDefaultCoordinates,
   isWithinMatiBounds,
   loadDraftDocumentFile,
   loadMerchantRegistrationDraft,
   parseOperatingTimeMinutes,
+  resubmitMerchantStoreApplication,
   saveDraftDocumentFile,
   saveMerchantRegistrationDraft,
+  stripCategoryPrefixFromDescription,
   submitMerchantStoreApplication,
   validateStoreRegistrationFieldErrors,
   validateVerificationDocumentFile,
@@ -247,7 +250,13 @@ function LivePasswordSentence({
 
 export default function StoreRegister() {
   const router = useRouter();
-  const { signUp, verifyCode, resendConfirmation, retrySession } = useSession("merchant");
+  const params = useLocalSearchParams<{ mode?: string; storeId?: string }>();
+  const { status: sessionStatus, identity, signUp, verifyCode, resendConfirmation, retrySession } =
+    useSession("merchant");
+  const isResubmitMode =
+    params.mode === "resubmit" &&
+    sessionStatus === "authenticated" &&
+    Boolean(identity?.id);
 
   // Store details
   const [storeName, setStoreName] = useState("");
@@ -283,6 +292,11 @@ export default function StoreRegister() {
   // Verification document & optional storefront cover photo
   const [documentAsset, setDocumentAsset] = useState<PickedDocument | null>(null);
   const [storefrontPhotoAsset, setStorefrontPhotoAsset] = useState<PickedDocument | null>(null);
+  const [existingPermitUrl, setExistingPermitUrl] = useState<string | null>(null);
+  const [existingCoverUrl, setExistingCoverUrl] = useState<string | null>(null);
+  const [resubmitStoreId, setResubmitStoreId] = useState<string | null>(null);
+  const [resubmitRevisionNote, setResubmitRevisionNote] = useState<string | null>(null);
+  const [resubmitHydrated, setResubmitHydrated] = useState(false);
 
   // Validation state
   const [touched, setTouched] = useState<Partial<Record<StoreRegistrationFieldKey, boolean>>>({});
@@ -374,6 +388,72 @@ export default function StoreRegister() {
   );
 
   useEffect(() => {
+    if (!isResubmitMode || resubmitHydrated) return;
+    let active = true;
+    const hydrateExistingStore = async () => {
+      try {
+        const targetId = Array.isArray(params.storeId) ? params.storeId[0] : params.storeId;
+        const app = await fetchOwnStoreApplication(targetId);
+        if (!app || !active) return;
+
+        setResubmitStoreId(app.id);
+        setResubmitRevisionNote(app.revision_note || null);
+        setStoreName(app.name || "");
+        const nextCats = app.categories && app.categories.length > 0 ? app.categories : [STORE_CUISINE_OPTIONS[0]];
+        setCategories(nextCats);
+        const customCats = nextCats.filter(
+          (cat) => !(STORE_CUISINE_OPTIONS as readonly string[]).includes(cat)
+        );
+        if (customCats.length > 0) {
+          setOtherCategoryEnabled(true);
+          setOtherCategoryInput(customCats.join(", "));
+        }
+        setDescription(stripCategoryPrefixFromDescription(app.description || ""));
+        setStorePhone(app.public_phone || "");
+
+        const rawHours = (app.operating_hours || "").trim();
+        if (rawHours === "Open 24 Hours") {
+          setIsOpen24Hours(true);
+        } else {
+          setIsOpen24Hours(false);
+          const cleanHours = rawHours.replace(/\s*Daily$/i, "");
+          const parts = cleanHours.split(" - ");
+          if (parts.length === 2) {
+            setOpenTime(parts[0].trim());
+            setCloseTime(parts[1].trim());
+          }
+        }
+
+        if (app.barangay) setBarangay(app.barangay);
+        setAddressText(app.address_text || "");
+        if (typeof app.latitude === "number" && typeof app.longitude === "number") {
+          setLatitude(app.latitude);
+          setLongitude(app.longitude);
+        }
+        setExistingPermitUrl(app.verification_document_url || null);
+        setExistingCoverUrl(app.cover_image_url || null);
+        setTermsAgreed(true);
+        setResubmitHydrated(true);
+      } catch (err: unknown) {
+        if (active) {
+          setBanner({
+            type: "error",
+            message:
+              err instanceof Error
+                ? err.message
+                : "Could not load your existing store details.",
+          });
+        }
+      }
+    };
+    void hydrateExistingStore();
+    return () => {
+      active = false;
+    };
+  }, [isResubmitMode, resubmitHydrated, params.storeId]);
+
+  useEffect(() => {
+    if (isResubmitMode) return;
     let active = true;
     const hydrateDraft = async () => {
       const saved = loadMerchantRegistrationDraft();
@@ -448,7 +528,7 @@ export default function StoreRegister() {
   }, []);
 
   useEffect(() => {
-    if (!draftHydrated) return;
+    if (!draftHydrated || isResubmitMode) return;
     if (!hasDraftContent && step === "form") {
       clearMerchantRegistrationDraft();
       return;
@@ -541,29 +621,8 @@ export default function StoreRegister() {
     [latitude, longitude]
   );
 
-  const fieldErrors = useMemo(
-    () =>
-      validateStoreRegistrationFieldErrors({
-        storeName,
-        categories,
-        description,
-        storePhone,
-        openTime,
-        closeTime,
-        isOpen24Hours,
-        operatingHours,
-        barangay,
-        addressText,
-        latitude,
-        longitude,
-        ownerName,
-        ownerPhone: storePhone,
-        email,
-        password,
-        confirmPassword,
-        hasDocument: Boolean(documentAsset),
-      }),
-    [
+  const fieldErrors = useMemo(() => {
+    const rawErrors = validateStoreRegistrationFieldErrors({
       storeName,
       categories,
       description,
@@ -576,14 +635,44 @@ export default function StoreRegister() {
       addressText,
       latitude,
       longitude,
-      ownerName,
-      storePhone,
-      email,
-      password,
-      confirmPassword,
-      documentAsset,
-    ]
-  );
+      ownerName: isResubmitMode ? identity?.fullName || "Store Owner" : ownerName,
+      ownerPhone: storePhone,
+      email: isResubmitMode ? identity?.email || "owner@example.com" : email,
+      password: isResubmitMode ? "ResubmitValidPass1" : password,
+      confirmPassword: isResubmitMode ? "ResubmitValidPass1" : confirmPassword,
+      hasDocument: Boolean(documentAsset || existingPermitUrl),
+    });
+    if (isResubmitMode) {
+      delete rawErrors.ownerName;
+      delete rawErrors.ownerPhone;
+      delete rawErrors.email;
+      delete rawErrors.password;
+      delete rawErrors.confirmPassword;
+    }
+    return rawErrors;
+  }, [
+    isResubmitMode,
+    identity?.fullName,
+    identity?.email,
+    storeName,
+    categories,
+    description,
+    storePhone,
+    openTime,
+    closeTime,
+    isOpen24Hours,
+    operatingHours,
+    barangay,
+    addressText,
+    latitude,
+    longitude,
+    ownerName,
+    email,
+    password,
+    confirmPassword,
+    documentAsset,
+    existingPermitUrl,
+  ]);
 
   const isFormValid = useMemo(() => {
     return Object.keys(fieldErrors).length === 0;
@@ -1133,6 +1222,74 @@ export default function StoreRegister() {
       return;
     }
 
+    if (isResubmitMode && identity?.id && resubmitStoreId) {
+      setLoading(true);
+      try {
+        let permitUrl = existingPermitUrl;
+        if (documentAsset) {
+          const uploadRes = await uploadStoreVerificationDocument(
+            documentAsset.blobOrUri,
+            identity.id,
+            { mimeType: documentAsset.mimeType }
+          );
+          if (!uploadRes.publicUrl) {
+            throw new Error(
+              uploadRes.error || "Could not upload Business Permit photo. Please retry."
+            );
+          }
+          permitUrl = uploadRes.publicUrl;
+        }
+
+        let coverUrl = existingCoverUrl;
+        if (storefrontPhotoAsset) {
+          const coverUploadRes = await uploadStoreCoverPhoto(
+            storefrontPhotoAsset.blobOrUri,
+            identity.id,
+            { mimeType: storefrontPhotoAsset.mimeType }
+          );
+          if (!coverUploadRes.publicUrl) {
+            throw new Error(
+              coverUploadRes.error || "Could not upload storefront photo. Please retry."
+            );
+          }
+          coverUrl = coverUploadRes.publicUrl;
+        }
+
+        const combinedDescription = buildStoreDescription(categories, description);
+        await resubmitMerchantStoreApplication({
+          storeId: resubmitStoreId,
+          name: storeName,
+          categories,
+          addressText,
+          barangay,
+          publicPhone: storePhone,
+          description: combinedDescription,
+          operatingHours,
+          deliveryEnabled: false,
+          latitude,
+          longitude,
+          verificationDocumentUrl: permitUrl,
+          coverImageUrl: coverUrl,
+        });
+
+        await retrySession();
+        router.replace("/(web)/auth/verification");
+        return;
+      } catch (err: unknown) {
+        setBanner({
+          type: "error",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Could not resubmit your store application. Please try again.",
+        });
+        scrollToTop();
+        return;
+      } finally {
+        setLoading(false);
+      }
+    }
+
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedOwnerPhone = sanitizePhoneNumber(storePhone);
 
@@ -1367,14 +1524,34 @@ export default function StoreRegister() {
           {/* Header */}
           <View className="mb-5">
             <Text className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
-              {step === "otp" ? "Verify Owner Email" : "Register Your Store"}
+              {step === "otp"
+                ? "Verify Owner Email"
+                : isResubmitMode
+                  ? "Update & Resubmit Store Application"
+                  : "Register Your Store"}
             </Text>
             <Text className="text-gray-500 text-xs mt-1 leading-relaxed">
               {step === "otp"
                 ? "Confirm your email to complete your merchant application."
-                : "Provide accurate store details, pinpoint your location in Mati City, and upload verification."}
+                : isResubmitMode
+                  ? "Your existing store details are preserved below. Update only what was requested and resubmit."
+                  : "Provide accurate store details, pinpoint your location in Mati City, and upload verification."}
             </Text>
           </View>
+
+          {isResubmitMode && resubmitRevisionNote && step === "form" && (
+            <View className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-4">
+              <View className="flex-row items-center gap-1.5 mb-1">
+                <Ionicons name="create-outline" size={14} color="#B45309" />
+                <Text className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
+                  Requested Changes from Admin
+                </Text>
+              </View>
+              <Text className="text-xs text-amber-900 leading-relaxed whitespace-pre-wrap">
+                {resubmitRevisionNote}
+              </Text>
+            </View>
+          )}
 
           {hasRestoredDraft && step === "form" && (
             <View className="flex-row flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 mb-4">
@@ -1982,18 +2159,24 @@ export default function StoreRegister() {
                 </View>
               </View>
 
-              {/* Section 3: Personal Information */}
+              {/* Section 3: Personal Information / Verification Documents */}
               <View className="bg-white border border-gray-200/90 rounded-2xl p-5 shadow-2xs">
                 <View className="flex-row items-center gap-2 mb-4 pb-3 border-b border-gray-100">
                   <View className="w-6 h-6 rounded-md bg-orange-100 items-center justify-center">
-                    <Ionicons name="person-outline" size={13} color="#EA5410" />
+                    <Ionicons
+                      name={isResubmitMode ? "document-text-outline" : "person-outline"}
+                      size={13}
+                      color="#EA5410"
+                    />
                   </View>
                   <Text className="text-sm font-bold text-gray-900">
-                    3. Personal Information
+                    {isResubmitMode ? "3. Verification & Photos" : "3. Personal Information"}
                   </Text>
                 </View>
 
                 <View className="gap-3.5">
+                  {!isResubmitMode ? (
+                    <>
                   <View>
                     <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
                       Full Name *
@@ -2136,6 +2319,8 @@ export default function StoreRegister() {
                       )}
                     </View>
                   </View>
+                    </>
+                  ) : null}
 
                   <View>
                     <Text className="text-[11px] font-semibold text-gray-700 mb-1.5 ml-0.5">
@@ -2149,7 +2334,7 @@ export default function StoreRegister() {
                       className={`w-full rounded-xl border-2 border-dashed p-5 items-center justify-center transition-colors ${
                         isDraggingDoc
                           ? "bg-orange-50/70 border-[#EA5410]"
-                          : documentAsset
+                          : documentAsset || existingPermitUrl
                             ? "bg-emerald-50 border-emerald-300"
                             : getVisibleError("document")
                               ? "bg-red-50/40 border-red-400"
@@ -2173,6 +2358,23 @@ export default function StoreRegister() {
                               {isDraggingDoc
                                 ? "Drop photo to replace Business Permit"
                                 : "Click or drag & drop a file to replace photo"}
+                            </Text>
+                          </View>
+                          <Ionicons name="checkmark-circle" size={18} color="#059669" />
+                        </View>
+                      ) : existingPermitUrl ? (
+                        <View className="w-full flex-row items-center gap-3">
+                          <Image
+                            source={{ uri: existingPermitUrl }}
+                            className="w-12 h-12 rounded-lg border border-gray-200"
+                            resizeMode="cover"
+                          />
+                          <View className="flex-1 min-w-0">
+                            <Text className="text-xs font-semibold text-emerald-800" numberOfLines={1}>
+                              Current Business Permit on file
+                            </Text>
+                            <Text className="text-[11px] text-gray-500 mt-0.5">
+                              Click or drag & drop to upload a clearer Business Permit
                             </Text>
                           </View>
                           <Ionicons name="checkmark-circle" size={18} color="#059669" />
@@ -2203,9 +2405,12 @@ export default function StoreRegister() {
                       <Text className="text-[11px] font-semibold text-gray-700">
                         Storefront Photo (Optional)
                       </Text>
-                      {storefrontPhotoAsset && (
+                      {(storefrontPhotoAsset || existingCoverUrl) && (
                         <Pressable
-                          onPress={() => setStorefrontPhotoAsset(null)}
+                          onPress={() => {
+                            setStorefrontPhotoAsset(null);
+                            setExistingCoverUrl(null);
+                          }}
                           className="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200"
                         >
                           <Text className="text-[10px] font-semibold text-gray-600">Remove</Text>
@@ -2220,7 +2425,7 @@ export default function StoreRegister() {
                       className={`w-full rounded-xl border-2 border-dashed p-5 items-center justify-center transition-colors ${
                         isDraggingStorefront
                           ? "bg-orange-50/70 border-[#EA5410]"
-                          : storefrontPhotoAsset
+                          : storefrontPhotoAsset || existingCoverUrl
                             ? "bg-emerald-50 border-emerald-300"
                             : "bg-gray-50 border-gray-300 hover:bg-gray-100"
                       }`}
@@ -2242,6 +2447,23 @@ export default function StoreRegister() {
                               {isDraggingStorefront
                                 ? "Drop photo to replace Storefront Photo"
                                 : "Click or drag & drop to replace Storefront Photo"}
+                            </Text>
+                          </View>
+                          <Ionicons name="checkmark-circle" size={18} color="#059669" />
+                        </View>
+                      ) : existingCoverUrl ? (
+                        <View className="w-full flex-row items-center gap-3">
+                          <Image
+                            source={{ uri: existingCoverUrl }}
+                            className="w-12 h-12 rounded-lg border border-gray-200"
+                            resizeMode="cover"
+                          />
+                          <View className="flex-1 min-w-0">
+                            <Text className="text-xs font-semibold text-emerald-800" numberOfLines={1}>
+                              Current Storefront Photo on file
+                            </Text>
+                            <Text className="text-[11px] text-gray-500 mt-0.5">
+                              Click or drag & drop to replace Storefront Photo
                             </Text>
                           </View>
                           <Ionicons name="checkmark-circle" size={18} color="#059669" />
@@ -2336,7 +2558,7 @@ export default function StoreRegister() {
                     <ActivityIndicator size="small" color="white" />
                   ) : (
                     <Text className="text-white font-bold text-xs tracking-wide">
-                      Submit Store Application
+                      {isResubmitMode ? "Resubmit Store Application" : "Submit Store Application"}
                     </Text>
                   )}
                 </Pressable>

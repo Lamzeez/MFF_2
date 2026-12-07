@@ -76,10 +76,14 @@ export default function VerificationPending() {
   const isRejected = membership?.approvalStatus === "rejected";
   const isApproved = membership?.approvalStatus === "approved" && !isSuspended;
   const isBlocked = isSuspended || isRejected;
+  const needsRevision =
+    !isApproved &&
+    !isBlocked &&
+    Boolean(membership?.revisionRequestedAt && membership?.revisionNote);
 
   const isStep1 = status === "authenticated" ? Boolean(membership?.hasMembership) : true;
   const isStep2 = isStep1;
-  const isStep3 = isApproved || isBlocked;
+  const isStep3 = isApproved || isBlocked || needsRevision;
   const isStep4 = isApproved;
 
   const liveStatusLabel = isSuspended
@@ -88,13 +92,15 @@ export default function VerificationPending() {
       ? "Application Declined"
       : isApproved
         ? "Approved & Live"
-        : "Under Admin Review";
+        : needsRevision
+          ? "Revision Requested"
+          : "Under Admin Review";
 
   const liveBadgeLabel = checking
     ? "Updating..."
     : isApproved
       ? "Ready"
-      : isBlocked
+      : isBlocked || needsRevision
         ? "Action Needed"
         : "Live Tracking";
 
@@ -104,7 +110,9 @@ export default function VerificationPending() {
       ? "Your store application was declined during review. Please contact platform support for details before reapplying."
       : isApproved
         ? "Your store application has been approved! Redirecting you to your Merchant Dashboard..."
-        : "A System Administrator is reviewing your Business Permit and store details. This timeline updates automatically as soon as a decision is made.";
+        : needsRevision
+          ? "An administrator reviewed your application and requested updates below. Your existing details are saved — edit only what is needed and resubmit."
+          : "A System Administrator is reviewing your Business Permit and store details. This timeline updates automatically as soon as a decision is made.";
 
   return (
     <View className="flex-1 bg-[#F8FAFC] items-center justify-center px-5 py-8">
@@ -129,7 +137,9 @@ export default function VerificationPending() {
                   ? "bg-emerald-50 border-emerald-200"
                   : isBlocked
                     ? "bg-red-50 border-red-200"
-                    : "bg-orange-50 border-orange-200"
+                    : needsRevision
+                      ? "bg-amber-50 border-amber-200"
+                      : "bg-orange-50 border-orange-200"
               }`}
             >
               <Ionicons
@@ -140,10 +150,20 @@ export default function VerificationPending() {
                       ? "ban-outline"
                       : isRejected
                         ? "close-circle-outline"
-                        : "hourglass-outline"
+                        : needsRevision
+                          ? "create-outline"
+                          : "hourglass-outline"
                 }
                 size={24}
-                color={isApproved ? "#059669" : isBlocked ? "#DC2626" : "#EA5410"}
+                color={
+                  isApproved
+                    ? "#059669"
+                    : isBlocked
+                      ? "#DC2626"
+                      : needsRevision
+                        ? "#D97706"
+                        : "#EA5410"
+                }
               />
             </View>
 
@@ -154,7 +174,9 @@ export default function VerificationPending() {
                   ? "Application Not Approved"
                   : isApproved
                     ? "Application Approved!"
-                    : "Application Under Review"}
+                    : needsRevision
+                      ? "Revision Requested"
+                      : "Application Under Review"}
             </Text>
 
             {membership?.storeName ? (
@@ -176,7 +198,9 @@ export default function VerificationPending() {
                       ? "bg-emerald-600"
                       : isBlocked
                         ? "bg-red-600"
-                        : "bg-[#EA5410]"
+                        : needsRevision
+                          ? "bg-amber-500"
+                          : "bg-[#EA5410]"
                   }`}
                 />
                 <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
@@ -189,7 +213,9 @@ export default function VerificationPending() {
                     ? "text-emerald-700"
                     : isBlocked
                       ? "text-red-600"
-                      : "text-[#EA5410]"
+                      : needsRevision
+                        ? "text-amber-700"
+                        : "text-[#EA5410]"
                 }`}
               >
                 {liveBadgeLabel}
@@ -249,7 +275,9 @@ export default function VerificationPending() {
                     ? "bg-emerald-600"
                     : isBlocked
                       ? "bg-red-600"
-                      : "bg-gray-200"
+                      : needsRevision
+                        ? "bg-amber-500"
+                        : "bg-gray-200"
                 }`}
               />
 
@@ -260,7 +288,9 @@ export default function VerificationPending() {
                       ? "bg-emerald-600"
                       : isBlocked
                         ? "bg-red-600"
-                        : "bg-gray-200"
+                        : needsRevision
+                          ? "bg-amber-500"
+                          : "bg-gray-200"
                   }`}
                 >
                   <Ionicons
@@ -271,7 +301,9 @@ export default function VerificationPending() {
                           ? "close-circle-outline"
                           : isApproved
                             ? "checkmark-done-outline"
-                            : "time-outline"
+                            : needsRevision
+                              ? "create-outline"
+                              : "time-outline"
                     }
                     size={12}
                     color={isStep3 ? "white" : "#6B7280"}
@@ -283,10 +315,18 @@ export default function VerificationPending() {
                       ? "text-emerald-700"
                       : isBlocked
                         ? "text-red-600"
-                        : "text-gray-400"
+                        : needsRevision
+                          ? "text-amber-700"
+                          : "text-gray-400"
                   }`}
                 >
-                  {isSuspended ? "Suspended" : isRejected ? "Declined" : "Decision"}
+                  {isSuspended
+                    ? "Suspended"
+                    : isRejected
+                      ? "Declined"
+                      : needsRevision
+                        ? "Revise"
+                        : "Decision"}
                 </Text>
               </View>
 
@@ -319,6 +359,20 @@ export default function VerificationPending() {
             </View>
           </View>
 
+          {needsRevision && membership?.revisionNote ? (
+            <View className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 mb-4">
+              <View className="flex-row items-center gap-1.5 mb-1">
+                <Ionicons name="information-circle-outline" size={14} color="#B45309" />
+                <Text className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
+                  Requested Changes from Admin
+                </Text>
+              </View>
+              <Text className="text-xs text-amber-900 leading-relaxed whitespace-pre-wrap">
+                {membership.revisionNote}
+              </Text>
+            </View>
+          ) : null}
+
           <Text className="text-gray-500 text-xs text-center leading-relaxed mb-5">
             {statusDetailText}
           </Text>
@@ -331,6 +385,18 @@ export default function VerificationPending() {
               >
                 <Ionicons name="storefront-outline" size={14} color="white" />
                 <Text className="text-white font-bold text-xs">Open Merchant Dashboard</Text>
+              </Pressable>
+            ) : status === "authenticated" && needsRevision && membership?.storeId ? (
+              <Pressable
+                onPress={() =>
+                  router.push(
+                    `/(web)/auth/store-register?mode=resubmit&storeId=${membership.storeId}`
+                  )
+                }
+                className="w-full bg-amber-600 py-2.5 rounded-lg items-center flex-row justify-center gap-1.5 hover:bg-amber-700 transition-colors"
+              >
+                <Ionicons name="create-outline" size={14} color="white" />
+                <Text className="text-white font-bold text-xs">Edit & Resubmit Application</Text>
               </Pressable>
             ) : status === "authenticated" && !isBlocked ? (
               <Pressable
