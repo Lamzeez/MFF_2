@@ -20,7 +20,10 @@ import * as ImagePicker from "expo-image-picker";
 import { useSession } from "../../../context/SessionContext";
 import { authMessage } from "../../../services/auth";
 import { getSupabaseClient } from "../../../lib/supabase/client";
-import { uploadStoreVerificationDocument } from "../../../services/storage";
+import {
+  uploadStoreCoverPhoto,
+  uploadStoreVerificationDocument,
+} from "../../../services/storage";
 import { filterPhoneInput, sanitizePhoneNumber } from "../../../lib/phone";
 import { BarangayAutofillInput } from "../../../components/ui/BarangayAutofillInput";
 import {
@@ -33,6 +36,7 @@ import {
   type StoreRegistrationFieldKey,
   buildOperatingHoursString,
   buildStoreDescription,
+  capitalizeCategoryFirstLetter,
   clearMerchantRegistrationDraft,
   evaluateMerchantPassword,
   filterAddressInput,
@@ -41,6 +45,7 @@ import {
   filterOtpInput,
   filterOwnerNameInput,
   filterStoreNameInput,
+  findClosestMatiBarangay,
   getBarangayDefaultCoordinates,
   isWithinMatiBounds,
   loadDraftDocumentFile,
@@ -234,6 +239,8 @@ export default function StoreRegister() {
   // Store details
   const [storeName, setStoreName] = useState("");
   const [categories, setCategories] = useState<string[]>([STORE_CUISINE_OPTIONS[0]]);
+  const [otherCategoryEnabled, setOtherCategoryEnabled] = useState(false);
+  const [otherCategoryInput, setOtherCategoryInput] = useState("");
   const [description, setDescription] = useState("");
   const [storePhone, setStorePhone] = useState("");
   const [openTime, setOpenTime] = useState(DEFAULT_OPEN_TIME);
@@ -260,8 +267,9 @@ export default function StoreRegister() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  // Verification document
+  // Verification document & optional storefront cover photo
   const [documentAsset, setDocumentAsset] = useState<PickedDocument | null>(null);
+  const [storefrontPhotoAsset, setStorefrontPhotoAsset] = useState<PickedDocument | null>(null);
 
   // Validation state
   const [touched, setTouched] = useState<Partial<Record<StoreRegistrationFieldKey, boolean>>>({});
@@ -315,6 +323,9 @@ export default function StoreRegister() {
   const dropZoneRef = useRef<View>(null);
   const dragDepthRef = useRef(0);
   const [isDraggingDoc, setIsDraggingDoc] = useState(false);
+  const storefrontDropZoneRef = useRef<View>(null);
+  const storefrontDragDepthRef = useRef(0);
+  const [isDraggingStorefront, setIsDraggingStorefront] = useState(false);
   const [step, setStep] = useState<"form" | "otp">("form");
   const [otpCode, setOtpCode] = useState("");
   const [loading, setLoading] = useState(false);
@@ -366,6 +377,13 @@ export default function StoreRegister() {
         );
         setStoreName(saved.storeName);
         setCategories(saved.categories);
+        const restoredOther = saved.categories.find(
+          (cat) => !(STORE_CUISINE_OPTIONS as readonly string[]).includes(cat)
+        );
+        if (restoredOther) {
+          setOtherCategoryEnabled(true);
+          setOtherCategoryInput(restoredOther);
+        }
         setDescription(saved.description);
         setStorePhone(saved.storePhone);
         setOpenTime(saved.openTime);
@@ -435,7 +453,7 @@ export default function StoreRegister() {
       latitude,
       longitude,
       ownerName,
-      ownerPhone,
+      ownerPhone: storePhone,
       email,
       step,
       otpCooldownUntil,
@@ -487,6 +505,18 @@ export default function StoreRegister() {
     };
   }, [documentAsset]);
 
+  useEffect(() => {
+    return () => {
+      if (
+        Platform.OS === "web" &&
+        storefrontPhotoAsset?.isObjectUrl &&
+        typeof URL !== "undefined"
+      ) {
+        URL.revokeObjectURL(storefrontPhotoAsset.previewUri);
+      }
+    };
+  }, [storefrontPhotoAsset]);
+
   const operatingHours = useMemo(
     () => buildOperatingHoursString({ isOpen24Hours, openTime, closeTime }),
     [isOpen24Hours, openTime, closeTime]
@@ -514,7 +544,7 @@ export default function StoreRegister() {
         latitude,
         longitude,
         ownerName,
-        ownerPhone,
+        ownerPhone: storePhone,
         email,
         password,
         confirmPassword,
@@ -534,7 +564,7 @@ export default function StoreRegister() {
       latitude,
       longitude,
       ownerName,
-      ownerPhone,
+      ownerPhone: storePhone,
       email,
       password,
       confirmPassword,
@@ -557,12 +587,68 @@ export default function StoreRegister() {
     return fieldErrors[field];
   };
 
+  const allPresetCategoriesSelected = useMemo(
+    () => STORE_CUISINE_OPTIONS.every((item) => categories.includes(item)),
+    [categories]
+  );
+
   const handleToggleCategory = (item: string) => {
     setBanner(null);
     markTouched("categories");
     setCategories((prev) =>
       prev.includes(item) ? prev.filter((c) => c !== item) : [...prev, item]
     );
+  };
+
+  const handleToggleSelectAllCategories = () => {
+    setBanner(null);
+    markTouched("categories");
+    setCategories((prev) => {
+      const customOnly = prev.filter(
+        (cat) => !(STORE_CUISINE_OPTIONS as readonly string[]).includes(cat)
+      );
+      return allPresetCategoriesSelected
+        ? customOnly
+        : [...STORE_CUISINE_OPTIONS, ...customOnly];
+    });
+  };
+
+  const handleToggleOtherCategory = () => {
+    setBanner(null);
+    markTouched("categories");
+    if (otherCategoryEnabled) {
+      const cleanOld = capitalizeCategoryFirstLetter(otherCategoryInput).trim();
+      setOtherCategoryEnabled(false);
+      setOtherCategoryInput("");
+      if (cleanOld) {
+        setCategories((prev) =>
+          prev.filter((cat) => cat.toLowerCase() !== cleanOld.toLowerCase())
+        );
+      }
+    } else {
+      setOtherCategoryEnabled(true);
+    }
+  };
+
+  const handleChangeOtherCategoryInput = (rawText: string) => {
+    setBanner(null);
+    markTouched("categories");
+    const capitalized = capitalizeCategoryFirstLetter(rawText);
+    const prevClean = capitalizeCategoryFirstLetter(otherCategoryInput).trim();
+    const nextClean = capitalized.trim();
+    setOtherCategoryInput(capitalized);
+    setCategories((prev) => {
+      const withoutPrev = prevClean
+        ? prev.filter((cat) => cat.toLowerCase() !== prevClean.toLowerCase())
+        : prev;
+      if (nextClean.length >= 2) {
+        const exists = withoutPrev.some(
+          (cat) => cat.toLowerCase() === nextClean.toLowerCase()
+        );
+        return exists ? withoutPrev : [...withoutPrev, nextClean];
+      }
+      return withoutPrev;
+    });
   };
 
   const handleSelectBarangay = (nextBarangay: string) => {
@@ -577,9 +663,10 @@ export default function StoreRegister() {
 
   const handleMapPinChange = useCallback((nextLat: number, nextLng: number) => {
     setBanner(null);
-    setTouched((prev) => ({ ...prev, location: true }));
+    setTouched((prev) => ({ ...prev, location: true, barangay: true }));
     setLatitude(nextLat);
     setLongitude(nextLng);
+    setBarangay(findClosestMatiBarangay(nextLat, nextLng));
   }, []);
 
   const handleMapError = useCallback((message: string) => {
@@ -618,6 +705,30 @@ export default function StoreRegister() {
       fileName: file.name,
       mimeType: file.type,
       sizeBytes: file.size,
+    });
+  }, []);
+
+  const processSelectedStorefrontWebFile = useCallback((file: File) => {
+    setBanner(null);
+
+    const fileErr = validateVerificationDocumentFile({
+      mimeType: file.type,
+      sizeBytes: file.size,
+    });
+    if (fileErr) {
+      setBanner({ type: "error", message: fileErr });
+      return;
+    }
+
+    const previewUri =
+      typeof URL !== "undefined" ? URL.createObjectURL(file) : "";
+    setStorefrontPhotoAsset({
+      blobOrUri: file,
+      previewUri,
+      fileName: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      isObjectUrl: Boolean(previewUri),
     });
   }, []);
 
@@ -676,6 +787,62 @@ export default function StoreRegister() {
       setIsDraggingDoc(false);
     };
   }, [step, processSelectedWebFile]);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || step !== "form") return;
+    const node = storefrontDropZoneRef.current as unknown as HTMLElement | null;
+    if (!node || typeof node.addEventListener !== "function") return;
+
+    const handleDragEnter = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      storefrontDragDepthRef.current += 1;
+      setIsDraggingStorefront(true);
+    };
+
+    const handleDragOver = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = "copy";
+      }
+      setIsDraggingStorefront(true);
+    };
+
+    const handleDragLeave = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      storefrontDragDepthRef.current = Math.max(0, storefrontDragDepthRef.current - 1);
+      if (storefrontDragDepthRef.current === 0) {
+        setIsDraggingStorefront(false);
+      }
+    };
+
+    const handleDrop = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      storefrontDragDepthRef.current = 0;
+      setIsDraggingStorefront(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (file) {
+        processSelectedStorefrontWebFile(file);
+      }
+    };
+
+    node.addEventListener("dragenter", handleDragEnter);
+    node.addEventListener("dragover", handleDragOver);
+    node.addEventListener("dragleave", handleDragLeave);
+    node.addEventListener("drop", handleDrop);
+
+    return () => {
+      node.removeEventListener("dragenter", handleDragEnter);
+      node.removeEventListener("dragover", handleDragOver);
+      node.removeEventListener("dragleave", handleDragLeave);
+      node.removeEventListener("drop", handleDrop);
+      storefrontDragDepthRef.current = 0;
+      setIsDraggingStorefront(false);
+    };
+  }, [step, processSelectedStorefrontWebFile]);
 
   const handlePickDocument = async () => {
     setBanner(null);
@@ -746,10 +913,80 @@ export default function StoreRegister() {
     }
   };
 
+  const handlePickStorefrontPhoto = async () => {
+    setBanner(null);
+
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/jpeg,image/png,image/webp";
+      input.onchange = (e: Event) => {
+        const target = e.target as HTMLInputElement | null;
+        const file = target?.files?.[0];
+        if (file) {
+          processSelectedStorefrontWebFile(file);
+        }
+      };
+      input.click();
+      return;
+    }
+
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setBanner({
+          type: "error",
+          message: "Allow photo library access to upload your storefront photo.",
+        });
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.85,
+      });
+
+      if (result.canceled || !result.assets?.[0]) return;
+      const picked = result.assets[0];
+      const nativeMime = picked.mimeType || "image/jpeg";
+      const fileErr = validateVerificationDocumentFile({
+        mimeType: nativeMime,
+        sizeBytes: typeof picked.fileSize === "number" ? picked.fileSize : undefined,
+      });
+      if (fileErr) {
+        setBanner({ type: "error", message: fileErr });
+        return;
+      }
+
+      if (typeof picked.fileSize === "number" && picked.fileSize > MAX_DOCUMENT_SIZE_BYTES) {
+        setBanner({
+          type: "error",
+          message: "Upload an image up to 5MB in size (JPEG, PNG, or WebP).",
+        });
+        return;
+      }
+
+      setStorefrontPhotoAsset({
+        blobOrUri: picked.uri,
+        previewUri: picked.uri,
+        fileName: picked.fileName || "storefront-photo.jpg",
+        mimeType: nativeMime,
+        sizeBytes: picked.fileSize,
+      });
+    } catch {
+      setBanner({
+        type: "error",
+        message: "Could not open your photo library. Please try again.",
+      });
+    }
+  };
+
   const handleClearDraft = () => {
     clearMerchantRegistrationDraft();
     setStoreName("");
     setCategories([STORE_CUISINE_OPTIONS[0]]);
+    setOtherCategoryEnabled(false);
+    setOtherCategoryInput("");
     setDescription("");
     setStorePhone("");
     setOpenTime(DEFAULT_OPEN_TIME);
@@ -765,6 +1002,7 @@ export default function StoreRegister() {
     setPassword("");
     setConfirmPassword("");
     setDocumentAsset(null);
+    setStorefrontPhotoAsset(null);
     setTouched({});
     setSubmittedAttempt(false);
     setStep("form");
@@ -781,7 +1019,7 @@ export default function StoreRegister() {
 
   const finalizeStoreSubmission = async (userId: string) => {
     if (!documentAsset) {
-      throw new Error("Upload a storefront or business permit photo to continue.");
+      throw new Error("Upload your Business Permit photo to continue.");
     }
 
     const uploadRes = await uploadStoreVerificationDocument(
@@ -792,8 +1030,23 @@ export default function StoreRegister() {
 
     if (!uploadRes.publicUrl) {
       throw new Error(
-        uploadRes.error || "Could not upload verification photo. Please retry."
+        uploadRes.error || "Could not upload Business Permit photo. Please retry."
       );
+    }
+
+    let uploadedCoverUrl: string | null = null;
+    if (storefrontPhotoAsset) {
+      const coverUploadRes = await uploadStoreCoverPhoto(
+        storefrontPhotoAsset.blobOrUri,
+        userId,
+        { mimeType: storefrontPhotoAsset.mimeType }
+      );
+      if (!coverUploadRes.publicUrl) {
+        throw new Error(
+          coverUploadRes.error || "Could not upload storefront photo. Please retry."
+        );
+      }
+      uploadedCoverUrl = coverUploadRes.publicUrl;
     }
 
     const combinedDescription = buildStoreDescription(categories, description);
@@ -810,6 +1063,7 @@ export default function StoreRegister() {
       latitude,
       longitude,
       verificationDocumentUrl: uploadRes.publicUrl,
+      coverImageUrl: uploadedCoverUrl,
     });
 
     clearMerchantRegistrationDraft();
@@ -832,7 +1086,6 @@ export default function StoreRegister() {
       "addressText",
       "location",
       "ownerName",
-      "ownerPhone",
       "email",
       "password",
       "confirmPassword",
@@ -857,7 +1110,7 @@ export default function StoreRegister() {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    const normalizedOwnerPhone = sanitizePhoneNumber(ownerPhone);
+    const normalizedOwnerPhone = sanitizePhoneNumber(storePhone);
 
     setLoading(true);
     try {
@@ -1303,9 +1556,25 @@ export default function StoreRegister() {
                       <Text className="text-[11px] font-semibold text-gray-700">
                         Choose Store Categories *
                       </Text>
-                      <Text className="text-[10px] font-medium text-gray-400">
-                        Select all that apply
-                      </Text>
+                      <Pressable
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: allPresetCategoriesSelected }}
+                        onPress={handleToggleSelectAllCategories}
+                        className="flex-row items-center gap-1.5 py-0.5 px-1.5 rounded-md hover:bg-orange-50"
+                      >
+                        <Ionicons
+                          name={allPresetCategoriesSelected ? "checkbox" : "square-outline"}
+                          size={14}
+                          color={allPresetCategoriesSelected ? "#EA5410" : "#6B7280"}
+                        />
+                        <Text
+                          className={`text-[11px] font-semibold ${
+                            allPresetCategoriesSelected ? "text-[#EA5410]" : "text-gray-600"
+                          }`}
+                        >
+                          Select all
+                        </Text>
+                      </Pressable>
                     </View>
                     <View className="flex-row flex-wrap gap-2">
                       {STORE_CUISINE_OPTIONS.map((item) => {
@@ -1337,7 +1606,43 @@ export default function StoreRegister() {
                           </Pressable>
                         );
                       })}
+                      <Pressable
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: otherCategoryEnabled }}
+                        onPress={handleToggleOtherCategory}
+                        className={`px-3 py-1.5 rounded-lg border flex-row items-center gap-1.5 transition-colors ${
+                          otherCategoryEnabled
+                            ? "bg-orange-50 border-[#EA5410]"
+                            : "bg-gray-50 border-gray-200 hover:bg-gray-100"
+                        }`}
+                      >
+                        <Ionicons
+                          name={otherCategoryEnabled ? "checkmark-circle" : "add-circle-outline"}
+                          size={13}
+                          color={otherCategoryEnabled ? "#EA5410" : "#6B7280"}
+                        />
+                        <Text
+                          className={`text-[11px] font-semibold ${
+                            otherCategoryEnabled ? "text-[#EA5410]" : "text-gray-700"
+                          }`}
+                        >
+                          Others, please specify:
+                        </Text>
+                      </Pressable>
                     </View>
+                    {otherCategoryEnabled && (
+                      <View className="mt-2">
+                        <TextInput
+                          value={otherCategoryInput}
+                          onChangeText={handleChangeOtherCategoryInput}
+                          onBlur={() => markTouched("categories")}
+                          maxLength={40}
+                          placeholder="e.g. Vegan, Desserts, Korean"
+                          className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white"
+                          placeholderTextColor="#9CA3AF"
+                        />
+                      </View>
+                    )}
                     <FieldErrorText message={getVisibleError("categories")} />
                   </View>
 
@@ -1347,22 +1652,22 @@ export default function StoreRegister() {
                         Store Description & Specialty
                       </Text>
                       <Text className="text-[10px] text-gray-400">
-                        {description.length}/500
+                        {description.length}/1000 chars
                       </Text>
                     </View>
                     <TextInput
                       value={description}
                       onChangeText={(text) => setDescription(filterDescriptionInput(text))}
                       onBlur={() => markTouched("description")}
-                      maxLength={500}
+                      maxLength={1000}
                       placeholder="Signature dishes, dining setup, or service notes"
                       multiline
-                      numberOfLines={2}
+                      numberOfLines={5}
                       className={`w-full bg-gray-50 border rounded-lg px-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white ${
                         getVisibleError("description") ? "border-red-400" : "border-gray-200"
                       }`}
                       placeholderTextColor="#9CA3AF"
-                      style={{ minHeight: 58, textAlignVertical: "top" }}
+                      style={{ minHeight: 120, textAlignVertical: "top" }}
                     />
                     <FieldErrorText message={getVisibleError("description")} />
                   </View>
@@ -1586,7 +1891,7 @@ export default function StoreRegister() {
                     <Ionicons name="map-outline" size={13} color="#EA5410" />
                   </View>
                   <Text className="text-sm font-bold text-gray-900">
-                    2. Address
+                    2. Store Address
                   </Text>
                 </View>
 
@@ -1655,43 +1960,22 @@ export default function StoreRegister() {
                 </View>
 
                 <View className="gap-3.5">
-                  <View className="flex-col md:flex-row gap-3.5">
-                    <View className="flex-1">
-                      <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
-                        Full Name *
-                      </Text>
-                      <TextInput
-                        value={ownerName}
-                        onChangeText={(text) => setOwnerName(filterOwnerNameInput(text))}
-                        onBlur={() => markTouched("ownerName")}
-                        maxLength={100}
-                        placeholder="Full name"
-                        className={`w-full bg-gray-50 border rounded-lg px-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white ${
-                          getVisibleError("ownerName") ? "border-red-400" : "border-gray-200"
-                        }`}
-                        placeholderTextColor="#9CA3AF"
-                      />
-                      <FieldErrorText message={getVisibleError("ownerName")} />
-                    </View>
-                    <View className="flex-1">
-                      <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
-                        Mobile Number *
-                      </Text>
-                      <TextInput
-                        value={ownerPhone}
-                        onChangeText={(text) => setOwnerPhone(filterPhoneInput(text))}
-                        onBlur={() => markTouched("ownerPhone")}
-                        maxLength={13}
-                        placeholder="0912 345 6789"
-                        keyboardType="phone-pad"
-                        inputMode="tel"
-                        className={`w-full bg-gray-50 border rounded-lg px-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white ${
-                          getVisibleError("ownerPhone") ? "border-red-400" : "border-gray-200"
-                        }`}
-                        placeholderTextColor="#9CA3AF"
-                      />
-                      <FieldErrorText message={getVisibleError("ownerPhone")} />
-                    </View>
+                  <View>
+                    <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
+                      Full Name *
+                    </Text>
+                    <TextInput
+                      value={ownerName}
+                      onChangeText={(text) => setOwnerName(filterOwnerNameInput(text))}
+                      onBlur={() => markTouched("ownerName")}
+                      maxLength={100}
+                      placeholder="Full name"
+                      className={`w-full bg-gray-50 border rounded-lg px-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white ${
+                        getVisibleError("ownerName") ? "border-red-400" : "border-gray-200"
+                      }`}
+                      placeholderTextColor="#9CA3AF"
+                    />
+                    <FieldErrorText message={getVisibleError("ownerName")} />
                   </View>
 
                   <View>
@@ -1821,12 +2105,12 @@ export default function StoreRegister() {
 
                   <View>
                     <Text className="text-[11px] font-semibold text-gray-700 mb-1.5 ml-0.5">
-                      Storefront Photo or Business Permit *
+                      Business Permit *
                     </Text>
                     <Pressable
                       ref={dropZoneRef}
                       accessibilityRole="button"
-                      accessibilityLabel="Upload storefront photo or business permit"
+                      accessibilityLabel="Upload business permit"
                       onPress={handlePickDocument}
                       className={`w-full rounded-xl border-2 border-dashed p-5 items-center justify-center transition-colors ${
                         isDraggingDoc
@@ -1853,7 +2137,7 @@ export default function StoreRegister() {
                             </Text>
                             <Text className="text-[11px] text-gray-500 mt-0.5">
                               {isDraggingDoc
-                                ? "Drop photo to replace document"
+                                ? "Drop photo to replace Business Permit"
                                 : "Click or drag & drop a file to replace photo"}
                             </Text>
                           </View>
@@ -1868,8 +2152,8 @@ export default function StoreRegister() {
                           />
                           <Text className="text-gray-700 font-semibold text-xs mt-1.5 text-center">
                             {isDraggingDoc
-                              ? "Drop your Storefront or Permit Photo here"
-                              : "Click to upload or drag & drop your Storefront or Permit Photo"}
+                              ? "Drop your Business Permit Photo here"
+                              : "Click to upload or drag & drop your Business Permit Photo"}
                           </Text>
                           <Text className="text-gray-400 text-[10px] mt-0.5">
                             JPEG, PNG, or WebP up to 5MB
@@ -1878,6 +2162,74 @@ export default function StoreRegister() {
                       )}
                     </Pressable>
                     <FieldErrorText message={getVisibleError("document")} />
+                  </View>
+
+                  <View>
+                    <View className="flex-row items-center justify-between mb-1.5 ml-0.5">
+                      <Text className="text-[11px] font-semibold text-gray-700">
+                        Storefront Photo (Optional)
+                      </Text>
+                      {storefrontPhotoAsset && (
+                        <Pressable
+                          onPress={() => setStorefrontPhotoAsset(null)}
+                          className="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200"
+                        >
+                          <Text className="text-[10px] font-semibold text-gray-600">Remove</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                    <Pressable
+                      ref={storefrontDropZoneRef}
+                      accessibilityRole="button"
+                      accessibilityLabel="Upload storefront photo"
+                      onPress={handlePickStorefrontPhoto}
+                      className={`w-full rounded-xl border-2 border-dashed p-5 items-center justify-center transition-colors ${
+                        isDraggingStorefront
+                          ? "bg-orange-50/70 border-[#EA5410]"
+                          : storefrontPhotoAsset
+                            ? "bg-emerald-50 border-emerald-300"
+                            : "bg-gray-50 border-gray-300 hover:bg-gray-100"
+                      }`}
+                    >
+                      {storefrontPhotoAsset ? (
+                        <View className="w-full flex-row items-center gap-3">
+                          {storefrontPhotoAsset.previewUri ? (
+                            <Image
+                              source={{ uri: storefrontPhotoAsset.previewUri }}
+                              className="w-12 h-12 rounded-lg border border-gray-200"
+                              resizeMode="cover"
+                            />
+                          ) : null}
+                          <View className="flex-1 min-w-0">
+                            <Text className="text-xs font-semibold text-emerald-800" numberOfLines={1}>
+                              {storefrontPhotoAsset.fileName}
+                            </Text>
+                            <Text className="text-[11px] text-gray-500 mt-0.5">
+                              {isDraggingStorefront
+                                ? "Drop photo to replace Storefront Photo"
+                                : "Click or drag & drop to replace Storefront Photo"}
+                            </Text>
+                          </View>
+                          <Ionicons name="checkmark-circle" size={18} color="#059669" />
+                        </View>
+                      ) : (
+                        <>
+                          <Ionicons
+                            name="storefront-outline"
+                            size={24}
+                            color="#EA5410"
+                          />
+                          <Text className="text-gray-700 font-semibold text-xs mt-1.5 text-center">
+                            {isDraggingStorefront
+                              ? "Drop your Storefront Photo here"
+                              : "Click to upload or drag & drop your Storefront Photo"}
+                          </Text>
+                          <Text className="text-gray-400 text-[10px] mt-0.5 text-center">
+                            Automatically used as your Store Profile cover photo once approved (JPEG, PNG, WebP up to 5MB)
+                          </Text>
+                        </>
+                      )}
+                    </Pressable>
                   </View>
                 </View>
               </View>

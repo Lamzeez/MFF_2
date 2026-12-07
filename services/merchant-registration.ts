@@ -2,6 +2,7 @@ import { getSupabaseClient } from "../lib/supabase/client";
 import {
   MATI_BARANGAY_CENTROIDS,
   MATI_CITY_HALL_COORDS,
+  calculateHaversineDistanceKm,
   type GeoCoordinates,
 } from "../lib/geo-serviceability";
 import {
@@ -19,6 +20,10 @@ export const STORE_CUISINE_OPTIONS = [
   "BBQ & Grill",
   "Merienda",
   "Beverages",
+  "Halal",
+  "Non-Halal",
+  "Salad",
+  "Meat",
 ] as const;
 
 export const STORE_BARANGAY_OPTIONS = [...MATI_BARANGAYS] as const;
@@ -169,6 +174,33 @@ export function buildOperatingHoursString(params: {
   return `${open} - ${close} Daily`;
 }
 
+export function capitalizeCategoryFirstLetter(value: string): string {
+  const cleaned = stripControlChars(value).replace(/\s+/g, " ");
+  if (!cleaned) return "";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+export function findClosestMatiBarangay(
+  latitude: number,
+  longitude: number
+): string {
+  let closestBarangay: string = STORE_BARANGAY_OPTIONS[0];
+  let shortestDistanceKm = Number.POSITIVE_INFINITY;
+
+  for (const [name, coords] of Object.entries(MATI_BARANGAY_CENTROIDS)) {
+    const dist = calculateHaversineDistanceKm(
+      { latitude, longitude },
+      coords
+    );
+    if (dist < shortestDistanceKm) {
+      shortestDistanceKm = dist;
+      closestBarangay = matchOfficialBarangay(name) || name;
+    }
+  }
+
+  return closestBarangay;
+}
+
 export function normalizeStoreCategories(
   categories?: readonly string[],
   legacyCuisine?: string
@@ -181,9 +213,13 @@ export function normalizeStoreCategories(
         : [];
 
   const unique: string[] = [];
+  const seenLower = new Set<string>();
   for (const item of source) {
-    const clean = item.trim();
-    if (CATEGORY_OPTION_SET.has(clean) && !unique.includes(clean)) {
+    const clean = capitalizeCategoryFirstLetter(item).trim();
+    if (clean.length < 2 || clean.length > 40) continue;
+    const key = clean.toLowerCase();
+    if (!seenLower.has(key) && unique.length < 15) {
+      seenLower.add(key);
       unique.push(clean);
     }
   }
@@ -297,8 +333,8 @@ export function validateStoreRegistrationFieldErrors(
   }
 
   const cleanDesc = stripControlChars(input.description).trim();
-  if (cleanDesc.length > 500) {
-    errors.description = "Keep store description under 500 characters.";
+  if (cleanDesc.length > 1000) {
+    errors.description = "Keep store description under 1000 characters.";
   } else if (cleanDesc.length > 0 && (cleanDesc.length < 5 || !/[A-Za-z]/.test(cleanDesc))) {
     errors.description = "Enter at least 5 descriptive characters or leave blank.";
   }
@@ -446,6 +482,7 @@ export async function submitMerchantStoreApplication(payload: {
   latitude: number | null;
   longitude: number | null;
   verificationDocumentUrl: string | null;
+  coverImageUrl?: string | null;
 }): Promise<StoreApplicationResult> {
   const cleanCategories = normalizeStoreCategories(payload.categories);
   const effectiveCategories = cleanCategories.length > 0 ? cleanCategories : [STORE_CUISINE_OPTIONS[0]];
@@ -454,14 +491,18 @@ export async function submitMerchantStoreApplication(payload: {
     throw new Error("Pin your store location inside Mati City before submitting.");
   }
 
+  const storageUrlPattern = /^https:\/\/[^/\s]+\/storage\/v1\/object\/public\/(store-branding|foodie-uploads)\//;
   if (
     !payload.verificationDocumentUrl ||
-    !/^https:\/\/[^/\s]+\/storage\/v1\/object\/public\/(store-branding|foodie-uploads)\//.test(
-      payload.verificationDocumentUrl
-    )
+    !storageUrlPattern.test(payload.verificationDocumentUrl)
   ) {
-    throw new Error("Upload a valid verification image before submitting.");
+    throw new Error("Upload a valid Business Permit image before submitting.");
   }
+
+  const validCoverImageUrl =
+    payload.coverImageUrl && storageUrlPattern.test(payload.coverImageUrl)
+      ? payload.coverImageUrl
+      : null;
 
   const client = getSupabaseClient("merchant");
   const { data, error } = await client.rpc("merchant_submit_store_application", {
@@ -476,6 +517,7 @@ export async function submitMerchantStoreApplication(payload: {
     p_longitude: payload.longitude,
     p_verification_document_url: payload.verificationDocumentUrl,
     p_categories: effectiveCategories,
+    p_cover_image_url: validCoverImageUrl,
   });
 
   if (error || !data) {
