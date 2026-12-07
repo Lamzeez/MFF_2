@@ -216,7 +216,14 @@ export default function StoreApplicationReviewPage() {
 
   const effectiveStatus = store.archived_at ? "suspended" : store.approval_status;
   const statusTheme = getStoreApprovalTheme(effectiveStatus);
-  const snap = selectedSnapshotEntry?.snapshot;
+  const latestSubmissionEntry =
+    history.find(
+      (h) => h.event_type === "submitted" || h.event_type === "resubmitted"
+    ) || null;
+  const isViewingPastSubmission = Boolean(
+    selectedSnapshotEntry && selectedSnapshotEntry.id !== latestSubmissionEntry?.id
+  );
+  const snap = isViewingPastSubmission ? selectedSnapshotEntry?.snapshot : undefined;
   const displayName = snap?.name ?? store.name;
   const displayPermitUrl = snap
     ? snap.verification_document_url ?? null
@@ -282,36 +289,6 @@ export default function StoreApplicationReviewPage() {
           </View>
         )}
 
-        {selectedSnapshotEntry && (
-          <View className="mb-4 bg-indigo-50 border border-indigo-200 rounded-2xl px-4 py-3 flex-row flex-wrap items-center justify-between gap-3">
-            <View className="flex-row items-center gap-2 flex-1 min-w-[220px]">
-              <Ionicons name="time-outline" size={16} color="#4338CA" />
-              <Text className="text-xs font-semibold text-indigo-900 flex-1">
-                Disclaimer: You are viewing{" "}
-                {selectedSnapshotEntry.event_type === "resubmitted"
-                  ? `Resubmission v${selectedSnapshotEntry.version_number}`
-                  : `Initial Submission v${selectedSnapshotEntry.version_number}`}{" "}
-                ({new Date(selectedSnapshotEntry.created_at).toLocaleString([], {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-                ).
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => setSelectedSnapshotEntry(null)}
-              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 cursor-pointer"
-            >
-              <Text className="text-[11px] font-bold text-white">
-                Return to Latest
-              </Text>
-            </Pressable>
-          </View>
-        )}
-
         {/* Top Navigation & Action Bar */}
         <View className="bg-white border border-gray-200/90 rounded-2xl p-5 mb-5 shadow-2xs">
           <View className="flex-row flex-wrap items-center justify-between gap-4">
@@ -352,7 +329,7 @@ export default function StoreApplicationReviewPage() {
             </View>
 
             <View className="flex-row flex-wrap items-center gap-2">
-              {!selectedSnapshotEntry && effectiveStatus === "pending" && (
+              {!isViewingPastSubmission && effectiveStatus === "pending" && (
                 <>
                   <Pressable
                     disabled={processing}
@@ -403,7 +380,7 @@ export default function StoreApplicationReviewPage() {
                 </>
               )}
 
-              {!selectedSnapshotEntry && effectiveStatus === "approved" && (
+              {!isViewingPastSubmission && effectiveStatus === "approved" && (
                 <Pressable
                   disabled={processing}
                   onPress={() => setConfirmKind("suspend")}
@@ -416,7 +393,7 @@ export default function StoreApplicationReviewPage() {
                 </Pressable>
               )}
 
-              {!selectedSnapshotEntry && effectiveStatus === "suspended" && (
+              {!isViewingPastSubmission && effectiveStatus === "suspended" && (
                 <Pressable
                   disabled={processing}
                   onPress={() => setConfirmKind("reinstate")}
@@ -429,7 +406,7 @@ export default function StoreApplicationReviewPage() {
                 </Pressable>
               )}
 
-              {!selectedSnapshotEntry && effectiveStatus === "rejected" && (
+              {!isViewingPastSubmission && effectiveStatus === "rejected" && (
                 <Pressable
                   disabled={processing}
                   onPress={() => setConfirmKind("approved")}
@@ -448,6 +425,36 @@ export default function StoreApplicationReviewPage() {
             </View>
           </View>
         </View>
+
+        {isViewingPastSubmission && selectedSnapshotEntry && (
+          <View className="mb-4 px-1 flex-row flex-wrap items-center justify-between gap-2">
+            <View className="flex-row items-center gap-1.5 flex-1 min-w-[220px]">
+              <Ionicons name="information-circle-outline" size={14} color="#6B7280" />
+              <Text className="text-xs font-medium text-gray-600 flex-1">
+                Note: You are viewing{" "}
+                {selectedSnapshotEntry.event_type === "resubmitted"
+                  ? `Resubmission v${selectedSnapshotEntry.version_number}`
+                  : `Initial Submission v${selectedSnapshotEntry.version_number}`}{" "}
+                ({new Date(selectedSnapshotEntry.created_at).toLocaleString([], {
+                  month: "short",
+                  day: "numeric",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+                ).
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => setSelectedSnapshotEntry(null)}
+              className="px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 cursor-pointer"
+            >
+              <Text className="text-[11px] font-semibold text-gray-700">
+                Return to Latest
+              </Text>
+            </Pressable>
+          </View>
+        )}
 
         {/* Side-by-Side Document & Storefront Photos */}
         <View className="flex-col lg:flex-row gap-5 mb-5">
@@ -723,8 +730,12 @@ export default function StoreApplicationReviewPage() {
                     const isSubmission =
                       entry.event_type === "submitted" ||
                       entry.event_type === "resubmitted";
+                    const activeSubmissionId =
+                      (isViewingPastSubmission
+                        ? selectedSnapshotEntry?.id
+                        : latestSubmissionEntry?.id) || null;
                     const isViewingThis =
-                      isSubmission && selectedSnapshotEntry?.id === entry.id;
+                      isSubmission && activeSubmissionId === entry.id;
 
                     const content = (
                       <>
@@ -789,7 +800,11 @@ export default function StoreApplicationReviewPage() {
                         key={entry.id}
                         accessibilityRole="button"
                         onPress={() => {
-                          setSelectedSnapshotEntry(isViewingThis ? null : entry);
+                          if (entry.id === latestSubmissionEntry?.id) {
+                            setSelectedSnapshotEntry(null);
+                          } else {
+                            setSelectedSnapshotEntry(entry);
+                          }
                           scrollViewRef.current?.scrollTo({ y: 0, animated: true });
                         }}
                         className={`flex-row flex-wrap items-start justify-between gap-2 p-3 rounded-xl border transition-colors cursor-pointer ${
