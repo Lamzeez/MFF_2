@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -68,8 +68,11 @@ export default function StoreApplicationReviewPage() {
     revision_requested_at: string | null;
   }>({ revision_note: null, revision_requested_at: null });
   const [history, setHistory] = useState<StoreApplicationHistoryItem[]>([]);
+  const [selectedSnapshotEntry, setSelectedSnapshotEntry] =
+    useState<StoreApplicationHistoryItem | null>(null);
   const [compareVersionId, setCompareVersionId] = useState<string | null>(null);
   const [showComparePanel, setShowComparePanel] = useState(false);
+  const scrollViewRef = useRef<ScrollView>(null);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [confirmKind, setConfirmKind] = useState<StoreReviewConfirmKind | null>(null);
@@ -221,10 +224,29 @@ export default function StoreApplicationReviewPage() {
 
   const effectiveStatus = store.archived_at ? "suspended" : store.approval_status;
   const statusTheme = getStoreApprovalTheme(effectiveStatus);
-  const categories =
-    store.categories && store.categories.length > 0
-      ? store.categories
-      : ["Not specified"];
+  const snap = selectedSnapshotEntry?.snapshot;
+  const displayName = snap?.name ?? store.name;
+  const displayPermitUrl = snap
+    ? snap.verification_document_url ?? null
+    : store.verification_document_url ?? null;
+  const displayCoverUrl = snap
+    ? snap.cover_image_url ?? null
+    : store.cover_image_url ?? null;
+  const displayCategories =
+    snap?.categories && snap.categories.length > 0
+      ? snap.categories
+      : store.categories && store.categories.length > 0
+        ? store.categories
+        : ["Not specified"];
+  const displayPhone = snap ? snap.public_phone : store.public_phone;
+  const displayHours = snap ? snap.operating_hours : store.operating_hours;
+  const displayBarangay = snap ? snap.barangay : store.barangay;
+  const displayAddress = snap ? snap.address_text : store.address_text;
+  const displayLat =
+    snap && typeof snap.latitude === "number" ? snap.latitude : store.latitude;
+  const displayLng =
+    snap && typeof snap.longitude === "number" ? snap.longitude : store.longitude;
+  const displayDescription = snap ? snap.description : store.description;
 
   const confirmModalCopy =
     confirmKind === "approved"
@@ -257,6 +279,7 @@ export default function StoreApplicationReviewPage() {
 
   return (
     <ScrollView
+      ref={scrollViewRef}
       className="flex-1 bg-[#F8FAFC]"
       contentContainerStyle={{ paddingBottom: 48 }}
     >
@@ -264,6 +287,32 @@ export default function StoreApplicationReviewPage() {
         {banner && (
           <View className="mb-4">
             <NotificationBanner banner={banner} onDismiss={() => setBanner(null)} />
+          </View>
+        )}
+
+        {selectedSnapshotEntry && (
+          <View className="mb-4 bg-indigo-50 border border-indigo-200 rounded-2xl px-4 py-3 flex-row flex-wrap items-center justify-between gap-3">
+            <View className="flex-row items-center gap-2 flex-1 min-w-[220px]">
+              <Ionicons name="time-outline" size={16} color="#4338CA" />
+              <Text className="text-xs font-semibold text-indigo-900 flex-1">
+                Viewing Historical Snapshot v{selectedSnapshotEntry.version_number} ({selectedSnapshotEntry.event_type.replace("_", " ")}) •{" "}
+                {new Date(selectedSnapshotEntry.created_at).toLocaleString([], {
+                  month: "short",
+                  day: "numeric",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => setSelectedSnapshotEntry(null)}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 cursor-pointer"
+            >
+              <Text className="text-[11px] font-bold text-white">
+                Back to Current Application
+              </Text>
+            </Pressable>
           </View>
         )}
 
@@ -283,7 +332,7 @@ export default function StoreApplicationReviewPage() {
 
               <View className="flex-row flex-wrap items-center gap-2.5">
                 <Text className="text-xl font-bold text-gray-900">
-                  {store.name}
+                  {displayName}
                 </Text>
                 <View className={`px-2.5 py-0.5 rounded-full ${statusTheme.badgeBg}`}>
                   <Text
@@ -307,7 +356,7 @@ export default function StoreApplicationReviewPage() {
             </View>
 
             <View className="flex-row flex-wrap items-center gap-2">
-              {effectiveStatus === "pending" && (
+              {!selectedSnapshotEntry && effectiveStatus === "pending" && (
                 <>
                   <Pressable
                     disabled={processing}
@@ -358,7 +407,7 @@ export default function StoreApplicationReviewPage() {
                 </>
               )}
 
-              {effectiveStatus === "approved" && (
+              {!selectedSnapshotEntry && effectiveStatus === "approved" && (
                 <Pressable
                   disabled={processing}
                   onPress={() => setConfirmKind("suspend")}
@@ -371,7 +420,7 @@ export default function StoreApplicationReviewPage() {
                 </Pressable>
               )}
 
-              {effectiveStatus === "suspended" && (
+              {!selectedSnapshotEntry && effectiveStatus === "suspended" && (
                 <Pressable
                   disabled={processing}
                   onPress={() => setConfirmKind("reinstate")}
@@ -384,7 +433,7 @@ export default function StoreApplicationReviewPage() {
                 </Pressable>
               )}
 
-              {effectiveStatus === "rejected" && (
+              {!selectedSnapshotEntry && effectiveStatus === "rejected" && (
                 <Pressable
                   disabled={processing}
                   onPress={() => setConfirmKind("approved")}
@@ -415,9 +464,9 @@ export default function StoreApplicationReviewPage() {
                   Business Permit (Required)
                 </Text>
               </View>
-              {store.verification_document_url ? (
+              {displayPermitUrl ? (
                 <Pressable
-                  onPress={() => openExternalUrl(store.verification_document_url!)}
+                  onPress={() => openExternalUrl(displayPermitUrl)}
                   className="flex-row items-center gap-1 cursor-pointer"
                 >
                   <Ionicons name="open-outline" size={13} color="#EA5410" />
@@ -428,13 +477,13 @@ export default function StoreApplicationReviewPage() {
               ) : null}
             </View>
 
-            {store.verification_document_url ? (
+            {displayPermitUrl ? (
               <View className="w-full h-72 rounded-xl border border-gray-200 bg-gray-50 overflow-hidden items-center justify-center">
                 <Image
-                  source={{ uri: store.verification_document_url }}
+                  source={{ uri: displayPermitUrl }}
                   style={{ width: "100%", height: "100%" }}
                   resizeMode="contain"
-                  accessibilityLabel={`${store.name} Business Permit`}
+                  accessibilityLabel={`${displayName} Business Permit`}
                 />
               </View>
             ) : (
@@ -456,9 +505,9 @@ export default function StoreApplicationReviewPage() {
                   Storefront Photo (Optional)
                 </Text>
               </View>
-              {store.cover_image_url ? (
+              {displayCoverUrl ? (
                 <Pressable
-                  onPress={() => openExternalUrl(store.cover_image_url!)}
+                  onPress={() => openExternalUrl(displayCoverUrl)}
                   className="flex-row items-center gap-1 cursor-pointer"
                 >
                   <Ionicons name="open-outline" size={13} color="#EA5410" />
@@ -469,13 +518,13 @@ export default function StoreApplicationReviewPage() {
               ) : null}
             </View>
 
-            {store.cover_image_url ? (
+            {displayCoverUrl ? (
               <View className="w-full h-72 rounded-xl border border-gray-200 bg-gray-50 overflow-hidden items-center justify-center">
                 <Image
-                  source={{ uri: store.cover_image_url }}
+                  source={{ uri: displayCoverUrl }}
                   style={{ width: "100%", height: "100%" }}
                   resizeMode="cover"
-                  accessibilityLabel={`${store.name} Storefront Photo`}
+                  accessibilityLabel={`${displayName} Storefront Photo`}
                 />
               </View>
             ) : (
@@ -505,7 +554,7 @@ export default function StoreApplicationReviewPage() {
                 Categories
               </Text>
               <View className="flex-row flex-wrap gap-1.5 mt-1.5">
-                {categories.map((cat) => (
+                {displayCategories.map((cat) => (
                   <View
                     key={cat}
                     className="px-2.5 py-1 rounded-md bg-orange-50/70 border border-orange-200/80"
@@ -523,7 +572,7 @@ export default function StoreApplicationReviewPage() {
                 Store Contact Phone
               </Text>
               <Text className="text-sm font-semibold text-gray-800 mt-0.5">
-                {store.public_phone || "Not provided"}
+                {displayPhone || "Not provided"}
               </Text>
             </View>
 
@@ -532,7 +581,7 @@ export default function StoreApplicationReviewPage() {
                 Operating Hours
               </Text>
               <Text className="text-sm font-semibold text-gray-800 mt-0.5">
-                {store.operating_hours || "Not specified"}
+                {displayHours || "Not specified"}
               </Text>
             </View>
           </View>
@@ -562,10 +611,10 @@ export default function StoreApplicationReviewPage() {
                 Barangay & Street Address
               </Text>
               <Text className="text-sm font-semibold text-gray-900 mt-0.5">
-                {store.barangay || "Mati City"}
+                {displayBarangay || "Mati City"}
               </Text>
               <Text className="text-xs text-gray-700 mt-0.5 leading-relaxed">
-                {store.address_text}
+                {displayAddress}
               </Text>
             </View>
 
@@ -573,16 +622,16 @@ export default function StoreApplicationReviewPage() {
               <Text className="text-[10px] font-semibold text-gray-400 uppercase">
                 Map Pin Coordinates
               </Text>
-              {typeof store.latitude === "number" &&
-              typeof store.longitude === "number" ? (
+              {typeof displayLat === "number" &&
+              typeof displayLng === "number" ? (
                 <View className="mt-1 gap-2">
                   <Text className="text-xs font-mono text-gray-700">
-                    {store.latitude.toFixed(6)}, {store.longitude.toFixed(6)}
+                    {displayLat.toFixed(6)}, {displayLng.toFixed(6)}
                   </Text>
                   <Pressable
                     onPress={() =>
                       openExternalUrl(
-                        `https://www.openstreetmap.org/?mlat=${store.latitude}&mlon=${store.longitude}#map=17/${store.latitude}/${store.longitude}`
+                        `https://www.openstreetmap.org/?mlat=${displayLat}&mlon=${displayLng}#map=17/${displayLat}/${displayLng}`
                       )
                     }
                     className="self-start px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:bg-gray-100 flex-row items-center gap-1.5 cursor-pointer"
@@ -608,7 +657,7 @@ export default function StoreApplicationReviewPage() {
             Store Description & Specialty
           </Text>
           <Text className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">
-            {store.description || "No description provided."}
+            {displayDescription || "No description provided."}
           </Text>
         </View>
 
@@ -829,10 +878,20 @@ export default function StoreApplicationReviewPage() {
                 <View className="gap-2.5">
                   {history.map((entry) => {
                     const badge = eventBadgeMeta(entry.event_type);
+                    const isViewingThis = selectedSnapshotEntry?.id === entry.id;
                     return (
-                      <View
+                      <Pressable
                         key={entry.id}
-                        className="flex-row flex-wrap items-start justify-between gap-2 p-3 rounded-xl bg-gray-50 border border-gray-200/70"
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setSelectedSnapshotEntry(isViewingThis ? null : entry);
+                          scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+                        }}
+                        className={`flex-row flex-wrap items-start justify-between gap-2 p-3 rounded-xl border transition-colors cursor-pointer ${
+                          isViewingThis
+                            ? "bg-indigo-50 border-indigo-300"
+                            : "bg-gray-50 border-gray-200/70 hover:bg-gray-100"
+                        }`}
                       >
                         <View className="flex-1 min-w-[220px]">
                           <View className="flex-row flex-wrap items-center gap-2">
@@ -856,16 +915,25 @@ export default function StoreApplicationReviewPage() {
                             </Text>
                           ) : null}
                         </View>
-                        <Text className="text-[11px] text-gray-500 tabular-nums">
-                          {new Date(entry.created_at).toLocaleString([], {
-                            month: "short",
-                            day: "numeric",
-                            year: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </Text>
-                      </View>
+                        <View className="items-end gap-1">
+                          <Text className="text-[11px] text-gray-500 tabular-nums">
+                            {new Date(entry.created_at).toLocaleString([], {
+                              month: "short",
+                              day: "numeric",
+                              year: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </Text>
+                          <Text
+                            className={`text-[10px] font-semibold ${
+                              isViewingThis ? "text-indigo-700" : "text-[#EA5410]"
+                            }`}
+                          >
+                            {isViewingThis ? "Viewing Snapshot" : "View Snapshot →"}
+                          </Text>
+                        </View>
+                      </Pressable>
                     );
                   })}
                 </View>
