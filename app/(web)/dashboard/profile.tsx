@@ -35,7 +35,7 @@ import type { SelectedMerchantImageAsset } from "../../../components/merchant/Im
 import { filterPhoneInput, sanitizePhoneNumber } from "../../../lib/phone";
 import { BarangayAutofillInput } from "../../../components/ui/BarangayAutofillInput";
 import StoreMapPicker from "../../../components/auth/StoreMapPicker";
-import { MATI_CITY_HALL_COORDS } from "../../../lib/geo-serviceability";
+import { isStoreCurrentlyOpen, MATI_CITY_HALL_COORDS } from "../../../lib/geo-serviceability";
 import {
   MAX_TABLE_CAPACITY,
   MIN_TABLE_CAPACITY,
@@ -160,6 +160,12 @@ export default function StoreProfile() {
     computeStoreDetailedRatingSummary([])
   );
   const capacitySaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const isCurrentlyOpen = useMemo(() => {
+    if (isTemporarilyOffline || !isStoreOpen) return false;
+    const hoursStr = buildOperatingHoursString(isOpen24Hours, openTime, closeTime);
+    return isStoreCurrentlyOpen(hoursStr).isOpen;
+  }, [isTemporarilyOffline, isStoreOpen, isOpen24Hours, openTime, closeTime]);
 
   useEffect(() => {
     let active = true;
@@ -931,25 +937,25 @@ export default function StoreProfile() {
                 </View>
               )}
 
-              {/* Status badge at top-right (Clean non-dot tag) */}
+              {/* Status badge at top-right (Matches customer store view pill format) */}
               <View className="absolute top-3 right-3">
-                <View
-                  className={`px-2.5 py-1 rounded-md ${
-                    isTemporarilyOffline
-                      ? "bg-rose-600"
-                      : isGracePeriod
-                        ? "bg-amber-600"
-                        : isStoreOpen
-                          ? "bg-emerald-600"
-                          : "bg-gray-900"
-                  }`}
-                >
-                  <Text className="text-[10px] font-bold uppercase tracking-wider text-white">
+                <View className="bg-white/95 backdrop-blur-md px-3 py-1 rounded-full shadow-md border border-white/60">
+                  <Text
+                    className={`text-[10px] font-black uppercase tracking-wider ${
+                      isTemporarilyOffline
+                        ? "text-rose-700"
+                        : isGracePeriod
+                          ? "text-amber-700"
+                          : isCurrentlyOpen
+                            ? "text-emerald-700"
+                            : "text-rose-700"
+                    }`}
+                  >
                     {isTemporarilyOffline
                       ? "Offline"
                       : isGracePeriod
                         ? "Grace Period"
-                        : isStoreOpen
+                        : isCurrentlyOpen
                           ? "Open Now"
                           : "Closed now"}
                   </Text>

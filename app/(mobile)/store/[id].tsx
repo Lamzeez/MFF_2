@@ -749,11 +749,9 @@ export default function StoreProfileScreen() {
                   Fresh dishes and beverages from {store.name}
                 </Text>
               </View>
-              <View className="bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-lg">
-                <Text className="text-[10px] font-black text-[#EA5410]">
-                  {filteredDishes.length} Items
-                </Text>
-              </View>
+              <Text className="text-[11px] font-black text-[#EA5410]">
+                {filteredDishes.length} Items
+              </Text>
             </View>
 
             {/* Category Filter Tabs */}
@@ -975,21 +973,27 @@ export default function StoreProfileScreen() {
               <Text className="text-[11px] font-black text-gray-900 uppercase tracking-wider">
                 Customer Ratings & Feedback
               </Text>
-              <View className="bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md flex-row items-center gap-1">
-                <Ionicons name="star" size={11} color="#D97706" />
-                <Text className="text-[11px] font-black text-amber-900">
-                  {detailedRatings?.averageRating || store.rating}
+              {(detailedRatings?.totalReviews ?? 0) > 0 ? (
+                <View className="bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md flex-row items-center gap-1">
+                  <Ionicons name="star" size={11} color="#D97706" />
+                  <Text className="text-[11px] font-black text-amber-900">
+                    {detailedRatings?.averageRating || store.rating}
+                  </Text>
+                </View>
+              ) : (
+                <Text className="text-[11px] font-semibold text-gray-400">
+                  No ratings yet
                 </Text>
-              </View>
+              )}
             </View>
 
-            {detailedRatings ? (
+            {detailedRatings && detailedRatings.totalReviews > 0 ? (
               <Text className="text-xs text-gray-600 font-medium mb-3">
                 {detailedRatings.positivePercentage}% positive sentiment across {detailedRatings.totalReviews} verified foodie orders.
               </Text>
             ) : (
-              <Text className="text-xs text-gray-600 font-medium mb-3">
-                100% recommended dining spot by Mati locals & visitors.
+              <Text className="text-xs text-gray-500 font-medium mb-3">
+                No ratings yet. Sentiment will appear once customers rate this store.
               </Text>
             )}
 

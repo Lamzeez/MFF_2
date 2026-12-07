@@ -67,7 +67,7 @@ export function computeRatingSummary(ratings: number[]): RatingSummary {
   const valid = ratings.filter((r) => typeof r === "number" && r >= 1 && r <= 5);
   if (valid.length === 0) {
     return {
-      averageRating: 5.0,
+      averageRating: 0,
       totalReviews: 0,
     };
   }
@@ -354,7 +354,7 @@ export function computeStoreDetailedRatingSummary(ratings: number[]): StoreDetai
   };
 
   const positiveCount = starCounts[5] + starCounts[4];
-  const positivePercentage = total > 0 ? Math.round((positiveCount / total) * 100) : 100;
+  const positivePercentage = total > 0 ? Math.round((positiveCount / total) * 100) : 0;
   const summary = computeRatingSummary(valid);
 
   return {
