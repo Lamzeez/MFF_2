@@ -123,9 +123,9 @@ export function getSubscriptionTierTheme(tier: StoreSubscriptionTier): Subscript
       badgeBgHex: "#FFF7ED",
       badgeBorderHex: "#FDBA74",
       badgeTextHex: "#EA5410",
-      cardBorderHex: "#FDBA74",
+      cardBorderHex: "#FB923C",
       cardActiveBorderHex: "#EA5410",
-      cardHeaderBgHex: "#FFF7ED",
+      cardHeaderBgHex: "#FED7AA",
       cardHeaderBorderHex: "#EA5410",
       actionButtonBgHex: "#EA5410",
     };

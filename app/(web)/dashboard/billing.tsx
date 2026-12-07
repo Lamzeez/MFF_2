@@ -204,9 +204,22 @@ export default function StoreBilling() {
         );
         if (pendingInvoices.length > 0) {
           const latestPending = pendingInvoices[0];
-          verifyStoreSubscriptionPayment(latestPending.paymongo_checkout_session_id!)
+          const pendingSessionId = latestPending.paymongo_checkout_session_id!;
+          verifyStoreSubscriptionPayment(pendingSessionId)
             .then((res) => {
               if (res.success && res.status === "paid") {
+                if (processedSessionRef.current !== pendingSessionId) {
+                  processedSessionRef.current = pendingSessionId;
+                  const confirmedTier =
+                    res.data?.store_subscription_tier ||
+                    latestPending.plan_tier ||
+                    "Selected";
+                  const method = formatPaymentMethodLabel(res.paymentMethod, true);
+                  setPaymentSuccessMessage(
+                    `₱${res.data?.amount || latestPending.amount || 0} via ${method} confirmed. Your store is now active on the ${String(confirmedTier).toUpperCase()} Plan.`
+                  );
+                  setShowPaymentSuccessModal(true);
+                }
                 void Promise.all([
                   fetchStoreById(targetStoreId),
                   fetchStoreSubscriptionInvoices(targetStoreId),
@@ -278,6 +291,23 @@ export default function StoreBilling() {
       );
       if (pendingInv?.paymongo_checkout_session_id) {
         sessionId = pendingInv.paymongo_checkout_session_id;
+      } else {
+        const latestPaidInv = invoices.find(
+          (inv) => inv.status === "paid" && inv.paymongo_checkout_session_id
+        );
+        if (
+          latestPaidInv?.paymongo_checkout_session_id &&
+          processedSessionRef.current !== latestPaidInv.paymongo_checkout_session_id
+        ) {
+          processedSessionRef.current = latestPaidInv.paymongo_checkout_session_id;
+          const method = formatPaymentMethodLabel(latestPaidInv.payment_method, true);
+          const paidTier = latestPaidInv.plan_tier || storeProfile?.subscription_tier || "Selected";
+          setPaymentSuccessMessage(
+            `₱${latestPaidInv.amount || 0} via ${method} confirmed. Your store is now active on the ${String(paidTier).toUpperCase()} Plan.`
+          );
+          setShowPaymentSuccessModal(true);
+          return;
+        }
       }
     }
 
