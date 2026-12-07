@@ -668,9 +668,11 @@ export default function StoreProfile() {
     setIsEditing(false);
   };
 
+  const effectiveGalleryTier = isTemporarilyOffline
+    ? "basic"
+    : normalizeSubscriptionTier(subscriptionTier);
   const galleryLimit =
-    getSubscriptionTierDefinition(normalizeSubscriptionTier(subscriptionTier))
-      .maxGalleryPhotos ?? 3;
+    getSubscriptionTierDefinition(effectiveGalleryTier).maxGalleryPhotos ?? 3;
 
   const handlePickGalleryPhoto = async () => {
     if (!storeId || uploadingGallery) return;
@@ -891,8 +893,8 @@ export default function StoreProfile() {
                       : isGracePeriod
                         ? "bg-amber-600"
                         : isStoreOpen
-                          ? "bg-gray-900/90"
-                          : "bg-gray-700/90"
+                          ? "bg-emerald-600"
+                          : "bg-gray-900"
                   }`}
                 >
                   <Text className="text-[10px] font-bold uppercase tracking-wider text-white">
@@ -1046,7 +1048,11 @@ export default function StoreProfile() {
                   Store Gallery
                 </Text>
                 <Text className="text-[11px] text-gray-500 mt-0.5">
-                  {galleryUrls.length} / {galleryLimit} photos used ({normalizeSubscriptionTier(subscriptionTier).toUpperCase()} Plan)
+                  {galleryUrls.length} / {galleryLimit} photos used (
+                  {isTemporarilyOffline
+                    ? "Plan Expired · Basic Limit"
+                    : `${effectiveGalleryTier.toUpperCase()} Plan`}
+                  )
                 </Text>
               </View>
 
@@ -1078,6 +1084,19 @@ export default function StoreProfile() {
               </View>
             </View>
 
+            {galleryUrls.length > galleryLimit ? (
+              <View className="mb-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 flex-row items-center justify-between gap-2">
+                <Text className="text-[11px] text-amber-900 flex-1 leading-4">
+                  You have {galleryUrls.length} saved photos, but only the first {galleryLimit} are visible to customers on your current plan. Renew or upgrade to restore all photos, or remove extras.
+                </Text>
+                <Link href="/(web)/dashboard/billing" asChild>
+                  <Pressable className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 shrink-0 cursor-pointer">
+                    <Text className="text-[10px] font-bold text-white">Renew / Upgrade</Text>
+                  </Pressable>
+                </Link>
+              </View>
+            ) : null}
+
             {galleryUrls.length === 0 ? (
               <View className="py-7 rounded-xl border border-dashed border-gray-200 bg-gray-50 items-center justify-center px-4">
                 <Ionicons name="images-outline" size={24} color="#9CA3AF" />
@@ -1090,32 +1109,42 @@ export default function StoreProfile() {
               </View>
             ) : (
               <View className="flex-row flex-wrap gap-2.5">
-                {galleryUrls.slice(0, galleryLimit).map((url, idx) => (
-                  <View
-                    key={`${url}-${idx}`}
-                    style={{ width: 96, height: 96 }}
-                    className="relative rounded-xl overflow-hidden border border-gray-200 bg-gray-100"
-                  >
-                    <Pressable
-                      onPress={() => setGalleryPreviewIndex(idx)}
-                      className="w-full h-full cursor-pointer"
+                {galleryUrls.map((url, idx) => {
+                  const isHiddenByPlan = idx >= galleryLimit;
+                  return (
+                    <View
+                      key={`${url}-${idx}`}
+                      style={{ width: 96, height: 96 }}
+                      className={`relative rounded-xl overflow-hidden border bg-gray-100 ${
+                        isHiddenByPlan ? "border-amber-300 opacity-75" : "border-gray-200"
+                      }`}
                     >
-                      <Image
-                        source={{ uri: url }}
-                        style={{ width: "100%", height: "100%" }}
-                        resizeMode="cover"
-                      />
-                    </Pressable>
-                    <Pressable
-                      onPress={() => void handleRemoveGalleryPhoto(idx)}
-                      disabled={uploadingGallery}
-                      accessibilityLabel="Remove gallery photo"
-                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 items-center justify-center cursor-pointer"
-                    >
-                      <Ionicons name="close" size={12} color="white" />
-                    </Pressable>
-                  </View>
-                ))}
+                      <Pressable
+                        onPress={() => setGalleryPreviewIndex(idx)}
+                        className="w-full h-full cursor-pointer"
+                      >
+                        <Image
+                          source={{ uri: url }}
+                          style={{ width: "100%", height: "100%" }}
+                          resizeMode="cover"
+                        />
+                      </Pressable>
+                      {isHiddenByPlan ? (
+                        <View className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-amber-600">
+                          <Text className="text-[9px] font-bold text-white">Hidden</Text>
+                        </View>
+                      ) : null}
+                      <Pressable
+                        onPress={() => void handleRemoveGalleryPhoto(idx)}
+                        disabled={uploadingGallery}
+                        accessibilityLabel="Remove gallery photo"
+                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 items-center justify-center cursor-pointer"
+                      >
+                        <Ionicons name="close" size={12} color="white" />
+                      </Pressable>
+                    </View>
+                  );
+                })}
               </View>
             )}
           </View>

@@ -589,11 +589,16 @@ export default function StoreProfileScreen() {
               "gallery_urls" in store && Array.isArray((store as LiveStoreProfile).gallery_urls)
                 ? ((store as LiveStoreProfile).gallery_urls || []).filter(Boolean)
                 : [];
-            const tier = normalizeSubscriptionTier(
-              "subscription_tier" in store
-                ? (store as LiveStoreProfile).subscription_tier
-                : "basic"
-            );
+            const isExpired =
+              "subscription_status" in store &&
+              (store as LiveStoreProfile).subscription_status === "expired";
+            const tier = isExpired
+              ? "basic"
+              : normalizeSubscriptionTier(
+                  "subscription_tier" in store
+                    ? (store as LiveStoreProfile).subscription_tier
+                    : "basic"
+                );
             const limit = getSubscriptionTierDefinition(tier).maxGalleryPhotos ?? 3;
             const visibleGallery = rawGallery.slice(0, limit);
             if (visibleGallery.length === 0) return null;
@@ -1311,11 +1316,17 @@ export default function StoreProfileScreen() {
           store && "gallery_urls" in store && Array.isArray((store as LiveStoreProfile).gallery_urls)
             ? ((store as LiveStoreProfile).gallery_urls || []).filter(Boolean)
             : [];
-        const tier = normalizeSubscriptionTier(
-          store && "subscription_tier" in store
-            ? (store as LiveStoreProfile).subscription_tier
-            : "basic"
-        );
+        const isExpired =
+          Boolean(store) &&
+          "subscription_status" in store! &&
+          (store as LiveStoreProfile).subscription_status === "expired";
+        const tier = isExpired
+          ? "basic"
+          : normalizeSubscriptionTier(
+              store && "subscription_tier" in store
+                ? (store as LiveStoreProfile).subscription_tier
+                : "basic"
+            );
         const limit = getSubscriptionTierDefinition(tier).maxGalleryPhotos ?? 3;
         const visibleGallery = rawGallery.slice(0, limit);
         const activeUrl =
