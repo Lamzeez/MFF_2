@@ -94,7 +94,7 @@ export default function VerificationPending() {
         ? "Approved & Live"
         : needsRevision
           ? "Revision Requested"
-          : "Under Admin Review...";
+          : "Under Review...";
 
   const liveBadgeLabel = checking
     ? "Updating..."
@@ -111,7 +111,7 @@ export default function VerificationPending() {
       : isApproved
         ? "Your store application has been approved! Redirecting you to your Merchant Dashboard..."
         : needsRevision
-          ? "An administrator reviewed your application and requested updates below. Your existing details are saved — edit only what is needed and resubmit."
+          ? "Your application has been reviewed and requires the updates below. Your existing details are saved — edit only what is needed and resubmit."
           : "Your store details and business permit are under review. You can track the progress of your application here.";
 
   return (
@@ -366,7 +366,7 @@ export default function VerificationPending() {
               <View className="flex-row items-center gap-1.5 mb-1">
                 <Ionicons name="information-circle-outline" size={14} color="#B45309" />
                 <Text className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
-                  Requested Changes from Admin
+                  Requested Changes
                 </Text>
               </View>
               <Text className="text-xs text-amber-900 leading-relaxed whitespace-pre-wrap">

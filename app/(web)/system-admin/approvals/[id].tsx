@@ -291,8 +291,9 @@ export default function StoreApplicationReviewPage() {
 
         <Pressable
           onPress={() => router.push("/(web)/system-admin/approvals")}
-          className="self-start px-3 py-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 mb-3 shadow-2xs cursor-pointer"
+          className="self-start flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 mb-3 shadow-2xs cursor-pointer"
         >
+          <Ionicons name="arrow-back" size={14} color="#374151" />
           <Text className="text-xs font-semibold text-gray-700">
             Back to Applications
           </Text>
@@ -536,122 +537,125 @@ export default function StoreApplicationReviewPage() {
         </View>
 
         {/* Balanced 2-Column Metadata Grid */}
-        <View className="flex-col lg:flex-row gap-5 mb-5">
-          {/* Store Information */}
-          <View className="flex-1 bg-white border border-gray-200/90 rounded-2xl p-5 gap-4 shadow-2xs">
-            <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-              Store Information
-            </Text>
-
-            <View>
-              <Text className="text-[10px] font-semibold text-gray-400 uppercase">
-                Categories
+        {/* Single Container for Store Details */}
+        <View className="bg-white border border-gray-200/90 rounded-2xl p-6 shadow-2xs mb-5">
+          <View className="flex-col lg:flex-row gap-6">
+            {/* Store Information */}
+            <View className="flex-1 gap-4">
+              <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+                Store Information
               </Text>
-              <View className="flex-row flex-wrap gap-1.5 mt-1.5">
-                {displayCategories.map((cat) => (
-                  <View
-                    key={cat}
-                    className="px-2.5 py-1 rounded-md bg-orange-50/70 border border-orange-200/80"
-                  >
-                    <Text className="text-xs font-semibold text-[#EA5410]">
-                      {cat}
-                    </Text>
-                  </View>
-                ))}
+
+              <View>
+                <Text className="text-[10px] font-semibold text-gray-400 uppercase">
+                  Categories
+                </Text>
+                <View className="flex-row flex-wrap gap-1.5 mt-1.5">
+                  {displayCategories.map((cat) => (
+                    <View
+                      key={cat}
+                      className="px-2.5 py-1 rounded-md bg-orange-50/70 border border-orange-200/80"
+                    >
+                      <Text className="text-xs font-semibold text-[#EA5410]">
+                        {cat}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+
+              <View>
+                <Text className="text-[10px] font-semibold text-gray-400 uppercase">
+                  Store Contact Phone
+                </Text>
+                <Text className="text-sm font-semibold text-gray-800 mt-0.5">
+                  {displayPhone || "Not provided"}
+                </Text>
+              </View>
+
+              <View>
+                <Text className="text-[10px] font-semibold text-gray-400 uppercase">
+                  Operating Hours
+                </Text>
+                <Text className="text-sm font-semibold text-gray-800 mt-0.5">
+                  {displayHours || "Not specified"}
+                </Text>
               </View>
             </View>
 
-            <View>
-              <Text className="text-[10px] font-semibold text-gray-400 uppercase">
-                Store Contact Phone
+            {/* Owner & Location Verification */}
+            <View className="flex-1 gap-4 lg:border-l lg:border-gray-100 lg:pl-6 pt-4 lg:pt-0 border-t lg:border-t-0 border-gray-100">
+              <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+                Owner & Location Verification
               </Text>
-              <Text className="text-sm font-semibold text-gray-800 mt-0.5">
-                {displayPhone || "Not provided"}
-              </Text>
-            </View>
 
-            <View>
-              <Text className="text-[10px] font-semibold text-gray-400 uppercase">
-                Operating Hours
-              </Text>
-              <Text className="text-sm font-semibold text-gray-800 mt-0.5">
-                {displayHours || "Not specified"}
-              </Text>
-            </View>
-          </View>
-
-          {/* Owner & Location Verification */}
-          <View className="flex-1 bg-white border border-gray-200/90 rounded-2xl p-5 gap-4 shadow-2xs">
-            <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-              Owner & Location Verification
-            </Text>
-
-            <View>
-              <Text className="text-[10px] font-semibold text-gray-400 uppercase">
-                Owner Account
-              </Text>
-              <Text className="text-sm font-bold text-gray-900 mt-0.5">
-                {store.owner_name || "Owner details unavailable"}
-              </Text>
-              {store.owner_email ? (
-                <Text className="text-xs text-gray-600 font-mono mt-0.5">
-                  {store.owner_email}
+              <View>
+                <Text className="text-[10px] font-semibold text-gray-400 uppercase">
+                  Owner Account
                 </Text>
-              ) : null}
-            </View>
-
-            <View>
-              <Text className="text-[10px] font-semibold text-gray-400 uppercase">
-                Barangay & Street Address
-              </Text>
-              <Text className="text-sm font-semibold text-gray-900 mt-0.5">
-                {displayBarangay || "Mati City"}
-              </Text>
-              <Text className="text-xs text-gray-700 mt-0.5 leading-relaxed">
-                {displayAddress}
-              </Text>
-            </View>
-
-            <View>
-              <Text className="text-[10px] font-semibold text-gray-400 uppercase">
-                Map Pin Coordinates
-              </Text>
-              {typeof displayLat === "number" &&
-              typeof displayLng === "number" ? (
-                <View className="mt-1 gap-2">
-                  <Text className="text-xs font-mono text-gray-700">
-                    {displayLat.toFixed(6)}, {displayLng.toFixed(6)}
+                <Text className="text-sm font-bold text-gray-900 mt-0.5">
+                  {store.owner_name || "Owner details unavailable"}
+                </Text>
+                {store.owner_email ? (
+                  <Text className="text-xs text-gray-600 font-mono mt-0.5">
+                    {store.owner_email}
                   </Text>
-                  <Pressable
-                    onPress={() =>
-                      openExternalUrl(
-                        `https://www.openstreetmap.org/?mlat=${displayLat}&mlon=${displayLng}#map=17/${displayLat}/${displayLng}`
-                      )
-                    }
-                    className="self-start px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:bg-gray-100 flex-row items-center gap-1.5 cursor-pointer"
-                  >
-                    <Text className="text-xs font-semibold text-[#EA5410]">
-                      View Pin on OpenStreetMap
-                    </Text>
-                  </Pressable>
-                </View>
-              ) : (
-                <Text className="text-xs text-gray-400 italic mt-0.5">
-                  Coordinates not recorded
+                ) : null}
+              </View>
+
+              <View>
+                <Text className="text-[10px] font-semibold text-gray-400 uppercase">
+                  Barangay & Street Address
                 </Text>
-              )}
+                <Text className="text-sm font-semibold text-gray-900 mt-0.5">
+                  {displayBarangay || "Mati City"}
+                </Text>
+                <Text className="text-xs text-gray-700 mt-0.5 leading-relaxed">
+                  {displayAddress}
+                </Text>
+              </View>
+
+              <View>
+                <Text className="text-[10px] font-semibold text-gray-400 uppercase">
+                  Map Pin Coordinates
+                </Text>
+                {typeof displayLat === "number" &&
+                typeof displayLng === "number" ? (
+                  <View className="mt-1 gap-2">
+                    <Text className="text-xs font-mono text-gray-700">
+                      {displayLat.toFixed(6)}, {displayLng.toFixed(6)}
+                    </Text>
+                    <Pressable
+                      onPress={() =>
+                        openExternalUrl(
+                          `https://www.openstreetmap.org/?mlat=${displayLat}&mlon=${displayLng}#map=17/${displayLat}/${displayLng}`
+                        )
+                      }
+                      className="self-start px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:bg-gray-100 flex-row items-center gap-1.5 cursor-pointer"
+                    >
+                      <Text className="text-xs font-semibold text-[#EA5410]">
+                        View Pin on OpenStreetMap
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <Text className="text-xs text-gray-400 italic mt-0.5">
+                    Coordinates not recorded
+                  </Text>
+                )}
+              </View>
             </View>
           </View>
-        </View>
 
-        {/* Full-Width Store Description & Specialty Card */}
-        <View className="bg-white border border-gray-200/90 rounded-2xl p-5 shadow-2xs">
-          <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">
-            Store Description & Specialty
-          </Text>
-          <Text className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">
-            {displayDescription || "No description provided."}
-          </Text>
+          {/* Store Description & Specialty */}
+          <View className="border-t border-gray-100 pt-5 mt-5">
+            <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">
+              Store Description & Specialty
+            </Text>
+            <Text className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">
+              {displayDescription || "No description provided."}
+            </Text>
+          </View>
         </View>
 
         {/* Application History & Audit Log */}

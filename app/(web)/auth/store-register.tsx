@@ -1544,7 +1544,7 @@ export default function StoreRegister() {
               <View className="flex-row items-center gap-1.5 mb-1">
                 <Ionicons name="create-outline" size={14} color="#B45309" />
                 <Text className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
-                  Requested Changes from Admin
+                  Requested Changes
                 </Text>
               </View>
               <Text className="text-xs text-amber-900 leading-relaxed whitespace-pre-wrap">
