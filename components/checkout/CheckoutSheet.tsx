@@ -240,20 +240,20 @@ export function CheckoutSheet({
           subscribedAt: data.subscribed_at,
         });
         if (subSummary.isTemporarilyOffline) {
-          setStoreClosedNotice(
-            `${data.name || "This store"} is temporarily unavailable for online orders (subscription expired).`
-          );
+          setStoreClosedNotice("Temporarily unavailable (subscription expired).");
           return;
         }
         if (data.is_open === false) {
-          setStoreClosedNotice(`${data.name || "This store"} is currently closed and not accepting orders.`);
+          setStoreClosedNotice("Store is currently closed.");
           return;
         }
         if (data.operating_hours) {
           const hoursEval = isStoreCurrentlyOpen(data.operating_hours);
           if (!hoursEval.isOpen) {
             setStoreClosedNotice(
-              `${data.name || "This store"} is currently closed (${hoursEval.message || "outside operating hours"}).`
+              hoursEval.opensAt && hoursEval.closesAt
+                ? `Closed · Hours: ${hoursEval.opensAt} – ${hoursEval.closesAt}`
+                : "Store is currently closed."
             );
             return;
           }
@@ -570,12 +570,14 @@ export function CheckoutSheet({
     onClose();
   };
 
+  const isStoreClosed = Boolean(storeClosedNotice);
+
   return (
-    <BottomSheetModal visible={visible} onClose={handleClose} heightPercent={0.88}>
+    <BottomSheetModal visible={visible} onClose={handleClose} heightPercent={0.85}>
       {({ handleDismiss }) => (
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : undefined}
-          className="flex-1 bg-white p-5 flex-col"
+          className="flex-1 bg-white p-4 flex-col"
         >
           {/* Visual Drag Handle Pill */}
           <View className="w-12 h-1.5 rounded-full bg-gray-300 self-center mb-3" />
@@ -729,9 +731,11 @@ export function CheckoutSheet({
                 <Text className="text-xs font-bold text-gray-700 mb-1.5">
                   Fulfillment Method *
                 </Text>
-                <View className="flex-row gap-2 mb-3">
+                <View className="flex-row gap-2 mb-2.5">
                   <Pressable
+                    disabled={isStoreClosed}
                     onPress={() => {
+                      if (isStoreClosed) return;
                       if (!storeDeliveryEnabled) {
                         showError(
                           "Counter Pickup Only",
@@ -763,9 +767,9 @@ export function CheckoutSheet({
                       }
                       setFulfillment("delivery");
                     }}
-                    className={`flex-1 p-2.5 rounded-xl border flex-row items-center gap-2 ${
-                      !canUseDelivery
-                        ? "bg-gray-100 border-gray-200 opacity-60"
+                    className={`flex-1 p-2 rounded-xl border flex-row items-center gap-2 ${
+                      isStoreClosed || !canUseDelivery
+                        ? "bg-gray-100 border-gray-200 opacity-50"
                         : fulfillment === "delivery"
                         ? "bg-orange-50/80 border-[#EA5410]"
                         : "bg-gray-50 border-gray-200"
@@ -773,25 +777,31 @@ export function CheckoutSheet({
                   >
                     <View
                       className={`w-7 h-7 rounded-lg items-center justify-center ${
-                        fulfillment === "delivery" && canUseDelivery ? "bg-orange-100" : "bg-gray-100"
+                        !isStoreClosed && fulfillment === "delivery" && canUseDelivery
+                          ? "bg-orange-100"
+                          : "bg-gray-100"
                       }`}
                     >
                       <Ionicons
                         name="bicycle"
-                        size={16}
-                        color={fulfillment === "delivery" && canUseDelivery ? "#EA5410" : "#6B7280"}
+                        size={15}
+                        color={!isStoreClosed && fulfillment === "delivery" && canUseDelivery ? "#EA5410" : "#6B7280"}
                       />
                     </View>
                     <View className="flex-1">
                       <Text
                         className={`text-xs font-black ${
-                          fulfillment === "delivery" && canUseDelivery ? "text-gray-900" : "text-gray-700"
+                          !isStoreClosed && fulfillment === "delivery" && canUseDelivery
+                            ? "text-gray-900"
+                            : "text-gray-700"
                         }`}
                       >
                         COD Delivery
                       </Text>
                       <Text className="text-[9px] text-gray-500" numberOfLines={1}>
-                        {!storeDeliveryEnabled
+                        {isStoreClosed
+                          ? "Unavailable"
+                          : !storeDeliveryEnabled
                           ? "Pickup only"
                           : noRidersOnline
                           ? "No riders online"
@@ -803,22 +813,27 @@ export function CheckoutSheet({
                   </Pressable>
 
                   <Pressable
-                    onPress={() => setFulfillment("pickup")}
-                    className={`flex-1 px-2 py-2.5 rounded-xl border flex-row items-center gap-1.5 ${
-                      fulfillment === "pickup"
+                    disabled={isStoreClosed}
+                    onPress={() => {
+                      if (!isStoreClosed) setFulfillment("pickup");
+                    }}
+                    className={`flex-1 px-2 py-2 rounded-xl border flex-row items-center gap-1.5 ${
+                      isStoreClosed
+                        ? "bg-gray-100 border-gray-200 opacity-50"
+                        : fulfillment === "pickup"
                         ? "bg-orange-50/80 border-[#EA5410]"
                         : "bg-gray-50 border-gray-200"
                     }`}
                   >
                     <View
                       className={`w-7 h-7 rounded-lg items-center justify-center shrink-0 ${
-                        fulfillment === "pickup" ? "bg-orange-100" : "bg-gray-100"
+                        !isStoreClosed && fulfillment === "pickup" ? "bg-orange-100" : "bg-gray-100"
                       }`}
                     >
                       <Ionicons
                         name="bag-handle"
                         size={15}
-                        color={fulfillment === "pickup" ? "#EA5410" : "#6B7280"}
+                        color={!isStoreClosed && fulfillment === "pickup" ? "#EA5410" : "#6B7280"}
                       />
                     </View>
                     <View className="flex-1 min-w-0">
@@ -827,53 +842,62 @@ export function CheckoutSheet({
                         adjustsFontSizeToFit
                         minimumFontScale={0.85}
                         className={`text-xs font-black ${
-                          fulfillment === "pickup" ? "text-gray-900" : "text-gray-700"
+                          !isStoreClosed && fulfillment === "pickup" ? "text-gray-900" : "text-gray-700"
                         }`}
                       >
                         Self-Pickup
                       </Text>
-                      <Text className="text-[9px] text-gray-500" numberOfLines={1}>Pick up (Free)</Text>
+                      <Text className="text-[9px] text-gray-500" numberOfLines={1}>
+                        {isStoreClosed ? "Unavailable" : "Free"}
+                      </Text>
                     </View>
                   </Pressable>
 
                   <Pressable
-                    onPress={() => setFulfillment("dine_in")}
-                    className={`flex-1 p-2.5 rounded-xl border flex-row items-center gap-2 ${
-                      fulfillment === "dine_in"
+                    disabled={isStoreClosed}
+                    onPress={() => {
+                      if (!isStoreClosed) setFulfillment("dine_in");
+                    }}
+                    className={`flex-1 p-2 rounded-xl border flex-row items-center gap-2 ${
+                      isStoreClosed
+                        ? "bg-gray-100 border-gray-200 opacity-50"
+                        : fulfillment === "dine_in"
                         ? "bg-orange-50/80 border-[#EA5410]"
                         : "bg-gray-50 border-gray-200"
                     }`}
                   >
                     <View
                       className={`w-7 h-7 rounded-lg items-center justify-center ${
-                        fulfillment === "dine_in" ? "bg-orange-100" : "bg-gray-100"
+                        !isStoreClosed && fulfillment === "dine_in" ? "bg-orange-100" : "bg-gray-100"
                       }`}
                     >
                       <Ionicons
                         name="restaurant"
-                        size={16}
-                        color={fulfillment === "dine_in" ? "#EA5410" : "#6B7280"}
+                        size={15}
+                        color={!isStoreClosed && fulfillment === "dine_in" ? "#EA5410" : "#6B7280"}
                       />
                     </View>
                     <View className="flex-1">
                       <Text
                         className={`text-xs font-black ${
-                          fulfillment === "dine_in" ? "text-gray-900" : "text-gray-700"
+                          !isStoreClosed && fulfillment === "dine_in" ? "text-gray-900" : "text-gray-700"
                         }`}
                       >
                         Dine-In
                       </Text>
-                      <Text className="text-[9px] text-gray-500">Eat at store</Text>
+                      <Text className="text-[9px] text-gray-500" numberOfLines={1}>
+                        {isStoreClosed ? "Unavailable" : "Eat at store"}
+                      </Text>
                     </View>
                   </Pressable>
                 </View>
 
                 {/* Live Rider Availability / Radius / Distance Fee Info Banner */}
-                {noRidersOnline ? (
-                  <View className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 mb-3 flex-row items-center gap-2">
-                    <Ionicons name="alert-circle-outline" size={15} color="#B45309" />
+                {isStoreClosed ? null : noRidersOnline ? (
+                  <View className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 mb-2.5 flex-row items-center gap-2">
+                    <Ionicons name="alert-circle-outline" size={14} color="#B45309" />
                     <Text className="text-[11px] font-semibold text-amber-900 flex-1">
-                      No delivery riders are online right now. Self-Pickup is ready.
+                      No riders online — Pickup & Dine-In available.
                     </Text>
                   </View>
                 ) : outsideDeliveryRadius ? (
@@ -1004,15 +1028,11 @@ export function CheckoutSheet({
                   )}
                 </View>
 
-                {/* Multi-Item Checkout Summary: (Food Subtotal + Delivery Fee - Discount = Total) */}
-                <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl mb-4">
-                  <Text className="text-[9px] font-black text-[#EA5410] uppercase tracking-wider mb-2">
-                    Food Subtotal + Delivery Fee - Discount = Total
-                  </Text>
-
+                {/* Checkout Summary */}
+                <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl mb-3">
                   <View className="flex-row justify-between mb-1">
                     <Text className="text-xs text-gray-600 font-medium">
-                      Food Subtotal ({effectiveTotalCount} {effectiveTotalCount > 1 ? "items" : "item"})
+                      Subtotal ({effectiveTotalCount} {effectiveTotalCount > 1 ? "items" : "item"})
                     </Text>
                     <Text className="text-xs font-bold text-gray-900">₱{foodSubtotal}.00</Text>
                   </View>
@@ -1034,27 +1054,19 @@ export function CheckoutSheet({
                     </View>
                   )}
                   <View className="flex-row justify-between pt-2 border-t border-gray-200 items-center">
-                    <View>
-                      <Text className="text-xs font-black text-gray-900 uppercase tracking-wider">
-                        Estimated Total
-                      </Text>
-                      <Text className="text-[9px] text-gray-400 font-medium">
-                        (₱{foodSubtotal} + ₱{deliveryFee}{discount > 0 ? ` - ₱${discount}` : ""})
-                      </Text>
-                    </View>
-                    <Text className="text-lg font-black text-[#EA5410]">₱{total}.00</Text>
+                    <Text className="text-xs font-black text-gray-900 uppercase tracking-wider">
+                      Total
+                    </Text>
+                    <Text className="text-base font-black text-[#EA5410]">₱{total}.00</Text>
                   </View>
                 </View>
 
                 {storeClosedNotice && (
-                  <View className="bg-red-50 border border-red-200 p-3 rounded-xl mb-3 flex-row items-center gap-2.5">
-                    <Ionicons name="time-outline" size={18} color="#DC2626" />
-                    <View className="flex-1">
-                      <Text className="text-xs font-bold text-red-900">Store Currently Closed</Text>
-                      <Text className="text-[11px] text-red-700 leading-4 mt-0.5">
-                        {storeClosedNotice}
-                      </Text>
-                    </View>
+                  <View className="bg-red-50 border border-red-200 px-3 py-2 rounded-xl mb-2.5 flex-row items-center gap-2">
+                    <Ionicons name="time-outline" size={16} color="#DC2626" />
+                    <Text className="text-[11px] font-semibold text-red-800 flex-1">
+                      {storeClosedNotice}
+                    </Text>
                   </View>
                 )}
 

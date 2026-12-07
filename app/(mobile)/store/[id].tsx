@@ -23,7 +23,7 @@ import { useCart } from "../../../context/CartContext";
 import { usePrompt } from "../../../context/PromptContext";
 
 const mffLogo = require("../../../assets/logo.jpg");
-const defaultStoreCover = require("../../../assets/restaurant_default_cover.webp");
+const defaultStoreCover = require("../../../assets/restaurant_default_cover_2.png");
 import { RestaurantProfile, FoodItem } from "../../../types/restaurant";
 import { MATI_RESTAURANTS_DATA } from "../../../mock/restaurants";
 import { FOOD_ITEMS } from "../../../mock/dishes";
@@ -54,7 +54,7 @@ import MatiInteractiveMap from "../../../components/map/MatiInteractiveMap";
 import { isStoreCurrentlyOpen, MATI_CITY_HALL_COORDS } from "../../../lib/geo-serviceability";
 
 export default function StoreProfileScreen() {
-  const params = useLocalSearchParams<{ id?: string; name?: string }>();
+  const params = useLocalSearchParams<{ id?: string; name?: string; dishId?: string }>();
   const router = useRouter();
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
@@ -81,6 +81,7 @@ export default function StoreProfileScreen() {
   const [guestGateAction, setGuestGateAction] = useState<string>("order food or reserve tables");
   const [ratingDish, setRatingDish] = useState<FoodItem | null>(null);
   const [viewingGalleryDish, setViewingGalleryDish] = useState<FoodItem | null>(null);
+  const handledInitialDishRef = useRef<string | null>(null);
   const [viewingStorePhotoIndex, setViewingStorePhotoIndex] = useState<number | null>(null);
   const galleryFlatListRef = useRef<FlatList<string> | null>(null);
   const [purchasedMenuItemIds, setPurchasedMenuItemIds] = useState<Set<string>>(new Set());
@@ -174,6 +175,20 @@ export default function StoreProfileScreen() {
       unsubMenu();
     };
   }, [params.id, params.name]);
+
+  useEffect(() => {
+    const targetDishId = params.dishId;
+    if (!targetDishId || handledInitialDishRef.current === targetDishId || menuItems.length === 0) {
+      return;
+    }
+    const found = menuItems.find(
+      (item) => item.id === targetDishId || item.menuItemId === targetDishId
+    );
+    if (found) {
+      handledInitialDishRef.current = targetDishId;
+      setViewingGalleryDish(found);
+    }
+  }, [params.dishId, menuItems]);
 
   // Categories extracted from store's registered categories and added menu items
   const menuCategories = useMemo(() => {

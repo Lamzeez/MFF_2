@@ -78,7 +78,7 @@ import {
 } from "../../../lib/merchant-validation";
 import type { StoreSubscriptionTier } from "../../../types/restaurant";
 
-const defaultStoreCover = require("../../../assets/restaurant_default_cover.webp");
+const defaultStoreCover = require("../../../assets/restaurant_default_cover_2.png");
 
 function normalizeStoredTimeSlot(raw: string): string {
   const trimmed = raw.trim().toUpperCase().replace(/\s+/g, " ");

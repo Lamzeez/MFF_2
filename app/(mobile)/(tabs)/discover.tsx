@@ -76,7 +76,7 @@ import { StoreQrScannerModal } from "../../../components/qr/StoreQrScannerModal"
 import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
 
 const mffLogo = require("../../../assets/logo.jpg");
-const defaultStoreCover = require("../../../assets/restaurant_default_cover.webp");
+const defaultStoreCover = require("../../../assets/restaurant_default_cover_2.png");
 
 const HOME_CATEGORIES = ["All", ...STORE_CUISINE_OPTIONS] as const;
 
@@ -344,6 +344,20 @@ export default function MobileHomeScreen() {
     router.push({
       pathname: "/(mobile)/store/[id]",
       params: { id: targetId, name: restaurantName },
+    });
+  };
+
+  // Open Store Profile focused on a specific Featured Dish modal
+  const handleOpenFeaturedDish = (dish: FoodItem) => {
+    const resto = restaurants[dish.store];
+    const targetId = dish.storeId || resto?.id || resto?.slug || encodeURIComponent(dish.store);
+    router.push({
+      pathname: "/(mobile)/store/[id]",
+      params: {
+        id: targetId,
+        name: dish.store,
+        dishId: dish.menuItemId || dish.id,
+      },
     });
   };
 
@@ -1159,7 +1173,7 @@ export default function MobileHomeScreen() {
                 {trendingDishes.map((dish) => (
                   <Pressable
                     key={dish.menuItemId || dish.id}
-                    onPress={() => handleOpenCheckout(dish)}
+                    onPress={() => handleOpenFeaturedDish(dish)}
                     className="w-40 mr-3 bg-white rounded-2xl border border-gray-200 overflow-hidden active:opacity-95 cursor-pointer"
                   >
                     <View
