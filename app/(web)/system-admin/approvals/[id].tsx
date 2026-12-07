@@ -70,8 +70,6 @@ export default function StoreApplicationReviewPage() {
   const [history, setHistory] = useState<StoreApplicationHistoryItem[]>([]);
   const [selectedSnapshotEntry, setSelectedSnapshotEntry] =
     useState<StoreApplicationHistoryItem | null>(null);
-  const [compareVersionId, setCompareVersionId] = useState<string | null>(null);
-  const [showComparePanel, setShowComparePanel] = useState(false);
   const scrollViewRef = useRef<ScrollView>(null);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
@@ -103,12 +101,6 @@ export default function StoreApplicationReviewPage() {
       setStore(match);
       setRevisionMeta(revMeta);
       setHistory(historyRows);
-      const submissions = historyRows.filter(
-        (h) => h.event_type === "submitted" || h.event_type === "resubmitted"
-      );
-      if (submissions.length >= 2) {
-        setCompareVersionId((prev) => prev || submissions[1].id);
-      }
     } catch (err: unknown) {
       setBanner({
         type: "error",
@@ -295,14 +287,18 @@ export default function StoreApplicationReviewPage() {
             <View className="flex-row items-center gap-2 flex-1 min-w-[220px]">
               <Ionicons name="time-outline" size={16} color="#4338CA" />
               <Text className="text-xs font-semibold text-indigo-900 flex-1">
-                Viewing Historical Snapshot v{selectedSnapshotEntry.version_number} ({selectedSnapshotEntry.event_type.replace("_", " ")}) •{" "}
-                {new Date(selectedSnapshotEntry.created_at).toLocaleString([], {
+                Disclaimer: You are viewing{" "}
+                {selectedSnapshotEntry.event_type === "resubmitted"
+                  ? `Resubmission v${selectedSnapshotEntry.version_number}`
+                  : `Initial Submission v${selectedSnapshotEntry.version_number}`}{" "}
+                ({new Date(selectedSnapshotEntry.created_at).toLocaleString([], {
                   month: "short",
                   day: "numeric",
                   year: "numeric",
                   hour: "2-digit",
                   minute: "2-digit",
                 })}
+                ).
               </Text>
             </View>
             <Pressable
@@ -310,7 +306,7 @@ export default function StoreApplicationReviewPage() {
               className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 cursor-pointer"
             >
               <Text className="text-[11px] font-bold text-white">
-                Back to Current Application
+                Return to Latest
               </Text>
             </Pressable>
           </View>
@@ -675,19 +671,11 @@ export default function StoreApplicationReviewPage() {
           </View>
         ) : null}
 
-        {/* Application History, Revision Count & Version Comparison */}
+        {/* Application History & Audit Log */}
         {(() => {
           const revisionCount = history.filter(
             (h) => h.event_type === "revision_requested"
           ).length;
-          const submissionSnapshots = history.filter(
-            (h) => h.event_type === "submitted" || h.event_type === "resubmitted"
-          );
-          const latestSubmission = submissionSnapshots[0] || null;
-          const previousSubmission =
-            submissionSnapshots.find((s) => s.id === compareVersionId) ||
-            submissionSnapshots[1] ||
-            null;
 
           const eventBadgeMeta = (eventType: StoreApplicationHistoryItem["event_type"]) => {
             switch (eventType) {
@@ -722,153 +710,7 @@ export default function StoreApplicationReviewPage() {
                     </Text>
                   </View>
                 </View>
-
-                {submissionSnapshots.length >= 2 && (
-                  <Pressable
-                    onPress={() => setShowComparePanel((prev) => !prev)}
-                    className="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 flex-row items-center gap-1.5 cursor-pointer"
-                  >
-                    <Ionicons name="git-compare-outline" size={14} color="#374151" />
-                    <Text className="text-[11px] font-semibold text-gray-700">
-                      {showComparePanel ? "Hide Comparison" : "Compare Versions"}
-                    </Text>
-                  </Pressable>
-                )}
               </View>
-
-              {showComparePanel && latestSubmission && previousSubmission ? (
-                <View className="mb-5 bg-slate-50 border border-slate-200 rounded-xl p-4">
-                  <View className="flex-row flex-wrap items-center justify-between gap-2 mb-3">
-                    <Text className="text-xs font-bold text-slate-800">
-                      Comparing v{previousSubmission.version_number} vs v{latestSubmission.version_number} (Latest)
-                    </Text>
-                    <View className="flex-row flex-wrap gap-1.5">
-                      {submissionSnapshots.slice(1).map((snap) => (
-                        <Pressable
-                          key={snap.id}
-                          onPress={() => setCompareVersionId(snap.id)}
-                          className={`px-2 py-1 rounded border cursor-pointer ${
-                            previousSubmission.id === snap.id
-                              ? "bg-orange-50 border-[#EA5410]"
-                              : "bg-white border-gray-200"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[10px] font-semibold ${
-                              previousSubmission.id === snap.id ? "text-[#EA5410]" : "text-gray-600"
-                            }`}
-                          >
-                            Compare with v{snap.version_number}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  </View>
-
-                  <View className="gap-3">
-                    {[
-                      {
-                        label: "Store Name",
-                        oldVal: previousSubmission.snapshot.name || "—",
-                        newVal: latestSubmission.snapshot.name || "—",
-                      },
-                      {
-                        label: "Categories",
-                        oldVal: (previousSubmission.snapshot.categories || []).join(", ") || "—",
-                        newVal: (latestSubmission.snapshot.categories || []).join(", ") || "—",
-                      },
-                      {
-                        label: "Phone & Hours",
-                        oldVal: `${previousSubmission.snapshot.public_phone || "—"} • ${previousSubmission.snapshot.operating_hours || "—"}`,
-                        newVal: `${latestSubmission.snapshot.public_phone || "—"} • ${latestSubmission.snapshot.operating_hours || "—"}`,
-                      },
-                      {
-                        label: "Barangay & Address",
-                        oldVal: `${previousSubmission.snapshot.barangay || "—"} — ${previousSubmission.snapshot.address_text || "—"}`,
-                        newVal: `${latestSubmission.snapshot.barangay || "—"} — ${latestSubmission.snapshot.address_text || "—"}`,
-                      },
-                      {
-                        label: "Store Description",
-                        oldVal: previousSubmission.snapshot.description || "—",
-                        newVal: latestSubmission.snapshot.description || "—",
-                      },
-                    ].map((row) => {
-                      const changed = row.oldVal !== row.newVal;
-                      return (
-                        <View
-                          key={row.label}
-                          className={`rounded-lg border p-3 ${
-                            changed ? "bg-amber-50/50 border-amber-200" : "bg-white border-gray-200"
-                          }`}
-                        >
-                          <View className="flex-row items-center gap-2 mb-1.5">
-                            <Text className="text-[10px] font-bold text-gray-500 uppercase">
-                              {row.label}
-                            </Text>
-                            {changed ? (
-                              <Text className="text-[10px] font-bold text-amber-700">
-                                • Changed
-                              </Text>
-                            ) : null}
-                          </View>
-                          <View className="flex-col lg:flex-row gap-3">
-                            <View className="flex-1">
-                              <Text className="text-[10px] font-semibold text-gray-400 mb-0.5">
-                                v{previousSubmission.version_number}
-                              </Text>
-                              <Text className="text-xs text-gray-600 whitespace-pre-wrap">
-                                {row.oldVal}
-                              </Text>
-                            </View>
-                            <View className="flex-1">
-                              <Text className="text-[10px] font-semibold text-emerald-700 mb-0.5">
-                                v{latestSubmission.version_number} (Latest)
-                              </Text>
-                              <Text className="text-xs text-gray-900 whitespace-pre-wrap">
-                                {row.newVal}
-                              </Text>
-                            </View>
-                          </View>
-                        </View>
-                      );
-                    })}
-
-                    <View className="flex-col lg:flex-row gap-3">
-                      <View className="flex-1 bg-white border border-gray-200 rounded-lg p-3">
-                        <Text className="text-[10px] font-bold text-gray-500 uppercase mb-1.5">
-                          Business Permit (v{previousSubmission.version_number} vs v{latestSubmission.version_number})
-                        </Text>
-                        <View className="flex-row gap-2">
-                          {previousSubmission.snapshot.verification_document_url ? (
-                            <Pressable
-                              onPress={() => openExternalUrl(previousSubmission.snapshot.verification_document_url!)}
-                              className="flex-1 h-28 rounded border border-gray-200 overflow-hidden bg-gray-50"
-                            >
-                              <Image
-                                source={{ uri: previousSubmission.snapshot.verification_document_url }}
-                                style={{ width: "100%", height: "100%" }}
-                                resizeMode="contain"
-                              />
-                            </Pressable>
-                          ) : null}
-                          {latestSubmission.snapshot.verification_document_url ? (
-                            <Pressable
-                              onPress={() => openExternalUrl(latestSubmission.snapshot.verification_document_url!)}
-                              className="flex-1 h-28 rounded border border-emerald-300 overflow-hidden bg-gray-50"
-                            >
-                              <Image
-                                source={{ uri: latestSubmission.snapshot.verification_document_url }}
-                                style={{ width: "100%", height: "100%" }}
-                                resizeMode="contain"
-                              />
-                            </Pressable>
-                          ) : null}
-                        </View>
-                      </View>
-                    </View>
-                  </View>
-                </View>
-              ) : null}
 
               {history.length === 0 ? (
                 <Text className="text-xs text-gray-400 italic">
@@ -878,21 +720,14 @@ export default function StoreApplicationReviewPage() {
                 <View className="gap-2.5">
                   {history.map((entry) => {
                     const badge = eventBadgeMeta(entry.event_type);
-                    const isViewingThis = selectedSnapshotEntry?.id === entry.id;
-                    return (
-                      <Pressable
-                        key={entry.id}
-                        accessibilityRole="button"
-                        onPress={() => {
-                          setSelectedSnapshotEntry(isViewingThis ? null : entry);
-                          scrollViewRef.current?.scrollTo({ y: 0, animated: true });
-                        }}
-                        className={`flex-row flex-wrap items-start justify-between gap-2 p-3 rounded-xl border transition-colors cursor-pointer ${
-                          isViewingThis
-                            ? "bg-indigo-50 border-indigo-300"
-                            : "bg-gray-50 border-gray-200/70 hover:bg-gray-100"
-                        }`}
-                      >
+                    const isSubmission =
+                      entry.event_type === "submitted" ||
+                      entry.event_type === "resubmitted";
+                    const isViewingThis =
+                      isSubmission && selectedSnapshotEntry?.id === entry.id;
+
+                    const content = (
+                      <>
                         <View className="flex-1 min-w-[220px]">
                           <View className="flex-row flex-wrap items-center gap-2">
                             <View className={`px-2 py-0.5 rounded-full border ${badge.bg}`}>
@@ -925,14 +760,45 @@ export default function StoreApplicationReviewPage() {
                               minute: "2-digit",
                             })}
                           </Text>
-                          <Text
-                            className={`text-[10px] font-semibold ${
-                              isViewingThis ? "text-indigo-700" : "text-[#EA5410]"
-                            }`}
-                          >
-                            {isViewingThis ? "Viewing Snapshot" : "View Snapshot →"}
-                          </Text>
+                          {isSubmission ? (
+                            <Text
+                              className={`text-[10px] font-semibold ${
+                                isViewingThis ? "text-indigo-700" : "text-[#EA5410]"
+                              }`}
+                            >
+                              {isViewingThis ? "Selected" : "View Submission"}
+                            </Text>
+                          ) : null}
                         </View>
+                      </>
+                    );
+
+                    if (!isSubmission) {
+                      return (
+                        <View
+                          key={entry.id}
+                          className="flex-row flex-wrap items-start justify-between gap-2 p-3 rounded-xl bg-gray-50 border border-gray-200/70"
+                        >
+                          {content}
+                        </View>
+                      );
+                    }
+
+                    return (
+                      <Pressable
+                        key={entry.id}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setSelectedSnapshotEntry(isViewingThis ? null : entry);
+                          scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+                        }}
+                        className={`flex-row flex-wrap items-start justify-between gap-2 p-3 rounded-xl border transition-colors cursor-pointer ${
+                          isViewingThis
+                            ? "bg-indigo-50 border-indigo-400"
+                            : "bg-gray-50 border-gray-200/70 hover:bg-gray-100"
+                        }`}
+                      >
+                        {content}
                       </Pressable>
                     );
                   })}
