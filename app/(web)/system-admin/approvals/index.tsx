@@ -662,11 +662,8 @@ export default function ApprovalsPage() {
           <Text className="flex-1 min-w-[220px] font-bold text-[11px] text-gray-400 uppercase tracking-wider">
             Store & Owner
           </Text>
-          <Text className="w-[185px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
-            Location
-          </Text>
-          <Text className="w-[108px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
-            Proof
+          <Text className="w-[220px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
+            Address
           </Text>
           <Text className="w-[96px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
             Status
@@ -674,7 +671,7 @@ export default function ApprovalsPage() {
           <Text className="w-[92px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
             Submitted
           </Text>
-          <Text className="w-[235px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider text-right">
+          <Text className="w-[115px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider text-right">
             Actions
           </Text>
         </View>
@@ -698,25 +695,22 @@ export default function ApprovalsPage() {
             {filteredApps.map((app, index) => {
               const isProcessing = processingId === app.id;
               const isLast = index === filteredApps.length - 1;
-              const proofUrl = app.verification_document_url || null;
               const thumbUrl = app.cover_image_url || null;
               const effectiveStatus = getEffectiveStoreStatus(app);
               const statusTheme = getStoreApprovalTheme(effectiveStatus);
-              const categoryList =
-                app.categories && app.categories.length > 0 ? app.categories : [];
 
               return (
-                <View
+                <Pressable
                   key={app.id}
-                  className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-gray-50/70 transition-colors ${
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${app.name} application`}
+                  onPress={() => router.push(`/(web)/system-admin/approvals/${app.id}`)}
+                  className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-gray-50/70 transition-colors cursor-pointer ${
                     isLast ? "" : "border-b border-gray-100"
                   }`}
                 >
                   {/* Store & Owner */}
-                  <Pressable
-                    onPress={() => router.push(`/(web)/system-admin/approvals/${app.id}`)}
-                    className="w-full lg:w-auto lg:flex-1 lg:min-w-[220px] min-w-0 flex-row items-center gap-3 cursor-pointer"
-                  >
+                  <View className="w-full lg:w-auto lg:flex-1 lg:min-w-[220px] min-w-0 flex-row items-center gap-3">
                     {thumbUrl ? (
                       <Image
                         source={{ uri: thumbUrl }}
@@ -738,49 +732,17 @@ export default function ApprovalsPage() {
                           ? `${app.owner_name || "Owner"} • ${app.owner_email}`
                           : app.slug}
                       </Text>
-                      {categoryList.length > 0 && (
-                        <View className="flex-row flex-wrap gap-1 mt-1">
-                          {categoryList.slice(0, 3).map((cat) => (
-                            <View
-                              key={cat}
-                              className="px-1.5 py-0.5 rounded bg-gray-100 border border-gray-200/60"
-                            >
-                              <Text className="text-[9px] font-semibold text-gray-600">{cat}</Text>
-                            </View>
-                          ))}
-                          {categoryList.length > 3 && (
-                            <Text className="text-[9px] font-semibold text-gray-400 self-center">
-                              +{categoryList.length - 3}
-                            </Text>
-                          )}
-                        </View>
-                      )}
                     </View>
-                  </Pressable>
+                  </View>
 
-                  {/* Location */}
-                  <View className="w-full lg:w-[185px] lg:shrink-0 min-w-0">
+                  {/* Address */}
+                  <View className="w-full lg:w-[220px] lg:shrink-0 min-w-0">
                     <Text className="text-gray-800 text-xs font-semibold" numberOfLines={1}>
                       {app.barangay || "Mati City"}
                     </Text>
                     <Text className="text-gray-500 text-[11px] mt-0.5" numberOfLines={1}>
                       {app.address_text}
                     </Text>
-                  </View>
-
-                  {/* Proof Pill */}
-                  <View className="lg:w-[108px] lg:shrink-0">
-                    {proofUrl ? (
-                      <Pressable
-                        onPress={() => router.push(`/(web)/system-admin/approvals/${app.id}`)}
-                        className="self-start h-7 px-2.5 rounded-lg bg-slate-50 border border-slate-200 hover:bg-slate-100 flex-row items-center gap-1 cursor-pointer"
-                      >
-                        <Ionicons name="image-outline" size={12} color="#334155" />
-                        <Text className="text-[10px] font-semibold text-slate-700">View Proof</Text>
-                      </Pressable>
-                    ) : (
-                      <Text className="text-[11px] text-gray-400 italic">No Photo</Text>
-                    )}
                   </View>
 
                   {/* Status */}
@@ -802,46 +764,27 @@ export default function ApprovalsPage() {
                   </Text>
 
                   {/* Actions */}
-                  <View className="w-full lg:w-[235px] lg:shrink-0 flex-row items-center gap-1.5 lg:justify-end">
+                  <View className="w-full lg:w-[115px] lg:shrink-0 flex-row items-center gap-1.5 lg:justify-end">
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Review ${app.name}`}
-                      onPress={() => router.push(`/(web)/system-admin/approvals/${app.id}`)}
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        router.push(`/(web)/system-admin/approvals/${app.id}`);
+                      }}
                       className="h-8 px-2.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 flex-row items-center justify-center gap-1 cursor-pointer"
                     >
                       <Ionicons name="eye-outline" size={12} color="#374151" />
                       <Text className="text-[11px] font-semibold text-gray-700">Review</Text>
                     </Pressable>
 
-                    {effectiveStatus === "pending" && (
-                      <>
-                        <Pressable
-                          disabled={isProcessing}
-                          onPress={() =>
-                            setConfirmAction({ scope: "store", store: app, kind: "approved" })
-                          }
-                          className="h-8 px-3 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors items-center justify-center shadow-2xs cursor-pointer"
-                        >
-                          <Text className="text-white font-bold text-[11px]">Approve</Text>
-                        </Pressable>
-                        <Pressable
-                          disabled={isProcessing}
-                          onPress={() =>
-                            setConfirmAction({ scope: "store", store: app, kind: "rejected" })
-                          }
-                          className="h-8 px-3 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
-                        >
-                          <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
-                        </Pressable>
-                      </>
-                    )}
-
                     {effectiveStatus === "approved" && (
                       <Pressable
                         disabled={isProcessing}
-                        onPress={() =>
-                          setConfirmAction({ scope: "store", store: app, kind: "suspend" })
-                        }
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          setConfirmAction({ scope: "store", store: app, kind: "suspend" });
+                        }}
                         className="h-8 px-3 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                       >
                         <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
@@ -851,16 +794,17 @@ export default function ApprovalsPage() {
                     {effectiveStatus === "suspended" && (
                       <Pressable
                         disabled={isProcessing}
-                        onPress={() =>
-                          setConfirmAction({ scope: "store", store: app, kind: "reinstate" })
-                        }
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          setConfirmAction({ scope: "store", store: app, kind: "reinstate" });
+                        }}
                         className="h-8 px-3 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                       >
                         <Text className="text-emerald-700 font-bold text-[11px]">Restore</Text>
                       </Pressable>
                     )}
                   </View>
-                </View>
+                </Pressable>
               );
             })}
           </View>

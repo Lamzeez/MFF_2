@@ -289,20 +289,19 @@ export default function StoreApplicationReviewPage() {
           </View>
         )}
 
+        <Pressable
+          onPress={() => router.push("/(web)/system-admin/approvals")}
+          className="self-start px-3 py-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 mb-3 shadow-2xs cursor-pointer"
+        >
+          <Text className="text-xs font-semibold text-gray-700">
+            Back to Applications
+          </Text>
+        </Pressable>
+
         {/* Top Navigation & Action Bar */}
         <View className="bg-white border border-gray-200/90 rounded-2xl p-5 mb-5 shadow-2xs">
           <View className="flex-row flex-wrap items-center justify-between gap-4">
             <View className="flex-1 min-w-[240px]">
-              <Pressable
-                onPress={() => router.push("/(web)/system-admin/approvals")}
-                className="self-start flex-row items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 mb-3 cursor-pointer"
-              >
-                <Ionicons name="arrow-back" size={14} color="#374151" />
-                <Text className="text-[11px] font-semibold text-gray-700">
-                  Back to Applications
-                </Text>
-              </Pressable>
-
               <View className="flex-row flex-wrap items-center gap-2.5">
                 <Text className="text-xl font-bold text-gray-900">
                   {displayName}
@@ -334,13 +333,8 @@ export default function StoreApplicationReviewPage() {
                   <Pressable
                     disabled={processing}
                     onPress={() => setConfirmKind("approved")}
-                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 flex-row items-center gap-1.5 shadow-2xs cursor-pointer"
+                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 items-center justify-center shadow-2xs cursor-pointer"
                   >
-                    <Ionicons
-                      name="checkmark-circle-outline"
-                      size={15}
-                      color="white"
-                    />
                     <Text className="text-xs font-bold text-white">
                       Approve Application
                     </Text>
@@ -352,13 +346,8 @@ export default function StoreApplicationReviewPage() {
                       setRevisionInput(revisionMeta.revision_note || "");
                       setShowRevisionModal(true);
                     }}
-                    className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 flex-row items-center gap-1.5 cursor-pointer"
+                    className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 items-center justify-center cursor-pointer"
                   >
-                    <Ionicons
-                      name="create-outline"
-                      size={15}
-                      color="#B45309"
-                    />
                     <Text className="text-xs font-bold text-amber-800">
                       Request Revision
                     </Text>
@@ -366,13 +355,8 @@ export default function StoreApplicationReviewPage() {
                   <Pressable
                     disabled={processing}
                     onPress={() => setConfirmKind("rejected")}
-                    className="px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 hover:bg-red-100 flex-row items-center gap-1.5 cursor-pointer"
+                    className="px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 hover:bg-red-100 items-center justify-center cursor-pointer"
                   >
-                    <Ionicons
-                      name="close-circle-outline"
-                      size={15}
-                      color="#B91C1C"
-                    />
                     <Text className="text-xs font-bold text-red-700">
                       Reject Application
                     </Text>
@@ -384,9 +368,8 @@ export default function StoreApplicationReviewPage() {
                 <Pressable
                   disabled={processing}
                   onPress={() => setConfirmKind("suspend")}
-                  className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 flex-row items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 items-center justify-center cursor-pointer"
                 >
-                  <Ionicons name="ban-outline" size={15} color="#B45309" />
                   <Text className="text-xs font-bold text-amber-800">
                     Suspend Store
                   </Text>
@@ -397,9 +380,8 @@ export default function StoreApplicationReviewPage() {
                 <Pressable
                   disabled={processing}
                   onPress={() => setConfirmKind("reinstate")}
-                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 flex-row items-center gap-1.5 shadow-2xs cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 items-center justify-center shadow-2xs cursor-pointer"
                 >
-                  <Ionicons name="refresh-outline" size={15} color="white" />
                   <Text className="text-xs font-bold text-white">
                     Reinstate Store
                   </Text>
@@ -410,13 +392,8 @@ export default function StoreApplicationReviewPage() {
                 <Pressable
                   disabled={processing}
                   onPress={() => setConfirmKind("approved")}
-                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 flex-row items-center gap-1.5 shadow-2xs cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 items-center justify-center shadow-2xs cursor-pointer"
                 >
-                  <Ionicons
-                    name="checkmark-circle-outline"
-                    size={15}
-                    color="white"
-                  />
                   <Text className="text-xs font-bold text-white">
                     Approve Instead
                   </Text>
@@ -488,7 +465,6 @@ export default function StoreApplicationReviewPage() {
                   onPress={() => openExternalUrl(displayPermitUrl)}
                   className="flex-row items-center gap-1 cursor-pointer"
                 >
-                  <Ionicons name="open-outline" size={13} color="#EA5410" />
                   <Text className="text-xs font-semibold text-[#EA5410] hover:underline">
                     Open Full Image
                   </Text>
@@ -529,7 +505,6 @@ export default function StoreApplicationReviewPage() {
                   onPress={() => openExternalUrl(displayCoverUrl)}
                   className="flex-row items-center gap-1 cursor-pointer"
                 >
-                  <Ionicons name="open-outline" size={13} color="#EA5410" />
                   <Text className="text-xs font-semibold text-[#EA5410] hover:underline">
                     Open Full Image
                   </Text>
@@ -655,7 +630,6 @@ export default function StoreApplicationReviewPage() {
                     }
                     className="self-start px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:bg-gray-100 flex-row items-center gap-1.5 cursor-pointer"
                   >
-                    <Ionicons name="location-outline" size={14} color="#EA5410" />
                     <Text className="text-xs font-semibold text-[#EA5410]">
                       View Pin on OpenStreetMap
                     </Text>

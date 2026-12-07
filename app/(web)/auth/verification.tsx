@@ -94,7 +94,7 @@ export default function VerificationPending() {
         ? "Approved & Live"
         : needsRevision
           ? "Revision Requested"
-          : "Under Admin Review";
+          : "Under Admin Review...";
 
   const liveBadgeLabel = checking
     ? "Updating..."
@@ -102,7 +102,7 @@ export default function VerificationPending() {
       ? "Ready"
       : isBlocked || needsRevision
         ? "Action Needed"
-        : "Live Tracking";
+        : "";
 
   const statusDetailText = isSuspended
     ? "Your store has been temporarily suspended pending a compliance review and is hidden from customers. Please contact platform support for details."
@@ -112,7 +112,7 @@ export default function VerificationPending() {
         ? "Your store application has been approved! Redirecting you to your Merchant Dashboard..."
         : needsRevision
           ? "An administrator reviewed your application and requested updates below. Your existing details are saved — edit only what is needed and resubmit."
-          : "A System Administrator is reviewing your Business Permit and store details. This timeline updates automatically as soon as a decision is made.";
+          : "Your store details and business permit are under review. You can track the progress of your application here.";
 
   return (
     <View className="flex-1 bg-[#F8FAFC] items-center justify-center px-5 py-8">
@@ -192,34 +192,36 @@ export default function VerificationPending() {
           <View className="bg-gray-50 rounded-xl p-3.5 border border-gray-200/80 mb-4">
             <View className="flex-row justify-between items-center gap-2 mb-3">
               <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
-                <View
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    isApproved
-                      ? "bg-emerald-600"
-                      : isBlocked
-                        ? "bg-red-600"
-                        : needsRevision
-                          ? "bg-amber-500"
-                          : "bg-[#EA5410]"
-                  }`}
-                />
+                {(isApproved || isBlocked || needsRevision) && (
+                  <View
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isApproved
+                        ? "bg-emerald-600"
+                        : isBlocked
+                          ? "bg-red-600"
+                          : "bg-amber-500"
+                    }`}
+                  />
+                )}
                 <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
                   {liveStatusLabel}
                 </Text>
               </View>
-              <Text
-                className={`text-[11px] font-bold shrink-0 ${
-                  isApproved
-                    ? "text-emerald-700"
-                    : isBlocked
-                      ? "text-red-600"
-                      : needsRevision
-                        ? "text-amber-700"
-                        : "text-[#EA5410]"
-                }`}
-              >
-                {liveBadgeLabel}
-              </Text>
+              {liveBadgeLabel ? (
+                <Text
+                  className={`text-[11px] font-bold shrink-0 ${
+                    isApproved
+                      ? "text-emerald-700"
+                      : isBlocked
+                        ? "text-red-600"
+                        : needsRevision
+                          ? "text-amber-700"
+                          : "text-[#EA5410]"
+                  }`}
+                >
+                  {liveBadgeLabel}
+                </Text>
+              ) : null}
             </View>
 
             <View className="flex-row items-center justify-between px-1">
@@ -353,7 +355,7 @@ export default function VerificationPending() {
                     isStep4 ? "text-emerald-700" : "text-gray-400"
                   }`}
                 >
-                  Portal Open
+                  Approved
                 </Text>
               </View>
             </View>

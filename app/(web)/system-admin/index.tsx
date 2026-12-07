@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { View, Text, Pressable, ScrollView, ActivityIndicator, Platform } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Link } from "expo-router";
+import { Link, useRouter } from "expo-router";
 import {
   fetchPlatformMetricsWithStatus,
   fetchAdminStoreApplicationsWithStatus,
@@ -26,6 +26,7 @@ import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 
 export default function SystemAdminDashboard() {
+  const router = useRouter();
   const [metrics, setMetrics] = useState<PlatformMetrics | null>(null);
   const [approvals, setApprovals] = useState<StoreApplication[]>([]);
   const [riderApplications, setRiderApplications] = useState<RiderApplicationItem[]>([]);
@@ -382,7 +383,7 @@ export default function SystemAdminDashboard() {
               </Text>
             </View>
           ) : (
-            <ScrollView className="max-h-[380px]">
+            <ScrollView className="h-[540px]">
               {applicationItems.map((item) => {
                 if (item.kind === "store") {
                   const app = item.app;
@@ -397,15 +398,12 @@ export default function SystemAdminDashboard() {
                     : statusLabel === "rejected"
                       ? "text-red-800"
                       : "text-amber-800";
-                  const isSuspended = Boolean(app.archived_at);
-                  const isApproved = app.approval_status === "approved" && !isSuspended;
-                  const isPending = app.approval_status === "pending" && !isSuspended;
-                  const isRejected = app.approval_status === "rejected" && !isSuspended;
 
                   return (
-                    <View
+                    <Pressable
                       key={`store-${app.id}`}
-                      className="px-5 py-3.5 border-b border-gray-100 flex-col lg:flex-row items-start lg:items-center justify-between hover:bg-gray-50/70 transition-colors gap-2.5"
+                      onPress={() => router.push(`/(web)/system-admin/approvals/${app.id}`)}
+                      className="px-5 py-3.5 border-b border-gray-100 flex-col lg:flex-row items-start lg:items-center justify-between hover:bg-gray-50/70 transition-colors gap-2.5 cursor-pointer"
                     >
                       <View className="flex-1 pr-2">
                         <View className="flex-row items-center gap-2 mb-0.5 flex-wrap">
@@ -425,44 +423,7 @@ export default function SystemAdminDashboard() {
                           Phone: {app.public_phone || "Not provided"} · {new Date(app.created_at).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}
                         </Text>
                       </View>
-
-                      <View className="flex-row items-center gap-2">
-                        {isApproved ? (
-                          <Pressable
-                            onPress={() => setConfirmAction({ scope: "store", kind: "suspend", app })}
-                            className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors"
-                          >
-                            <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
-                          </Pressable>
-                        ) : isSuspended ? (
-                          <Pressable
-                            onPress={() => setConfirmAction({ scope: "store", kind: "reinstate", app })}
-                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
-                          >
-                            <Text className="text-white font-bold text-[11px]">Restore</Text>
-                          </Pressable>
-                        ) : (
-                          <>
-                            {(isPending || isRejected) && (
-                              <Pressable
-                                onPress={() => setConfirmAction({ scope: "store", kind: "approve", app })}
-                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
-                              >
-                                <Text className="text-white font-bold text-[11px]">Approve</Text>
-                              </Pressable>
-                            )}
-                            {isPending && (
-                              <Pressable
-                                onPress={() => setConfirmAction({ scope: "store", kind: "reject", app })}
-                                className="px-3 py-1.5 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors"
-                              >
-                                <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
-                              </Pressable>
-                            )}
-                          </>
-                        )}
-                      </View>
-                    </View>
+                    </Pressable>
                   );
                 }
 
@@ -480,9 +441,10 @@ export default function SystemAdminDashboard() {
                     : "text-amber-800";
 
                 return (
-                  <View
+                  <Pressable
                     key={`rider-${rider.id}`}
-                    className="px-5 py-3.5 border-b border-gray-100 flex-col lg:flex-row items-start lg:items-center justify-between hover:bg-gray-50/70 transition-colors gap-2.5"
+                    onPress={() => router.push("/(web)/system-admin/approvals")}
+                    className="px-5 py-3.5 border-b border-gray-100 flex-col lg:flex-row items-start lg:items-center justify-between hover:bg-gray-50/70 transition-colors gap-2.5 cursor-pointer"
                   >
                     <View className="flex-1 pr-2">
                       <View className="flex-row items-center gap-2 mb-0.5 flex-wrap">
@@ -501,44 +463,7 @@ export default function SystemAdminDashboard() {
                         {rider.phone_number || rider.email || "No contact"} · {new Date(rider.created_at).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}
                       </Text>
                     </View>
-
-                    <View className="flex-row items-center gap-2">
-                      {riderStatus === "approved" ? (
-                        <Pressable
-                          onPress={() => setConfirmAction({ scope: "rider", kind: "suspended", rider })}
-                          className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors"
-                        >
-                          <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
-                        </Pressable>
-                      ) : (
-                        <>
-                          <Pressable
-                            onPress={() =>
-                              setConfirmAction({
-                                scope: "rider",
-                                kind: "approved",
-                                rider,
-                                isRestore: riderStatus === "suspended",
-                              })
-                            }
-                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-2xs"
-                          >
-                            <Text className="text-white font-bold text-[11px]">
-                              {riderStatus === "suspended" ? "Restore" : "Approve"}
-                            </Text>
-                          </Pressable>
-                          {riderStatus === "pending" && (
-                            <Pressable
-                              onPress={() => setConfirmAction({ scope: "rider", kind: "rejected", rider })}
-                              className="px-3 py-1.5 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors"
-                            >
-                              <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
-                            </Pressable>
-                          )}
-                        </>
-                      )}
-                    </View>
-                  </View>
+                  </Pressable>
                 );
               })}
             </ScrollView>
