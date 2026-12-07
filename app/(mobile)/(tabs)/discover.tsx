@@ -101,7 +101,7 @@ export default function MobileHomeScreen() {
   const { isLoggedIn, user } = useAuth();
   const { identity } = useSession();
   const { showError, showSuccess, showPrompt } = usePrompt();
-  const { totalCount: cartCount } = useCart();
+  const { totalCount: cartCount, addItem } = useCart();
   const router = useRouter();
   const { category } = useLocalSearchParams<{ category?: string }>();
   const { width: windowWidth } = useWindowDimensions();
@@ -125,6 +125,8 @@ export default function MobileHomeScreen() {
   });
   const categoryBtnRef = useRef<View | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [activeQuickFilters, setActiveQuickFilters] = useState<string[]>([]);
+  const [viewingGalleryDish, setViewingGalleryDish] = useState<FoodItem | null>(null);
 
   useEffect(() => {
     setSelectedCategory(HOME_CATEGORIES.find((item) => item === category) ?? "All");
@@ -650,7 +652,26 @@ export default function MobileHomeScreen() {
           (r.barangay || "").toLowerCase().includes(cleanQuery) ||
           storeCategories.some((cat) => cat.toLowerCase().includes(cleanQuery));
 
-        return matchesCat && matchesQuery;
+        const matchesQuickFilters = activeQuickFilters.every((filterKey) => {
+          if (filterKey === "open_now") {
+            return isStoreCurrentlyOpen(r.isOpen !== false, r.hours);
+          }
+          if (filterKey === "delivery") {
+            return r.deliveryEnabled === true;
+          }
+          if (filterKey === "reservations") {
+            return r.reservationsEnabled !== false;
+          }
+          if (filterKey === "five_stars") {
+            return (r.reviews ?? 0) > 0 && Number(r.rating) >= 5;
+          }
+          if (filterKey === "top_rated") {
+            return (r.reviews ?? 0) > 0 && Number(r.rating) >= 4.5;
+          }
+          return true;
+        });
+
+        return matchesCat && matchesQuery && matchesQuickFilters;
       })
       .map((store) => ({
         store,
@@ -660,6 +681,14 @@ export default function MobileHomeScreen() {
         }),
       }))
       .sort((a, b) => a.eta.roadDistanceKm - b.eta.roadDistanceKm);
+
+    if (activeQuickFilters.includes("nearest")) {
+      return matched.map((item) => ({
+        store: item.store,
+        eta: item.eta,
+        personalizationReason: undefined as string | undefined,
+      }));
+    }
 
     const rankedStores = rankStoresForPersonalization(
       matched.map((item) => item.store),
@@ -672,7 +701,7 @@ export default function MobileHomeScreen() {
       eta: etaById.get(ranked.id || ranked.name)!,
       personalizationReason: ranked.personalizationReason,
     }));
-  }, [allLiveStores, searchQuery, selectedCategory, userCoords, personalizationSignals]);
+  }, [allLiveStores, searchQuery, selectedCategory, activeQuickFilters, userCoords, personalizationSignals]);
 
   const hasActivePersonalizationMatches = useMemo(
     () =>
@@ -984,11 +1013,14 @@ export default function MobileHomeScreen() {
                 </Text>
               </Pressable>
 
-              {(selectedCategory !== "All" || searchQuery.trim().length > 0) && (
+              {(selectedCategory !== "All" ||
+                searchQuery.trim().length > 0 ||
+                activeQuickFilters.length > 0) && (
                 <Pressable
                   onPress={() => {
                     setSelectedCategory("All");
                     setSearchQuery("");
+                    setActiveQuickFilters([]);
                   }}
                   className="px-2 py-1 cursor-pointer"
                 >
@@ -996,6 +1028,55 @@ export default function MobileHomeScreen() {
                 </Pressable>
               )}
             </View>
+
+            {/* Quick Store Filters Row */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              className="mt-2.5"
+              contentContainerStyle={{ gap: 8 }}
+            >
+              {[
+                { key: "nearest", label: "Nearest", icon: "navigate-outline" as const },
+                { key: "open_now", label: "Open Now", icon: "time-outline" as const },
+                { key: "delivery", label: "Delivery Available", icon: "bicycle-outline" as const },
+                { key: "five_stars", label: "5 Stars", icon: "star" as const },
+                { key: "top_rated", label: "4.5+ Rated", icon: "star-half-outline" as const },
+                { key: "reservations", label: "Table Bookings", icon: "calendar-outline" as const },
+              ].map((filter) => {
+                const isActive = activeQuickFilters.includes(filter.key);
+                return (
+                  <Pressable
+                    key={filter.key}
+                    onPress={() =>
+                      setActiveQuickFilters((prev) =>
+                        prev.includes(filter.key)
+                          ? prev.filter((item) => item !== filter.key)
+                          : [...prev, filter.key]
+                      )
+                    }
+                    className={`flex-row items-center gap-1.5 px-3 py-1.5 rounded-full border cursor-pointer ${
+                      isActive
+                        ? "bg-orange-50 border-[#EA5410]"
+                        : "bg-white border-gray-200"
+                    }`}
+                  >
+                    <Ionicons
+                      name={filter.icon}
+                      size={12}
+                      color={isActive ? "#EA5410" : "#6B7280"}
+                    />
+                    <Text
+                      className={`text-[11px] font-semibold ${
+                        isActive ? "text-[#EA5410]" : "text-gray-700"
+                      }`}
+                    >
+                      {filter.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
 
           {/* 5. RESTAURANTS LIST (100% Live Supabase Data) */}
@@ -1173,7 +1254,7 @@ export default function MobileHomeScreen() {
                 {trendingDishes.map((dish) => (
                   <Pressable
                     key={dish.menuItemId || dish.id}
-                    onPress={() => handleOpenFeaturedDish(dish)}
+                    onPress={() => setViewingGalleryDish(dish)}
                     className="w-40 mr-3 bg-white rounded-2xl border border-gray-200 overflow-hidden active:opacity-95 cursor-pointer"
                   >
                     <View
@@ -1293,6 +1374,133 @@ export default function MobileHomeScreen() {
       </Modal>
 
       {/* 7. MODALS & SHEETS */}
+      {/* FEATURED DISH GALLERY & DETAILS MODAL */}
+      <Modal
+        visible={Boolean(viewingGalleryDish)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setViewingGalleryDish(null)}
+      >
+        <View className="flex-1 justify-end bg-black/60">
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setViewingGalleryDish(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Close dish details"
+          />
+          <View className="w-full max-w-xl self-center bg-white rounded-t-3xl max-h-[88%] overflow-hidden shadow-2xl">
+            {viewingGalleryDish ? (
+              <>
+                <View className="px-5 pt-5 pb-3 border-b border-gray-100 flex-row items-center justify-between gap-2">
+                  <View className="flex-1 min-w-0">
+                    <Text className="text-base font-black text-gray-900" numberOfLines={1}>
+                      {viewingGalleryDish.name}
+                    </Text>
+                    <Text className="text-xs font-bold text-[#EA5410] mt-0.5" numberOfLines={1}>
+                      ₱{viewingGalleryDish.price.toFixed(2)} · {viewingGalleryDish.category || "Meals"} · {viewingGalleryDish.store}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => setViewingGalleryDish(null)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close dish gallery"
+                    className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200"
+                  >
+                    <Ionicons name="close" size={18} color="#4B5563" />
+                  </Pressable>
+                </View>
+
+                <ScrollView
+                  className="px-5 py-4"
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ paddingBottom: 24, gap: 14 }}
+                >
+                  <ScrollView
+                    horizontal
+                    pagingEnabled
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 10 }}
+                  >
+                    {(viewingGalleryDish.imageUrls && viewingGalleryDish.imageUrls.length > 0
+                      ? viewingGalleryDish.imageUrls
+                      : [
+                          viewingGalleryDish.imageUrl ||
+                            "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&auto=format&fit=crop&q=80",
+                        ]
+                    ).map((uri, idx, arr) => (
+                      <View key={`${uri}-${idx}`} className="relative">
+                        <Image
+                          source={{ uri }}
+                          style={{ width: 280, height: 210, borderRadius: 16 }}
+                          className="bg-gray-100"
+                          resizeMode="cover"
+                        />
+                        {arr.length > 1 ? (
+                          <View className="absolute bottom-2 right-2 bg-black/65 px-2 py-0.5 rounded-full">
+                            <Text className="text-[10px] font-bold text-white">
+                              {idx + 1} / {arr.length}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    ))}
+                  </ScrollView>
+
+                  <View className="bg-gray-50 border border-gray-200/80 rounded-2xl p-3.5 gap-2.5">
+                    <View>
+                      <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                        Serving Size
+                      </Text>
+                      <Text className="text-xs font-semibold text-gray-900 mt-0.5">
+                        {viewingGalleryDish.servingSize || "Standard single serving"}
+                      </Text>
+                    </View>
+                    <View className="pt-2 border-t border-gray-200/70">
+                      <Text className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                        Allergy / Dietary Caution
+                      </Text>
+                      <Text className="text-xs text-gray-700 leading-5 mt-0.5">
+                        {viewingGalleryDish.allergyCaution || "No specific allergy caution listed."}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View className="flex-row gap-2.5">
+                    <Pressable
+                      onPress={() => {
+                        const target = viewingGalleryDish;
+                        setViewingGalleryDish(null);
+                        handleOpenRestaurant(target.store);
+                      }}
+                      className="h-11 px-4 rounded-xl border border-gray-200 bg-white items-center justify-center active:bg-gray-50"
+                    >
+                      <Text className="text-xs font-bold text-gray-700">Visit Store</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        const target = viewingGalleryDish;
+                        if (!verifyRegisteredUser("add food to your basket")) {
+                          setViewingGalleryDish(null);
+                          return;
+                        }
+                        addItem(target, 1);
+                        setViewingGalleryDish(null);
+                        showSuccess("Added to Basket", `${target.name} was added to your basket.`);
+                      }}
+                      className="flex-1 h-11 rounded-xl bg-[#EA5410] items-center justify-center active:opacity-90"
+                    >
+                      <Text className="text-xs font-black text-white">
+                        Add to Basket (₱{viewingGalleryDish.price.toFixed(2)})
+                      </Text>
+                    </Pressable>
+                  </View>
+                </ScrollView>
+              </>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
       <StoreQrScannerModal
         visible={showScanQrModal}
         onClose={() => setShowScanQrModal(false)}

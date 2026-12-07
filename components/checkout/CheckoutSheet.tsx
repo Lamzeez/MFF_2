@@ -252,7 +252,7 @@ export function CheckoutSheet({
           if (!hoursEval.isOpen) {
             setStoreClosedNotice(
               hoursEval.opensAt && hoursEval.closesAt
-                ? `Closed · Hours: ${hoursEval.opensAt} – ${hoursEval.closesAt}`
+                ? `Closed · Opening Hours: ${hoursEval.opensAt} – ${hoursEval.closesAt}`
                 : "Store is currently closed."
             );
             return;
@@ -728,10 +728,10 @@ export function CheckoutSheet({
                 )}
 
                 {/* Fulfillment Method Selection */}
-                <Text className="text-xs font-bold text-gray-700 mb-1.5">
+                <Text className="text-xs font-bold text-gray-700 mt-1.5 mb-2">
                   Fulfillment Method *
                 </Text>
-                <View className="flex-row gap-2 mb-2.5">
+                <View className="flex-row gap-2 mb-4">
                   <Pressable
                     disabled={isStoreClosed}
                     onPress={() => {
@@ -926,8 +926,8 @@ export function CheckoutSheet({
                 ) : null}
 
                 {/* Promo Code Input & Instant Validation */}
-                <View className="mb-3">
-                  <View className="flex-row items-center justify-between mb-1">
+                <View className="mb-4">
+                  <View className="flex-row items-center justify-between mb-2">
                     <View className="flex-row items-center gap-1">
                       <Ionicons name="pricetag" size={12} color="#EA5410" />
                       <Text className="text-[11px] font-bold text-gray-700">Promo Code / Voucher</Text>
@@ -941,17 +941,17 @@ export function CheckoutSheet({
 
                   {/* One-Tap Suggestion Chips */}
                   {!appliedVoucher && (
-                    <View className="flex-row flex-wrap gap-1 mb-1.5">
+                    <View className="flex-row flex-wrap gap-2 mb-2.5">
                       <Pressable
                         onPress={() => handleApplyPromoCode("MATIFIRST")}
-                        className="bg-red-50/40 border border-red-400 px-2 py-0.5 rounded-md flex-row items-center gap-1 active:bg-red-50"
+                        className="bg-red-50/40 border border-red-400 px-2.5 py-1 rounded-md flex-row items-center gap-1 active:bg-red-50"
                       >
                         <Text className="text-[10px] font-black text-[#EA5410]">🏷️ MATIFIRST</Text>
                         <Text className="text-[9px] font-bold text-gray-600">(Free Delivery)</Text>
                       </Pressable>
                       <Pressable
                         onPress={() => handleApplyPromoCode("MATI50")}
-                        className="bg-red-50/40 border border-red-400 px-2 py-0.5 rounded-md flex-row items-center gap-1 active:bg-red-50"
+                        className="bg-red-50/40 border border-red-400 px-2.5 py-1 rounded-md flex-row items-center gap-1 active:bg-red-50"
                       >
                         <Text className="text-[10px] font-black text-gray-800">🏷️ MATI50</Text>
                         <Text className="text-[9px] font-bold text-gray-600">(₱50 Off)</Text>
@@ -960,7 +960,7 @@ export function CheckoutSheet({
                   )}
 
                   {/* Input and Action Button */}
-                  <View className="flex-row items-center gap-1.5">
+                  <View className="flex-row items-center gap-2">
                     <TextInput
                       placeholder="Enter promo code (e.g. MATIFIRST)"
                       value={promoCodeInput}
@@ -1029,21 +1029,21 @@ export function CheckoutSheet({
                 </View>
 
                 {/* Checkout Summary */}
-                <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl mb-3">
-                  <View className="flex-row justify-between mb-1">
+                <View className="bg-gray-50 border border-gray-200 p-3.5 rounded-xl mb-4">
+                  <View className="flex-row justify-between mb-1.5">
                     <Text className="text-xs text-gray-600 font-medium">
                       Subtotal ({effectiveTotalCount} {effectiveTotalCount > 1 ? "items" : "item"})
                     </Text>
                     <Text className="text-xs font-bold text-gray-900">₱{foodSubtotal}.00</Text>
                   </View>
-                  <View className="flex-row justify-between mb-1">
+                  <View className="flex-row justify-between mb-1.5">
                     <Text className="text-xs text-gray-600 font-medium">Delivery Fee</Text>
                     <Text className="text-xs font-bold text-gray-900">
                       {deliveryFee === 0 ? "FREE" : `₱${deliveryFee}.00`}
                     </Text>
                   </View>
                   {discount > 0 && (
-                    <View className="flex-row justify-between mb-1 bg-emerald-50/80 px-2 py-1 rounded-lg border border-emerald-200 items-center">
+                    <View className="flex-row justify-between mb-1.5 bg-emerald-50/80 px-2 py-1 rounded-lg border border-emerald-200 items-center">
                       <View className="flex-row items-center gap-1">
                         <Ionicons name="gift-outline" size={12} color="#059669" />
                         <Text className="text-[11px] font-black text-emerald-800">
@@ -1053,7 +1053,7 @@ export function CheckoutSheet({
                       <Text className="text-xs font-black text-emerald-700">-₱{discount}.00</Text>
                     </View>
                   )}
-                  <View className="flex-row justify-between pt-2 border-t border-gray-200 items-center">
+                  <View className="flex-row justify-between pt-2.5 border-t border-gray-200 items-center">
                     <Text className="text-xs font-black text-gray-900 uppercase tracking-wider">
                       Total
                     </Text>
@@ -1062,7 +1062,7 @@ export function CheckoutSheet({
                 </View>
 
                 {storeClosedNotice && (
-                  <View className="bg-red-50 border border-red-200 px-3 py-2 rounded-xl mb-2.5 flex-row items-center gap-2">
+                  <View className="bg-red-50 border border-red-200 px-3 py-2.5 rounded-xl mb-3.5 flex-row items-center gap-2">
                     <Ionicons name="time-outline" size={16} color="#DC2626" />
                     <Text className="text-[11px] font-semibold text-red-800 flex-1">
                       {storeClosedNotice}
