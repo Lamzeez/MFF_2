@@ -65,6 +65,10 @@ import { TermsModal } from "../../../components/ui/TermsModal";
 import { EmailAlreadyRegisteredModal } from "../../../components/ui/EmailAlreadyRegisteredModal";
 
 const mffLogo = require("../../../assets/logo.jpg");
+const INITIAL_BARANGAY = findClosestMatiBarangay(
+  MATI_CITY_HALL_COORDS.latitude,
+  MATI_CITY_HALL_COORDS.longitude
+);
 
 interface PickedDocument {
   blobOrUri: Blob | string;
@@ -151,9 +155,14 @@ function LivePasswordSentence({
 
   if (password.length > 0 && !evaluation.noEdgeWhitespace) {
     return (
-      <View className="flex-row items-center gap-1 mt-1.5 ml-0.5">
-        <Ionicons name="alert-circle-outline" size={12} color="#DC2626" />
-        <Text className="text-[11px] font-medium text-red-600 flex-1">
+      <View className="w-full flex-row items-start gap-1 mt-1.5 ml-0.5">
+        <Ionicons
+          name="alert-circle-outline"
+          size={12}
+          color="#DC2626"
+          style={{ marginTop: 2 }}
+        />
+        <Text className="text-[11px] leading-4 font-medium text-red-600 flex-1 min-w-0">
           Password cannot start or end with spaces.
         </Text>
       </View>
@@ -169,7 +178,7 @@ function LivePasswordSentence({
   return (
     <Animated.View
       style={{ transform: [{ scale: pulseScale }] }}
-      className="flex-row items-start gap-1 mt-1.5 ml-0.5"
+      className="w-full flex-row items-start gap-1 mt-1.5 ml-0.5"
     >
       {evaluation.isValid ? (
         <Ionicons
@@ -186,7 +195,7 @@ function LivePasswordSentence({
           style={{ marginTop: 2 }}
         />
       ) : null}
-      <Text className="text-[11px] leading-4 flex-1">
+      <Text className="text-[11px] leading-4 flex-1 min-w-0">
         <AnimatedRulePhrase
           met={evaluation.isValid}
           text="Password must be "
@@ -253,7 +262,7 @@ export default function StoreRegister() {
   } | null>(null);
 
   // Location & map pinpoint
-  const [barangay, setBarangay] = useState<string>(STORE_BARANGAY_OPTIONS[0]);
+  const [barangay, setBarangay] = useState<string>(INITIAL_BARANGAY);
   const [addressText, setAddressText] = useState("");
   const [latitude, setLatitude] = useState<number>(MATI_CITY_HALL_COORDS.latitude);
   const [longitude, setLongitude] = useState<number>(MATI_CITY_HALL_COORDS.longitude);
@@ -354,7 +363,7 @@ export default function StoreRegister() {
       documentAsset ||
       categories.length !== 1 ||
       categories[0] !== STORE_CUISINE_OPTIONS[0] ||
-      barangay !== STORE_BARANGAY_OPTIONS[0] ||
+      barangay !== INITIAL_BARANGAY ||
       openTime !== DEFAULT_OPEN_TIME ||
       closeTime !== DEFAULT_CLOSE_TIME ||
       isOpen24Hours
@@ -377,12 +386,12 @@ export default function StoreRegister() {
         );
         setStoreName(saved.storeName);
         setCategories(saved.categories);
-        const restoredOther = saved.categories.find(
+        const restoredOthers = saved.categories.filter(
           (cat) => !(STORE_CUISINE_OPTIONS as readonly string[]).includes(cat)
         );
-        if (restoredOther) {
+        if (restoredOthers.length > 0) {
           setOtherCategoryEnabled(true);
-          setOtherCategoryInput(restoredOther);
+          setOtherCategoryInput(restoredOthers.join(", "));
         }
         setDescription(saved.description);
         setStorePhone(saved.storePhone);
@@ -617,14 +626,13 @@ export default function StoreRegister() {
     setBanner(null);
     markTouched("categories");
     if (otherCategoryEnabled) {
-      const cleanOld = capitalizeCategoryFirstLetter(otherCategoryInput).trim();
       setOtherCategoryEnabled(false);
       setOtherCategoryInput("");
-      if (cleanOld) {
-        setCategories((prev) =>
-          prev.filter((cat) => cat.toLowerCase() !== cleanOld.toLowerCase())
-        );
-      }
+      setCategories((prev) =>
+        prev.filter((cat) =>
+          (STORE_CUISINE_OPTIONS as readonly string[]).includes(cat)
+        )
+      );
     } else {
       setOtherCategoryEnabled(true);
     }
@@ -633,21 +641,34 @@ export default function StoreRegister() {
   const handleChangeOtherCategoryInput = (rawText: string) => {
     setBanner(null);
     markTouched("categories");
-    const capitalized = capitalizeCategoryFirstLetter(rawText);
-    const prevClean = capitalizeCategoryFirstLetter(otherCategoryInput).trim();
-    const nextClean = capitalized.trim();
-    setOtherCategoryInput(capitalized);
-    setCategories((prev) => {
-      const withoutPrev = prevClean
-        ? prev.filter((cat) => cat.toLowerCase() !== prevClean.toLowerCase())
-        : prev;
-      if (nextClean.length >= 2) {
-        const exists = withoutPrev.some(
-          (cat) => cat.toLowerCase() === nextClean.toLowerCase()
-        );
-        return exists ? withoutPrev : [...withoutPrev, nextClean];
+    const formattedText = rawText
+      .split(",")
+      .map((part) => {
+        const leading = part.match(/^\s*/)?.[0] || "";
+        const rest = part.slice(leading.length);
+        return rest ? leading + capitalizeCategoryFirstLetter(rest) : part;
+      })
+      .join(",");
+    setOtherCategoryInput(formattedText);
+
+    const parsedCustom: string[] = [];
+    const seenLower = new Set<string>(
+      STORE_CUISINE_OPTIONS.map((item) => item.toLowerCase())
+    );
+    for (const part of formattedText.split(",")) {
+      const clean = capitalizeCategoryFirstLetter(part).trim();
+      const key = clean.toLowerCase();
+      if (clean.length >= 2 && clean.length <= 40 && !seenLower.has(key)) {
+        seenLower.add(key);
+        parsedCustom.push(clean);
       }
-      return withoutPrev;
+    }
+
+    setCategories((prev) => {
+      const presetOnly = prev.filter((cat) =>
+        (STORE_CUISINE_OPTIONS as readonly string[]).includes(cat)
+      );
+      return [...presetOnly, ...parsedCustom];
     });
   };
 
@@ -992,10 +1013,9 @@ export default function StoreRegister() {
     setOpenTime(DEFAULT_OPEN_TIME);
     setCloseTime(DEFAULT_CLOSE_TIME);
     setIsOpen24Hours(false);
-    setBarangay(STORE_BARANGAY_OPTIONS[0]);
-    const preset = getBarangayDefaultCoordinates(STORE_BARANGAY_OPTIONS[0]);
-    setLatitude(preset.latitude);
-    setLongitude(preset.longitude);
+    setBarangay(INITIAL_BARANGAY);
+    setLatitude(MATI_CITY_HALL_COORDS.latitude);
+    setLongitude(MATI_CITY_HALL_COORDS.longitude);
     setOwnerName("");
     setOwnerPhone("");
     setEmail("");
@@ -1636,11 +1656,14 @@ export default function StoreRegister() {
                           value={otherCategoryInput}
                           onChangeText={handleChangeOtherCategoryInput}
                           onBlur={() => markTouched("categories")}
-                          maxLength={40}
+                          maxLength={120}
                           placeholder="e.g. Vegan, Desserts, Korean"
                           className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white"
                           placeholderTextColor="#9CA3AF"
                         />
+                        <Text className="text-[10px] text-gray-500 mt-1 ml-0.5">
+                          Separate multiple categories with a comma (e.g. Vegan, Desserts).
+                        </Text>
                       </View>
                     )}
                     <FieldErrorText message={getVisibleError("categories")} />
@@ -1662,12 +1685,19 @@ export default function StoreRegister() {
                       maxLength={1000}
                       placeholder="Signature dishes, dining setup, or service notes"
                       multiline
-                      numberOfLines={5}
+                      numberOfLines={4}
                       className={`w-full bg-gray-50 border rounded-lg px-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white ${
                         getVisibleError("description") ? "border-red-400" : "border-gray-200"
                       }`}
                       placeholderTextColor="#9CA3AF"
-                      style={{ minHeight: 120, textAlignVertical: "top" }}
+                      style={{
+                        minHeight: 58,
+                        height: 110,
+                        textAlignVertical: "top",
+                        ...(Platform.OS === "web"
+                          ? ({ resize: "vertical", overflow: "auto" } as any)
+                          : {}),
+                      }}
                     />
                     <FieldErrorText message={getVisibleError("description")} />
                   </View>
@@ -2001,7 +2031,7 @@ export default function StoreRegister() {
                   </View>
 
                   <View className="flex-col md:flex-row gap-3.5">
-                    <View className="flex-1">
+                    <View className="flex-1 min-w-0">
                       <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
                         Password *
                       </Text>
@@ -2038,7 +2068,7 @@ export default function StoreRegister() {
                       />
                     </View>
 
-                    <View className="flex-1">
+                    <View className="flex-1 min-w-0">
                       <Text className="text-[11px] font-semibold text-gray-700 mb-1 ml-0.5">
                         Confirm Password *
                       </Text>
