@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -76,6 +76,7 @@ import { StoreQrScannerModal } from "../../../components/qr/StoreQrScannerModal"
 import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
 
 const mffLogo = require("../../../assets/logo.jpg");
+const defaultStoreCover = require("../../../assets/restaurant_default_cover.webp");
 
 const HOME_CATEGORIES = ["All", ...STORE_CUISINE_OPTIONS] as const;
 
@@ -118,6 +119,11 @@ export default function MobileHomeScreen() {
   // Filter & Search
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
+  const [categoryDropdownAnchor, setCategoryDropdownAnchor] = useState<{ x: number; y: number }>({
+    x: 16,
+    y: 260,
+  });
+  const categoryBtnRef = useRef<View | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
@@ -895,32 +901,45 @@ export default function MobileHomeScreen() {
 
             {/* Clean Category Filter Dropdown Row */}
             <View className="flex-row items-center justify-between gap-2">
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Filter by store category"
-                onPress={() => setShowCategoryDropdown(true)}
-                className={`flex-row items-center gap-2 px-3 py-2 rounded-xl border bg-white cursor-pointer ${
-                  selectedCategory !== "All" ? "border-[#EA5410]" : "border-gray-200"
-                }`}
-              >
-                <Ionicons
-                  name={CATEGORY_ICONS[selectedCategory] || "filter-outline"}
-                  size={14}
-                  color={selectedCategory !== "All" ? "#EA5410" : "#4B5563"}
-                />
-                <Text
-                  className={`text-xs font-semibold ${
-                    selectedCategory !== "All" ? "text-[#EA5410]" : "text-gray-800"
+              <View ref={categoryBtnRef} collapsable={false}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Filter by store category"
+                  onPress={() => {
+                    if (categoryBtnRef.current && typeof categoryBtnRef.current.measureInWindow === "function") {
+                      categoryBtnRef.current.measureInWindow((x, y, _w, h) => {
+                        if (Number.isFinite(x) && Number.isFinite(y) && h > 0) {
+                          setCategoryDropdownAnchor({ x, y: y + h + 6 });
+                        }
+                        setShowCategoryDropdown(true);
+                      });
+                    } else {
+                      setShowCategoryDropdown(true);
+                    }
+                  }}
+                  className={`flex-row items-center gap-2 px-3 py-2 rounded-xl border bg-white cursor-pointer ${
+                    selectedCategory !== "All" ? "border-[#EA5410]" : "border-gray-200"
                   }`}
                 >
-                  {selectedCategoryLabel}
-                </Text>
-                <Ionicons
-                  name="chevron-down"
-                  size={14}
-                  color={selectedCategory !== "All" ? "#EA5410" : "#6B7280"}
-                />
-              </Pressable>
+                  <Ionicons
+                    name={CATEGORY_ICONS[selectedCategory] || "filter-outline"}
+                    size={14}
+                    color={selectedCategory !== "All" ? "#EA5410" : "#4B5563"}
+                  />
+                  <Text
+                    className={`text-xs font-semibold ${
+                      selectedCategory !== "All" ? "text-[#EA5410]" : "text-gray-800"
+                    }`}
+                  >
+                    {selectedCategoryLabel}
+                  </Text>
+                  <Ionicons
+                    name="chevron-down"
+                    size={14}
+                    color={selectedCategory !== "All" ? "#EA5410" : "#6B7280"}
+                  />
+                </Pressable>
+              </View>
 
               <Pressable
                 onPress={() => void refreshUserLocation(true)}
@@ -1033,9 +1052,12 @@ export default function MobileHomeScreen() {
                             resizeMode="cover"
                           />
                         ) : (
-                          <View className="w-full h-full bg-gray-100 items-center justify-center">
-                            <Ionicons name="restaurant-outline" size={44} color="#111827" />
-                          </View>
+                          <Image
+                            source={defaultStoreCover}
+                            style={{ width: "100%", height: "100%" }}
+                            className="w-full h-full"
+                            resizeMode="cover"
+                          />
                         )}
 
                         {/* Subtle Status / Personalization Badges */}
@@ -1099,7 +1121,11 @@ export default function MobileHomeScreen() {
                         {/* Distance-Based Delivery Time (No Delivery Fee on Home Card) */}
                         <View className="flex-row items-center justify-between pt-2.5 border-t border-gray-100">
                           <View className="flex-row items-center gap-1.5">
-                            <Ionicons name="time-outline" size={13} color="#6B7280" />
+                            <Ionicons
+                              name={resto.deliveryEnabled ? "time-outline" : "walk-outline"}
+                              size={13}
+                              color="#6B7280"
+                            />
                             <Text className="text-xs font-semibold text-gray-700">
                               {resto.deliveryEnabled
                                 ? `Est. delivery: ${eta.etaLabel} · ${eta.distanceLabel}`
@@ -1179,7 +1205,7 @@ export default function MobileHomeScreen() {
         </View>
       </ScrollView>
 
-      {/* CATEGORY DROPDOWN MODAL */}
+      {/* CATEGORY DROPDOWN MODAL (Anchored directly under filter button, fixed height) */}
       <Modal
         visible={showCategoryDropdown}
         transparent
@@ -1187,7 +1213,7 @@ export default function MobileHomeScreen() {
         onRequestClose={() => setShowCategoryDropdown(false)}
         statusBarTranslucent
       >
-        <View style={styles.dropdownBackdrop}>
+        <View style={StyleSheet.absoluteFill}>
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => setShowCategoryDropdown(false)}
@@ -1195,55 +1221,59 @@ export default function MobileHomeScreen() {
             accessibilityLabel="Close category filter"
           />
           <View
-            style={styles.dropdownCard}
-            className="bg-white rounded-2xl p-4 border border-gray-100"
+            style={{
+              position: "absolute",
+              top: categoryDropdownAnchor.y,
+              left: Math.max(12, Math.min(categoryDropdownAnchor.x, windowWidth - 236)),
+              width: 224,
+              shadowColor: "#000",
+              shadowOffset: { width: 0, height: 8 },
+              shadowOpacity: 0.14,
+              shadowRadius: 16,
+              elevation: 10,
+            }}
+            className="bg-white rounded-2xl p-2 border border-gray-200"
           >
-            <View className="flex-row items-center justify-between pb-3 mb-2 border-b border-gray-100">
-              <Text className="text-sm font-bold text-gray-900">Filter by Category</Text>
-              <Pressable
-                onPress={() => setShowCategoryDropdown(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Close"
-                className="w-7 h-7 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
-              >
-                <Ionicons name="close" size={15} color="#4B5563" />
-              </Pressable>
-            </View>
-
-            <View className="gap-1">
-              {categories.map((cat) => {
-                const isSelected = selectedCategory === cat;
-                const label = cat === "All" ? "All Categories" : cat;
-                return (
-                  <Pressable
-                    key={cat}
-                    onPress={() => {
-                      setSelectedCategory(cat);
-                      setShowCategoryDropdown(false);
-                    }}
-                    className={`flex-row items-center justify-between px-3 py-2.5 rounded-xl cursor-pointer ${
-                      isSelected ? "bg-orange-50" : "hover:bg-gray-50"
-                    }`}
-                  >
-                    <View className="flex-row items-center gap-2.5">
-                      <Ionicons
-                        name={CATEGORY_ICONS[cat] || "restaurant-outline"}
-                        size={16}
-                        color={isSelected ? "#EA5410" : "#6B7280"}
-                      />
-                      <Text
-                        className={`text-xs ${
-                          isSelected ? "font-bold text-[#EA5410]" : "font-medium text-gray-800"
-                        }`}
-                      >
-                        {label}
-                      </Text>
-                    </View>
-                    {isSelected && <Ionicons name="checkmark" size={16} color="#EA5410" />}
-                  </Pressable>
-                );
-              })}
-            </View>
+            <ScrollView
+              style={{ height: 240 }}
+              showsVerticalScrollIndicator
+              nestedScrollEnabled
+            >
+              <View className="gap-0.5">
+                {categories.map((cat) => {
+                  const isSelected = selectedCategory === cat;
+                  const label = cat === "All" ? "All Categories" : cat;
+                  return (
+                    <Pressable
+                      key={cat}
+                      onPress={() => {
+                        setSelectedCategory(cat);
+                        setShowCategoryDropdown(false);
+                      }}
+                      className={`flex-row items-center justify-between px-3 py-2.5 rounded-xl cursor-pointer ${
+                        isSelected ? "bg-orange-50" : "hover:bg-gray-50"
+                      }`}
+                    >
+                      <View className="flex-row items-center gap-2.5">
+                        <Ionicons
+                          name={CATEGORY_ICONS[cat] || "restaurant-outline"}
+                          size={15}
+                          color={isSelected ? "#EA5410" : "#6B7280"}
+                        />
+                        <Text
+                          className={`text-xs ${
+                            isSelected ? "font-bold text-[#EA5410]" : "font-medium text-gray-800"
+                          }`}
+                        >
+                          {label}
+                        </Text>
+                      </View>
+                      {isSelected && <Ionicons name="checkmark" size={15} color="#EA5410" />}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>

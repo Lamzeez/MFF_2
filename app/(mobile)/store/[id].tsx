@@ -23,6 +23,7 @@ import { useCart } from "../../../context/CartContext";
 import { usePrompt } from "../../../context/PromptContext";
 
 const mffLogo = require("../../../assets/logo.jpg");
+const defaultStoreCover = require("../../../assets/restaurant_default_cover.webp");
 import { RestaurantProfile, FoodItem } from "../../../types/restaurant";
 import { MATI_RESTAURANTS_DATA } from "../../../mock/restaurants";
 import { FOOD_ITEMS } from "../../../mock/dishes";
@@ -460,9 +461,11 @@ export default function StoreProfileScreen() {
                   resizeMode="cover"
                 />
               ) : (
-                <View className="w-full h-full bg-gray-100 items-center justify-center">
-                  <Ionicons name="restaurant-outline" size={56} color="#111827" />
-                </View>
+                <Image
+                  source={defaultStoreCover}
+                  style={{ width: "100%", height: "100%" }}
+                  resizeMode="cover"
+                />
               )}
 
               {/* Floating Top Nav Bar Buttons on Cover */}

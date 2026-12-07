@@ -78,6 +78,8 @@ import {
 } from "../../../lib/merchant-validation";
 import type { StoreSubscriptionTier } from "../../../types/restaurant";
 
+const defaultStoreCover = require("../../../assets/restaurant_default_cover.webp");
+
 function normalizeStoredTimeSlot(raw: string): string {
   const trimmed = raw.trim().toUpperCase().replace(/\s+/g, " ");
   const parts = trimmed.match(/^(0?[1-9]|1[0-2]):([0-5]\d)\s*(AM|PM)$/);
@@ -932,9 +934,11 @@ export default function StoreProfile() {
                   <View className="absolute inset-0 bg-black/25" />
                 </>
               ) : (
-                <View className="w-full h-full bg-gray-100 items-center justify-center">
-                  <Ionicons name="restaurant-outline" size={56} color="#111827" />
-                </View>
+                <Image
+                  source={defaultStoreCover}
+                  style={{ width: "100%", height: "100%" }}
+                  resizeMode="cover"
+                />
               )}
 
               {/* Status badge at top-right (Matches customer store view pill format) */}
