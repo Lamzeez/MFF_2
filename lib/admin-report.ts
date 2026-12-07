@@ -8,7 +8,10 @@ export function normalizeAdminPath(route: string): string {
 }
 
 export function isAdminNavItemActive(pathname: string, itemHref: string): boolean {
-  return normalizeAdminPath(pathname) === normalizeAdminPath(itemHref);
+  const current = normalizeAdminPath(pathname);
+  const target = normalizeAdminPath(itemHref);
+  if (current === target) return true;
+  return target !== "/system-admin" && current.startsWith(`${target}/`);
 }
 
 export function escapeCsvCell(value: string | number | null | undefined): string {

@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 import {
   fetchAdminStoreApplicationsWithStatus,
   fetchAdminRiderApplicationsWithStatus,
@@ -24,11 +25,11 @@ import {
   type StoreApplication,
   type RiderApplicationItem,
   type RiderApplicationDecision,
-} from "../../../services/admin";
-import { getStoreApprovalTheme } from "../../../lib/status-tokens";
-import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
-import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
-import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+} from "../../../../services/admin";
+import { getStoreApprovalTheme } from "../../../../lib/status-tokens";
+import { NotificationBanner, type BannerMessage } from "../../../../components/ui/NotificationBanner";
+import { AdminConfirmModal } from "../../../../components/admin/AdminConfirmModal";
+import { ActionSuccessModal } from "../../../../components/ui/ActionSuccessModal";
 
 type ApprovalsConfirmAction =
   | {
@@ -52,6 +53,7 @@ function getEffectiveStoreStatus(app: StoreApplication): StoreFilterTab {
 }
 
 export default function ApprovalsPage() {
+  const router = useRouter();
   const [approvalScope, setApprovalScope] = useState<"stores" | "riders">("stores");
   const [activeTab, setActiveTab] = useState<StoreFilterTab>("pending");
   const [riderFilterTab, setRiderFilterTab] = useState<RiderFilterTab>("pending");
@@ -712,7 +714,7 @@ export default function ApprovalsPage() {
                 >
                   {/* Store & Owner */}
                   <Pressable
-                    onPress={() => setReviewCandidate(app)}
+                    onPress={() => router.push(`/(web)/system-admin/approvals/${app.id}`)}
                     className="w-full lg:w-auto lg:flex-1 lg:min-w-[220px] min-w-0 flex-row items-center gap-3 cursor-pointer"
                   >
                     {thumbUrl ? (
@@ -770,7 +772,7 @@ export default function ApprovalsPage() {
                   <View className="lg:w-[108px] lg:shrink-0">
                     {proofUrl ? (
                       <Pressable
-                        onPress={() => setReviewCandidate(app)}
+                        onPress={() => router.push(`/(web)/system-admin/approvals/${app.id}`)}
                         className="self-start h-7 px-2.5 rounded-lg bg-slate-50 border border-slate-200 hover:bg-slate-100 flex-row items-center gap-1 cursor-pointer"
                       >
                         <Ionicons name="image-outline" size={12} color="#334155" />
@@ -804,7 +806,7 @@ export default function ApprovalsPage() {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Review ${app.name}`}
-                      onPress={() => setReviewCandidate(app)}
+                      onPress={() => router.push(`/(web)/system-admin/approvals/${app.id}`)}
                       className="h-8 px-2.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 flex-row items-center justify-center gap-1 cursor-pointer"
                     >
                       <Ionicons name="eye-outline" size={12} color="#374151" />
