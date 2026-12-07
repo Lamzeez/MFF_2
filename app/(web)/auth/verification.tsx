@@ -3,6 +3,7 @@ import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
 import { Link, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
+import { getSupabaseClient } from "../../../lib/supabase/client";
 import {
   fetchMerchantMembershipStatus,
   type MerchantMembershipSummary,
@@ -36,6 +37,36 @@ export default function VerificationPending() {
     void checkStatus();
   }, [checkStatus]);
 
+  useEffect(() => {
+    if (status !== "authenticated" || !identity?.id || !membership?.storeId) return;
+
+    const client = getSupabaseClient("merchant");
+    const channel = client
+      .channel(`merchant-verification-${membership.storeId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "stores",
+          filter: `id=eq.${membership.storeId}`,
+        },
+        () => {
+          void checkStatus();
+        }
+      )
+      .subscribe();
+
+    const pollInterval = setInterval(() => {
+      void checkStatus();
+    }, 10000);
+
+    return () => {
+      clearInterval(pollInterval);
+      void client.removeChannel(channel);
+    };
+  }, [status, identity?.id, membership?.storeId, checkStatus]);
+
   const handleSignOut = async () => {
     await logoutToGuest();
     router.replace("/");
@@ -43,11 +74,41 @@ export default function VerificationPending() {
 
   const isSuspended = Boolean(membership?.isSuspended);
   const isRejected = membership?.approvalStatus === "rejected";
+  const isApproved = membership?.approvalStatus === "approved" && !isSuspended;
   const isBlocked = isSuspended || isRejected;
+
+  const isStep1 = status === "authenticated" ? Boolean(membership?.hasMembership) : true;
+  const isStep2 = isStep1;
+  const isStep3 = isApproved || isBlocked;
+  const isStep4 = isApproved;
+
+  const liveStatusLabel = isSuspended
+    ? "Store Suspended"
+    : isRejected
+      ? "Application Declined"
+      : isApproved
+        ? "Approved & Live"
+        : "Under Admin Review";
+
+  const liveBadgeLabel = checking
+    ? "Updating..."
+    : isApproved
+      ? "Ready"
+      : isBlocked
+        ? "Action Needed"
+        : "Live Tracking";
+
+  const statusDetailText = isSuspended
+    ? "Your store has been temporarily suspended pending a compliance review and is hidden from customers. Please contact platform support for details."
+    : isRejected
+      ? "Your store application was declined during review. Please contact platform support for details before reapplying."
+      : isApproved
+        ? "Your store application has been approved! Redirecting you to your Merchant Dashboard..."
+        : "A System Administrator is reviewing your Business Permit and store details. This timeline updates automatically as soon as a decision is made.";
 
   return (
     <View className="flex-1 bg-[#F8FAFC] items-center justify-center px-5 py-8">
-      <View className="w-full max-w-[400px]">
+      <View className="w-full max-w-[460px]">
         <View className="flex-row items-center justify-center gap-2 mb-6">
           <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 p-0.5 items-center justify-center overflow-hidden shadow-2xs">
             <Image
@@ -60,53 +121,218 @@ export default function VerificationPending() {
           <Text className="text-gray-900 text-sm font-bold tracking-tight">Mati FoodFinder</Text>
         </View>
 
-        <View className="bg-white border border-gray-200/90 rounded-2xl p-6 items-center shadow-sm">
-          <View
-            className={`w-12 h-12 rounded-xl items-center justify-center mb-4 border ${
-              isBlocked
-                ? "bg-red-50 border-red-200"
-                : "bg-orange-50 border-orange-200"
-            }`}
-          >
-            <Ionicons
-              name={
-                isSuspended
-                  ? "ban-outline"
-                  : isRejected
-                    ? "close-circle-outline"
-                    : "hourglass-outline"
-              }
-              size={24}
-              color={isBlocked ? "#DC2626" : "#EA5410"}
-            />
+        <View className="bg-white border border-gray-200/90 rounded-2xl p-6 shadow-sm">
+          <View className="items-center mb-4">
+            <View
+              className={`w-12 h-12 rounded-xl items-center justify-center mb-3 border ${
+                isApproved
+                  ? "bg-emerald-50 border-emerald-200"
+                  : isBlocked
+                    ? "bg-red-50 border-red-200"
+                    : "bg-orange-50 border-orange-200"
+              }`}
+            >
+              <Ionicons
+                name={
+                  isApproved
+                    ? "checkmark-circle-outline"
+                    : isSuspended
+                      ? "ban-outline"
+                      : isRejected
+                        ? "close-circle-outline"
+                        : "hourglass-outline"
+                }
+                size={24}
+                color={isApproved ? "#059669" : isBlocked ? "#DC2626" : "#EA5410"}
+              />
+            </View>
+
+            <Text className="text-lg font-bold text-gray-900 text-center mb-1.5">
+              {isSuspended
+                ? "Store Temporarily Suspended"
+                : isRejected
+                  ? "Application Not Approved"
+                  : isApproved
+                    ? "Application Approved!"
+                    : "Application Under Review"}
+            </Text>
+
+            {membership?.storeName ? (
+              <View className="px-2.5 py-1 rounded-full bg-orange-50 border border-orange-200">
+                <Text className="text-[11px] font-semibold text-[#EA5410]">
+                  {membership.storeName}
+                </Text>
+              </View>
+            ) : null}
           </View>
 
-          <Text className="text-lg font-bold text-gray-900 text-center mb-1.5">
-            {isSuspended
-              ? "Store Temporarily Suspended"
-              : isRejected
-                ? "Application Not Approved"
-                : "Application Under Review"}
-          </Text>
-
-          {membership?.storeName ? (
-            <View className="px-2.5 py-1 rounded-full bg-orange-50 border border-orange-200 mb-3">
-              <Text className="text-[11px] font-semibold text-[#EA5410]">
-                {membership.storeName}
+          {/* Real-Time Application Status Stepper (Active Delivery style) */}
+          <View className="bg-gray-50 rounded-xl p-3.5 border border-gray-200/80 mb-4">
+            <View className="flex-row justify-between items-center gap-2 mb-3">
+              <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
+                <View
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    isApproved
+                      ? "bg-emerald-600"
+                      : isBlocked
+                        ? "bg-red-600"
+                        : "bg-[#EA5410]"
+                  }`}
+                />
+                <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                  {liveStatusLabel}
+                </Text>
+              </View>
+              <Text
+                className={`text-[11px] font-bold shrink-0 ${
+                  isApproved
+                    ? "text-emerald-700"
+                    : isBlocked
+                      ? "text-red-600"
+                      : "text-[#EA5410]"
+                }`}
+              >
+                {liveBadgeLabel}
               </Text>
             </View>
-          ) : null}
+
+            <View className="flex-row items-center justify-between px-1">
+              <View className="items-center">
+                <View
+                  className={`w-6 h-6 rounded-full items-center justify-center ${
+                    isStep1 ? "bg-[#EA5410]" : "bg-gray-200"
+                  }`}
+                >
+                  <Ionicons
+                    name="document-text-outline"
+                    size={12}
+                    color={isStep1 ? "white" : "#6B7280"}
+                  />
+                </View>
+                <Text
+                  className={`text-[9px] mt-1 font-bold ${
+                    isStep1 ? "text-gray-900" : "text-gray-400"
+                  }`}
+                >
+                  Submitted
+                </Text>
+              </View>
+
+              <View
+                className={`flex-1 h-0.5 mx-1 ${isStep2 ? "bg-[#EA5410]" : "bg-gray-200"}`}
+              />
+
+              <View className="items-center">
+                <View
+                  className={`w-6 h-6 rounded-full items-center justify-center ${
+                    isStep2 ? "bg-[#EA5410]" : "bg-gray-200"
+                  }`}
+                >
+                  <Ionicons
+                    name="shield-checkmark-outline"
+                    size={12}
+                    color={isStep2 ? "white" : "#6B7280"}
+                  />
+                </View>
+                <Text
+                  className={`text-[9px] mt-1 font-bold ${
+                    isStep2 ? "text-gray-900" : "text-gray-400"
+                  }`}
+                >
+                  In Review
+                </Text>
+              </View>
+
+              <View
+                className={`flex-1 h-0.5 mx-1 ${
+                  isApproved
+                    ? "bg-emerald-600"
+                    : isBlocked
+                      ? "bg-red-600"
+                      : "bg-gray-200"
+                }`}
+              />
+
+              <View className="items-center">
+                <View
+                  className={`w-6 h-6 rounded-full items-center justify-center ${
+                    isApproved
+                      ? "bg-emerald-600"
+                      : isBlocked
+                        ? "bg-red-600"
+                        : "bg-gray-200"
+                  }`}
+                >
+                  <Ionicons
+                    name={
+                      isSuspended
+                        ? "ban-outline"
+                        : isRejected
+                          ? "close-circle-outline"
+                          : isApproved
+                            ? "checkmark-done-outline"
+                            : "time-outline"
+                    }
+                    size={12}
+                    color={isStep3 ? "white" : "#6B7280"}
+                  />
+                </View>
+                <Text
+                  className={`text-[9px] mt-1 font-bold ${
+                    isApproved
+                      ? "text-emerald-700"
+                      : isBlocked
+                        ? "text-red-600"
+                        : "text-gray-400"
+                  }`}
+                >
+                  {isSuspended ? "Suspended" : isRejected ? "Declined" : "Decision"}
+                </Text>
+              </View>
+
+              <View
+                className={`flex-1 h-0.5 mx-1 ${
+                  isStep4 ? "bg-emerald-600" : "bg-gray-200"
+                }`}
+              />
+
+              <View className="items-center">
+                <View
+                  className={`w-6 h-6 rounded-full items-center justify-center ${
+                    isStep4 ? "bg-emerald-600" : "bg-gray-200"
+                  }`}
+                >
+                  <Ionicons
+                    name="storefront-outline"
+                    size={12}
+                    color={isStep4 ? "white" : "#6B7280"}
+                  />
+                </View>
+                <Text
+                  className={`text-[9px] mt-1 font-bold ${
+                    isStep4 ? "text-emerald-700" : "text-gray-400"
+                  }`}
+                >
+                  Portal Open
+                </Text>
+              </View>
+            </View>
+          </View>
 
           <Text className="text-gray-500 text-xs text-center leading-relaxed mb-5">
-            {isSuspended
-              ? "Your store has been temporarily suspended pending a compliance review and is hidden from customers. Please contact platform support for details."
-              : isRejected
-                ? "Your store application was declined during review. Please contact platform support for details before reapplying."
-                : "Your store details and verification photo have been submitted. An administrator will review your application before opening your merchant dashboard."}
+            {statusDetailText}
           </Text>
 
           <View className="w-full gap-2.5">
-            {status === "authenticated" && !isBlocked ? (
+            {status === "authenticated" && isApproved ? (
+              <Pressable
+                onPress={() => router.replace("/(web)/dashboard")}
+                className="w-full bg-emerald-600 py-2.5 rounded-lg items-center flex-row justify-center gap-1.5 hover:bg-emerald-700 transition-colors"
+              >
+                <Ionicons name="storefront-outline" size={14} color="white" />
+                <Text className="text-white font-bold text-xs">Open Merchant Dashboard</Text>
+              </Pressable>
+            ) : status === "authenticated" && !isBlocked ? (
               <Pressable
                 onPress={checkStatus}
                 disabled={checking}
@@ -117,7 +343,7 @@ export default function VerificationPending() {
                 ) : (
                   <>
                     <Ionicons name="refresh" size={14} color="white" />
-                    <Text className="text-white font-bold text-xs">Check Approval Status</Text>
+                    <Text className="text-white font-bold text-xs">Refresh Status Now</Text>
                   </>
                 )}
               </Pressable>

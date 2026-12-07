@@ -145,7 +145,7 @@ export function filterDescriptionInput(raw: string): string {
   return raw
     .replace(/\r\n?/g, "\n")
     .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, "")
-    .slice(0, 500);
+    .slice(0, 1000);
 }
 
 export function filterOtpInput(raw: string): string {

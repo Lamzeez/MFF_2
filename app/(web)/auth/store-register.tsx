@@ -2381,10 +2381,9 @@ export default function StoreRegister() {
       {/* Email Already Registered Pop-Up Modal */}
       <EmailAlreadyRegisteredModal
         visible={showExistingAccountModal}
-        email={email.trim()}
-        title="Store Account Already Exists"
-        message={`An account with ${email.trim()} is already registered in Mati FoodFinder. Please sign in to your merchant account.`}
-        signInLabel="Sign In as Merchant"
+        title="Email Already Exists"
+        message="Email already exists."
+        signInLabel="Sign In"
         onSignIn={() => {
           setShowExistingAccountModal(false);
           router.push("/auth/store-login");
