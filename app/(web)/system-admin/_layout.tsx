@@ -1,11 +1,20 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Slot, Link, usePathname, useRouter } from "expo-router";
-import { ActivityIndicator, Image, View, Text, Pressable, ScrollView, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import SystemAdminGate from "../../../components/admin/SystemAdminGate";
 import { useSession } from "../../../context/SessionContext";
 import { hasAdminApplicationRole } from "../../../services/auth";
+import {
+  fetchAdminRiderApplicationsWithStatus,
+  fetchAdminStoreApplicationsWithStatus,
+  getRiderApplicationStatus,
+  subscribeToAdminStores,
+  subscribeToAdminUsers,
+  type RiderApplicationItem,
+  type StoreApplication,
+} from "../../../services/admin";
 import { isAdminNavItemActive } from "../../../lib/admin-report";
 import { canAccessSystemAdmin } from "../../../lib/platform-policy";
 import { LogoutConfirmModal } from "../../../components/ui/LogoutConfirmModal";
@@ -56,6 +65,69 @@ export default function SystemAdminLayout() {
   const [showLogoutSuccess, setShowLogoutSuccess] = useState<boolean>(false);
   const [showLoginSuccess, setShowLoginSuccess] = useState<boolean>(false);
   const [signingOut, setSigningOut] = useState<boolean>(false);
+  const [showNotificationsModal, setShowNotificationsModal] = useState<boolean>(false);
+  const [pendingStores, setPendingStores] = useState<StoreApplication[]>([]);
+  const [pendingRiders, setPendingRiders] = useState<RiderApplicationItem[]>([]);
+
+  const isAdminUnlocked =
+    status === "authenticated" && !!identity && hasAdminApplicationRole(identity.roles);
+
+  const loadPendingApplications = useCallback(async () => {
+    if (!isAdminUnlocked) {
+      setPendingStores([]);
+      setPendingRiders([]);
+      return;
+    }
+    try {
+      const [storesRes, ridersRes] = await Promise.all([
+        fetchAdminStoreApplicationsWithStatus(),
+        fetchAdminRiderApplicationsWithStatus(),
+      ]);
+      setPendingStores(
+        (storesRes.data || []).filter((s) => s.approval_status === "pending")
+      );
+      setPendingRiders(
+        (ridersRes.data || []).filter((r) => getRiderApplicationStatus(r) === "pending")
+      );
+    } catch {
+      // Non-blocking background notification refresh
+    }
+  }, [isAdminUnlocked]);
+
+  useEffect(() => {
+    if (!isAdminUnlocked) return;
+    void loadPendingApplications();
+    const unsubStores = subscribeToAdminStores(() => {
+      void loadPendingApplications();
+    });
+    const unsubUsers = subscribeToAdminUsers(() => {
+      void loadPendingApplications();
+    });
+    return () => {
+      unsubStores();
+      unsubUsers();
+    };
+  }, [isAdminUnlocked, loadPendingApplications]);
+
+  const adminNotifications = useMemo(() => {
+    const storeNotifs = pendingStores.map((s) => ({
+      id: `store-${s.id}`,
+      kind: "store" as const,
+      title: "New Store Application",
+      message: `${s.name} (${s.owner_name || "Merchant"}) is ready for review.`,
+      createdAt: s.created_at,
+    }));
+    const riderNotifs = pendingRiders.map((r) => ({
+      id: `rider-${r.id}`,
+      kind: "rider" as const,
+      title: "New Rider Application",
+      message: `${r.display_name || r.email || "Courier applicant"} is ready for review.`,
+      createdAt: r.created_at,
+    }));
+    return [...storeNotifs, ...riderNotifs].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [pendingStores, pendingRiders]);
 
   const handleConfirmSignOut = () => {
     setShowLogoutConfirm(false);
@@ -106,9 +178,6 @@ export default function SystemAdminLayout() {
     );
   }
 
-  const isAdminUnlocked =
-    status === "authenticated" && !!identity && hasAdminApplicationRole(identity.roles);
-
   if (!isAdminUnlocked) {
     return (
       <SystemAdminGate
@@ -142,6 +211,24 @@ export default function SystemAdminLayout() {
                 Administrator
               </Text>
             </View>
+            <Pressable
+              onPress={() => {
+                void loadPendingApplications();
+                setShowNotificationsModal(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Admin Notifications"
+              className="relative w-8 h-8 rounded-lg bg-[#111827] border border-gray-800 items-center justify-center hover:bg-gray-800 cursor-pointer shrink-0"
+            >
+              <Ionicons name="notifications-outline" size={16} color="#E5E7EB" />
+              {adminNotifications.length > 0 ? (
+                <View className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#EA5410] items-center justify-center">
+                  <Text className="text-[9px] font-bold text-white tabular-nums">
+                    {adminNotifications.length > 9 ? "9+" : adminNotifications.length}
+                  </Text>
+                </View>
+              ) : null}
+            </Pressable>
           </View>
 
           {/* Nav Items */}
@@ -149,6 +236,7 @@ export default function SystemAdminLayout() {
             <View className="gap-1">
               {ADMIN_NAV_ITEMS.map((item) => {
                 const isActive = isAdminNavItemActive(pathname, item.href);
+                const isApplications = item.href === "/(web)/system-admin/approvals";
                 return (
                   <Link key={item.label} href={item.href as any} asChild>
                     <Pressable
@@ -166,12 +254,19 @@ export default function SystemAdminLayout() {
                         color={isActive ? "#FB923C" : "#6B7280"}
                       />
                       <Text
-                        className={`text-xs ${
+                        className={`text-xs flex-1 ${
                           isActive ? "text-white font-semibold" : "text-gray-400 font-medium"
                         }`}
                       >
                         {item.label}
                       </Text>
+                      {isApplications && adminNotifications.length > 0 ? (
+                        <View className="px-1.5 py-0.5 rounded-full bg-[#EA5410]">
+                          <Text className="text-[9px] font-bold text-white tabular-nums">
+                            {adminNotifications.length}
+                          </Text>
+                        </View>
+                      ) : null}
                     </Pressable>
                   </Link>
                 );
@@ -235,6 +330,82 @@ export default function SystemAdminLayout() {
           </SafeAreaView>
         </ScrollView>
       </View>
+
+      {/* System Admin Application Notifications Modal */}
+      <Modal
+        visible={showNotificationsModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowNotificationsModal(false)}
+      >
+        <View className="flex-1 bg-black/55 justify-center items-center p-4">
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setShowNotificationsModal(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close admin notifications"
+          />
+          <View className="bg-white rounded-2xl w-full max-w-md border border-gray-200 shadow-2xl overflow-hidden max-h-[80vh]">
+            <View className="px-5 py-4 border-b border-gray-100 flex-row items-center justify-between">
+              <View>
+                <Text className="text-base font-bold text-gray-900">
+                  Admin Notifications
+                </Text>
+                <Text className="text-xs text-gray-500 mt-0.5">
+                  Applications ready for review
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setShowNotificationsModal(false)}
+                className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer"
+              >
+                <Ionicons name="close" size={16} color="#4B5563" />
+              </Pressable>
+            </View>
+
+            <ScrollView className="p-4" contentContainerStyle={{ gap: 10 }}>
+              {adminNotifications.length === 0 ? (
+                <View className="py-10 items-center justify-center">
+                  <Ionicons name="notifications-off-outline" size={28} color="#9CA3AF" />
+                  <Text className="text-xs font-semibold text-gray-600 mt-2">
+                    No pending applications right now
+                  </Text>
+                </View>
+              ) : (
+                adminNotifications.map((notif) => (
+                  <Pressable
+                    key={notif.id}
+                    onPress={() => {
+                      setShowNotificationsModal(false);
+                      router.push("/(web)/system-admin/approvals");
+                    }}
+                    className="p-3.5 rounded-xl bg-orange-50/50 border border-orange-200/80 hover:border-[#EA5410] flex-row items-start gap-3 cursor-pointer"
+                  >
+                    <View className="w-8 h-8 rounded-lg bg-orange-100 items-center justify-center shrink-0 mt-0.5">
+                      <Ionicons
+                        name={notif.kind === "store" ? "storefront-outline" : "bicycle-outline"}
+                        size={16}
+                        color="#EA5410"
+                      />
+                    </View>
+                    <View className="flex-1 min-w-0">
+                      <Text className="text-xs font-bold text-gray-900">
+                        {notif.title}
+                      </Text>
+                      <Text className="text-xs text-gray-600 mt-0.5 leading-4">
+                        {notif.message}
+                      </Text>
+                      <Text className="text-[10px] text-[#EA5410] font-semibold mt-1.5">
+                        Tap to review in Applications →
+                      </Text>
+                    </View>
+                  </Pressable>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {/* Admin Logout Confirmation Modal */}
       <LogoutConfirmModal

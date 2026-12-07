@@ -14,6 +14,7 @@ import { usePathname, useRouter } from "expo-router";
 import { useActivePortalSession } from "../../context/SessionContext";
 import type { AuthPortalScope } from "../../types/auth";
 import { ActionSuccessModal } from "../ui/ActionSuccessModal";
+import { WebTopPortal } from "./WebTopPortal";
 
 const ADMIN_TIMEOUT_MS = 5 * 60 * 1000;
 const USER_TIMEOUT_MS = 30 * 60 * 1000;
@@ -281,12 +282,9 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
     >
       {children}
 
-      {/* 1-Minute Inactivity Countdown Floating Prompt */}
-      <Modal
+      {/* 1-Minute Inactivity Countdown Floating Prompt (Portaled above all page modals on Web) */}
+      <WebTopPortal
         visible={Boolean(activeScope && countdownSeconds !== null)}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
         onRequestClose={() => markActivity(true)}
       >
         <View style={styles.overlay}>
@@ -316,7 +314,7 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
             </Pressable>
           </View>
         </View>
-      </Modal>
+      </WebTopPortal>
 
       {/* Brief Auto-Logout Notice */}
       <ActionSuccessModal
