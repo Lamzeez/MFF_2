@@ -82,6 +82,13 @@ export function normalizeSubscriptionTier(raw?: string | null): StoreSubscriptio
   return "basic";
 }
 
+export function getSubscriptionTierDefinition(
+  raw?: string | null
+): SubscriptionTierDefinition {
+  const tier = normalizeSubscriptionTier(raw);
+  return SUBSCRIPTION_TIERS.find((item) => item.id === tier) || SUBSCRIPTION_TIERS[0];
+}
+
 export function normalizeSubscriptionStatus(raw?: string | null): StoreSubscriptionStatus {
   const clean = (raw || "").trim().toLowerCase();
   if (clean === "active" || clean === "expired") return clean;
