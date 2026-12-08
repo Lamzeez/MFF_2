@@ -63,9 +63,10 @@ test("Native Welcome Page renders the exact OnRender LandingPage while auto-resu
   assert.equal(indexSrc.includes("/(mobile)/rider"), true);
 
   const landingSrc = read("components/portal/LandingPage.tsx");
-  assert.equal(landingSrc.includes("/(mobile)/auth/customer-login"), true);
-  assert.equal(landingSrc.includes("/(web)/auth/store-login"), true);
-  assert.equal(landingSrc.includes("/(mobile)/auth/rider-login"), true);
+  assert.equal(landingSrc.includes('router.push("/login"'), true);
+  assert.equal(landingSrc.includes("/(mobile)/auth/customer-register"), true);
+  assert.equal(landingSrc.includes("/(web)/auth/store-register"), true);
+  assert.equal(landingSrc.includes("/(mobile)/auth/rider-register"), true);
   assert.equal(landingSrc.includes("useSafeAreaInsets"), true);
 
   const profileSrc = read("app/(mobile)/(tabs)/profile.tsx");

@@ -65,11 +65,9 @@ const ROOT_PORTAL_PATHS = new Set([
 function getLogoutRedirectHref(scope: AuthPortalScope): string {
   switch (scope) {
     case "admin":
-      return "/(web)/system-admin";
     case "merchant":
-      return "/(web)/auth/store-login";
     case "rider":
-      return "/(mobile)/auth/rider-login";
+      return "/login";
     case "customer":
     default:
       return "/(mobile)/(tabs)/discover";
@@ -81,6 +79,9 @@ function shouldRedirectLoggedInRoute(
   pathname: string,
   isMerchantResubmit = false
 ): boolean {
+  // The centralized login page owns its own post-auth navigation (including the
+  // merchant pending-verification branch), so the global guard never races it.
+  if (pathname === "/login") return false;
   if (pathname === "/" || pathname === "/welcome") return true;
 
   if (pathname.startsWith("/auth")) {

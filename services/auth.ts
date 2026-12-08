@@ -120,34 +120,98 @@ function strongPassword(value: string) {
   if (value.length < 12) throw new AccountError("Use a password with at least 12 characters.");
 }
 
+export interface AccountAuthority {
+  identity: AccountIdentity;
+  rawRoles: string[];
+}
+
+/**
+ * Resolves which portal an account belongs to from its server-authoritative
+ * application roles. Precedence mirrors the platform's separation policy:
+ * administration wins, then merchant, then rider, then exclusive customer.
+ */
+export function resolvePortalScope(rawRoles: readonly string[]): AuthPortalScope | null {
+  if (hasAdminApplicationRole(rawRoles)) return "admin";
+  if (rawRoles.includes("merchant")) return "merchant";
+  if (rawRoles.includes("rider")) return "rider";
+  if (rawRoles.includes("customer")) return "customer";
+  return null;
+}
+
+async function loadAccountAuthority(
+  client: SupabaseClient<Database>,
+  accessToken?: string,
+): Promise<AccountAuthority> {
+  // Validate against Auth, then load authority from RLS-protected database objects.
+  const { data: { user }, error: userError } = accessToken
+    ? await client.auth.getUser(accessToken)
+    : await client.auth.getUser();
+  if (userError) throw userError;
+  if (!user || user.is_anonymous || !user.email_confirmed_at) {
+    throw new AccountError("Please confirm your email and sign in again.");
+  }
+  const [profileResult, rolesResult] = await Promise.all([
+    client.from("profiles").select("*").eq("id", user.id).single(),
+    client.rpc("get_my_application_roles"),
+  ]);
+  if (profileResult.error) throw profileResult.error;
+  if (rolesResult.error) throw rolesResult.error;
+  if (profileResult.data.account_status !== "active") {
+    throw new AccountError("This account cannot access signed-in features. Contact support.");
+  }
+  const roles = rolesResult.data.filter((role): role is ApplicationRole =>
+    role === "customer" || role === "merchant" || role === "rider" || role === "admin");
+  return {
+    identity: { id: user.id, email: user.email ?? "", profile: profileResult.data, roles },
+    rawRoles: rolesResult.data,
+  };
+}
+
+export interface PortalProbeResult {
+  scope: AuthPortalScope;
+  userId: string;
+}
+
+/**
+ * Verifies credentials and resolves the account's portal using a throwaway
+ * (non-persisted) client. The session is always cleared afterwards; callers
+ * must still run the scoped sign-in so token storage and portal checks apply.
+ */
+export async function probePortalScope(
+  client: SupabaseClient<Database>,
+  email: string,
+  password: string,
+): Promise<PortalProbeResult> {
+  if (!password) throw new AccountError("Enter your password.");
+  const { error } = await client.auth.signInWithPassword({
+    email: emailAddress(email),
+    password,
+  });
+  if (error) throw error;
+  try {
+    const { identity, rawRoles } = await loadAccountAuthority(client);
+    const scope = resolvePortalScope(rawRoles);
+    if (!scope) {
+      throw new AccountError(
+        "This account is not linked to a Mati FoodFinder portal. Contact support.",
+      );
+    }
+    return { scope, userId: identity.id };
+  } finally {
+    await client.auth.signOut({ scope: "local" }).catch(() => {});
+  }
+}
+
 export function createAuthService(
   client: SupabaseClient<Database>,
   scope: AuthPortalScope = "customer",
 ) {
   async function loadIdentityForToken(accessToken?: string): Promise<AccountIdentity> {
-    // Validate against Auth, then load authority from RLS-protected database objects.
-    const { data: { user }, error: userError } = accessToken
-      ? await client.auth.getUser(accessToken)
-      : await client.auth.getUser();
-    if (userError) throw userError;
-    if (!user || user.is_anonymous || !user.email_confirmed_at) {
-      throw new AccountError("Please confirm your email and sign in again.");
+    const { identity, rawRoles } = await loadAccountAuthority(client, accessToken);
+    if (!isRoleAllowedForScope(scope, rawRoles)) {
+      throw new ScopeMismatchError(getScopeMismatchMessage(scope, rawRoles));
     }
-    const [profileResult, rolesResult] = await Promise.all([
-      client.from("profiles").select("*").eq("id", user.id).single(),
-      client.rpc("get_my_application_roles"),
-    ]);
-    if (profileResult.error) throw profileResult.error;
-    if (rolesResult.error) throw rolesResult.error;
-    if (profileResult.data.account_status !== "active") {
-      throw new AccountError("This account cannot access signed-in features. Contact support.");
-    }
-    if (!isRoleAllowedForScope(scope, rolesResult.data)) {
-      throw new ScopeMismatchError(getScopeMismatchMessage(scope, rolesResult.data));
-    }
-    const roles = rolesResult.data.filter((role): role is ApplicationRole =>
-      role === "customer" || role === "merchant" || role === "rider" || role === "admin");
-    return { id: user.id, email: user.email ?? "", profile: profileResult.data, roles };
+    return identity;
   }
 
   return {

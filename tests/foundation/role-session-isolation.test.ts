@@ -11,6 +11,7 @@ import {
   getScopeMismatchMessage,
   isExclusiveCustomerIdentity,
   isRoleAllowedForScope,
+  resolvePortalScope,
 } from "../../services/auth";
 
 const ROOT = process.cwd();
@@ -95,6 +96,18 @@ test("Role policy rejects partner and admin accounts from customer portal access
   assert.match(getScopeMismatchMessage("customer", ["customer", "admin"]), /System Admin/);
   assert.match(getScopeMismatchMessage("customer", ["customer", "merchant"]), /Merchant/);
   assert.match(getScopeMismatchMessage("customer", ["customer", "rider"]), /Rider/);
+});
+
+test("Centralized login resolves one authoritative portal per account", () => {
+  assert.equal(resolvePortalScope(["admin"]), "admin");
+  assert.equal(resolvePortalScope(["superadmin"]), "admin");
+  assert.equal(resolvePortalScope(["staff"]), "admin");
+  assert.equal(resolvePortalScope(["customer", "admin"]), "admin");
+  assert.equal(resolvePortalScope(["customer", "merchant"]), "merchant");
+  assert.equal(resolvePortalScope(["customer", "rider"]), "rider");
+  assert.equal(resolvePortalScope(["customer"]), "customer");
+  assert.equal(resolvePortalScope([]), null);
+  assert.equal(resolvePortalScope(["unknown-role"]), null);
 });
 
 test("Every portal layout and login screen is pinned to its isolated session scope", () => {

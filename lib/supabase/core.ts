@@ -15,6 +15,36 @@ export const PORTAL_STORAGE_KEYS: Record<Exclude<AuthPortalScope, "customer">, s
   admin: "mff-system-admin-auth",
 };
 
+function createMemoryStorage(): SessionStorage {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      values.set(key, value);
+    },
+    removeItem: (key) => {
+      values.delete(key);
+    },
+  };
+}
+
+/**
+ * Non-persisted client used only to verify credentials and resolve an account's
+ * portal before delegating to the role-scoped client. Never stores tokens.
+ */
+export function createEphemeralSupabaseClient(): SupabaseClient<Database> {
+  const env = getSupabaseEnvironment();
+  return createClient<Database>(env.url, env.publishableKey, {
+    auth: {
+      storage: createMemoryStorage(),
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      flowType: "pkce",
+    },
+  });
+}
+
 /** One client per runtime; configuration/storage are read only on first explicit use. */
 export function createLazySupabaseClient(
   storage: () => SessionStorage,

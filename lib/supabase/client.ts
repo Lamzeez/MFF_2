@@ -1,5 +1,11 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AuthPortalScope } from "../../types/auth";
-import { createScopedSupabaseClients, type SessionStorage } from "./core";
+import type { Database } from "../../types/database";
+import {
+  createEphemeralSupabaseClient,
+  createScopedSupabaseClients,
+  type SessionStorage,
+} from "./core";
 
 function getBrowserStorage(): SessionStorage {
   if (typeof window === "undefined") {
@@ -21,3 +27,11 @@ export const getScopedSupabaseClient = createScopedSupabaseClients(getBrowserSto
 
 export const getSupabaseClient = (scope: AuthPortalScope = "customer") =>
   getScopedSupabaseClient(scope);
+
+let authProbeClient: SupabaseClient<Database> | null = null;
+
+/** Lazily-created throwaway client for role discovery during centralized sign-in. */
+export const getAuthProbeClient = (): SupabaseClient<Database> => {
+  if (!authProbeClient) authProbeClient = createEphemeralSupabaseClient();
+  return authProbeClient;
+};

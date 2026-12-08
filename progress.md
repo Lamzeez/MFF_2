@@ -4,6 +4,23 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-06.
 
+## Phase 112: Centralized Role-Aware Login (2026-12-08)
+
+### Completed Work
+- **Central login (`app/login.tsx`)**: one email/password entry point for customers, store owners, delivery riders, and system administrators. Credentials are verified on a non-persisted probe client, the portal is resolved from `get_my_application_roles()`, then the existing scoped sign-in runs and routes to the correct workspace. Includes forgot-password → OTP → new-password, email-confirmation OTP, and links to the existing customer/store/rider registration pages.
+- **Portal resolution (`services/auth.ts`)**: extracted `loadAccountAuthority()`, added `resolvePortalScope()` and `probePortalScope()`. Precedence is admin > merchant > rider > exclusive customer. RLS and scoped authorization are unchanged.
+- **Probe client (`lib/supabase/core.ts`, `lib/supabase/client.ts`, `lib/supabase/client.native.ts`)**: added `createEphemeralSupabaseClient()` / `getAuthProbeClient()` with in-memory storage and `persistSession: false`.
+- **Entry points**: Welcome Page top nav now has a single Sign In button (per-role sign-in buttons removed; registration actions retained). The System Admin layout redirects unauthenticated users to `/login`. Admin/merchant/rider logout returns to `/login`, and the session guard no longer races `/login` post-auth routing. Legacy role login routes remain available.
+- **Tests**: updated landing-page assertions and added `resolvePortalScope` assertions in `tests/foundation/role-session-isolation.test.ts`.
+
+### Verification
+- `npm run typecheck`: no new errors from this change. The repository baseline still reports pre-existing errors in unrelated files (checkout, billing, admin services, discover/orders, etc.).
+- `npm test`: `role-session-isolation` and `android-apk-readiness` pass; overall 193 pass / 16 fail, with all 16 failures pre-existing and unrelated (reviews, terms, merchant-ops, responsive-layout, geo).
+
+### Known limitations
+- Central sign-in performs two Auth calls (probe + scoped sign-in). Acceptable; adopt the probe session on the target client if Supabase rate limits become a problem.
+- Merchant/rider/admin legacy login pages remain routable for compatibility but are no longer the primary entry point.
+
 ## Phase 111: Courier Application Reject/Approve Prompts (2026-12-06)
 
 ### Completed Work

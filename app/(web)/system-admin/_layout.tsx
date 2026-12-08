@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Slot, Link, usePathname, useRouter } from "expo-router";
+import { Slot, Link, Redirect, usePathname, useRouter } from "expo-router";
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import SystemAdminGate from "../../../components/admin/SystemAdminGate";
 import { useSession } from "../../../context/SessionContext";
 import { hasAdminApplicationRole } from "../../../services/auth";
 import {
@@ -215,13 +214,8 @@ export default function SystemAdminLayout() {
   }
 
   if (!isAdminUnlocked) {
-    return (
-      <SystemAdminGate
-        onLoginSuccess={() => {
-          setShowLoginSuccess(true);
-        }}
-      />
-    );
+    // Administrators sign in through the centralized role-aware login page.
+    return <Redirect href="/login" />;
   }
 
   return (

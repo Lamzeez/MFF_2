@@ -363,6 +363,8 @@ export default function LandingPage() {
     }
   };
 
+  const goToLogin = () => router.push("/login" as Href);
+
   const scrollContentBottomPadding = isMobile ? 124 : 36;
 
   return (
@@ -391,8 +393,17 @@ export default function LandingPage() {
             </View>
           </View>
 
-          {Platform.OS === "web" && (
-            <View style={[s.navActions, isCompactHeader && s.navActionsCompact]}>
+          <View style={[s.navActions, isCompactHeader && s.navActionsCompact]}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Sign in to Mati FoodFinder"
+              onPress={goToLogin}
+              style={[s.headerExploreBtn, isTinyPhone && s.btnCompact]}
+            >
+              <Ionicons name="log-in-outline" size={16} color="white" />
+              <Text style={s.headerExploreBtnText}>Sign In</Text>
+            </TouchableOpacity>
+            {Platform.OS === "web" && (
               <TouchableOpacity
                 accessibilityRole="button"
                 accessibilityLabel="Get the free mobile app"
@@ -402,8 +413,8 @@ export default function LandingPage() {
                 <Ionicons name="download-outline" size={16} color={colors.ink} />
                 <Text style={s.headerAppBtnText}>Get Mobile App</Text>
               </TouchableOpacity>
-            </View>
-          )}
+            )}
+          </View>
         </View>
       </View>
 
@@ -524,14 +535,6 @@ export default function LandingPage() {
                     <Text style={s.rolePrimaryText}>Register Now</Text>
                     <Ionicons name="arrow-forward" size={14} color="white" />
                   </TouchableOpacity>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel="Customer Sign In"
-                    onPress={() => openInNewTabOrPush("/auth/customer-login", "/(mobile)/auth/customer-login")}
-                    style={s.roleSecondaryBtn}
-                  >
-                    <Text style={s.roleSecondaryText}>Customer Sign In</Text>
-                  </TouchableOpacity>
                 </View>
               </View>
 
@@ -553,14 +556,6 @@ export default function LandingPage() {
                   >
                     <Text style={s.roleDarkBtnText}>Add Your Store</Text>
                     <Ionicons name="arrow-forward" size={14} color="white" />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel="Merchant Sign In"
-                    onPress={() => openInNewTabOrPush("/auth/store-login", "/(web)/auth/store-login")}
-                    style={s.roleSecondaryBtn}
-                  >
-                    <Text style={s.roleSecondaryText}>Merchant Sign In</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -587,14 +582,6 @@ export default function LandingPage() {
                   >
                     <Text style={s.roleDarkBtnText}>Sign Up to Deliver</Text>
                     <Ionicons name="arrow-forward" size={14} color="white" />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel="Rider Sign In"
-                    onPress={() => openInNewTabOrPush("/auth/rider-login", "/(mobile)/auth/rider-login")}
-                    style={s.roleSecondaryBtn}
-                  >
-                    <Text style={s.roleSecondaryText}>Rider Sign In</Text>
                   </TouchableOpacity>
                 </View>
               </View>
