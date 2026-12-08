@@ -464,6 +464,20 @@ export function CheckoutSheet({
     });
   };
 
+  const handleClearBasket = () => {
+    if (cartItems.length === 0) return;
+    showPrompt({
+      title: "Clear Basket?",
+      message: "This removes all items from your basket. This cannot be undone.",
+      actionLabel: "Clear Basket",
+      onAction: () => {
+        clearCart();
+        setSingleDishQty(1);
+        handleClose();
+      },
+    });
+  };
+
   const handleNextStep = () => {
     if (effectiveItems.length === 0) {
       showError("Empty Basket", "Please add at least one item to proceed.");
@@ -625,6 +639,20 @@ export function CheckoutSheet({
               <Ionicons name="close" size={17} color="#374151" />
             </Pressable>
           </View>
+
+          {step === 1 && cartItems.length > 0 ? (
+            <View className="flex-row items-center justify-end mt-2">
+              <Pressable
+                onPress={handleClearBasket}
+                accessibilityRole="button"
+                accessibilityLabel="Clear all items from basket"
+                className="flex-row items-center gap-1 px-2.5 py-1 rounded-lg bg-red-50 border border-red-200 active:bg-red-100"
+              >
+                <Ionicons name="trash-outline" size={12} color="#DC2626" />
+                <Text className="text-[10px] font-black text-red-700">Clear Basket</Text>
+              </Pressable>
+            </View>
+          ) : null}
 
           <ScrollView className="flex-1 mt-2.5" showsVerticalScrollIndicator={false}>
             {step === 1 ? (

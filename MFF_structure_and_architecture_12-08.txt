@@ -1,0 +1,852 @@
+================================================================================
+MATI FOODFINDER (MFF) - STRUCTURE AND ARCHITECTURE BRIEF
+Repository: https://github.com/Lamzeez/MFF_2
+Snapshot analyzed: 2026-12-08, commit 3f408de ("UI Improvements & Discounts
+Logic Improvements"). The repo is active; re-check source before relying on
+details.
+Purpose of this document: give another model or engineer enough context to
+understand the product, code layout, data model, business rules, and end-to-end
+flows before making changes. It is a map, not a full specification.
+
+================================================================================
+1. WHAT THE PROJECT IS
+================================================================================
+
+Mati FoodFinder (MFF) is a multi-sided food platform built exclusively for
+Mati City, Davao Oriental, Philippines. It combines:
+
+  - Food discovery (restaurants, dishes, map, search, categories, promos)
+  - Ordering with three fulfillment modes:
+      * delivery (independent riders)
+      * pickup (customer collects at the store counter)
+      * dine_in (QR/geofence-verified in-store ordering)
+  - Table reservations
+  - A "Foodie Community" social feed (posts, comments, likes, reports,
+    moderation)
+  - Merchant/store operations: menu manager, order queue, reservations,
+    revenue, subscription billing, store profile, community access
+  - Independent rider operations: online/offline availability, job claiming,
+    pickup, delivery proof, COD settlement/remittance
+  - System administration: store and rider approvals, user/role management,
+    content moderation, platform metrics, remittance review
+
+The product promise is local relevance with mature-app quality: discover what
+is nearby and available now, order or reserve it, trust the live status, and
+let merchants/riders/admin operate through real role-based authorization.
+
+Terminology used in the codebase:
+  - Karenderia: small local eatery
+  - Barangay: neighborhood/district (Mati barangays are used for addresses,
+    centroids, and delivery/serviceability)
+  - COD: Cash on Delivery
+  - POD: Proof of Delivery (photo)
+  - GMV: Gross Merchandise Value (admin analytics)
+  - Handshake PIN: 4-digit code used to prove customer handoff on delivery
+
+================================================================================
+2. ROLES AND PORTALS
+================================================================================
+
+2.1 Product roles (from AGENTS.md and code)
+  1. Guest customer       - can browse stores/menus/map/community read-only;
+                            forced to sign in only at transactional actions.
+  2. Registered customer  - discovers, orders, reserves, checks in via QR,
+                            reviews, posts in community, opts into
+                            personalization.
+  3. Merchant/store staff - store_memberships role: owner | manager | staff.
+                            Owner/manager can manage catalog; staff can operate
+                            orders. Works in the web dashboard and a mobile
+                            "merchant/kitchen mode".
+  4. Independent rider    - platform role "rider"; approved by admin; goes
+                            online via heartbeat, claims delivery jobs, handles
+                            COD/PIN/POD, remittances.
+  5. System administrator - platform role "admin"; web-only in strict mode;
+                            approvals, moderation, users, metrics, remittances.
+
+2.2 How roles are actually derived (important)
+  There is no single "role" column on profiles. Authorization inputs are:
+    - auth.users  (Supabase Auth identity)
+    - public.profiles (1:1 with auth.users; account_status active/suspended)
+    - public.store_memberships (merchant affiliation; role owner/manager/staff)
+    - private.platform_roles (enum platform_role: 'admin' | 'rider')
+  The RPC public.get_my_application_roles() returns an array:
+    - everyone active gets 'customer'
+    - 'merchant' if the user has any active store_membership
+    - all private.platform_roles values ('admin', 'rider')
+  Client-side scoping (services/auth.ts) then enforces portal isolation:
+    - customer portal: requires customer AND NOT merchant/rider/admin
+    - merchant portal: requires merchant AND NOT admin
+    - rider portal:    requires rider AND NOT admin
+    - admin portal:    requires admin (also tolerates 'superadmin' and 'staff'
+                       strings in UI helpers, but the DB enum is admin/rider)
+
+2.3 Portal isolation and session model
+  Each portal has its own Supabase client/session scope:
+    customer | merchant | rider | admin
+  Implementation: lib/supabase/client.ts -> createScopedSupabaseClients with
+  separate storage keys. Native persistence uses expo-sqlite; web uses
+  localStorage. This lets one browser/device hold different portal sessions
+  without leaking identity across roles.
+  SessionContext.tsx manages auth lifecycle, token refresh, app-state recovery,
+  profile/role loading, and sign-out. It also rejects accounts that are
+  unconfirmed, suspended, or wrong-scope (ScopeMismatchError).
+  AuthContext.tsx is a thin wrapper adding CartProvider and a customer-scoped
+  useAuth hook.
+
+2.4 Platform guards (UX/device policy, not authorization)
+  lib/platform-policy.ts defines optional strict device boundaries, enabled by:
+    EXPO_PUBLIC_STRICT_PLATFORM_GUARDS=true
+  When enabled:
+    - System admin: desktop web only
+    - Customers and riders: mobile app only
+    - Store admins: desktop web dashboard; kitchen display on tablet/phone
+  When disabled (development default), roles can be exercised on any platform.
+  This is only UX policy. Real permissions are enforced by RLS/RPCs.
+
+================================================================================
+3. TECHNOLOGY STACK
+================================================================================
+
+Frontend / app shell
+  - React Native 0.86.3, React 19.2.3
+  - Expo SDK ~57.0.21 (managed/dev-client workflow)
+  - Expo Router ~57.0.20 (file-based routing; web + native from one tree)
+  - TypeScript ~6.0.3
+  - NativeWind 4.2.6 + Tailwind CSS 3.4 (utility styling; global.css)
+  - react-native-reanimated, safe-area-context, screens, webview
+  - Ionicons via @expo/vector-icons
+  - react-native-web for the web build
+
+Native capabilities
+  - expo-location (GPS, serviceability, dine-in geofence)
+  - expo-camera + expo-image-picker + expo-media-library (QR scanning, docs,
+    review photos, POD)
+  - expo-notifications + expo-device (local/push notification plumbing)
+  - expo-sqlite (persistent Supabase session storage)
+  - expo-file-system, expo-crypto, expo-linking
+  - Maps: custom Mati map component; Leaflet HTML inside react-native-webview
+    on native, web-specific implementation for browser
+
+Backend / data
+  - Supabase: PostgreSQL, GoTrue Auth, Row Level Security, Realtime, Storage,
+    Edge Functions
+  - PostGIS: stores.location geography(Point, 4326) + GiST index
+  - Money is stored as integer centavos in DB; service layer converts to pesos
+  - Supabase JS 2.117.2
+  - SQL migrations in supabase/migrations (version-controlled, applied to
+    hosted Supabase; local Docker is intentionally NOT used)
+
+Payments / messaging / infra
+  - PayMongo: merchant subscription checkout via Edge Function
+    supabase/functions/paymongo-checkout (GCash/QR Ph/card/etc. through
+    PayMongo checkout). This is subscription billing, not customer order escrow.
+  - Second Edge Function: send-application-status-email
+  - Web deployment: Render (render.yaml), public URL in pages.txt:
+    https://mati-foodfinder.onrender.com
+  - Android package: com.matifoodfinder.app
+  - Env: only public Supabase URL + publishable key in the client bundle
+    (.env.example). Service-role/PayMongo secrets belong to server-side
+    functions.
+
+Quality tooling
+  - npm run typecheck (tsc --noEmit)
+  - npm test (node:test via tsx; tests/foundation/*.test.ts)
+  - npm run check (typecheck + tests)
+  - npm run check:client-bundle (client bundle resolution probe)
+  - npx expo export --platform all (production bundle sanity check)
+  - scripts/ for DB type generation and bundle verification
+  - Docker-dependent db:start/db:lint/db:test scripts exist but are deprecated
+    by AGENTS.md and skipped.
+
+================================================================================
+4. REPOSITORY MAP
+================================================================================
+
+app/                     Expo Router routes and layouts (38 files)
+  _layout.tsx            Root providers: AuthProvider (Session + Cart),
+                         PromptProvider, OfflineBanner, SessionGuardAndTimer,
+                         global CSS, crypto polyfill, error boundary
+  index.tsx              Web landing + native welcome/auto-resume router
+  welcome.tsx            Welcome/onboarding route
+  (mobile)/              Native-oriented experiences
+    _layout.tsx
+    index.tsx
+    portal.tsx           Back-compat portal route
+    (tabs)/              Customer bottom tabs: discover, map, orders,
+                         community, profile (+ tab layout with QR/order
+                         lifecycle, notifications, location)
+    auth/                customer-login/register, merchant-login/register,
+                         rider-login/register
+    store/[id].tsx       Store profile + menu + cart entry
+    merchant/index.tsx   Mobile merchant/kitchen operations
+    rider/index.tsx      Rider portal (large operational screen)
+  (web)/                 Desktop/web surfaces
+    auth/                store-login, store-register, verification
+    dashboard/           Merchant dashboard: overview, menu, revenue, billing,
+                         profile, community (+ guarded layout)
+    system-admin/        Admin dashboard: overview, approvals (list + detail),
+                         users, moderation, metrics (+ gated layout)
+components/              Reusable presentational/feature UI (47 files)
+  admin/, auth/, cart/, checkout/, community/, map/, merchant/,
+  notifications/, orders/, portal/, qr/, reservation/, restaurant/,
+  reviews/, ui/
+context/                 AuthContext, SessionContext, CartContext,
+                         PromptContext, PrototypeDataContext
+hooks/                   useNetworkStatus
+lib/                     Cross-cutting utilities and clients (40 files)
+services/                Backend/API domain services (18 files)
+types/                   Domain and DB types (database.ts, auth.ts, order.ts,
+                         restaurant.ts, ...)
+supabase/
+  migrations/            78 SQL migrations (schema, RLS, RPCs, seeds)
+  functions/             paymongo-checkout, send-application-status-email
+  config/                Supabase config
+mock/                    Prototype fixtures only (not production persistence)
+scripts/                 DB type generation, bundle checks, asset helpers
+tests/                   Foundation unit tests + one local auth integration test
+docs/                    supabase-foundation.md, Terms, DFD/ERD artifacts
+assets/                  Brand/logo and images
+AGENTS.md                Mission, roles, state machine, security/quality rules
+goal.md                  Product north star, milestones, acceptance criteria
+progress.md              Durable project memory / phase history
+pages.txt                Route inventory + deployed base URL
+render.yaml              Render web deployment
+
+Architecture direction stated by the repo:
+  screen/route -> feature hook/controller -> domain/service/repository -> backend
+UI must not own authorization or shared business rules. Route files should stay
+thin; services own data access; RLS/RPCs are the security boundary.
+
+================================================================================
+5. RUNTIME ARCHITECTURE
+================================================================================
+
+5.1 Request/data path
+  Screen/route
+    -> calls service function in services/*.ts
+       -> uses scoped Supabase client (customer/merchant/rider/admin)
+          -> direct table query protected by RLS
+          -> or RPC (security definer) for atomic/privileged operations
+    -> maps DB rows into UI/domain models
+    -> renders with local state/hooks; realtime subscriptions refresh lists
+
+5.2 State management
+  - SessionContext: authoritative Supabase session, identity, profile, roles,
+    token lifecycle, sign-in/up/recovery/OTP/password/profile updates.
+  - CartContext: customer cart; composite item keys handle variations so
+    variants do not collide.
+  - PrototypeDataContext: transitional bridge for not-yet-migrated mock data;
+    must not own auth. Most core domains now use Supabase services.
+  - PromptContext: app-wide prompt/dialog plumbing.
+  - No global server-state library; services fetch and screens hold state.
+  - Realtime channels (Supabase) are used for orders, reservations, community,
+    stores/menu, admin dashboards; subscriptions are cleaned up on unmount.
+
+5.3 Layout gating
+  - app/(mobile)/(tabs)/_layout.tsx: customer tabs, location/QR/dine-in
+    lifecycle, notifications, order tracking hooks.
+  - app/(web)/dashboard/_layout.tsx: merchant gate, sidebar/nav, subscription
+    summary, order/reservation badges, notifications, tab persistence.
+  - app/(web)/system-admin/_layout.tsx: SystemAdminGate + admin nav and pending
+    approvals badges.
+  - Gating is convenience. A user who bypasses the UI still hits RLS.
+
+5.4 Realtime + notifications
+  - Supabase Realtime publications are extended by migrations.
+  - notifications table is the in-app inbox; services/notifications.ts inserts
+    and reads, device-notifications.ts handles local scheduling/deep links.
+  - remote_push_queue + expo push token columns exist. The repository contains
+    no push-sender Edge Function, so remote push delivery is partly external
+    or incomplete.
+  - Merchant dashboard has kitchen chime audio and live order notification
+    cards; rider/customer screens subscribe to order changes.
+
+5.5 Maps and geospatial logic
+  - Stores store a PostGIS point. lib/geo-serviceability.ts parses points,
+    computes Haversine straight-line distance, estimates road distance
+    (straight-line * 1.25) and ETA (road km * 2.65 minutes), formats labels.
+  - Delivery serviceability radius: default 6 km; coastal/Dahican stores 12 km
+    unless a store-specific radius is supplied.
+  - The custom map projects lat/lng to percentage positions within Mati bounds
+    for the in-app map; web uses Leaflet. Straight-line distance is explicitly
+    not a real driving route.
+  - Dine-in geofence: check-in within 100 m, exit prompt at 120 m
+    (services/visits.ts).
+
+================================================================================
+6. DATA MODEL
+================================================================================
+
+6.1 Enums and conventions
+  - account_status: active | suspended
+  - platform_role: admin | rider
+  - store_role: owner | manager | staff
+  - store_approval_status: pending | approved | rejected
+  - order_status: placed | accepted | preparing | ready_for_pickup |
+                  out_for_delivery | delivered | cancelled
+  - reservation_status: pending | confirmed | declined | cancelled |
+                        completed | no_show
+  - fulfillment_type: delivery | pickup | dine_in (text + check constraint)
+  - payment_method: cod | gcash (text + check; see caveat in section 11)
+  - subscription tier: basic | standard | commercial (text)
+  - subscription status: trial | active | expired (text)
+  - IDs are UUIDs; timestamps timestamptz; money is integer centavos;
+    order numbers "MFF-<seq>"; reservation numbers "RES-<seq>".
+
+6.2 Identity and access
+  profiles
+    id -> auth.users, display_name, contact_phone, account_status,
+    cod_strikes, cod_eligible, personalization/profile fields added by later
+    migrations (e.g., city/address/favorite dish/consent), timestamps.
+  private.platform_roles
+    user_id + role ('admin' | 'rider'); private schema, accessed through
+    security-definer helpers.
+  private.access_audit_events
+    Audit trail for sensitive access/role/approval changes.
+  store_memberships
+    (store_id, user_id) PK, role, is_active. Merchant identity comes from here.
+
+6.3 Catalog
+  stores
+    name, slug, description, public_phone, address_text, barangay,
+    location geography(Point,4326), approval_status, delivery_enabled,
+    archived_at, verification_document_url, branding/cover/logo/gallery,
+    is_open, operating_hours, categories, reservations_enabled,
+    table_capacity, vouchers_enabled, subscription_tier/status/trial dates/
+    billing cycle, etc. RLS exposes only approved, non-archived stores to
+    guests; members see their own store.
+  menu_items
+    store_id, name, description, price_centavos, currency PHP,
+    is_published, is_available (manual toggle, explicitly not inventory),
+    archived_at, category, image, and later additions for dish gallery,
+    allergens, serving info, modifiers.
+
+6.4 Orders and delivery
+  orders
+    order_number, customer_id, store_id, rider_id, status,
+    fulfillment_type, payment_method, subtotal_centavos,
+    delivery_fee_centavos, discount_centavos, total_centavos,
+    delivery_address, barangay, customer_phone, notes, handshake_pin
+    (4 digits), customer_latitude/longitude (dropoff), POD image/timestamp,
+    voucher_code/voucher_id, remittance flags, timestamps.
+  order_items
+    order_id, menu_item_id, item_name snapshot, price_centavos, quantity,
+    subtotal_centavos.
+  order_reviews
+    Per-order review (unique order_id) created from the post-delivery flow:
+    store/driver stars, compliments, comment, timestamps. RLS insert checks
+    the author is the order's customer; "delivered only" is enforced by UI
+    flow, not a DB status constraint.
+  menu_item_reviews
+    Per-dish ratings/reviews; insert/update RLS requires the customer to have
+    a delivered order containing that menu item (verified purchase).
+  rider_availability
+    Rider heartbeat rows used for "who is online" and delivery gating.
+  rider_remittance_reports
+    Rider-submitted COD remittance/issue reports; admin resolves.
+  store_subscription_payments
+    Merchant subscription ledger: store, tier, amount, status
+    (pending/paid/failed/cancelled/expired), PayMongo session/payment IDs,
+    payment_method, billing cycle start/end.
+
+6.5 Reservations and visits
+  table_reservations
+    reservation_number, store_id, customer_id, customer name/phone,
+    party_size, reservation_date (YYYY-MM-DD), reservation_time,
+    seating_preference, special_notes, status, store_notes, timestamps.
+  store_visits
+    QR/dine-in check-in records, status (active/completed), timestamps,
+    coordinates/verification data, used for visit-based personalization and
+    post-dine-in rating prompts.
+
+6.6 Community, promos, and platform ops
+  community_posts
+    author_id, author_name snapshot, content, tagged_restaurant, tagged_dish,
+    rating 1-5, image_url, likes_count, is_hidden, timestamps.
+  community_comments
+    post_id, author snapshot/ID, content, timestamps.
+  community_likes
+    post_id + user_id uniqueness.
+  post_reports
+    reporter, post, reason, details, resolution state.
+  vouchers
+    code, description, discount_type (free_delivery/fixed/percentage), value,
+    min_spend, valid_until, usage_limit, times_used, is_active.
+  voucher_redemptions
+    voucher_id + user_id + order linkage; enforces one use per customer in
+    service logic.
+  store_application_history
+    Snapshot/audit of merchant applications and admin decisions/revisions.
+  notifications
+    user inbox rows (title, message, type, read state).
+  remote_push_queue
+    Queue for remote push work; sender implementation is not in this repo.
+
+6.7 RPC surface (security definer functions)
+  Identity/authorization:
+    get_my_application_roles, private helpers (require_admin, has_store_role,
+    can_manage_catalog, is_active_account, is_public_store, etc.)
+  Orders/delivery:
+    accept_delivery_job, claim_delivery_job, rider_confirm_pickup,
+    switch_order_to_pickup, start_store_self_delivery,
+    complete_delivery_with_pin, merchant_rebroadcast_order,
+    report_customer_no_show / record_customer_no_show_strike,
+    upsert_rider_heartbeat, get_online_riders_summary,
+    expire_stale_orders_and_reservations
+  Catalog/merchant:
+    set_store_open_status, merchant_submit_store_application,
+    merchant_get_own_store_application, merchant_resubmit_store_application,
+    merchant_select_subscription_plan, merchant_get_store_metrics,
+    log_store_decision_history
+  Subscriptions:
+    record_subscription_checkout_intent, confirm_subscription_payment,
+    get_store_subscription_invoices
+  Reservations/community/reviews:
+    toggle_post_like, report_community_post, moderate_community_post,
+    get_store_reviews_with_authors, get_menu_item_reviews_with_authors,
+    get_store_rating_summary, get_rider_rating_summary,
+    get_menu_item_reviews...
+  Admin:
+    admin_list_users, admin_set_account_status, admin_set_platform_role,
+    admin_delete_user, admin_create_store, admin_set_store_approval,
+    admin_set_store_archived, admin_set_store_membership,
+    admin_request_store_revision, admin_list_store_applications,
+    admin_list_rider_applications, admin_review_rider_application,
+    admin_get_platform_metrics, admin_get_monthly_gmv,
+    admin_get_discovery_channels, admin_list_remittance_reports,
+    admin_resolve_remittance_report, admin_reset_customer_cod_strikes
+
+================================================================================
+7. BUSINESS LOGIC, STATE MACHINES, AND INVARIANTS
+================================================================================
+
+7.1 Order state machine
+  Happy path (delivery):
+    placed -> accepted -> preparing -> ready_for_pickup ->
+    out_for_delivery -> delivered
+  Pickup:
+    placed -> accepted -> preparing -> ready_for_pickup -> delivered
+  Dine-in (current implementation is a short path):
+    placed -> delivered
+    The merchant's "Confirm Dine-In" action marks the order delivered
+    immediately (the customer is already physically in the store; the QR/
+    geofence visit supplies presence verification). The generic status
+    vocabulary still permits the longer path, but the web dashboard does not
+    push dine-in orders through the kitchen states.
+  Cancellation:
+    placed: customer may cancel anytime.
+    accepted: customer may cancel only within the 5-minute grace window after
+    merchant acceptance (updated_at >= now() - 5 minutes). Enforced in RLS.
+    Merchant/admin can cancel per policy; riders can release/return jobs.
+  Transitions are defined in types/AGENTS docs and enforced mainly by RLS
+  update policies plus service/RPC guards. UI buttons only expose legal paths.
+  Key caveat: direct status update via services/orders.ts updateOrderStatus is
+  a plain table update; database RLS restricts WHO can update, but there is no
+  single database transition matrix rejecting every illegal jump.
+
+7.2 Order creation guardrails (services/orders.ts createOrder)
+  - Requires signed-in customer.
+  - Computes subtotal from payload item prices, delivery fee (default 35),
+    discount, total; generates 4-digit handshake PIN; inserts directly.
+  - Store guard:
+      * subscription not temporarily offline (expired beyond grace)
+      * store is_open must be true
+      * operating_hours must include current Asia/Manila local time unless
+        bypassHoursCheck
+      * delivery: delivery_enabled must be true
+      * delivery: customer coords (or barangay centroid) must be inside the
+        store serviceability radius
+      * delivery: fee is distance-based (see 7.3)
+      * delivery: at least one rider heartbeat online in last 15 minutes
+        (if the heartbeat RPC is reachable)
+  - Dine-in/pickup bypass delivery-only checks.
+  - If newer columns are missing on the remote schema, insert retries with a
+    compact fallback (promo/dropoff metadata folded into notes). This exists
+    because migrations and deployed DB can drift.
+
+7.3 Delivery pricing and timing
+  - Base fee: PHP 35 for the first 2 km.
+  - Beyond 2 km: +PHP 10 per km.
+  - Late-night window: +PHP 15 surcharge.
+  - Maximum fee: PHP 145.
+  - Distance is an estimate: Haversine straight-line * 1.25 = road km; ETA =
+    road km * 2.65 minutes (displayed as a range, e.g. "~18-27 min road trip").
+  - Serviceability radius: 6 km default, 12 km coastal/Dahican, or explicit
+    store override.
+
+7.4 Rider dispatch ("5-layer independent rider dispatch")
+  Layer 1: distance-based delivery fee and rider incentive.
+  Layer 2: early dispatch visibility - delivery jobs become visible/claimable
+           at accepted/preparing, not only ready_for_pickup, so riders can
+           travel to the store while food is cooking.
+  Layer 3: atomic claim - accept_delivery_job locks the order row FOR UPDATE,
+           validates status in (accepted, preparing, ready_for_pickup), rider
+           eligibility, and no existing rider; prevents double-claim races.
+           claim_delivery_job is a legacy fallback.
+  Layer 4: pickup confirmation - rider_confirm_pickup moves the order from
+           ready_for_pickup to out_for_delivery (early assignment preserves
+           kitchen status until food is actually handed over).
+  Layer 5: availability guard - upsert_rider_heartbeat + online summary; an
+           order cannot be created for delivery when zero riders are online
+           (within 15 minutes).
+  Fallbacks/edge handling:
+    - switch_order_to_pickup: merchant converts to counter pickup when no
+      rider is available.
+    - start_store_self_delivery: store delivers itself.
+    - reassignStaleDeliveryJob / isDeliveryStale: stale delivery (default 15
+      min) can be reassigned.
+    - unclaimed delivery escalation after 15 minutes.
+    - ready-for-pickup expiry after 3 hours.
+    - merchant rebroadcast for unaccepted orders.
+  COD integrity:
+    - 4-digit handshake_pin stored on the order.
+    - Rider completes via complete_delivery_with_pin(order, pin), which
+      validates the PIN atomically and marks delivered; idempotent completion.
+    - POD photo can be uploaded to Storage.
+    - COD settlement groups orders by store; store confirms remittance;
+      rider can submit remittance/discrepancy reports; admin resolves.
+    - Customer COD strikes: report_customer_no_show / record strike; at 2
+      strikes cod_eligible=false; checkout disables COD delivery and requires
+      self-pickup; admin can reset strikes.
+
+7.5 Reservation rules
+  - Default status pending; explicit merchant confirmation before "confirmed".
+  - Creation guards: store subscription not offline, reservations_enabled,
+    and not closed today for same-day bookings.
+  - Pending reservations whose scheduled time passes are flagged expired after
+    a 15-minute hold grace (lib/orders-lifecycle.ts).
+  - Customer may cancel pending anytime; confirmed only within 5 minutes of
+    merchant confirmation (RLS).
+  - Merchant can confirm, decline, complete, or mark no_show.
+  - table_capacity/reservations_enabled exist on stores; capacity is not
+    clearly enforced by a database constraint in the migrations reviewed, so
+    treat it as a UI/product guard unless verified.
+  - Dates use ISO YYYY-MM-DD; display/timing logic uses Asia/Manila.
+
+7.6 Merchant subscription and billing
+  Tiers (lib/subscription-tiers.ts):
+    Basic:      PHP 99/month, 15 menu items, 3 gallery photos
+    Standard:   PHP 299/month, 40 menu items, 10 gallery photos,
+                delivery toggle + details, sold-out toggle, ratings visible
+    Commercial: PHP 699/month, 100 menu items, 40 gallery photos,
+                community access, priority search placement, multi-branch
+  Lifecycle:
+    - New store gets a 2-month free trial starting at admin approval.
+    - Status: trial | active | expired.
+    - 7-day grace period after expiry; 7-day expiry warning.
+    - After grace: store is temporarily offline for orders/reservations.
+    - Paying Standard/Commercial via confirm_subscription_payment sets
+      status=active, tier, subscribed_at, 30-day billing cycle, and
+      automatically enables delivery for Standard/Commercial.
+  Billing flow:
+    Merchant selects plan -> merchant_select_subscription_plan records intent
+    -> paymongo-checkout Edge Function creates a PayMongo checkout session
+    (tier prices in centavos) -> browser redirect -> verification -> RPC
+    confirm_subscription_payment updates ledger + store atomically.
+  Gallery/menu item limits are enforced by triggers/RPCs for some limits
+  (enforce_store_gallery_limit), and by UI/service checks for others.
+
+7.7 Reviews and ratings
+  - order_reviews: one review per order (unique order_id), surfaced by the
+    post-delivery rating flow; store/driver stars, courier compliments,
+    comment. RLS checks authorship, while the delivered-only rule is a UI
+    behavior. Ratings are aggregated client-side/RPC.
+  - menu_item_reviews: per-dish rating; RLS verifies the customer has a
+    delivered order containing that dish before insert/update.
+  - Store/rider summaries come from RPCs (get_store_rating_summary,
+    get_rider_rating_summary, get_store_reviews_with_authors,
+    get_menu_item_reviews_with_authors).
+  - Post-delivery rating modal and dish rating modal drive the UX.
+
+7.8 Vouchers/discounts
+  - Types: free_delivery, fixed amount, percentage.
+  - Validation: active, not expired, usage limit not reached, minimum spend,
+    one redemption per customer (voucher_redemptions), then compute discount.
+  - Store participation is opt-in via stores.vouchers_enabled (default false).
+  - Orders persist voucher_code/voucher_id/discount_centavos; redemption is
+    recorded after order creation.
+  - Canonical fallback vouchers (e.g., MATIFIRST) exist in services/vouchers.ts
+    for offline/unconfigured scenarios. Treat these as development fallbacks,
+    not a secure promotion system.
+
+7.9 Community feed and moderation
+  - Posts contain author snapshot, text, optional tagged restaurant/dish,
+    rating, image, likes count, hidden flag.
+  - Feed sorting: recent or trending.
+  - Trending engagement score:
+      photo bonus 35
+      tagged restaurant 15
+      popular Mati eatery 25
+      likes * 3
+      comments * 5
+      rating * 2
+      time decay half-life 12 hours, gravity 0.75
+  - Likes are toggled by RPC; comments and reports are persisted; guests can
+    read the public feed; authenticated users can interact.
+  - Reports go to admin moderation; moderators can hide posts. Reasons are
+    standardized in services/community.ts. Community access for merchants is
+    tied to the Commercial tier in UI (canStoreAccessCommunity).
+
+7.10 Personalization
+  - Opt-in and consent-gated (lib/personalization.ts).
+  - Signals: QR/store visits, past orders, favorite dish, liked/hidden
+    community posts, dish ratings.
+  - When consent is false, ranking preserves default ordering. This is a
+    deterministic heuristic, not ML; docs explicitly warn against calling it ML.
+
+7.11 Admin approvals, metrics, moderation
+  - Store applications: merchant submits pending store + owner membership
+    atomically; admin lists full application incl. verification document,
+    coordinates, owner contact; approve/reject/request revision; resubmission
+    tracked in store_application_history.
+  - Rider applications: admin reviews documents and approves/rejects/
+    suspends; only verified/approved riders appear in active lists.
+  - Users: list, suspend/activate, set platform role, delete.
+  - Metrics: platform metrics, monthly GMV (last 9 months in Manila time),
+    discovery channels, store metrics, remittance reports.
+  - Moderation: reported community posts -> hide/dismiss/resolve.
+
+================================================================================
+8. END-TO-END FLOWS
+================================================================================
+
+8.1 Guest discovery -> order (delivery)
+  1. Guest opens "/" (web) or app welcome; landing page + category shortcuts.
+  2. Browses discover/list/map; store profile shows live menu, ratings,
+     operating status, delivery availability.
+  3. Adds items to cart (composite keys per item/variation); floating cart.
+  4. Transactional action triggers GuestGateModal / sign-in.
+  5. Checkout: chooses delivery/pickup/dine-in, address/barangay, notes,
+     voucher, COD (current checkout is COD/counter payment).
+  6. createOrder validates store open/hours/subscription/delivery radius/fee/
+     online rider, inserts order (status=placed) + items, generates PIN.
+  7. Merchant dashboard/kitchen receives order via realtime, accepts ->
+     preparing -> ready_for_pickup. Rider may claim early (accepted/preparing)
+     or at ready.
+  8. Rider confirms pickup -> out_for_delivery; live location updates.
+  9. Rider hands off, customer gives PIN; complete_delivery_with_pin marks
+     delivered; optional POD photo.
+ 10. Customer rates order/dish; COD settlement/remittance runs merchant/rider/
+     admin side.
+
+8.2 Pickup variant
+  Same until ready_for_pickup; no rider. Merchant marks delivered when the
+  customer collects and pays at the counter. If no rider is available, merchant
+  can switch a delivery order to pickup.
+
+8.3 Dine-in / QR geofence variant
+  1. Customer scans the store's QR (or opens scanner).
+  2. Location must be within 100 m to check in; store_visits row becomes active.
+  3. Customer places a dine_in order (pay at store).
+  4. Merchant's web dashboard shows "Confirm Dine-In"; confirming marks the
+     order delivered immediately (short path, no rider/kitchen states).
+  5. When the customer leaves the 120 m geofence, the app prompts to complete
+     the visit and rate the experience. QR generation has a monthly cooldown
+     (STORE_CHECKIN_QR_COOLDOWN_DAYS = 30) to limit abuse.
+
+8.4 Table reservation
+  1. Customer opens reservation sheet on a store: date, time, party size,
+     seating preference, notes.
+  2. createReservation applies store guards and inserts status=pending.
+  3. Merchant sees it in web/mobile reservations, confirms or declines.
+  4. Customer sees confirmed/declined via realtime/notifications.
+  5. Cancellation follows the 5-minute post-confirmation grace; pending rows
+     expire after scheduled time + 15 minutes; merchant can complete/no_show.
+
+8.5 Merchant onboarding and approval
+  1. Merchant registers a real Supabase account (merchant scope).
+  2. store-register wizard collects store name, categories, description,
+     address/barangay, map pinpoint inside Mati bounds, operating hours,
+     contact, delivery preference, verification document, logo/cover.
+  3. RPC merchant_submit_store_application creates a pending store + owner
+     membership atomically; document upload to Storage.
+  4. Admin reviews in system-admin/approvals; can approve, reject, or request
+     revision with notes.
+  5. On approval, trial starts (2 months); store becomes publicly visible;
+     delivery may be enabled per plan/settings.
+  6. Merchant manages menu/availability, store open toggle, profile/branding,
+     reservations, orders, revenue, billing, community (tier-gated).
+
+8.6 Rider onboarding and delivery
+  1. Rider registers (rider scope) and uploads documents.
+  2. Admin reviews/approves; rider platform role/record becomes active.
+  3. Rider goes online -> heartbeat every few minutes (15-minute validity).
+  4. Sees eligible jobs (early visibility at accepted/preparing); claims one
+     atomically.
+  5. Navigates to store, confirms pickup, delivers, collects COD if applicable,
+     obtains PIN/POD, completes.
+  6. Views earnings/COD obligations; submits remittance; admin can resolve
+     discrepancies/suspend.
+
+8.7 Subscription billing
+  1. Merchant opens Billing & Plans; selects Basic/Standard/Commercial.
+  2. Intent recorded; PayMongo checkout session created server-side.
+  3. Merchant pays via GCash/QR Ph/card on PayMongo.
+  4. Return/verify -> confirm_subscription_payment marks ledger paid, updates
+     store tier/status, sets 30-day cycle, enables delivery for paid tiers.
+  5. Dashboard shows invoice history and expiry/grace warnings.
+
+8.8 Community
+  1. Customer creates post (text, optional photo, restaurant/dish tags,
+     rating).
+  2. Feed shows recent or trending (engagement score + time decay).
+  3. Others like/comment; users can report.
+  4. Admin moderation reviews reports and hides posts or dismisses reports.
+  5. Merchant with Commercial tier can access community surfaces.
+
+8.9 COD remittance
+  1. Rider collects cash on delivered COD orders.
+  2. System calculates COD settlement per store/rider (order net store
+     remittance).
+  3. Store confirms cash received (confirmCodRemittance).
+  4. Rider can submit a remittance report; merchant can view reports; admin
+     lists and resolves (mark settled, suspend rider, dismiss).
+
+================================================================================
+9. SECURITY AND AUTHORIZATION MODEL
+================================================================================
+
+Core principle: client UI routing is not an authorization boundary. Permissions
+live in PostgreSQL RLS policies and security-definer RPCs.
+
+  - RLS is enabled on public tables with explicit SELECT/INSERT/UPDATE/DELETE
+    policies.
+  - Table grants are narrow (e.g., authenticated may update only selected order
+    columns such as status/rider_id/notes).
+  - Private schema helpers centralize checks:
+      private.is_active_account()
+      private.has_platform_role(role)
+      private.has_store_role(store, roles[])
+      private.can_manage_catalog(store)  (owner/manager, non-archived)
+      private.is_public_store(store)
+      private.require_admin()
+      private.require_store_owner()
+  - Security-definer functions set search_path = '' and validate caller
+    identity/role before acting; RPCs are granted to specific roles only.
+  - Audit: private.access_audit_events + triggers reject mutation of audit
+    rows; store_application_history tracks merchant application decisions.
+  - Guests: anon can read approved, non-archived stores/menu/community public
+    data; cannot read profiles/orders/private data.
+  - Orders: select limited to the customer, store members, assigned rider, or
+    admin. Update policies enforce the 5-minute cancellation window and rider
+    claim conditions.
+  - Reviews: dish ratings require a delivered order containing the dish.
+  - Storage: separate buckets/policies for foodie uploads, merchant assets, and
+    courier documents; MIME/size validation in services/storage.ts.
+  - Secrets: only EXPO_PUBLIC_SUPABASE_URL and publishable key are shipped.
+    PayMongo secret lives in the Edge Function environment. Never add a
+    service-role key to the client.
+
+Important nuance: several client-side guards (store hours, serviceability,
+online riders, voucher validation, order totals) are UX/business checks, not
+tamper-proof server validation. The direct order insert trusts client-computed
+prices/totals. See limitations.
+
+================================================================================
+10. QUALITY, TESTS, AND OPERATIONS
+================================================================================
+
+  - Foundation tests cover: cart, geo/serviceability, lifecycle, COD
+    settlement, rider dispatch, role/session isolation, subscriptions/PayMongo,
+    vouchers, reviews, community ranking, responsive layout, platform policy,
+    storage, env/config, merchant ops, and remediation phases.
+  - `npm run check` is the normal pre-completion gate. `npm run
+    check:client-bundle` catches native/browser resolution issues.
+  - Migrations are the schema source of truth; types/database.ts is generated
+    but in this snapshot only contains a subset of tables, so treat migrations
+    as authoritative when in doubt.
+  - No local Docker; all DB work targets hosted Supabase. Apply migrations with
+    Supabase CLI or SQL editor.
+  - Deployed web URL: https://mati-foodfinder.onrender.com (Render).
+  - `progress.md` is project memory; read it plus `goal.md` and `AGENTS.md`
+    before substantial work, and update progress after changes.
+
+================================================================================
+11. CURRENT STATE, CAVEATS, AND GOTCHAS (READ BEFORE CHANGING CODE)
+================================================================================
+
+  1. The codebase is a working product/prototype hybrid. Many core domains are
+     on real Supabase, but PrototypeDataContext and mock fixtures still exist
+     for residual flows. Do not mix mock persistence with production data.
+
+  2. Customer order payment is effectively cash/at-store. The DB/type allows
+     payment_method 'gcash', but CheckoutSheet currently presents COD/counter
+     payment and discover.tsx submits 'cod'. PayMongo is integrated for
+     MERCHANT SUBSCRIPTION billing, not customer order escrow. Do not assume a
+     customer GCash gateway exists.
+
+  3. Order creation computes subtotal, delivery fee, discount, and total on the
+     client and inserts them directly. RLS controls who can insert/update, but
+     the server does not recompute menu prices or fees. This conflicts with the
+     stated "server-authoritative money" goal; a hardened design would move
+     order creation into a validating RPC.
+
+  4. Order status transitions are constrained by RLS update policies and RPC
+     guards, but there is no exhaustive transition matrix in one place. Tests
+     and services encode expected behavior; check them before adding states.
+
+  5. Migration/schema drift exists: createOrder has fallback inserts for
+     missing discount/voucher/dropoff columns, and confirm_subscription_payment
+     had multiple fix migrations. Ensure the remote DB has all migrations
+     before debugging "missing column" errors.
+
+  6. types/database.ts is incomplete relative to the migration set (only a
+     subset of tables in this snapshot). Services sometimes use `any` or
+     defensive fallbacks. Regenerate/align types when touching schema-bound
+     code.
+
+  7. Canonical fallback vouchers in services/vouchers.ts can validate codes
+     even if the DB is unavailable. This is useful for demos but is not a
+     secure promotion source; store vouchers_enabled is opt-in.
+
+  8. Realtime + client-side reconciliation handle expiry/stale states
+     (abandoned placed orders after 12 hours, pending reservations after
+     scheduled time + 15 minutes, 3-hour ready pickup, 15-minute stale
+     delivery). If a screen looks "stuck", check these lifecycle helpers and
+     the expire RPC.
+
+  9. Some limits/policies are split between DB triggers/RPCs and client checks
+     (subscription menu/gallery limits, reservation table capacity). Verify
+     server enforcement before assuming it exists.
+
+ 10. Device/platform guards are optional and disabled by default. Do not rely
+     on them for security; use RLS.
+
+ 11. Remote push sender is not present in the repo even though push token
+     columns/queue exist. In-app notifications and local notifications are the
+     reliable paths.
+
+ 12. The map/ETA is an estimate (Haversine + multipliers), not real road
+     routing. Do not present it as live traffic/navigation.
+
+ 13. Repository snapshot was cloned shallow (depth 50) for analysis; check
+     `git log`/GitHub for newer commits before editing.
+
+================================================================================
+12. ORIENTATION CHECKLIST FOR A NEW MODEL/ENGINEER
+================================================================================
+
+  Read, in order:
+    1. AGENTS.md            - rules, roles, state machine, security constraints
+    2. goal.md              - product direction, milestones, anti-goals
+    3. progress.md           - current verified state and recent phases
+    4. docs/supabase-foundation.md - schema/authorization contracts
+    5. package.json          - exact versions/scripts
+    6. lib/supabase/client.ts + context/SessionContext.tsx - session model
+    7. services/orders.ts + lib/orders-lifecycle.ts - core transactional logic
+    8. supabase/migrations/*.sql - authoritative schema, RLS, RPCs
+    9. app/(mobile)/(tabs)/_layout.tsx, app/(web)/dashboard/_layout.tsx,
+       app/(web)/system-admin/_layout.tsx - portal gating/navigation
+
+  When implementing a change:
+    - Identify the role/portal and the authoritative service/RPC.
+    - Check RLS and grants, not just the UI.
+    - Keep the canonical order/reservation vocabulary.
+    - Add/adjust foundation tests for invariants.
+    - Run npm run check (and bundle check for platform-sensitive changes).
+    - Update progress.md; update goal.md only if direction changes.
+    - State known limitations honestly.
+
+================================================================================
+END OF BRIEF
+================================================================================

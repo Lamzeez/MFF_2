@@ -1442,6 +1442,27 @@ export default function StoreProfile() {
                     {reservationsEnabled ? "Accepting" : "Paused"}
                   </Text>
                 </View>
+
+                <View className="flex-row items-center justify-between py-1.5 border-t border-gray-200/60">
+                  <View className="flex-row items-center gap-2">
+                    <Ionicons name="pricetag-outline" size={14} color="#4B5563" />
+                    <View>
+                      <Text className="text-xs font-semibold text-gray-800">
+                        Promo Vouchers (Opt-In)
+                      </Text>
+                      <Text className="text-[10px] text-gray-500">
+                        {vouchersEnabled ? "Opted in to customer promo codes" : "Not participating"}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text
+                    className={`text-[11px] font-bold ${
+                      vouchersEnabled ? "text-[#EA5410]" : "text-gray-600"
+                    }`}
+                  >
+                    {vouchersEnabled ? "Opted In" : "Off"}
+                  </Text>
+                </View>
               </View>
             </View>
           ) : (
