@@ -759,7 +759,7 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
           <Pressable
             disabled={busy}
             hitSlop={8}
-            onPress={() => router.replace("/(mobile)/auth/customer-login")}
+            onPress={() => router.replace("/login")}
             className="py-2"
           >
             <Text className="text-xs text-gray-600">
@@ -773,7 +773,7 @@ export function AccountForm({ initialMode = "login", onSuccess }: AccountFormPro
         <Pressable
           disabled={busy}
           hitSlop={8}
-          onPress={() => router.replace("/(mobile)/auth/customer-login")}
+          onPress={() => router.replace("/login")}
           className="py-3 items-center flex-row justify-center mt-2"
         >
           <Ionicons name="arrow-back" size={14} color="#374151" className="mr-1" />

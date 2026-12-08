@@ -635,9 +635,9 @@ test("Store Merchant login, registration, and verification use light theme, kare
   assert.equal(dashboardRevenueSrc.includes("calculateCodSettlement"), true);
   assert.equal(dashboardRevenueSrc.includes("confirmCodRemittance"), true);
   assert.equal(legacyMerchantSrc.includes('href="/(web)/dashboard"'), true);
-  assert.equal(legacyMerchantSrc.includes('href="/(web)/auth/store-login"'), true);
+  assert.equal(legacyMerchantSrc.includes('href="/login"'), true);
   assert.equal(legacyMerchantSrc.includes("useState("), false);
-  assert.equal(legacyMerchantLoginSrc.includes('href="/(web)/auth/store-login"'), true);
+  assert.equal(legacyMerchantLoginSrc.includes('href="/login"'), true);
   assert.equal(legacyMerchantRegSrc.includes('href="/(web)/auth/store-register"'), true);
 
   // Pure validation & strict input sanitizer checks
@@ -662,7 +662,7 @@ test("Store Merchant login, registration, and verification use light theme, kare
   assert.equal(registerSrc.includes("Confirm Password *"), true);
   assert.equal(registerSrc.includes("Passwords match."), true);
   assert.equal(
-    registerSrc.includes('router.push("/(web)/auth/store-login")'),
+    registerSrc.includes('router.push("/login")'),
     true
   );
   assert.equal(registerSrc.includes('placeholder="0912 345 6789"'), true);

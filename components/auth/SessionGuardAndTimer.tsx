@@ -62,16 +62,10 @@ const ROOT_PORTAL_PATHS = new Set([
   "/system-admin",
 ]);
 
-function getLogoutRedirectHref(scope: AuthPortalScope): string {
-  switch (scope) {
-    case "admin":
-    case "merchant":
-    case "rider":
-      return "/login";
-    case "customer":
-    default:
-      return "/(mobile)/(tabs)/discover";
-  }
+function getLogoutRedirectHref(): string {
+  // Every role returns to the public Welcome Page after a sign-out; the
+  // centralized `/login` page is only reached from explicit Sign In actions.
+  return "/";
 }
 
 function shouldRedirectLoggedInRoute(
@@ -200,7 +194,7 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
         await signOutActive();
       } finally {
         setTimedOutNotice(true);
-        router.replace(getLogoutRedirectHref(scope) as any);
+        router.replace(getLogoutRedirectHref() as any);
       }
     },
     [router, signOutActive]

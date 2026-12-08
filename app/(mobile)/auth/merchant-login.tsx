@@ -21,5 +21,5 @@ export default function ConsolidatedMerchantLoginRedirect() {
     return <Redirect href="/(web)/dashboard" />;
   }
 
-  return <Redirect href="/(web)/auth/store-login" />;
+  return <Redirect href="/login" />;
 }

@@ -416,7 +416,7 @@ export default function VerificationPending() {
                 )}
               </Pressable>
             ) : (
-              <Link href="/(web)/auth/store-login" asChild>
+              <Link href="/login" asChild>
                 <Pressable className="w-full bg-[#EA5410] py-2.5 rounded-lg items-center hover:bg-[#D04508] transition-colors">
                   <Text className="text-white font-bold text-xs">Go to Merchant Portal</Text>
                 </Pressable>

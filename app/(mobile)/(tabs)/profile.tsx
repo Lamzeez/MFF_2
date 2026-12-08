@@ -622,7 +622,7 @@ export default function MobileCustomerProfileScreen() {
           "Guest mode is anonymous, so personal check-ins and tailored recommendations cannot be saved. Sign in to enable Personalization.",
         tone: "error",
         actionLabel: "Sign In",
-        onAction: () => router.push("/(mobile)/auth/customer-login"),
+        onAction: () => router.push("/login"),
       });
       return;
     }
@@ -694,7 +694,7 @@ export default function MobileCustomerProfileScreen() {
               </Pressable>
             ) : (
               <Pressable
-                onPress={() => router.push("/(mobile)/auth/customer-login")}
+                onPress={() => router.push("/login")}
                 accessibilityRole="button"
                 className="bg-[#EA5410] px-3.5 py-2 rounded-full flex-row items-center gap-1.5 shrink-0 active:opacity-90 cursor-pointer"
               >
@@ -773,7 +773,7 @@ export default function MobileCustomerProfileScreen() {
 
               <View className="flex-row items-center justify-center gap-1">
                 <Text className="text-[10px] text-gray-500">Already have an account?</Text>
-                <Pressable onPress={() => router.push("/(mobile)/auth/customer-login")}>
+                <Pressable onPress={() => router.push("/login")}>
                   <Text className="text-[10px] font-black text-[#EA5410]">
                     Sign In to Your Account
                   </Text>
@@ -788,7 +788,7 @@ export default function MobileCustomerProfileScreen() {
                   <View className="flex-row gap-2">
                     <Pressable
                       accessibilityRole="button"
-                      onPress={() => router.push("/(mobile)/auth/rider-login")}
+                      onPress={() => router.push("/login")}
                       className="flex-1 py-2 bg-gray-100 rounded-xl flex-row items-center justify-center gap-1.5 active:bg-gray-200"
                     >
                       <Ionicons name="bicycle-outline" size={13} color="#111827" />
@@ -796,7 +796,7 @@ export default function MobileCustomerProfileScreen() {
                     </Pressable>
                     <Pressable
                       accessibilityRole="button"
-                      onPress={() => router.push("/(web)/auth/store-login")}
+                      onPress={() => router.push("/login")}
                       className="flex-1 py-2 bg-gray-100 rounded-xl flex-row items-center justify-center gap-1.5 active:bg-gray-200"
                     >
                       <Ionicons name="storefront-outline" size={13} color="#111827" />

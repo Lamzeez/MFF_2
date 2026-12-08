@@ -287,7 +287,7 @@ export default function CentralLoginScreen() {
 
   const description =
     mode === "login"
-      ? "One secure sign-in for customers, store owners, delivery riders, and system administrators. We'll open the right workspace for your account."
+      ? "One secure sign-in for customers, store owners, and delivery riders."
       : mode === "recover"
         ? "Enter the email address linked to your Mati FoodFinder account."
         : mode === "recover-code"
@@ -348,8 +348,13 @@ export default function CentralLoginScreen() {
         >
           <View className="flex-1 w-full max-w-[520px] self-center px-5 py-8">
             <View className="items-center mb-6">
-              <View className="w-14 h-14 rounded-2xl bg-[#EA5410] items-center justify-center shadow-sm mb-3">
-                <Ionicons name="log-in-outline" size={26} color="white" />
+              <View className="w-16 h-16 rounded-2xl bg-white border border-gray-200 items-center justify-center overflow-hidden shadow-sm mb-3">
+                <Image
+                  source={mffLogo}
+                  style={{ width: 52, height: 52, borderRadius: 12 }}
+                  resizeMode="contain"
+                  accessibilityLabel="Mati FoodFinder logo"
+                />
               </View>
               <Text className="text-xl sm:text-2xl font-bold text-gray-900 text-center tracking-tight">
                 {title}
@@ -591,7 +596,7 @@ export default function CentralLoginScreen() {
               <View className="flex-row items-center gap-1.5">
                 <Ionicons name="people-outline" size={13} color="#EA5410" />
                 <Text className="text-[10px] font-semibold text-gray-500">
-                  Customers • Stores • Riders • Admin
+                  Customers • Stores • Riders
                 </Text>
               </View>
             </View>

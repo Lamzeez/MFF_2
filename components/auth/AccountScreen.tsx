@@ -65,7 +65,7 @@ export function AccountScreen({ initialMode }: { initialMode: "login" | "registe
   }, [alignFocusedInputAboveKeyboard]);
 
   if (initialMode === "login") {
-    return <Redirect href="/(mobile)/auth/customer-login" />;
+    return <Redirect href="/login" />;
   }
 
   return (

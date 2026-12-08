@@ -1348,7 +1348,7 @@ export default function StoreProfileScreen() {
         actionDescription={guestGateAction}
         onQuickSignIn={() => {
           setShowGuestGate(false);
-          router.push("/(mobile)/auth/customer-login");
+          router.push("/login");
         }}
         onNavigateToAuth={() => {
           setShowGuestGate(false);

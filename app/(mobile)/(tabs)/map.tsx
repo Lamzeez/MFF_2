@@ -699,7 +699,7 @@ export default function MobileMapScreen() {
               {!isLoggedIn && (
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => router.push("/(mobile)/auth/customer-login")}
+                  onPress={() => router.push("/login")}
                   className="bg-[#EA5410] px-3.5 py-2 rounded-full flex-row items-center gap-1.5 active:opacity-90 cursor-pointer"
                 >
                   <Ionicons name="log-in-outline" size={14} color="white" />
@@ -1357,7 +1357,7 @@ export default function MobileMapScreen() {
                 </Text>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => router.push("/(mobile)/auth/customer-login")}
+                  onPress={() => router.push("/login")}
                   className="py-2.5 bg-[#EA5410] rounded-xl items-center active:opacity-90 cursor-pointer"
                 >
                   <Text className="text-white font-bold text-xs">Sign In or Register</Text>
@@ -1594,7 +1594,7 @@ export default function MobileMapScreen() {
         actionDescription={guestGateAction}
         onQuickSignIn={() => {
           setShowGuestGateModal(false);
-          router.push("/(mobile)/auth/customer-login");
+          router.push("/login");
         }}
         onNavigateToAuth={() => {
           setShowGuestGateModal(false);

@@ -2568,7 +2568,7 @@ export default function StoreRegister() {
                   <Pressable
                     accessibilityRole="button"
                     hitSlop={8}
-                    onPress={() => router.push("/(web)/auth/store-login")}
+                    onPress={() => router.push("/login")}
                     className="cursor-pointer py-0.5"
                   >
                     <Text className="text-xs text-[#EA5410] font-semibold">

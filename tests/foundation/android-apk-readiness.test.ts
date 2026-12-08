@@ -72,8 +72,9 @@ test("Native Welcome Page renders the exact OnRender LandingPage while auto-resu
   const profileSrc = read("app/(mobile)/(tabs)/profile.tsx");
   assert.equal(profileSrc.includes('Platform.OS !== "web"'), true);
   assert.equal(profileSrc.includes("Partner Portals"), true);
-  assert.equal(profileSrc.includes("/(mobile)/auth/rider-login"), true);
-  assert.equal(profileSrc.includes("/(web)/auth/store-login"), true);
+  assert.equal(profileSrc.includes('router.push("/login")'), true);
+  assert.equal(profileSrc.includes("auth/rider-login"), false);
+  assert.equal(profileSrc.includes("auth/store-login"), false);
 });
 
 test("All 3 login screens close ActionSuccessModal before router.replace and prevent auth-effect races on Android", () => {

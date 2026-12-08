@@ -378,7 +378,7 @@ export default function RiderRegisterScreen() {
         actionLabel: "Go to Rider Login",
         onAction: () => {
           setPromptModal(null);
-          router.replace("/(mobile)/auth/rider-login");
+          router.replace("/login");
         },
       });
     } catch (err: unknown) {
@@ -518,7 +518,7 @@ export default function RiderRegisterScreen() {
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
-                    onPress={() => router.replace("/(mobile)/auth/rider-login")}
+                    onPress={() => router.replace("/login")}
                     className="py-1"
                   >
                     <Text className="text-xs font-semibold text-gray-500">Go to Sign In</Text>
@@ -1065,7 +1065,7 @@ export default function RiderRegisterScreen() {
               <Pressable
                 accessibilityRole="button"
                 hitSlop={8}
-                onPress={() => router.push("/(mobile)/auth/rider-login")}
+                onPress={() => router.push("/login")}
                 className="cursor-pointer py-0.5"
               >
                 <Text className="text-xs font-bold text-[#EA5410]">
@@ -1109,7 +1109,7 @@ export default function RiderRegisterScreen() {
         signInLabel="Sign In as Courier"
         onSignIn={() => {
           setShowExistingAccountModal(false);
-          router.replace("/(mobile)/auth/rider-login");
+          router.replace("/login");
         }}
         onCancel={() => setShowExistingAccountModal(false)}
       />

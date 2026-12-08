@@ -126,9 +126,9 @@ test("Every portal layout and login screen is pinned to its isolated session sco
   assert.equal(adminLayoutSrc.includes('useSession("admin")'), true);
   assert.equal(adminLayoutSrc.includes("useState(false)"), false);
 
-  // Store Dashboard enforces verified merchant session and redirects to store-login otherwise
+  // Store Dashboard enforces verified merchant session and redirects to the centralized login otherwise
   assert.equal(dashboardLayoutSrc.includes('useSession("merchant")'), true);
-  assert.equal(dashboardLayoutSrc.includes('href="/(web)/auth/store-login"'), true);
+  assert.equal(dashboardLayoutSrc.includes('href="/login"'), true);
 
   // Partner auth & workspaces isolate sessions cleanly
   assert.equal(storeLoginSrc.includes('useSession("merchant")'), true);

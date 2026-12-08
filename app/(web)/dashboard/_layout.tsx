@@ -562,7 +562,7 @@ export default function StoreAdminLayout() {
   }
 
   if (status !== "authenticated" || !identity || !hasMerchantRole || approvalGate === "rejected") {
-    return <Redirect href="/(web)/auth/store-login" />;
+    return <Redirect href="/login" />;
   }
 
   if (approvalGate === "pending" || approvalGate === "suspended") {

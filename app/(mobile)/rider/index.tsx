@@ -992,7 +992,7 @@ export default function MobileRiderMode() {
         } else {
           showError("Session Error", sessionError || "Please sign in again.");
         }
-        router.replace("/(mobile)/auth/rider-login");
+        router.replace("/login");
       }
     })();
     return (
@@ -1008,7 +1008,7 @@ export default function MobileRiderMode() {
   }
 
   if (!identity || !identity.roles.includes("rider")) {
-    return <Redirect href="/(mobile)/auth/rider-login" />;
+    return <Redirect href="/login" />;
   }
 
   const riderCode = identity.id ? `M-${identity.id.slice(0, 4).toUpperCase()}` : "ACTIVE";
