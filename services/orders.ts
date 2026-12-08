@@ -1291,6 +1291,17 @@ export interface CodSettlementSummary {
  * Calculates rolling 24/7 COD cash settlement breakdown for completed deliveries.
  * Separates physical cash collected, rider delivery fees, and merchant food payable.
  */
+export function calculateOrderNetStoreRemittance(order: {
+  subtotal?: number;
+  deliveryFee?: number;
+  total?: number;
+}): number {
+  const fee = typeof order.deliveryFee === "number" ? order.deliveryFee : 35;
+  const subtotal = order.subtotal || Math.max(0, (order.total ?? 0) - fee);
+  const total = typeof order.total === "number" ? order.total : subtotal + fee;
+  return Math.max(0, total - fee);
+}
+
 export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummary {
   const codDelivered = orders.filter(
     (o) =>
@@ -1319,18 +1330,23 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
 
   const settlementOrders: CodSettlementOrder[] = codDelivered.map((o) => {
     const fee = typeof o.deliveryFee === "number" ? o.deliveryFee : 35;
-    const subtotal = o.subtotal || Math.max(0, o.total - fee);
-    const total = o.total || subtotal + fee;
+    const grossSubtotal = o.subtotal || Math.max(0, o.total - fee);
+    const total = typeof o.total === "number" ? o.total : grossSubtotal + fee;
+    const netToRemit = calculateOrderNetStoreRemittance({
+      subtotal: grossSubtotal,
+      deliveryFee: fee,
+      total,
+    });
     const isRemitted = Boolean(o.isRemitted);
 
     totalCashCollected += total;
     totalRiderFeesEarned += fee;
-    totalFoodSubtotalToRemit += subtotal;
+    totalFoodSubtotalToRemit += netToRemit;
 
     if (isRemitted) {
-      totalRemitted += subtotal;
+      totalRemitted += netToRemit;
     } else {
-      totalPendingRemittance += subtotal;
+      totalPendingRemittance += netToRemit;
     }
 
     const sId = o.storeId || "mati-store";
@@ -1346,11 +1362,11 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
     }
 
     storeMap[sId].orderCount += 1;
-    storeMap[sId].totalFoodSubtotal += subtotal;
+    storeMap[sId].totalFoodSubtotal += netToRemit;
     if (isRemitted) {
-      storeMap[sId].remittedAmount += subtotal;
+      storeMap[sId].remittedAmount += netToRemit;
     } else {
-      storeMap[sId].pendingAmount += subtotal;
+      storeMap[sId].pendingAmount += netToRemit;
     }
 
     return {
@@ -1360,7 +1376,7 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
       storeName: o.storeName,
       customerName: o.customerName || "Customer",
       riderName: o.riderName,
-      subtotal,
+      subtotal: netToRemit,
       deliveryFee: fee,
       total,
       isRemitted,

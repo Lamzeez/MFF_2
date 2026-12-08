@@ -775,12 +775,7 @@ type DishGalleryPhoto = {
                                 </Text>
                               </View>
                             ) : null}
-                            <Pressable
-                              onPress={() => setViewingItem(item)}
-                              accessibilityRole="button"
-                              accessibilityLabel={`View reviews for ${item.name}`}
-                              className="flex-row items-center gap-1 py-0.5 cursor-pointer active:opacity-70"
-                            >
+                            <View className="flex-row items-center gap-1 py-0.5">
                               <Ionicons
                                 name={(item.reviewCount ?? 0) > 0 && item.rating ? "star" : "star-outline"}
                                 size={11}
@@ -797,7 +792,7 @@ type DishGalleryPhoto = {
                                   ? `${item.rating} (${item.reviewCount})`
                                   : "0.0 (0)"}
                               </Text>
-                            </Pressable>
+                            </View>
                           </View>
 
                           {item.description ? (

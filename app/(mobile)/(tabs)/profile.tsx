@@ -1374,11 +1374,7 @@ export default function MobileCustomerProfileScreen() {
               accessibilityRole="button"
               accessibilityLabel="Close add address modal"
             />
-            <Pressable
-              onPress={() => Keyboard.dismiss()}
-              accessible={false}
-              className="bg-white rounded-2xl p-4 w-full max-w-sm border border-gray-100"
-            >
+            <View className="bg-white rounded-2xl p-4 w-full max-w-sm border border-gray-100">
             <View className="flex-row items-center justify-between mb-3">
               <View className="flex-row items-center gap-1.5">
                 <Ionicons name="location" size={16} color="#EA5410" />
@@ -1437,7 +1433,7 @@ export default function MobileCustomerProfileScreen() {
                 <Text className="text-white text-xs font-black">Save Address</Text>
               </Pressable>
             </View>
-            </Pressable>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>

@@ -83,6 +83,8 @@ export interface LiveStoreProfile extends RestaurantProfile {
   subscribed_at?: string | null;
   table_capacity?: number;
   reservations_enabled?: boolean;
+  vouchersEnabled?: boolean;
+  vouchers_enabled?: boolean;
   checkin_qr_token?: string | null;
   checkin_qr_generated_at?: string | null;
 }
@@ -205,6 +207,8 @@ export function mapStoreToProfile(
     reservationsEnabled: rawReservationsEnabled,
     table_capacity: rawCapacity,
     reservations_enabled: rawReservationsEnabled,
+    vouchersEnabled: Boolean((store as { vouchers_enabled?: unknown }).vouchers_enabled),
+    vouchers_enabled: Boolean((store as { vouchers_enabled?: unknown }).vouchers_enabled),
     emoji,
     description: store.description,
     reviews: reviewsCount,
@@ -520,6 +524,7 @@ export async function updateStoreProfile(
     gallery_urls?: string[];
     table_capacity?: number;
     reservations_enabled?: boolean;
+    vouchers_enabled?: boolean;
     categories?: string[];
     latitude?: number;
     longitude?: number;

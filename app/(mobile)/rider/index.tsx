@@ -25,6 +25,7 @@ import { uploadCustomerProfilePhoto } from "../../../services/storage";
 import { getCustomerProfile, saveCustomerProfile } from "../../../lib/customer-profile";
 import { getSupabaseClient } from "../../../lib/supabase/client";
 import MatiInteractiveMap, { MapMarker } from "../../../components/map/MatiInteractiveMap";
+import { DeliveryTrackerModal } from "../../../components/orders/DeliveryTrackerModal";
 import {
   MatiRouteResult,
   fetchMatiRoadRoute,
@@ -39,6 +40,7 @@ import {
   LiveOrder,
   acceptDeliveryJob,
   calculateCodSettlement,
+  calculateOrderNetStoreRemittance,
   completeDeliveryWithPin,
   fetchAvailableRiderJobs,
   fetchRiderDeliveries,
@@ -76,6 +78,7 @@ type StoreTurnoverFilter = "all" | "due" | "settled";
 interface RiderJob {
   id: string | number;
   rawOrderId?: string;
+  rawOrder?: LiveOrder;
   orderNumber?: string;
   customerId?: string;
   restaurant: string;
@@ -215,6 +218,7 @@ export default function MobileRiderMode() {
     "heading_to_store"
   );
   const [showHandshakeModal, setShowHandshakeModal] = useState(false);
+  const [showFullTracker, setShowFullTracker] = useState(false);
   const [handshakePin, setHandshakePin] = useState("");
   const [cashCollectedConfirmed, setCashCollectedConfirmed] = useState(false);
 
@@ -348,6 +352,7 @@ export default function MobileRiderMode() {
     return {
       id: o.orderNumber.replace("MFF-", "") || o.id.slice(0, 5),
       rawOrderId: o.id,
+      rawOrder: o,
       orderNumber: o.orderNumber,
       customerId: o.customerId,
       restaurant: o.storeName,
@@ -482,8 +487,14 @@ export default function MobileRiderMode() {
       (acc, o) => acc + (typeof o.total === "number" ? o.total : o.subtotal),
       0
     );
-    const remittedFoodCash = filtered.reduce((acc, o) => (o.isRemitted ? acc + o.subtotal : acc), 0);
-    const pendingFoodCash = filtered.reduce((acc, o) => (!o.isRemitted ? acc + o.subtotal : acc), 0);
+    const remittedFoodCash = filtered.reduce(
+      (acc, o) => (o.isRemitted ? acc + calculateOrderNetStoreRemittance(o) : acc),
+      0
+    );
+    const pendingFoodCash = filtered.reduce(
+      (acc, o) => (!o.isRemitted ? acc + calculateOrderNetStoreRemittance(o) : acc),
+      0
+    );
 
     return {
       filteredOrders: filtered,
@@ -1200,18 +1211,29 @@ export default function MobileRiderMode() {
 
               {/* Route Map */}
               <View className="mb-3 rounded-xl overflow-hidden border border-gray-200 bg-gray-50">
-                <View className="bg-white px-3 py-2 border-b border-gray-200 flex-row items-center justify-between">
+                <View className="bg-white px-3 py-2 border-b border-gray-200 flex-row items-center justify-between gap-2">
                   <View className="flex-row items-center gap-1.5">
                     <Ionicons name="navigate-outline" size={14} color="#EA5410" />
                     <Text className="text-xs font-bold text-gray-900">Route Map</Text>
                   </View>
-                  {activeRoute ? (
-                    <Text className="text-[11px] font-semibold text-gray-600">
-                      {activeRoute.summary}
-                    </Text>
-                  ) : loadingRoute ? (
-                    <ActivityIndicator size="small" color="#EA5410" />
-                  ) : null}
+                  <View className="flex-row items-center gap-2">
+                    {activeRoute ? (
+                      <Text className="text-[11px] font-semibold text-gray-600">
+                        {activeRoute.summary}
+                      </Text>
+                    ) : loadingRoute ? (
+                      <ActivityIndicator size="small" color="#EA5410" />
+                    ) : null}
+                    {activeJob?.rawOrder ? (
+                      <Pressable
+                        onPress={() => setShowFullTracker(true)}
+                        className="px-2.5 py-1 rounded-lg bg-gray-900 flex-row items-center gap-1 active:opacity-90"
+                      >
+                        <Ionicons name="expand-outline" size={11} color="#FB923C" />
+                        <Text className="text-[10px] font-bold text-white">Full-Screen</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
                 </View>
 
                 <MatiInteractiveMap
@@ -2613,6 +2635,14 @@ export default function MobileRiderMode() {
         autoCloseMs={1400}
         onClose={handleLogoutSuccessClose}
         centered
+      />
+
+      <DeliveryTrackerModal
+        visible={showFullTracker && Boolean(activeJob?.rawOrder)}
+        order={activeJob?.rawOrder || null}
+        role="rider"
+        liveRiderOverride={gpsBeaconEnabled ? riderGps : undefined}
+        onClose={() => setShowFullTracker(false)}
       />
     </SafeAreaView>
   );

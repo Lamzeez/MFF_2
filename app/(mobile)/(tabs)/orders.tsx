@@ -41,6 +41,7 @@ import {
   sendSystemNotification,
 } from "../../../services/device-notifications";
 import { PostDeliveryRatingModal } from "../../../components/orders/PostDeliveryRatingModal";
+import { DeliveryTrackerModal } from "../../../components/orders/DeliveryTrackerModal";
 import { fetchOrderReviewsBatch, OrderReview } from "../../../services/reviews";
 import { getOrderStatusTheme, getReservationStatusTheme } from "../../../lib/status-tokens";
 import {
@@ -82,6 +83,11 @@ export default function MobileOrdersScreen() {
   );
   const [bookingFilter, setBookingFilter] = useState<ReservationFilterKey>("all");
   const [liveOrders, setLiveOrders] = useState<LiveOrder[]>([]);
+  const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
+  const trackingOrder = useMemo(
+    () => liveOrders.find((o) => o.id === trackingOrderId) || null,
+    [liveOrders, trackingOrderId]
+  );
   const [liveReservations, setLiveReservations] = useState<CustomerReservation[]>([]);
   const [isLoadingInitial, setIsLoadingInitial] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -962,6 +968,24 @@ export default function MobileOrdersScreen() {
                   </View>
                 </View>
               </View>
+
+              {/* Full-Screen Live Delivery Tracker Button (Delivery orders only) */}
+              {!isPickup && order.status !== "cancelled" && (
+                <Pressable
+                  onPress={() => setTrackingOrderId(order.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open full-screen delivery tracker"
+                  className="mb-3 h-9 rounded-xl bg-gray-900 px-3.5 flex-row items-center justify-between active:opacity-90"
+                >
+                  <View className="flex-row items-center gap-2">
+                    <Ionicons name="navigate" size={14} color="#FB923C" />
+                    <Text className="text-xs font-bold text-white">
+                      Open Full-Screen Delivery Tracker
+                    </Text>
+                  </View>
+                  <Ionicons name="expand-outline" size={14} color="#9CA3AF" />
+                </Pressable>
+              )}
 
               {/* Live Courier Tracking Map during Out for Delivery (Delivery orders only) */}
               {!isPickup &&
@@ -1999,6 +2023,13 @@ export default function MobileOrdersScreen() {
           }}
         />
       )}
+
+      <DeliveryTrackerModal
+        visible={Boolean(trackingOrder)}
+        order={trackingOrder}
+        role="customer"
+        onClose={() => setTrackingOrderId(null)}
+      />
     </SafeAreaView>
   );
 }

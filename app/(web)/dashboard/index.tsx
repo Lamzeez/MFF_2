@@ -36,6 +36,7 @@ import {
   submitRiderRemittanceReport,
   subscribeToOrders,
   updateOrderStatus,
+  calculateOrderNetStoreRemittance,
   confirmCodRemittance,
   type LiveOrder,
   type LiveOrderItem,
@@ -96,6 +97,7 @@ import {
   extractCustomerOrderNote,
 } from "../../../lib/merchant-notifications";
 import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
+import { DeliveryTrackerModal } from "../../../components/orders/DeliveryTrackerModal";
 import {
   MERCHANT_TOUR_STEPS,
   MerchantOnboardingTour,
@@ -163,6 +165,11 @@ export default function StoreDashboardOverview() {
   const [confirmingRemittanceId, setConfirmingRemittanceId] = useState<string | null>(null);
   const [remittanceReports, setRemittanceReports] = useState<StoreRemittanceReport[]>([]);
   const [reportingOrderId, setReportingOrderId] = useState<string | null>(null);
+  const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
+  const trackingOrder = useMemo(
+    () => orders.find((o) => o.id === trackingOrderId) || null,
+    [orders, trackingOrderId]
+  );
   const [gracePeriodTargetMs, setGracePeriodTargetMs] = useState<number | null>(null);
   const [gracePeriodNowMs, setGracePeriodNowMs] = useState<number>(() => Date.now());
 
@@ -1700,6 +1707,20 @@ export default function StoreDashboardOverview() {
                         </View>
                       ) : null)}
 
+                    {order.fulfillmentType === "delivery" &&
+                      order.status !== "cancelled" &&
+                      (store?.deliveryEnabled || subscriptionSummary.tier !== "basic") && (
+                        <Pressable
+                          onPress={() => setTrackingOrderId(order.id)}
+                          className="mt-2.5 h-8 bg-gray-900 hover:bg-gray-800 px-3 rounded-lg flex-row items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Ionicons name="navigate-outline" size={13} color="#FB923C" />
+                          <Text className="text-[11px] font-bold text-white">
+                            Track Live Delivery
+                          </Text>
+                        </Pressable>
+                      )}
+
                     {order.status === "out_for_delivery" && (
                       <View className="flex-row items-center gap-2 mt-2.5">
                         {order.isStoreSelfDelivery ? (
@@ -1737,16 +1758,24 @@ export default function StoreDashboardOverview() {
                           : 0;
                         const canReportAfter24h = hoursSinceDelivery >= 24;
                         const existingReport = remittanceReports.find((r) => r.orderId === order.id);
+                        const netStoreCash = calculateOrderNetStoreRemittance(order);
 
                         return (
-                          <View className="flex-row items-center gap-2 mt-2.5">
+                          <View className="mt-2.5 gap-1.5">
+                            {(order.discount ?? 0) > 0 ? (
+                              <Text className="text-[11px] text-gray-600">
+                                Food ₱{order.subtotal.toFixed(2)} − Voucher ₱{(order.discount ?? 0).toFixed(2)} ={" "}
+                                <Text className="font-bold text-gray-900">
+                                  ₱{netStoreCash.toFixed(2)} net cash
+                                </Text>{" "}
+                                (Rider keeps ₱{(order.deliveryFee ?? 35).toFixed(2)} delivery fee)
+                              </Text>
+                            ) : null}
+                            <View className="flex-row items-center gap-2">
                             <Pressable
                               disabled={confirmingRemittanceId === order.id}
                               onPress={() =>
-                                handleConfirmRemittance(
-                                  order.id,
-                                  order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))
-                                )
+                                handleConfirmRemittance(order.id, netStoreCash)
                               }
                               className="flex-1 h-8 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center justify-center gap-1 cursor-pointer"
                             >
@@ -1754,7 +1783,7 @@ export default function StoreDashboardOverview() {
                                 <ActivityIndicator size="small" color="white" />
                               ) : null}
                               <Text className="text-[11px] font-bold text-white">
-                                Confirm Cash (₱{(order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))).toFixed(2)})
+                                Confirm Cash (₱{netStoreCash.toFixed(2)})
                               </Text>
                             </Pressable>
 
@@ -1790,6 +1819,7 @@ export default function StoreDashboardOverview() {
                                 </Text>
                               </Pressable>
                             )}
+                            </View>
                           </View>
                         );
                       })()}
@@ -2901,6 +2931,13 @@ export default function StoreDashboardOverview() {
           </Modal>
         );
       })() : null}
+
+      <DeliveryTrackerModal
+        visible={Boolean(trackingOrder)}
+        order={trackingOrder}
+        role="merchant"
+        onClose={() => setTrackingOrderId(null)}
+      />
 
       <MerchantOnboardingTour
         visible={tourVisible}

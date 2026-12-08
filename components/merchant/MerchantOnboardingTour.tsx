@@ -146,7 +146,7 @@ export function MerchantOnboardingTour({
                 {
                   icon: "cash-outline" as const,
                   title: "Revenue & Store Profile",
-                  desc: "Monitor sales, update hours, and customize your storefront.",
+                  desc: "Monitor sales, update hours, and opt in/out of promo vouchers.",
                 },
                 {
                   icon: "card-outline" as const,

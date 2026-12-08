@@ -169,6 +169,7 @@ export function CheckoutSheet({
   const [activeAddressId, setActiveAddressId] = useState<string | null>(null);
   const [storeClosedNotice, setStoreClosedNotice] = useState<string | null>(null);
   const [storeDeliveryEnabled, setStoreDeliveryEnabled] = useState<boolean>(true);
+  const [storeVouchersEnabled, setStoreVouchersEnabled] = useState<boolean>(false);
   const [storeGeoInfo, setStoreGeoInfo] = useState<{
     name: string;
     barangay?: string;
@@ -198,6 +199,7 @@ export function CheckoutSheet({
     if (!visible || !targetStoreId) {
       setStoreClosedNotice(null);
       setStoreDeliveryEnabled(true);
+      setStoreVouchersEnabled(false);
       setStoreGeoInfo(null);
       setOnlineRidersSummary(null);
       return;
@@ -210,7 +212,7 @@ export function CheckoutSheet({
           client
             .from("stores")
             .select(
-              "name, is_open, operating_hours, subscription_tier, subscription_status, trial_started_at, trial_ends_at, subscribed_at, delivery_enabled, barangay, location"
+              "name, is_open, operating_hours, subscription_tier, subscription_status, trial_started_at, trial_ends_at, subscribed_at, delivery_enabled, vouchers_enabled, barangay, location"
             )
             .eq("id", targetStoreId)
             .maybeSingle(),
@@ -219,6 +221,15 @@ export function CheckoutSheet({
         if (cancelled) return;
         setOnlineRidersSummary(riderSummary);
         if (!data) return;
+
+        const vouchersAllowed = Boolean((data as any).vouchers_enabled);
+        setStoreVouchersEnabled(vouchersAllowed);
+        if (!vouchersAllowed) {
+          setAppliedVoucher(null);
+          setPromoCodeInput("");
+          setVoucherSuccess(null);
+          setVoucherError(null);
+        }
 
         const parsedCoords = parsePostGisPoint(data.location) || MATI_CITY_HALL_COORDS;
         setStoreGeoInfo({
@@ -925,7 +936,15 @@ export function CheckoutSheet({
                   </View>
                 ) : null}
 
-                {/* Promo Code Input & Instant Validation */}
+                {/* Promo Code Input & Instant Validation (Only if Store Opted In) */}
+                {!storeVouchersEnabled ? (
+                  <View className="mb-4 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 flex-row items-center gap-2">
+                    <Ionicons name="pricetag-outline" size={14} color="#9CA3AF" />
+                    <Text className="text-[11px] font-medium text-gray-500 flex-1">
+                      This store does not participate in promo vouchers.
+                    </Text>
+                  </View>
+                ) : (
                 <View className="mb-4">
                   <View className="flex-row items-center justify-between mb-2">
                     <View className="flex-row items-center gap-1">
@@ -1027,6 +1046,7 @@ export function CheckoutSheet({
                     </View>
                   )}
                 </View>
+                )}
 
                 {/* Checkout Summary */}
                 <View className="bg-gray-50 border border-gray-200 p-3.5 rounded-xl mb-4">
