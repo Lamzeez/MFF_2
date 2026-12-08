@@ -796,6 +796,15 @@ export default function MerchantCommunityScreen() {
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-4xl self-center">
+      <View className="mb-4">
+        <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
+          Foodie Community
+        </Text>
+        <Text className="text-xs text-gray-500 mt-0.5">
+          Share store updates, featured dishes, and engage with Mati diners.
+        </Text>
+      </View>
+
       {/* Compose Card — Matches Customer Community Feed */}
       <View className="mb-3 p-3.5 bg-white border border-gray-200 rounded-2xl">
         <View className="flex-row items-center gap-2.5 mb-2.5">

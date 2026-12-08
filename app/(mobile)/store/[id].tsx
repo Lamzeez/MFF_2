@@ -61,7 +61,7 @@ export default function StoreProfileScreen() {
 
   const { isLoggedIn, user } = useAuth();
   const { addItem, updateQuantity, getItemQuantity, items: cartItems } = useCart();
-  const { showError, showSuccess } = usePrompt();
+  const { showError, showSuccess, showPrompt } = usePrompt();
 
   const [store, setStore] = useState<RestaurantProfile | LiveStoreProfile | null>(null);
   const [menuItems, setMenuItems] = useState<FoodItem[]>([]);
@@ -350,6 +350,21 @@ export default function StoreProfileScreen() {
     }
   };
 
+  const addToCartWithConflictPrompt = (target: FoodItem) => {
+    const result = addItem(target, 1);
+    if (!result.success && result.conflictStore) {
+      showPrompt({
+        title: "Replace Basket?",
+        message: `Your basket has items from ${result.conflictStore}. Replace it with ${target.name} from ${target.store}?`,
+        actionLabel: "Replace Basket",
+        onAction: () => {
+          addItem(target, 1, true);
+          showSuccess("Basket Updated", `${target.name} replaced your previous basket.`);
+        },
+      });
+    }
+  };
+
   const handleQuickAddDish = (dish: FoodItem) => {
     if (dish.modifiers && dish.modifiers.length > 0) {
       setCustomizingDish(dish);
@@ -357,7 +372,7 @@ export default function StoreProfileScreen() {
       setSelectedAddon("None");
       return;
     }
-    addItem(dish, 1);
+    addToCartWithConflictPrompt(dish);
   };
 
   const handleConfirmCustomize = (directCheckout: boolean) => {
@@ -386,7 +401,7 @@ export default function StoreProfileScreen() {
     if (directCheckout) {
       handleOpenCheckout(customizedItem);
     } else {
-      addItem(customizedItem, 1);
+      addToCartWithConflictPrompt(customizedItem);
     }
   };
 

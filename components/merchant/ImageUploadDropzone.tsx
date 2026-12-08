@@ -33,6 +33,7 @@ interface ImageUploadDropzoneProps {
   maxSizeBytes?: number;
   disabled?: boolean;
   uploading?: boolean;
+  multiple?: boolean;
   error?: string | null;
   onSelectAsset: (asset: SelectedMerchantImageAsset) => void;
   onRemoveAsset?: () => void;
@@ -47,6 +48,7 @@ export function ImageUploadDropzone({
   maxSizeBytes = MAX_MENU_ITEM_IMAGE_BYTES,
   disabled = false,
   uploading = false,
+  multiple = false,
   error = null,
   onSelectAsset,
   onRemoveAsset,
@@ -132,9 +134,12 @@ export function ImageUploadDropzone({
       dragDepthRef.current = 0;
       setIsDragging(false);
       if (uploading || disabled) return;
-      const file = e.dataTransfer?.files?.[0];
-      if (file) {
-        handleWebFile(file);
+      const files = Array.from(e.dataTransfer?.files || []);
+      if (files.length === 0) return;
+      if (multiple) {
+        files.forEach((f) => handleWebFile(f));
+      } else {
+        handleWebFile(files[0]);
       }
     };
 
@@ -149,7 +154,7 @@ export function ImageUploadDropzone({
       node.removeEventListener("dragleave", handleDragLeave);
       node.removeEventListener("drop", handleDrop);
     };
-  }, [disabled, handleWebFile, uploading]);
+  }, [disabled, handleWebFile, multiple, uploading]);
 
   const handleBrowse = async () => {
     if (disabled || uploading) return;
@@ -158,11 +163,15 @@ export function ImageUploadDropzone({
       const input = document.createElement("input");
       input.type = "file";
       input.accept = "image/jpeg,image/png,image/webp";
+      input.multiple = Boolean(multiple);
       input.onchange = (e: Event) => {
         const target = e.target as HTMLInputElement | null;
-        const file = target?.files?.[0];
-        if (file) {
-          handleWebFile(file);
+        const files = Array.from(target?.files || []);
+        if (files.length === 0) return;
+        if (multiple) {
+          files.forEach((f) => handleWebFile(f));
+        } else {
+          handleWebFile(files[0]);
         }
       };
       input.click();
@@ -178,37 +187,40 @@ export function ImageUploadDropzone({
 
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
+        allowsMultipleSelection: Boolean(multiple),
         quality: 0.85,
         base64: true,
       });
-      if (result.canceled || !result.assets?.[0]) return;
+      if (result.canceled || !result.assets?.length) return;
 
-      const picked = result.assets[0];
-      const mimeType = resolveMerchantImageMimeType({
-        mimeType: picked.mimeType,
-        fileName: picked.fileName,
-      });
-      const validationError = validateMerchantImageFile(
-        {
-          mimeType: mimeType || "image/jpeg",
+      const pickedList = multiple ? result.assets : [result.assets[0]];
+      for (const picked of pickedList) {
+        const mimeType = resolveMerchantImageMimeType({
+          mimeType: picked.mimeType,
           fileName: picked.fileName,
-          sizeBytes: typeof picked.fileSize === "number" ? picked.fileSize : undefined,
-        },
-        maxSizeBytes
-      );
-      if (validationError) {
-        reportError(validationError);
-        return;
-      }
+        });
+        const validationError = validateMerchantImageFile(
+          {
+            mimeType: mimeType || "image/jpeg",
+            fileName: picked.fileName,
+            sizeBytes: typeof picked.fileSize === "number" ? picked.fileSize : undefined,
+          },
+          maxSizeBytes
+        );
+        if (validationError) {
+          reportError(validationError);
+          continue;
+        }
 
-      onSelectAsset({
-        blobOrUri: picked.uri,
-        previewUri: picked.uri,
-        fileName: picked.fileName || "image.jpg",
-        mimeType: mimeType || "image/jpeg",
-        sizeBytes: picked.fileSize,
-        base64: picked.base64 ?? undefined,
-      });
+        onSelectAsset({
+          blobOrUri: picked.uri,
+          previewUri: picked.uri,
+          fileName: picked.fileName || "image.jpg",
+          mimeType: mimeType || "image/jpeg",
+          sizeBytes: picked.fileSize,
+          base64: picked.base64 ?? undefined,
+        });
+      }
     } catch {
       reportError("Could not open your photo library. Please try again.");
     }

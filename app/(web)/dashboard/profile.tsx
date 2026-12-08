@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { toQR } from "toqr";
-import { Link } from "expo-router";
+import { Link, useNavigation } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { saveQrPngToGallery } from "../../../lib/qr-gallery-save";
 import { useSession } from "../../../context/SessionContext";
@@ -31,7 +31,10 @@ import {
   uploadStoreGalleryPhoto,
   uploadStoreProfilePhoto,
 } from "../../../services/storage";
-import type { SelectedMerchantImageAsset } from "../../../components/merchant/ImageUploadDropzone";
+import {
+  ImageUploadDropzone,
+  type SelectedMerchantImageAsset,
+} from "../../../components/merchant/ImageUploadDropzone";
 import { filterPhoneInput, sanitizePhoneNumber } from "../../../lib/phone";
 import { BarangayAutofillInput } from "../../../components/ui/BarangayAutofillInput";
 import StoreMapPicker from "../../../components/auth/StoreMapPicker";
@@ -104,11 +107,13 @@ type StoreProfileSnapshot = {
   reservationsEnabled: boolean;
   logoUrl: string | null;
   coverImageUrl: string | null;
+  galleryUrls: string[];
 };
 
 export default function StoreProfile() {
   const { identity } = useSession("merchant");
-  const { showError, showSuccess } = usePrompt();
+  const { showError, showSuccess, showPrompt } = usePrompt();
+  const navigation = useNavigation();
   const [storeId, setStoreId] = useState<string | null>(null);
   const [profileRefreshNonce, setProfileRefreshNonce] = useState(0);
   const [isEditing, setIsEditing] = useState(false);
@@ -271,7 +276,8 @@ export default function StoreProfile() {
           if (nextPhone) setPhone(nextPhone);
           setLogoUrl(nextLogoUrl);
           setCoverImageUrl(nextCoverUrl);
-          setGalleryUrls(Array.isArray(store.gallery_urls) ? store.gallery_urls : []);
+          const nextGalleryUrls = Array.isArray(store.gallery_urls) ? store.gallery_urls : [];
+          setGalleryUrls(nextGalleryUrls);
           setBarangay(nextBarangay);
           setAddressText(nextAddressText);
           setLatitude(nextLat);
@@ -308,6 +314,7 @@ export default function StoreProfile() {
             reservationsEnabled: nextReservationsEnabled,
             logoUrl: nextLogoUrl,
             coverImageUrl: nextCoverUrl,
+            galleryUrls: nextGalleryUrls,
           });
         }
       })
@@ -630,7 +637,9 @@ export default function StoreProfile() {
       tableCapacity !== savedSnapshot.tableCapacity ||
       reservationsEnabled !== savedSnapshot.reservationsEnabled ||
       logoUrl !== savedSnapshot.logoUrl ||
-      coverImageUrl !== savedSnapshot.coverImageUrl
+      coverImageUrl !== savedSnapshot.coverImageUrl ||
+      galleryUrls.length !== savedSnapshot.galleryUrls.length ||
+      galleryUrls.some((url, idx) => url !== savedSnapshot.galleryUrls[idx])
     );
   }, [
     savedSnapshot,
@@ -649,7 +658,39 @@ export default function StoreProfile() {
     reservationsEnabled,
     logoUrl,
     coverImageUrl,
+    galleryUrls,
   ]);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    if (!isEditing || !hasUnsavedChanges) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [isEditing, hasUnsavedChanges]);
+
+  useEffect(() => {
+    const unsubscribe = (navigation as any)?.addListener?.("beforeRemove", (e: any) => {
+      if (!isEditing || !hasUnsavedChanges) return;
+      e.preventDefault();
+      showPrompt({
+        title: "Unsaved Changes",
+        message: "You have unsaved store profile or gallery changes. Leave without saving?",
+        actionLabel: "Leave Page",
+        onAction: () => {
+          (navigation as any)?.dispatch?.(e.data.action);
+        },
+      });
+    });
+    return () => {
+      if (typeof unsubscribe === "function") unsubscribe();
+    };
+  }, [navigation, isEditing, hasUnsavedChanges, showPrompt]);
 
   const handleCancelEdit = () => {
     if (savedSnapshot) {
@@ -669,6 +710,7 @@ export default function StoreProfile() {
       setReservationsEnabled(savedSnapshot.reservationsEnabled);
       setLogoUrl(savedSnapshot.logoUrl);
       setCoverImageUrl(savedSnapshot.coverImageUrl);
+      setGalleryUrls(savedSnapshot.galleryUrls);
     }
     setFieldErrors({});
     setTableCapacityError(null);
@@ -683,6 +725,40 @@ export default function StoreProfile() {
     : normalizeSubscriptionTier(subscriptionTier);
   const galleryLimit =
     getSubscriptionTierDefinition(effectiveGalleryTier).maxGalleryPhotos ?? 3;
+
+  const handleSelectGalleryAsset = async (asset: SelectedMerchantImageAsset) => {
+    if (!storeId || !isEditing) return;
+    if (galleryUrls.length >= galleryLimit) {
+      showError(
+        "Gallery Limit Reached",
+        `Your current plan allows up to ${galleryLimit} gallery photos. Upgrade your plan in Billing & Plans to add more.`
+      );
+      return;
+    }
+
+    setUploadingGallery(true);
+    try {
+      const uploadRes = await uploadStoreGalleryPhoto(asset.blobOrUri, storeId, {
+        mimeType: asset.mimeType || "image/jpeg",
+        base64: asset.base64,
+      });
+      if (!uploadRes.publicUrl) {
+        showError("Upload Failed", uploadRes.error || "Could not upload gallery photo.");
+        return;
+      }
+      setGalleryUrls((prev) => {
+        if (prev.length >= galleryLimit) return prev;
+        return [...prev, uploadRes.publicUrl!];
+      });
+    } catch (err: unknown) {
+      showError(
+        "Upload Error",
+        err instanceof Error ? err.message : "Could not upload gallery photo."
+      );
+    } finally {
+      setUploadingGallery(false);
+    }
+  };
 
   const handlePickGalleryPhoto = async () => {
     if (!storeId || uploadingGallery || !isEditing) return;
@@ -730,15 +806,10 @@ export default function StoreProfile() {
       }
 
       const nextUrls = [...galleryUrls, ...uploadedUrls].slice(0, galleryLimit);
-      const saveRes = await updateStoreProfile(storeId, { gallery_urls: nextUrls });
-      if (!saveRes.success) {
-        showError("Save Failed", saveRes.error || "Could not save gallery photos.");
-        return;
-      }
       setGalleryUrls(nextUrls);
       showSuccess(
-        "Gallery Updated",
-        `Added ${uploadedUrls.length} photo${uploadedUrls.length === 1 ? "" : "s"} to your store gallery.`
+        "Photos Ready to Save",
+        `Staged ${uploadedUrls.length} photo${uploadedUrls.length === 1 ? "" : "s"}. Click Save Changes below to publish.`
       );
     } catch (err: unknown) {
       showError(
@@ -756,44 +827,24 @@ export default function StoreProfile() {
     );
   };
 
-  const handleRemoveSelectedGalleryPhotos = async () => {
+  const handleRemoveSelectedGalleryPhotos = () => {
     if (!storeId || uploadingGallery || !isEditing || selectedGalleryIndices.length === 0) return;
     const selectedSet = new Set(selectedGalleryIndices);
     const nextUrls = galleryUrls.filter((_, idx) => !selectedSet.has(idx));
-    setUploadingGallery(true);
-    try {
-      const saveRes = await updateStoreProfile(storeId, { gallery_urls: nextUrls });
-      if (!saveRes.success) {
-        showError("Remove Failed", saveRes.error || "Could not remove selected gallery photos.");
-        return;
-      }
-      setGalleryUrls(nextUrls);
-      setSelectedGalleryIndices([]);
-      setGalleryPreviewIndex(null);
-    } finally {
-      setUploadingGallery(false);
-    }
+    setGalleryUrls(nextUrls);
+    setSelectedGalleryIndices([]);
+    setGalleryPreviewIndex(null);
   };
 
-  const handleRemoveGalleryPhoto = async (indexToRemove: number) => {
+  const handleRemoveGalleryPhoto = (indexToRemove: number) => {
     if (!storeId || uploadingGallery || !isEditing) return;
     const nextUrls = galleryUrls.filter((_, idx) => idx !== indexToRemove);
-    setUploadingGallery(true);
-    try {
-      const saveRes = await updateStoreProfile(storeId, { gallery_urls: nextUrls });
-      if (!saveRes.success) {
-        showError("Remove Failed", saveRes.error || "Could not remove gallery photo.");
-        return;
-      }
-      setGalleryUrls(nextUrls);
-      setSelectedGalleryIndices((prev) =>
-        prev.filter((i) => i !== indexToRemove).map((i) => (i > indexToRemove ? i - 1 : i))
-      );
-      if (galleryPreviewIndex === indexToRemove) {
-        setGalleryPreviewIndex(null);
-      }
-    } finally {
-      setUploadingGallery(false);
+    setGalleryUrls(nextUrls);
+    setSelectedGalleryIndices((prev) =>
+      prev.filter((i) => i !== indexToRemove).map((i) => (i > indexToRemove ? i - 1 : i))
+    );
+    if (galleryPreviewIndex === indexToRemove) {
+      setGalleryPreviewIndex(null);
     }
   };
 
@@ -867,6 +918,7 @@ export default function StoreProfile() {
         reservationsEnabled,
         logoUrl,
         coverImageUrl,
+        galleryUrls: [...galleryUrls],
       };
       setStoreName(nextSnapshot.storeName);
       setDescription(nextSnapshot.description);
@@ -885,32 +937,74 @@ export default function StoreProfile() {
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-4xl self-center">
-      {/* Actions */}
-      {!loading && storeId ? (
-        <View className="mb-4 flex-row items-center justify-end gap-3">
-          {isEditing ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Cancel editing store profile"
-              onPress={handleCancelEdit}
-              className="px-3.5 py-2 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1.5 cursor-pointer shrink-0"
-            >
-              <Ionicons name="close-outline" size={15} color="#374151" />
-              <Text className="text-xs font-bold text-gray-700">Cancel</Text>
-            </Pressable>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Edit store profile"
-              onPress={() => setIsEditing(true)}
-              className="px-3.5 py-2 rounded-xl bg-[#EA5410] hover:bg-[#D04508] flex-row items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs"
-            >
-              <Ionicons name="create-outline" size={15} color="white" />
-              <Text className="text-xs font-bold text-white">Edit Profile</Text>
-            </Pressable>
-          )}
+      {/* Header + Actions */}
+      <View className="mb-4 flex-row items-center justify-between gap-3">
+        <View className="flex-1 min-w-0">
+          <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
+            Store Profile
+          </Text>
+          <Text className="text-xs text-gray-500 mt-0.5">
+            Update your storefront details, operating hours, location, and gallery.
+          </Text>
         </View>
-      ) : null}
+        {!loading && storeId ? (
+          <View className="flex-row items-center gap-3 shrink-0">
+            {isEditing ? (
+              <View className="flex-row items-center gap-2 shrink-0">
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel editing store profile"
+                  onPress={handleCancelEdit}
+                  disabled={saving}
+                  className="px-3.5 py-2 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Ionicons name="close-outline" size={15} color="#374151" />
+                  <Text className="text-xs font-bold text-gray-700">Cancel</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Save store profile changes"
+                  disabled={
+                    !hasUnsavedChanges || saving || loading || uploadingLogo || uploadingCover || !storeId
+                  }
+                  onPress={handleSave}
+                  className={`px-4 py-2 rounded-xl transition-colors flex-row items-center justify-center gap-1.5 shrink-0 ${
+                    !hasUnsavedChanges || saving || loading || uploadingLogo || uploadingCover || !storeId
+                      ? "bg-gray-200 cursor-not-allowed"
+                      : "bg-[#EA5410] hover:bg-[#D04508] shadow-2xs cursor-pointer"
+                  }`}
+                >
+                  {saving && <ActivityIndicator size="small" color="white" />}
+                  <Text
+                    className={`font-bold text-xs ${
+                      !hasUnsavedChanges || saving || loading || uploadingLogo || uploadingCover || !storeId
+                        ? "text-gray-400"
+                        : "text-white"
+                    }`}
+                  >
+                    {saving ? "Saving..." : "Save Changes"}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View className="items-end gap-1 shrink-0">
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit store profile"
+                  onPress={() => setIsEditing(true)}
+                  className="px-3.5 py-2 rounded-xl bg-[#EA5410] hover:bg-[#D04508] flex-row items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs"
+                >
+                  <Ionicons name="create-outline" size={15} color="white" />
+                  <Text className="text-xs font-bold text-white">Edit Profile</Text>
+                </Pressable>
+                <Text className="text-[11px] text-gray-500">
+                  Click to add gallery or edit store information
+                </Text>
+              </View>
+            )}
+          </View>
+        ) : null}
+      </View>
 
       <View className="bg-white rounded-2xl border border-gray-200 overflow-hidden mb-6">
         <View className="p-5">
@@ -1113,46 +1207,14 @@ export default function StoreProfile() {
                 </Text>
               </View>
 
-              {isEditing ? (
-                <View className="flex-row flex-wrap items-center gap-2">
-                  {selectedGalleryIndices.length > 0 ? (
-                    <Pressable
-                      onPress={() => void handleRemoveSelectedGalleryPhotos()}
-                      disabled={uploadingGallery}
-                      className="px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 flex-row items-center gap-1 cursor-pointer"
-                    >
-                      <Ionicons name="trash-outline" size={13} color="#E11D48" />
-                      <Text className="text-[11px] font-bold text-rose-700">
-                        Remove Selected ({selectedGalleryIndices.length})
-                      </Text>
-                    </Pressable>
-                  ) : null}
-
-                  {galleryUrls.length >= galleryLimit ? (
-                    <Link href="/(web)/dashboard/billing" asChild>
-                      <Pressable className="px-3 py-1.5 rounded-lg bg-orange-50 border border-orange-200 hover:bg-orange-100 cursor-pointer">
-                        <Text className="text-[11px] font-bold text-[#EA5410]">
-                          Upgrade for More
-                        </Text>
-                      </Pressable>
-                    </Link>
-                  ) : (
-                    <Pressable
-                      onPress={handlePickGalleryPhoto}
-                      disabled={uploadingGallery || loading || !storeId}
-                      className="px-3 py-1.5 rounded-lg bg-[#EA5410] hover:bg-[#D04508] flex-row items-center gap-1.5 cursor-pointer"
-                    >
-                      {uploadingGallery ? (
-                        <ActivityIndicator size="small" color="white" />
-                      ) : (
-                        <Ionicons name="add" size={14} color="white" />
-                      )}
-                      <Text className="text-[11px] font-bold text-white">
-                        {uploadingGallery ? "Uploading..." : "Add Photos"}
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
+              {isEditing && galleryUrls.length >= galleryLimit ? (
+                <Link href="/(web)/dashboard/billing" asChild>
+                  <Pressable className="px-3 py-1.5 rounded-lg bg-orange-50 border border-orange-200 hover:bg-orange-100 cursor-pointer">
+                    <Text className="text-[11px] font-bold text-[#EA5410]">
+                      Upgrade for More
+                    </Text>
+                  </Pressable>
+                </Link>
               ) : null}
             </View>
 
@@ -1169,31 +1231,18 @@ export default function StoreProfile() {
               </View>
             ) : null}
 
-            {galleryUrls.length === 0 ? (
-              <View className="py-7 rounded-xl border border-dashed border-gray-200 bg-gray-50 items-center justify-center px-4">
-                <Ionicons name="images-outline" size={24} color="#9CA3AF" />
-                <Text className="text-xs font-semibold text-gray-600 mt-1.5">
-                  No gallery photos yet
-                </Text>
-                <Text className="text-[11px] text-gray-400 text-center mt-0.5">
-                  Showcase your dishes, dining space, or storefront to customers visiting your profile.
-                </Text>
-              </View>
-            ) : (
-              <View className="flex-row flex-wrap gap-2.5">
+            {galleryUrls.length > 0 ? (
+              <View className={`flex-row flex-wrap gap-2.5 ${isEditing && galleryUrls.length < galleryLimit ? "mb-3" : ""}`}>
                 {galleryUrls.map((url, idx) => {
                   const isHiddenByPlan = idx >= galleryLimit;
-                  const isSelected = selectedGalleryIndices.includes(idx);
                   return (
                     <View
                       key={`${url}-${idx}`}
                       style={{ width: 96, height: 96 }}
                       className={`relative rounded-xl overflow-hidden border bg-gray-100 ${
-                        isSelected
-                          ? "border-[#EA5410] border-2"
-                          : isHiddenByPlan
-                            ? "border-amber-300 opacity-75"
-                            : "border-gray-200"
+                        isHiddenByPlan
+                          ? "border-amber-300 opacity-75"
+                          : "border-gray-200"
                       }`}
                     >
                       <Pressable
@@ -1212,36 +1261,45 @@ export default function StoreProfile() {
                         </View>
                       ) : null}
                       {isEditing ? (
-                        <>
-                          <Pressable
-                            onPress={() => handleToggleSelectGalleryPhoto(idx)}
-                            disabled={uploadingGallery}
-                            accessibilityLabel={isSelected ? "Deselect photo" : "Select photo"}
-                            className={`absolute top-1 left-1 w-5 h-5 rounded border items-center justify-center cursor-pointer ${
-                              isSelected
-                                ? "bg-[#EA5410] border-[#EA5410]"
-                                : "bg-white/90 border-gray-300"
-                            }`}
-                          >
-                            {isSelected ? (
-                              <Ionicons name="checkmark" size={12} color="white" />
-                            ) : null}
-                          </Pressable>
-                          <Pressable
-                            onPress={() => void handleRemoveGalleryPhoto(idx)}
-                            disabled={uploadingGallery}
-                            accessibilityLabel="Remove gallery photo"
-                            className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 items-center justify-center cursor-pointer"
-                          >
-                            <Ionicons name="close" size={12} color="white" />
-                          </Pressable>
-                        </>
+                        <Pressable
+                          onPress={() => handleRemoveGalleryPhoto(idx)}
+                          disabled={uploadingGallery}
+                          accessibilityLabel="Remove gallery photo"
+                          className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 items-center justify-center cursor-pointer"
+                        >
+                          <Ionicons name="close" size={12} color="white" />
+                        </Pressable>
                       ) : null}
                     </View>
                   );
                 })}
               </View>
-            )}
+            ) : !isEditing ? (
+              <View className="py-7 rounded-xl border border-dashed border-gray-200 bg-gray-50 items-center justify-center px-4">
+                <Ionicons name="images-outline" size={24} color="#9CA3AF" />
+                <Text className="text-xs font-semibold text-gray-600 mt-1.5">
+                  No gallery photos yet
+                </Text>
+                <Text className="text-[11px] text-gray-400 text-center mt-0.5">
+                  Showcase your dishes, dining space, or storefront to customers visiting your profile.
+                </Text>
+              </View>
+            ) : null}
+
+            {isEditing && galleryUrls.length < galleryLimit ? (
+              <ImageUploadDropzone
+                title={galleryUrls.length > 0 ? "Add Gallery Photos" : "Upload Gallery Photos"}
+                subtitle="Select one or multiple photos — customers can view all photos on your profile"
+                previewUrl={null}
+                variant="compact"
+                multiple
+                maxSizeBytes={MAX_STORE_MEDIA_IMAGE_BYTES}
+                disabled={uploadingGallery || loading || !storeId}
+                uploading={uploadingGallery}
+                onSelectAsset={(asset) => void handleSelectGalleryAsset(asset)}
+                onValidationError={(msg) => showError("Invalid Photo", msg)}
+              />
+            ) : null}
           </View>
 
           {loading ? (
@@ -1403,10 +1461,10 @@ export default function StoreProfile() {
               <View>
                 <View className="flex-row items-center justify-between mb-1">
                   <Text className="font-semibold text-[11px] text-gray-700">
-                    Short Description *
+                    Store Description *
                   </Text>
                   <Text className="text-[10px] text-gray-400 tabular-nums">
-                    {description.length}/500
+                    {description.length}/1000
                   </Text>
                 </View>
                 <TextInput
@@ -1415,17 +1473,24 @@ export default function StoreProfile() {
                     setDescription(filterDescriptionInput(text));
                     setFieldErrors((prev) => ({ ...prev, description: undefined }));
                   }}
-                  maxLength={500}
+                  maxLength={1000}
                   multiline
-                  numberOfLines={3}
+                  numberOfLines={4}
                   placeholder="Tell customers what dishes or specialties your store is known for..."
                   placeholderTextColor="#9CA3AF"
-                  className={`w-full border rounded-lg px-3 py-2 text-xs text-gray-900 h-20 outline-none ${
+                  className={`w-full border rounded-lg px-3 py-2.5 text-xs text-gray-900 outline-none ${
                     fieldErrors.description
                       ? "bg-rose-50/40 border-rose-400"
                       : "bg-gray-50 border-gray-200 focus:border-[#EA5410] focus:bg-white"
                   }`}
-                  textAlignVertical="top"
+                  style={{
+                    minHeight: 58,
+                    height: 110,
+                    textAlignVertical: "top",
+                    ...(Platform.OS === "web"
+                      ? ({ resize: "vertical", overflow: "auto" } as any)
+                      : {}),
+                  }}
                 />
                 {fieldErrors.description ? (
                   <Text className="text-[11px] font-semibold text-rose-600 mt-1">
@@ -1694,40 +1759,6 @@ export default function StoreProfile() {
               </View>
             </View>
           )}
-
-          {!loading && isEditing ? (
-            <View className="mt-6 pt-4 border-t border-gray-100 flex-row items-center justify-end gap-2.5">
-              <Pressable
-                onPress={handleCancelEdit}
-                disabled={saving}
-                className="h-9 px-4 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 items-center justify-center cursor-pointer"
-              >
-                <Text className="text-gray-700 font-bold text-xs">Cancel</Text>
-              </Pressable>
-              <Pressable
-                disabled={
-                  !hasUnsavedChanges || saving || loading || uploadingLogo || uploadingCover || !storeId
-                }
-                onPress={handleSave}
-                className={`h-9 px-5 rounded-lg transition-colors flex-row items-center justify-center gap-1.5 ${
-                  !hasUnsavedChanges || saving || loading || uploadingLogo || uploadingCover || !storeId
-                    ? "bg-gray-200 cursor-not-allowed"
-                    : "bg-[#EA5410] hover:bg-[#D04508] shadow-2xs cursor-pointer"
-                }`}
-              >
-                {saving && <ActivityIndicator size="small" color="white" />}
-                <Text
-                  className={`font-bold text-xs ${
-                    !hasUnsavedChanges || saving || loading || uploadingLogo || uploadingCover || !storeId
-                      ? "text-gray-400"
-                      : "text-white"
-                  }`}
-                >
-                  {saving ? "Saving..." : "Save Changes"}
-                </Text>
-              </Pressable>
-            </View>
-          ) : null}
         </View>
       </View>
 

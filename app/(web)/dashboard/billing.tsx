@@ -576,6 +576,15 @@ export default function StoreBilling() {
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-5xl self-center">
+      <View className="mb-4">
+        <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
+          Billing & Plans
+        </Text>
+        <Text className="text-xs text-gray-500 mt-0.5">
+          View your current subscription plan, invoices, and plan upgrades.
+        </Text>
+      </View>
+
       {/* PayMongo Payment Verifying State */}
       {verifyingPayment && (
         <View className="bg-white border border-gray-200 rounded-xl p-4 mb-5 flex-row items-center gap-3">

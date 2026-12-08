@@ -66,7 +66,11 @@ import {
   rankDishesForPersonalization,
   rankStoresForPersonalization,
 } from "../../../lib/personalization";
-import { fetchCustomerMenuItemRatings } from "../../../services/reviews";
+import {
+  fetchCustomerMenuItemRatings,
+  fetchMenuItemReviews,
+  type MenuItemReviewItem,
+} from "../../../services/reviews";
 import { NotificationsSheet } from "../../../components/notifications/NotificationsSheet";
 import { CheckoutSheet, CheckoutConfirmedPayload } from "../../../components/checkout/CheckoutSheet";
 import { ReservationSheet } from "../../../components/reservation/ReservationSheet";
@@ -127,6 +131,31 @@ export default function MobileHomeScreen() {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeQuickFilters, setActiveQuickFilters] = useState<string[]>([]);
   const [viewingGalleryDish, setViewingGalleryDish] = useState<FoodItem | null>(null);
+  const [dishReviews, setDishReviews] = useState<MenuItemReviewItem[]>([]);
+  const [loadingDishReviews, setLoadingDishReviews] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const targetId = viewingGalleryDish?.menuItemId || viewingGalleryDish?.id;
+    if (!targetId) {
+      setDishReviews([]);
+      return;
+    }
+    setLoadingDishReviews(true);
+    fetchMenuItemReviews(targetId)
+      .then((rows) => {
+        if (active) setDishReviews(rows);
+      })
+      .catch(() => {
+        if (active) setDishReviews([]);
+      })
+      .finally(() => {
+        if (active) setLoadingDishReviews(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [viewingGalleryDish]);
 
   useEffect(() => {
     setSelectedCategory(HOME_CATEGORIES.find((item) => item === category) ?? "All");
@@ -1296,6 +1325,21 @@ export default function MobileHomeScreen() {
                       <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
                         {dish.store}
                       </Text>
+                      {(dish.reviewCount ?? 0) > 0 && dish.rating ? (
+                        <View className="flex-row items-center gap-1 mt-1">
+                          <Ionicons name="star" size={11} color="#D97706" />
+                          <Text className="text-[11px] font-bold text-gray-800">
+                            {Number(dish.rating).toFixed(1)}
+                          </Text>
+                          <Text className="text-[10px] text-gray-400 font-medium">
+                            ({dish.reviewCount})
+                          </Text>
+                        </View>
+                      ) : (
+                        <Text className="text-[10px] text-gray-400 font-medium mt-1">
+                          No ratings yet
+                        </Text>
+                      )}
                       <View className="flex-row items-center justify-between mt-2 pt-2 border-t border-gray-100">
                         <Text className="text-xs font-black text-gray-900">
                           ₱{dish.price.toFixed(2)}
@@ -1409,9 +1453,26 @@ export default function MobileHomeScreen() {
                     <Text className="text-base font-black text-gray-900" numberOfLines={1}>
                       {viewingGalleryDish.name}
                     </Text>
-                    <Text className="text-xs font-bold text-[#EA5410] mt-0.5" numberOfLines={1}>
-                      ₱{viewingGalleryDish.price.toFixed(2)} · {viewingGalleryDish.category || "Meals"} · {viewingGalleryDish.store}
-                    </Text>
+                    <View className="flex-row items-center gap-2 mt-0.5 flex-wrap">
+                      <Text className="text-xs font-bold text-[#EA5410]" numberOfLines={1}>
+                        ₱{viewingGalleryDish.price.toFixed(2)} · {viewingGalleryDish.category || "Meals"} · {viewingGalleryDish.store}
+                      </Text>
+                      {(viewingGalleryDish.reviewCount ?? 0) > 0 && viewingGalleryDish.rating ? (
+                        <View className="flex-row items-center gap-1">
+                          <Ionicons name="star" size={12} color="#D97706" />
+                          <Text className="text-xs font-black text-gray-900">
+                            {Number(viewingGalleryDish.rating).toFixed(1)}
+                          </Text>
+                          <Text className="text-[11px] text-gray-500">
+                            ({viewingGalleryDish.reviewCount})
+                          </Text>
+                        </View>
+                      ) : (
+                        <Text className="text-[11px] text-gray-400 font-medium">
+                          No ratings yet
+                        </Text>
+                      )}
+                    </View>
                   </View>
                   <Pressable
                     onPress={() => setViewingGalleryDish(null)}
@@ -1478,6 +1539,61 @@ export default function MobileHomeScreen() {
                     </View>
                   </View>
 
+                  {/* Dish Customer Reviews */}
+                  <View className="bg-gray-50 border border-gray-200/80 rounded-2xl p-3.5">
+                    <View className="flex-row items-center justify-between mb-2">
+                      <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                        Customer Reviews
+                      </Text>
+                      {(viewingGalleryDish.reviewCount ?? 0) > 0 && viewingGalleryDish.rating ? (
+                        <View className="flex-row items-center gap-1">
+                          <Ionicons name="star" size={11} color="#D97706" />
+                          <Text className="text-[11px] font-black text-gray-900">
+                            {Number(viewingGalleryDish.rating).toFixed(1)} ({viewingGalleryDish.reviewCount})
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    {loadingDishReviews ? (
+                      <Text className="text-xs text-gray-400">Loading reviews...</Text>
+                    ) : dishReviews.length > 0 ? (
+                      <View className="gap-2">
+                        {dishReviews.slice(0, 5).map((rev) => (
+                          <View
+                            key={rev.id}
+                            className="bg-white rounded-xl border border-gray-100 p-2.5"
+                          >
+                            <View className="flex-row items-center justify-between mb-1">
+                              <Text className="text-xs font-bold text-gray-900">
+                                {rev.customerName}
+                              </Text>
+                              <View className="flex-row items-center gap-0.5">
+                                <Ionicons name="star" size={10} color="#D97706" />
+                                <Text className="text-[10px] font-bold text-amber-900">
+                                  {rev.rating}
+                                </Text>
+                              </View>
+                            </View>
+                            {rev.comment ? (
+                              <Text className="text-[11px] text-gray-600 italic leading-snug">
+                                "{rev.comment}"
+                              </Text>
+                            ) : (
+                              <Text className="text-[10px] text-gray-400">
+                                Rated {rev.rating} stars.
+                              </Text>
+                            )}
+                          </View>
+                        ))}
+                      </View>
+                    ) : (
+                      <Text className="text-xs text-gray-400">
+                        No customer reviews for this dish yet.
+                      </Text>
+                    )}
+                  </View>
+
                   <View className="flex-row gap-2.5">
                     <Pressable
                       onPress={() => {
@@ -1496,9 +1612,25 @@ export default function MobileHomeScreen() {
                           setViewingGalleryDish(null);
                           return;
                         }
-                        addItem(target, 1);
-                        setViewingGalleryDish(null);
-                        showSuccess("Added to Basket", `${target.name} was added to your basket.`);
+                        const result = addItem(target, 1);
+                        if (result.success) {
+                          setViewingGalleryDish(null);
+                          showSuccess("Added to Basket", `${target.name} was added to your basket.`);
+                        } else if (result.conflictStore) {
+                          setViewingGalleryDish(null);
+                          showPrompt({
+                            title: "Replace Basket?",
+                            message: `Your basket has items from ${result.conflictStore}. Replace it with ${target.name} from ${target.store}?`,
+                            actionLabel: "Replace Basket",
+                            onAction: () => {
+                              addItem(target, 1, true);
+                              showSuccess(
+                                "Basket Updated",
+                                `${target.name} replaced your previous basket.`
+                              );
+                            },
+                          });
+                        }
                       }}
                       className="flex-1 h-11 rounded-xl bg-[#EA5410] items-center justify-center active:opacity-90"
                     >

@@ -12,7 +12,6 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import {
-  MENU_ITEM_CATEGORIES,
   archiveStoreMenuItem,
   createStoreMenuItem,
   fetchStoreById,
@@ -22,6 +21,7 @@ import {
   updateMenuItemAvailability,
   updateStoreMenuItem,
 } from "../../../services/catalog";
+import { STORE_CUISINE_OPTIONS } from "../../../services/merchant-registration";
 import { uploadMenuItemPhoto } from "../../../services/storage";
 import { fetchMenuItemReviews, type MenuItemReviewItem } from "../../../services/reviews";
 import { useSession } from "../../../context/SessionContext";
@@ -50,7 +50,7 @@ import {
 } from "../../../lib/merchant-validation";
 import type { FoodItem, StoreSubscriptionTier } from "../../../types/restaurant";
 
-const ITEM_CATEGORY_OPTIONS = [...MENU_ITEM_CATEGORIES];
+const ITEM_CATEGORY_OPTIONS = [...STORE_CUISINE_OPTIONS];
 
 export function formatMenuPriceDouble(raw: string | number): string {
   const numeric = typeof raw === "number" ? raw : Number.parseFloat(String(raw).trim());
@@ -223,7 +223,7 @@ type DishGalleryPhoto = {
   }, [storeId, loadMenu]);
 
   const availableCategories = useMemo(() => {
-    return [...MENU_ITEM_CATEGORIES];
+    return [...STORE_CUISINE_OPTIONS];
   }, []);
 
   const resetItemModal = useCallback(() => {
@@ -446,7 +446,7 @@ type DishGalleryPhoto = {
       const cleanAllergy = filterAllergyCautionInput(itemAllergyCaution).trim();
       const cleanServing =
         servingCheck.value !== null
-          ? `${servingCheck.value} ${servingCheck.value === 1 ? "serving" : "servings"}`
+          ? `Good for ${servingCheck.value} pax`
           : "";
       const summaryParts = [
         cleanServing ? `Serving: ${cleanServing}` : "",
@@ -556,22 +556,29 @@ type DishGalleryPhoto = {
 
   const canAddMorePhotos = galleryPhotos.length < MAX_DISH_GALLERY_PHOTOS;
 
+  const servingCountPreview = itemServingSize.trim() || String(MIN_DISH_SERVING_SIZE);
+
   return (
     <View className="flex-1 p-3.5 sm:p-5 lg:p-6 w-full max-w-6xl self-center">
       {/* Unified Header Row: Quota Pill (Left) + Add New Item (Right) */}
       <View className="mb-3.5 flex-row items-center justify-between gap-2.5">
-        <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
-          {!isCompactScreen ? (
-            <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
-              Menu Manager
-            </Text>
-          ) : null}
-          <View className="flex-row items-center gap-1.5">
-            <Ionicons name="restaurant-outline" size={13} color="#EA5410" />
-            <Text className="text-[11px] font-semibold text-gray-700 tabular-nums" numberOfLines={1}>
-              {menuItems.length}/{maxMenuItems} Items · {tierDef.name}
-            </Text>
+        <View className="flex-1 min-w-0">
+          <View className="flex-row items-center gap-2.5 flex-wrap">
+            {!isCompactScreen ? (
+              <Text className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight">
+                Menu Manager
+              </Text>
+            ) : null}
+            <View className="flex-row items-center gap-1.5">
+              <Ionicons name="restaurant-outline" size={13} color="#EA5410" />
+              <Text className="text-[11px] font-semibold text-gray-700 tabular-nums" numberOfLines={1}>
+                {menuItems.length}/{maxMenuItems} Items · {tierDef.name}
+              </Text>
+            </View>
           </View>
+          <Text className="text-xs text-gray-500 mt-0.5">
+            Create, price, and manage dishes and availability for your storefront.
+          </Text>
         </View>
 
         <Pressable
@@ -886,12 +893,7 @@ type DishGalleryPhoto = {
                                 </Text>
                               </View>
                             ) : null}
-                            <Pressable
-                              onPress={() => setViewingItem(item)}
-                              accessibilityRole="button"
-                              accessibilityLabel={`View reviews for ${item.name}`}
-                              className="flex-row items-center gap-1 py-0.5 cursor-pointer hover:opacity-75"
-                            >
+                            <View className="flex-row items-center gap-1 py-0.5">
                               <Ionicons
                                 name={(item.reviewCount ?? 0) > 0 && item.rating ? "star" : "star-outline"}
                                 size={11}
@@ -908,7 +910,7 @@ type DishGalleryPhoto = {
                                   ? `${item.rating} (${item.reviewCount})`
                                   : "0.0 (0)"}
                               </Text>
-                            </Pressable>
+                            </View>
                           </View>
                           {item.description ? (
                             <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
@@ -1101,9 +1103,10 @@ type DishGalleryPhoto = {
                 {canAddMorePhotos ? (
                   <ImageUploadDropzone
                     title={galleryPhotos.length > 0 ? "Add More Photos" : "Upload Dish Photos"}
-                    subtitle="Customers can view all photos on your menu"
+                    subtitle="Select one or multiple photos — customers can view all photos on your menu"
                     previewUrl={null}
                     variant="compact"
+                    multiple
                     maxSizeBytes={MAX_MENU_ITEM_IMAGE_BYTES}
                     disabled={savingItem}
                     error={fieldErrors.image || null}
@@ -1176,11 +1179,11 @@ type DishGalleryPhoto = {
                 ) : null}
               </View>
 
-              {/* 3b. Serving Size (1-30 Servings) */}
+              {/* 3b. Serving Size (1-30 Pax) */}
               <View>
                 <View className="flex-row items-center justify-between mb-1.5">
                   <Text className="text-xs font-semibold text-gray-700">
-                    Serving Size ({MIN_DISH_SERVING_SIZE}–{MAX_DISH_SERVING_SIZE})
+                    Serving size, good for: {servingCountPreview} pax
                   </Text>
                   <Text className="text-[10px] text-gray-400">Numbers only</Text>
                 </View>
@@ -1207,7 +1210,7 @@ type DishGalleryPhoto = {
                     style={{ paddingVertical: 0, textAlignVertical: "center" }}
                     className="flex-1 text-xs font-bold text-gray-900 outline-none"
                   />
-                  <Text className="text-[11px] font-semibold text-gray-400 ml-2">servings</Text>
+                  <Text className="text-[11px] font-semibold text-gray-400 ml-2">pax</Text>
                 </View>
                 {fieldErrors.servingSize ? (
                   <Text className="text-[11px] font-semibold text-rose-600 mt-1">

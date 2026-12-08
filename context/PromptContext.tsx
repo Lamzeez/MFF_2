@@ -93,6 +93,7 @@ export function PromptProvider({ children }: { children: React.ReactNode }) {
 
   const pathname = usePathname();
   const isRiderRoute = pathname?.startsWith("/rider") || pathname?.startsWith("/auth/rider-");
+  const isMerchantRoute = pathname?.startsWith("/dashboard") || pathname?.startsWith("/auth/merchant-");
 
   return (
     <PromptContext.Provider value={{ showPrompt, showError, showSuccess, hidePrompt }}>
@@ -113,8 +114,8 @@ export function PromptProvider({ children }: { children: React.ReactNode }) {
             : undefined
         }
         onClose={hidePrompt}
-        centered={Boolean(isRiderRoute)}
-        showOkButton={Boolean(isRiderRoute)}
+        centered={Boolean(isRiderRoute || isMerchantRoute)}
+        showOkButton={Boolean(isRiderRoute || isMerchantRoute)}
       />
     </PromptContext.Provider>
   );

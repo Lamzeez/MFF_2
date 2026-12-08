@@ -78,6 +78,8 @@ export const MERCHANT_TOUR_STEPS: readonly MerchantTourStep[] = [
 interface MerchantOnboardingTourProps {
   visible: boolean;
   storeName: string;
+  planLabel?: string;
+  isBasicTrial?: boolean;
   stepIndex: number; // -1 = Welcome modal, 0..N-1 = spotlight steps
   targetRect: TourTargetRect | null;
   onStartTour: () => void;
@@ -89,6 +91,8 @@ interface MerchantOnboardingTourProps {
 export function MerchantOnboardingTour({
   visible,
   storeName,
+  planLabel = "Basic Plan (2-Month Free Trial)",
+  isBasicTrial = true,
   stepIndex,
   targetRect,
   onStartTour,
@@ -124,7 +128,7 @@ export function MerchantOnboardingTour({
             </Text>
             <Text className="text-xs text-gray-600 mt-1.5 leading-relaxed">
               Your store application has been approved and your merchant portal is ready. Here is what you get with your{" "}
-              <Text className="font-bold text-gray-900">Basic Plan (2-Month Free Trial)</Text>:
+              <Text className="font-bold text-gray-900">{planLabel}</Text>:
             </Text>
 
             <View className="mt-4 bg-gray-50 border border-gray-200/80 rounded-xl p-3.5 gap-2.5">
@@ -147,7 +151,9 @@ export function MerchantOnboardingTour({
                 {
                   icon: "card-outline" as const,
                   title: "Billing & Plans",
-                  desc: "Track your Free Trial and upgrade anytime for Foodie Community access.",
+                  desc: isBasicTrial
+                    ? "Track your Free Trial and upgrade anytime for Foodie Community access."
+                    : "Manage your active subscription plan, invoices, and renewals.",
                 },
               ].map((item) => (
                 <View key={item.title} className="flex-row items-start gap-2.5">
@@ -355,10 +361,12 @@ export function MerchantOnboardingTour({
           </View>
 
           <Text className="text-sm font-bold text-gray-900 mb-1">
-            {step.title}
+            {step.key === "planBadge" ? planLabel : step.title}
           </Text>
           <Text className="text-xs text-gray-600 leading-relaxed mb-3.5">
-            {step.description}
+            {step.key === "planBadge" && !isBasicTrial
+              ? `Your store is active on the ${planLabel}. It includes your public store listing, Menu Manager, Live Kitchen Queue, Table Bookings, and Revenue tracking.`
+              : step.description}
           </Text>
 
           <View className="flex-row items-center justify-between">

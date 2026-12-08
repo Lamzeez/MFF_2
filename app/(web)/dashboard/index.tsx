@@ -29,14 +29,17 @@ import {
 import { fetchMerchantStoreMetrics, type StoreMetrics } from "../../../services/admin";
 import {
   fetchStoreOrders,
+  fetchStoreRemittanceReports,
   isDeliveryUnclaimedEscalated,
   merchantRebroadcastOrder,
   startStoreSelfDelivery,
+  submitRiderRemittanceReport,
   subscribeToOrders,
   updateOrderStatus,
   confirmCodRemittance,
   type LiveOrder,
   type LiveOrderItem,
+  type StoreRemittanceReport,
 } from "../../../services/orders";
 import {
   fetchStoreReservations,
@@ -158,6 +161,19 @@ export default function StoreDashboardOverview() {
   const [orderFilterTab, setOrderFilterTab] = useState<"active" | "completed" | "remittance" | "cancelled" | "all">("active");
   const [orderSearchQuery, setOrderSearchQuery] = useState("");
   const [confirmingRemittanceId, setConfirmingRemittanceId] = useState<string | null>(null);
+  const [remittanceReports, setRemittanceReports] = useState<StoreRemittanceReport[]>([]);
+  const [reportingOrderId, setReportingOrderId] = useState<string | null>(null);
+  const [gracePeriodTargetMs, setGracePeriodTargetMs] = useState<number | null>(null);
+  const [gracePeriodNowMs, setGracePeriodNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (gracePeriodTargetMs === null) return;
+    setGracePeriodNowMs(Date.now());
+    const timer = setInterval(() => {
+      setGracePeriodNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [gracePeriodTargetMs]);
 
   // Order Ticket Chit Modal
   const [viewingTicketOrder, setViewingTicketOrder] = useState<LiveOrder | null>(null);
@@ -298,6 +314,7 @@ export default function StoreDashboardOverview() {
           reviewsData,
           detailedData,
           invoicesData,
+          reportsData,
         ] = await Promise.all([
           fetchStoreById(activeStoreId),
           fetchMerchantStoreMetrics(activeStoreId),
@@ -309,6 +326,7 @@ export default function StoreDashboardOverview() {
             computeStoreDetailedRatingSummary([])
           ),
           fetchStoreSubscriptionInvoices(activeStoreId).catch(() => []),
+          fetchStoreRemittanceReports(activeStoreId).catch(() => []),
         ]);
         if (!active) return;
 
@@ -318,6 +336,7 @@ export default function StoreDashboardOverview() {
         }
         if (metricsData) setMetrics(metricsData);
         setOrders(ordersData);
+        setRemittanceReports(reportsData);
         knownPlacedOrderIdsRef.current = new Set(
           ordersData.filter((o) => o.status === "placed").map((o) => o.id)
         );
@@ -777,6 +796,43 @@ export default function StoreDashboardOverview() {
     }
   };
 
+  const handleReportDriverRemittance = (order: LiveOrder, hoursSinceDelivery: number) => {
+    if (!storeId) return;
+    if (hoursSinceDelivery < 24) {
+      const completedMs = new Date(order.updatedAt || order.createdAt).getTime();
+      const baseMs = Number.isFinite(completedMs) ? completedMs : Date.now();
+      setGracePeriodNowMs(Date.now());
+      setGracePeriodTargetMs(baseMs + 24 * 60 * 60 * 1000);
+      return;
+    }
+
+    showPrompt({
+      title: "Report Unremitted COD Cash?",
+      message: `Report ${order.driverName || "the assigned driver"} for not remitting COD cash for order ${order.orderNumber || order.id.slice(0, 8)} after 24 hours?`,
+      tone: "error",
+      actionLabel: "Submit Report",
+      onAction: async () => {
+        setReportingOrderId(order.id);
+        try {
+          await submitRiderRemittanceReport(
+            order.id,
+            "Rider has not remitted COD food cash after 24 hours."
+          );
+          const updatedReports = await fetchStoreRemittanceReports(storeId);
+          setRemittanceReports(updatedReports);
+          showSuccess(
+            "Report Submitted",
+            "Your unremitted COD cash report has been sent to platform administrators."
+          );
+        } catch (err: any) {
+          showError("Report Failed", err?.message || "Could not submit rider remittance report.");
+        } finally {
+          setReportingOrderId(null);
+        }
+      },
+    });
+  };
+
   const handleReservationUpdate = async (
     resId: string,
     nextStatus: ReservationStatus,
@@ -884,6 +940,9 @@ export default function StoreDashboardOverview() {
             <View className="flex-row items-center gap-2 flex-wrap">
               <Text className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight" numberOfLines={1}>
                 {store?.name || "Store Dashboard"}
+              </Text>
+              <Text className="text-xs text-gray-500 mt-0.5 w-full">
+                Manage live customer orders, table bookings, and daily store operations.
               </Text>
               {(() => {
                 const tierTheme = getSubscriptionTierTheme(subscriptionSummary.tier);
@@ -1671,27 +1730,69 @@ export default function StoreDashboardOverview() {
                     {order.status === "delivered" &&
                       order.fulfillmentType !== "pickup" &&
                       (order.paymentMethod === "cod" || !order.paymentMethod) &&
-                      !order.isRemitted && (
-                        <View className="flex-row items-center gap-2 mt-2.5">
-                          <Pressable
-                            disabled={confirmingRemittanceId === order.id}
-                            onPress={() =>
-                              handleConfirmRemittance(
-                                order.id,
-                                order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))
-                              )
-                            }
-                            className="flex-1 h-8 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center justify-center gap-1 cursor-pointer"
-                          >
-                            {confirmingRemittanceId === order.id ? (
-                              <ActivityIndicator size="small" color="white" />
-                            ) : null}
-                            <Text className="text-[11px] font-bold text-white">
-                              Confirm Cash (₱{(order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))).toFixed(2)})
-                            </Text>
-                          </Pressable>
-                        </View>
-                      )}
+                      !order.isRemitted && (() => {
+                        const completedMs = new Date(order.updatedAt || order.createdAt).getTime();
+                        const hoursSinceDelivery = Number.isFinite(completedMs)
+                          ? (Date.now() - completedMs) / (1000 * 60 * 60)
+                          : 0;
+                        const canReportAfter24h = hoursSinceDelivery >= 24;
+                        const existingReport = remittanceReports.find((r) => r.orderId === order.id);
+
+                        return (
+                          <View className="flex-row items-center gap-2 mt-2.5">
+                            <Pressable
+                              disabled={confirmingRemittanceId === order.id}
+                              onPress={() =>
+                                handleConfirmRemittance(
+                                  order.id,
+                                  order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))
+                                )
+                              }
+                              className="flex-1 h-8 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center justify-center gap-1 cursor-pointer"
+                            >
+                              {confirmingRemittanceId === order.id ? (
+                                <ActivityIndicator size="small" color="white" />
+                              ) : null}
+                              <Text className="text-[11px] font-bold text-white">
+                                Confirm Cash (₱{(order.subtotal || Math.max(0, order.total - (order.deliveryFee || 35))).toFixed(2)})
+                              </Text>
+                            </Pressable>
+
+                            {existingReport ? (
+                              <View className="h-8 px-3 rounded-lg bg-amber-50 border border-amber-200 items-center justify-center">
+                                <Text className="text-[11px] font-bold text-amber-800">Reported</Text>
+                              </View>
+                            ) : (
+                              <Pressable
+                                disabled={reportingOrderId === order.id}
+                                onPress={() => handleReportDriverRemittance(order, hoursSinceDelivery)}
+                                className={`h-8 px-3 rounded-lg border flex-row items-center justify-center gap-1 cursor-pointer ${
+                                  canReportAfter24h
+                                    ? "bg-rose-50 border-rose-200 hover:bg-rose-100"
+                                    : "bg-gray-100 border-gray-200 opacity-60"
+                                }`}
+                              >
+                                {reportingOrderId === order.id ? (
+                                  <ActivityIndicator size="small" color="#BE123C" />
+                                ) : (
+                                  <Ionicons
+                                    name="flag-outline"
+                                    size={12}
+                                    color={canReportAfter24h ? "#BE123C" : "#9CA3AF"}
+                                  />
+                                )}
+                                <Text
+                                  className={`text-[11px] font-bold ${
+                                    canReportAfter24h ? "text-rose-700" : "text-gray-400"
+                                  }`}
+                                >
+                                  Report
+                                </Text>
+                              </Pressable>
+                            )}
+                          </View>
+                        );
+                      })()}
                   </View>
                 );
               })}
@@ -2752,9 +2853,64 @@ export default function StoreDashboardOverview() {
         </View>
       </Modal>
 
+      {/* Live 24-Hour Grace Period Countdown Modal */}
+      {gracePeriodTargetMs !== null ? (() => {
+        const remainingSec = Math.max(0, Math.floor((gracePeriodTargetMs - gracePeriodNowMs) / 1000));
+        const hrs = Math.floor(remainingSec / 3600);
+        const mins = Math.floor((remainingSec % 3600) / 60);
+        const secs = remainingSec % 60;
+        return (
+          <Modal
+            visible
+            transparent
+            animationType="fade"
+            onRequestClose={() => setGracePeriodTargetMs(null)}
+            statusBarTranslucent
+          >
+            <View
+              style={{ backgroundColor: "rgba(15, 23, 42, 0.45)" }}
+              className="flex-1 items-center justify-center px-5"
+            >
+              <Pressable
+                onPress={() => setGracePeriodTargetMs(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss modal"
+                style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+              />
+              <View className="bg-white rounded-2xl px-5 py-4 border border-gray-200 w-full max-w-sm shadow-xl">
+                <View className="items-center">
+                  <View className="w-10 h-10 rounded-full bg-red-50 items-center justify-center mb-2.5">
+                    <Ionicons name="alert-circle" size={22} color="#DC2626" />
+                  </View>
+                  <Text className="text-sm font-bold text-gray-900 text-center">
+                    24-Hour Grace Period
+                  </Text>
+                  <Text className="text-xs text-gray-600 text-center leading-5 mt-1 tabular-nums">
+                    You can only send a report regarding a driver not remitting COD cash after 24 hours from delivery ({hrs}h {mins}m {secs}s remaining).
+                  </Text>
+                  <Pressable
+                    onPress={() => setGracePeriodTargetMs(null)}
+                    accessibilityRole="button"
+                    className="w-full mt-3.5 py-2.5 px-4 rounded-xl bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
+                  >
+                    <Text className="text-xs font-bold text-white">OK</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          </Modal>
+        );
+      })() : null}
+
       <MerchantOnboardingTour
         visible={tourVisible}
         storeName={store?.name || ""}
+        planLabel={
+          subscriptionSummary.tier === "basic"
+            ? "Basic Plan (2-Month Free Trial)"
+            : subscriptionSummary.shortBadgeLabel
+        }
+        isBasicTrial={subscriptionSummary.tier === "basic"}
         stepIndex={tourStep}
         targetRect={tourTargetRect}
         onStartTour={() => setTourStep(0)}
