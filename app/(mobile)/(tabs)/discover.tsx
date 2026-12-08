@@ -1013,29 +1013,41 @@ export default function MobileHomeScreen() {
                 </Text>
               </Pressable>
 
-              {(selectedCategory !== "All" ||
-                searchQuery.trim().length > 0 ||
-                activeQuickFilters.length > 0) && (
-                <Pressable
-                  onPress={() => {
-                    setSelectedCategory("All");
-                    setSearchQuery("");
-                    setActiveQuickFilters([]);
-                  }}
-                  className="px-2 py-1 cursor-pointer"
-                >
-                  <Text className="text-xs font-semibold text-[#EA5410]">Reset</Text>
-                </Pressable>
-              )}
             </View>
 
-            {/* Quick Store Filters Row */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              className="mt-2.5"
-              contentContainerStyle={{ gap: 8 }}
-            >
+            {/* Quick Store Filters Section */}
+            <View className="mt-3">
+              <View className="flex-row items-center justify-between mb-1.5">
+                <View className="flex-row items-center gap-1.5">
+                  <Text className="text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                    Quick Filters
+                  </Text>
+                  <Text className="text-[11px] text-gray-400">
+                    · Tap to combine
+                  </Text>
+                </View>
+
+                {(selectedCategory !== "All" ||
+                  searchQuery.trim().length > 0 ||
+                  activeQuickFilters.length > 0) && (
+                  <Pressable
+                    onPress={() => {
+                      setSelectedCategory("All");
+                      setSearchQuery("");
+                      setActiveQuickFilters([]);
+                    }}
+                    className="px-1.5 py-0.5 cursor-pointer"
+                  >
+                    <Text className="text-xs font-semibold text-[#EA5410]">Reset</Text>
+                  </Pressable>
+                )}
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8 }}
+              >
               {[
                 { key: "nearest", label: "Nearest", icon: "navigate-outline" as const },
                 { key: "open_now", label: "Open Now", icon: "time-outline" as const },
@@ -1076,7 +1088,8 @@ export default function MobileHomeScreen() {
                   </Pressable>
                 );
               })}
-            </ScrollView>
+              </ScrollView>
+            </View>
           </View>
 
           {/* 5. RESTAURANTS LIST (100% Live Supabase Data) */}
