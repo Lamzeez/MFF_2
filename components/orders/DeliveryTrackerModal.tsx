@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -10,13 +10,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import MatiInteractiveMap, { type MapMarker } from "../map/MatiInteractiveMap";
-import {
-  MATI_CITY_HALL_COORDS,
-  calculateHaversineDistanceKm,
-  estimateDeliveryTimeFromDistance,
-  estimateRoadDistanceKm,
-  estimateRoadRouteMinutes,
-} from "../../lib/geo-serviceability";
+import { calculateHaversineDistanceKm } from "../../lib/geo-serviceability";
+import { fetchMatiRoadRoute, resolveMatiCoordinates, type MatiRouteResult } from "../../lib/mati-routing";
 import type { LiveOrder } from "../../services/orders";
 
 export type DeliveryTrackerRole = "customer" | "rider" | "merchant";
@@ -27,6 +22,21 @@ interface DeliveryTrackerModalProps {
   role: DeliveryTrackerRole;
   onClose: () => void;
   liveRiderOverride?: { latitude: number; longitude: number } | null;
+}
+
+// Live remaining-route recompute thresholds: avoids hammering the public OSRM
+// service on every GPS tick while keeping the blue line tight to the rider.
+const ROUTE_RECOMPUTE_MIN_MOVE_KM = 0.2;
+const ROUTE_RECOMPUTE_MIN_INTERVAL_MS = 20_000;
+
+type TrackerRouteLegKind = "store_to_customer" | "rider_to_customer" | "rider_to_store";
+
+interface TrackerRouteLeg {
+  kind: TrackerRouteLegKind;
+  from: { latitude: number; longitude: number };
+  to: { latitude: number; longitude: number };
+  live: boolean;
+  key: string;
 }
 
 const DELIVERY_TIMELINE_STEPS = [
@@ -65,16 +75,6 @@ export function DeliveryTrackerModal({
 }: DeliveryTrackerModalProps) {
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-
-  useEffect(() => {
-    if (!visible) return;
-    setNowMs(Date.now());
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [visible]);
 
   const storeCoords = useMemo(() => {
     if (
@@ -84,7 +84,8 @@ export function DeliveryTrackerModal({
     ) {
       return { latitude: order.storeLatitude, longitude: order.storeLongitude };
     }
-    return MATI_CITY_HALL_COORDS;
+    // Fall back to the store address so the pin, route, and ETA all agree.
+    return resolveMatiCoordinates(order?.storeAddress || order?.storeName);
   }, [order]);
 
   const custCoords = useMemo(() => {
@@ -95,7 +96,8 @@ export function DeliveryTrackerModal({
     ) {
       return { latitude: order.customerLatitude, longitude: order.customerLongitude };
     }
-    return MATI_CITY_HALL_COORDS;
+    // Fall back to the barangay centroid when drop-off GPS was not captured.
+    return resolveMatiCoordinates(order?.barangay || order?.deliveryAddress);
   }, [order]);
 
   const courierCoords = useMemo(() => {
@@ -116,51 +118,187 @@ export function DeliveryTrackerModal({
     return undefined;
   }, [liveRiderOverride, order]);
 
-  const etaInfo = useMemo(() => {
-    if (!order) return null;
-    const isOut = order.status === "out_for_delivery" || (order.status as string) === "on_the_way";
-    const origin = isOut && courierCoords ? courierCoords : storeCoords;
-    const straightKm = calculateHaversineDistanceKm(
-      origin.latitude,
-      origin.longitude,
-      custCoords.latitude,
-      custCoords.longitude
-    );
-    const roadKm = estimateRoadDistanceKm(straightKm);
-    const transitMins = estimateRoadRouteMinutes(straightKm);
-    const fullEstimate = estimateDeliveryTimeFromDistance(storeCoords, custCoords);
+  const isCancelled = order?.status === "cancelled";
+  const isDelivered = order?.status === "delivered";
+  const isTerminalStatus = Boolean(isCancelled || isDelivered);
+  const isOutForDelivery = Boolean(
+    order && (order.status === "out_for_delivery" || (order.status as string) === "on_the_way")
+  );
 
-    const estMinutes = isOut ? transitMins : fullEstimate.maxMinutes;
-    const anchorIso = isOut
-      ? order.courierUpdatedAt || order.updatedAt || order.createdAt
-      : order.updatedAt || order.createdAt;
-    const anchorMs = new Date(anchorIso).getTime();
-    const targetArrivalMs = Number.isFinite(anchorMs)
-      ? anchorMs + estMinutes * 60 * 1000
-      : nowMs + estMinutes * 60 * 1000;
-    const remainingSec = Math.max(0, Math.floor((targetArrivalMs - nowMs) / 1000));
-    const mins = Math.floor(remainingSec / 60);
-    const secs = remainingSec % 60;
+  // Leg selection:
+  // - customer/merchant: planned store -> customer until pickup, then live rider -> customer
+  // - rider: rider -> store until pickup, then rider -> customer
+  // - delivered/cancelled: keep the last/planned route frozen
+  const routeLeg = useMemo<TrackerRouteLeg | null>(() => {
+    if (!order) return null;
+    const store = storeCoords;
+    const customer = custCoords;
+
+    if (isTerminalStatus) {
+      return {
+        kind: "store_to_customer",
+        from: store,
+        to: customer,
+        live: false,
+        key: `${order.id}:completed`,
+      };
+    }
+
+    if (role === "rider") {
+      if (isOutForDelivery) {
+        if (courierCoords) {
+          return {
+            kind: "rider_to_customer",
+            from: courierCoords,
+            to: customer,
+            live: true,
+            key: `${order.id}:rider_to_customer`,
+          };
+        }
+      } else if (courierCoords) {
+        return {
+          kind: "rider_to_store",
+          from: courierCoords,
+          to: store,
+          live: true,
+          key: `${order.id}:rider_to_store`,
+        };
+      }
+    } else if (isOutForDelivery && courierCoords) {
+      return {
+        kind: "rider_to_customer",
+        from: courierCoords,
+        to: customer,
+        live: true,
+        key: `${order.id}:rider_to_customer`,
+      };
+    }
 
     return {
-      roadKm,
-      distanceLabel: formatDistanceLabel(roadKm),
-      estMinutes,
-      remainingSec,
-      countdownLabel:
-        remainingSec > 0
-          ? `${mins}m ${String(secs).padStart(2, "0")}s`
-          : isOut
-            ? "Arriving soon"
-            : `~${estMinutes} min`,
-      isNearby: roadKm <= 0.5,
+      kind: "store_to_customer",
+      from: store,
+      to: customer,
+      live: false,
+      key: `${order.id}:store_to_customer`,
     };
-  }, [order, courierCoords, storeCoords, custCoords, nowMs]);
+  }, [order, role, isTerminalStatus, isOutForDelivery, courierCoords, storeCoords, custCoords]);
+
+  const [roadRoute, setRoadRoute] = useState<MatiRouteResult | null>(null);
+  const [fitRouteKey, setFitRouteKey] = useState(0);
+  const hasFramedCourierRef = useRef(false);
+  // Keep the courier inside the framed bounds too; otherwise the map fits the
+  // store -> customer route and the rider is left off-screen until zoomed out.
+  const fitRoutePoints = useMemo(() => {
+    const points: { latitude: number; longitude: number }[] = roadRoute ? [...roadRoute.polyline] : [];
+    if (courierCoords) points.push(courierCoords);
+    return points;
+  }, [roadRoute, courierCoords]);
+  const routeRequestIdRef = useRef(0);
+  const routeFetchRef = useRef<{
+    orderId: string;
+    legKey: string;
+    origin: { latitude: number; longitude: number };
+    at: number;
+  } | null>(null);
+
+  useEffect(() => {
+    routeRequestIdRef.current += 1;
+    routeFetchRef.current = null;
+    hasFramedCourierRef.current = false;
+    setRoadRoute(null);
+    setFitRouteKey(0);
+  }, [order?.id]);
+
+  useEffect(() => {
+    if (!visible || !order || !routeLeg) return;
+    // Completed/cancelled: keep the last drawn line, or fetch the planned one once.
+    if (isTerminalStatus && roadRoute) return;
+
+    const previous = routeFetchRef.current;
+    const legChanged =
+      !previous || previous.orderId !== order.id || previous.legKey !== routeLeg.key;
+    const elapsedMs = previous ? Date.now() - previous.at : Number.POSITIVE_INFINITY;
+    const movedKm = previous
+      ? calculateHaversineDistanceKm(
+          previous.origin.latitude,
+          previous.origin.longitude,
+          routeLeg.from.latitude,
+          routeLeg.from.longitude
+        )
+      : Number.POSITIVE_INFINITY;
+    const shouldFetch =
+      legChanged ||
+      (routeLeg.live &&
+        (elapsedMs >= ROUTE_RECOMPUTE_MIN_INTERVAL_MS ||
+          movedKm >= ROUTE_RECOMPUTE_MIN_MOVE_KM));
+    if (!shouldFetch) return;
+
+    const requestId = routeRequestIdRef.current + 1;
+    routeRequestIdRef.current = requestId;
+    routeFetchRef.current = {
+      orderId: order.id,
+      legKey: routeLeg.key,
+      origin: { ...routeLeg.from },
+      at: Date.now(),
+    };
+
+    void fetchMatiRoadRoute(routeLeg.from, routeLeg.to)
+      .then((result) => {
+        if (requestId !== routeRequestIdRef.current) return;
+        setRoadRoute(result);
+        if (legChanged) setFitRouteKey((key) => key + 1);
+      })
+      .catch(() => {
+        // fetchMatiRoadRoute already falls back to a local polyline on failure.
+      });
+  }, [visible, order, routeLeg, isTerminalStatus, roadRoute]);
+
+  // The courier GPS usually arrives after the planned store -> customer route.
+  // Refit once so the rider pin is not left outside the initial frame.
+  useEffect(() => {
+    if (!roadRoute || !courierCoords || hasFramedCourierRef.current) return;
+    hasFramedCourierRef.current = true;
+    setFitRouteKey((key) => key + 1);
+  }, [roadRoute, courierCoords]);
+
+  const progressInfo = useMemo(() => {
+    if (!order) return null;
+    const routeKm = roadRoute?.roadDistanceKm ?? null;
+    const minutes = roadRoute ? Math.max(1, Math.ceil(roadRoute.estMinutes)) : null;
+    const distanceLabel = routeKm !== null ? formatDistanceLabel(routeKm) : null;
+
+    if (isDelivered) {
+      return {
+        label: "Delivery Completed",
+        value: `Delivered at ${formatTimeShort(order.updatedAt || order.createdAt)}`,
+        distanceLabel: null,
+      };
+    }
+    if (isCancelled) {
+      return { label: "Order Cancelled", value: "Delivery stopped", distanceLabel: null };
+    }
+    if (isOutForDelivery) {
+      return {
+        label: "Estimated Arrival",
+        value: minutes !== null ? `~${minutes} min` : "Calculating...",
+        distanceLabel,
+      };
+    }
+
+    const statusText =
+      order.status === "ready_for_pickup"
+        ? "Awaiting Rider Pickup"
+        : order.status === "preparing"
+          ? "Preparing"
+          : order.status === "accepted"
+            ? "Confirmed by Store"
+            : "Order Placed";
+
+    return { label: "Order Status", value: statusText, distanceLabel };
+  }, [order, roadRoute, isDelivered, isCancelled, isOutForDelivery]);
 
   if (!visible || !order) return null;
 
-  const isCancelled = order.status === "cancelled";
-  const isDelivered = order.status === "delivered";
   const currentStepIdx = getStepIndex(order.status);
 
   const markers: MapMarker[] = [
@@ -281,11 +419,7 @@ export function DeliveryTrackerModal({
                           : "text-gray-400"
                     }`}
                   >
-                    {isDelivered
-                      ? "Delivery Completed"
-                      : isCancelled
-                        ? "Order Cancelled"
-                        : "Estimated Arrival"}
+                    {progressInfo?.label || "Estimated Arrival"}
                   </Text>
                   <Text
                     className={`text-lg font-black tabular-nums ${
@@ -296,37 +430,48 @@ export function DeliveryTrackerModal({
                           : "text-white"
                     }`}
                   >
-                    {isDelivered
-                      ? `Delivered at ${formatTimeShort(order.updatedAt || order.createdAt)}`
-                      : isCancelled
-                        ? "Delivery stopped"
-                        : etaInfo?.countdownLabel || "Calculating..."}
+                    {progressInfo?.value || "Calculating..."}
                   </Text>
                 </View>
               </View>
 
-              {!isDelivered && !isCancelled && etaInfo ? (
+              {progressInfo?.distanceLabel ? (
                 <View className="items-end">
                   <Text className="text-[10px] font-semibold text-gray-400 uppercase">
                     Distance
                   </Text>
                   <Text className="text-sm font-black text-white tabular-nums">
-                    {etaInfo.distanceLabel}
+                    {progressInfo.distanceLabel}
                   </Text>
                 </View>
               ) : null}
             </View>
 
             {/* Full-Width Interactive Map */}
-            <View className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-2xs">
+            <View className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-2xs relative">
               <MatiInteractiveMap
                 markers={markers}
                 liveRider={courierCoords}
+                routePolyline={roadRoute?.polyline ?? []}
+                emphasizedRoute={Boolean(roadRoute)}
+                fitRouteKey={roadRoute ? fitRouteKey : undefined}
+                fitRouteBounds={roadRoute ? { key: fitRouteKey, points: fitRoutePoints } : undefined}
                 showLandmarks
                 interactive
                 borderless
                 height={isWide ? 400 : 320}
               />
+              {roadRoute ? (
+                <Pressable
+                  onPress={() => setFitRouteKey((key) => key + 1)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Fit route on map"
+                  className="absolute top-3 right-3 flex-row items-center gap-1.5 rounded-full bg-white/95 border border-gray-200 px-3 py-1.5 active:bg-gray-100 cursor-pointer"
+                >
+                  <Ionicons name="scan-outline" size={14} color="#374151" />
+                  <Text className="text-[11px] font-bold text-gray-700">Fit route</Text>
+                </Pressable>
+              ) : null}
             </View>
 
             {/* Exact Status Timeline */}
