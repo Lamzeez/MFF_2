@@ -699,10 +699,12 @@ export default function ApprovalsPage() {
               const effectiveStatus = getEffectiveStoreStatus(app);
               const statusTheme = getStoreApprovalTheme(effectiveStatus);
 
+              // Non-semantic press target: the row contains its own Review/
+              // Suspend/Restore buttons, so role="button" here would nest
+              // <button> inside <button> (invalid HTML + React hydration error).
               return (
                 <Pressable
                   key={app.id}
-                  accessibilityRole="button"
                   accessibilityLabel={`View ${app.name} application`}
                   onPress={() => router.push(`/(web)/system-admin/approvals/${app.id}`)}
                   className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-gray-50/70 transition-colors cursor-pointer ${
