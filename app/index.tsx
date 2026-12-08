@@ -63,11 +63,16 @@ function NativeIndex() {
     return <Redirect href="/(web)/dashboard" />;
   }
 
-  if (
-    riderSession.status === "authenticated" &&
-    riderSession.identity?.roles.includes("rider")
-  ) {
-    return <Redirect href="/(mobile)/rider" />;
+  if (riderSession.status === "authenticated" && riderSession.identity) {
+    return (
+      <Redirect
+        href={
+          riderSession.identity.roles.includes("rider")
+            ? "/(mobile)/rider"
+            : "/(mobile)/auth/rider-verification"
+        }
+      />
+    );
   }
 
   if (

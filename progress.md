@@ -4,6 +4,81 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-06.
 
+## Phase 118: Unique Per-Version Admin Notifications (2026-12-09)
+
+### Completed Work
+- **System Admin bell is now event-based instead of applicant-based:** one notification per application-history version (`store-<id>-v3`, `rider-<id>-v7`, …) generated from `store_application_history` / `rider_application_history` rows (submitted, revision_requested, resubmitted, approved, rejected, suspended, reinstated), each with its own title/message/timestamp and read state. Entries accumulate and are never overwritten; a resubmission adds a new item instead of mutating the original. Applications with no history rows (predating history tracking) fall back to a single derived `v1` item.
+- **Client**: `services/admin.ts` gains `fetchAdminStoreApplicationEvents()` / `fetchAdminRiderApplicationEvents()` (all history events, newest first); `app/(web)/system-admin/_layout.tsx` loads them alongside the application lists (same realtime reload path as Phase 117, no new migration needed) and derives the bell from events + fallback. Unread badge counts unread submitted/resubmitted events for currently-pending applications.
+
+### Verification
+- Code re-read after edits; automated checks/E2E remain with the user per instruction. Note: previously-read items reappear as unread once under the new per-version IDs.
+
+## Phase 117: Live Admin Application Refresh (Realtime Publication) (2026-12-09)
+
+### Completed Work
+- **Root cause found:** rider submissions/resubmissions never reached the System Admin bell live because `public.profiles` (and both application-history tables) were never in the `supabase_realtime` publication — only `public.stores` was (20261002000100). The admin subscription channel therefore never fired; data appeared only on page reload.
+- **Backend (`supabase/migrations/20261208000800_admin_realtime_live_applications.sql`, pushed)**: adds `profiles`, `rider_application_history`, and `store_application_history` to `supabase_realtime` (guarded DO blocks). Admin SELECT policies already exist on all three (`profiles_admin_read`, admin history reads), so Realtime RLS filtering lets admin subscribers through.
+- **Client (`services/admin.ts`)**: `subscribeToAdminUsers` now also listens to both history tables (a rider revision/resubmit writes a history row even when profile fields are unchanged) and drops the dead `public.platform_roles` listener (the table lives in the private schema).
+
+### Verification
+- Remote `pg_publication_tables` queried before (only `stores`) and after (all four tables present); migration applied cleanly via `supabase db push --linked`. Automated checks/E2E remain with the user.
+
+## Phase 116: System Admin Resubmission Notifications (2026-12-09)
+
+### Completed Work
+- **Resubmissions now surface in the System Admin notification bell** for both store and rider applications, as distinct unread items (`Store/Rider Application Resubmitted`, “…resubmitted changes and is ready for review”, sorted by resubmission time, deep-linking to the existing review pages). Previously a resubmission reused the original notification ID/`created_at`, so an already-read item never re-flagged.
+- **Backend (`supabase/migrations/20261208000700_admin_resubmission_notifications.sql`, pushed to hosted Supabase)**: stores gain `last_resubmitted_at` stamped by trigger when a pending store's `revision_note` is cleared by `merchant_resubmit_store_application`; rider side exposes the existing `rider_resubmitted_at` metadata (set by `20261208000600`). Both `admin_list_store_applications()` and `admin_list_rider_applications()` now return `last_resubmitted_at`.
+- **Client**: `types/database.ts` (RPC returns + stores row), `services/admin.ts` (`StoreApplication`/`RiderApplicationItem` fields, rider mapping, store-list fallback select), `app/(web)/system-admin/_layout.tsx` (per-resubmission notification IDs so each resubmit re-flags unread).
+
+### Verification
+- `supabase db push --linked` dry-run then real push succeeded (only `20261208000700` pending); automated checks/E2E remain with the user per instruction.
+
+### Known limitations
+- Store resubmissions from before this migration have no timestamp (treated as ordinary pending items); rider resubmissions already carry metadata timestamps. E2E should confirm the store trigger stamps on a live resubmit.
+
+## Phase 115: User's Manual v3 — iOS Users + System Administrator Module (2026-12-08)
+
+### Completed Work
+- **Revised manual saved as `MFF_User_Manual_v3.docx`** (the Phase 114 `MFF_User_Manual.docx` was open/locked in Word at revision time and was left untouched). Changes: (1) **iOS users added** — §1.1 device requirement now includes iPhone/iPad, §1.2 gains iOS installation steps (project-team iOS build via TestFlight invitation/installation link; `app.json` has the iOS bundle ID, `eas.json` profiles are Android-APK only, so no App Store availability is claimed) and an iOS row in the installation-files table; (2) **System Administrator module added as §7.0** — admin web sign-in, application review (approve/reject/request revision with documents/history), user management (suspend/activate, platform roles, COD-strike reset), community moderation, and metrics/remittance reports — with Figure 6 screenshot placeholder. Common Problems renumbered to §8.0, cover/intro admin-exclusion text removed, §2.2 routing and the main-screens table updated for admin.
+- ASD-STE100 concise style and the Phase 114 outline/wording otherwise retained (~2,594 words incl. tables).
+
+### Verification
+- Regenerated via `scratch/build_user_manual_v3.py`; reopened with python-docx: Heading 1 outline 1.0–8.0 incl. `7.0 System Administrator Module`, Figures 1–6, iOS/iPhone/iPad/TestFlight present, old admin-exclusion text absent. Docs-only change; no app code changed.
+
+### Known limitations / next step for user
+- If screenshots or other edits were made in the Word-open Phase 114 file, merge them into v3 before replacing the original (close Word, then rename `MFF_User_Manual_v3.docx` to `MFF_User_Manual.docx`).
+
+## Phase 114: User's Manual (docx) — Capstone Outline Revision (2026-12-08)
+
+### Completed Work
+- **Created/revised `MFF_User_Manual.docx`** (repo root) following the IT Program Capstone Project & Research Guidelines (2025 Revision 01) User's Manual outline: Title Page → Table of Contents → 1.0 Introduction (1.1 System Requirements, 1.2 Installation, 1.3 Conventions) → 2.0 Getting Started → 3.0 Guest Customer → 4.0 Registered Customer → 5.0 Merchant/Store Staff → 6.0 Rider → 7.0 Common Problems. No System Administrator manual chapter (admin mentioned only for scope). Application content verified against current code (central `/login` portal routing, rider licence front/back + OR/CR registration and status/resubmit flow, merchant 2-month trial + ₱99/₱299/₱699 tiers, delivery fee ₱35 + ₱10/km capped ₱145).
+- **ASD-STE100-style rewrite:** the first draft (~4,742 words, 11 pages per Word render) was cut to ~2,068 words — short sentences, simple words, active voice, one action per numbered step, bold for buttons/menus and italics for user-typed input (declared in §1.3).
+- **Screenshots:** 5 labelled placeholder boxes (Figures 1–5, one per major section) for the author to replace with actual screenshots; no fake screenshots embedded. Cover uses the existing MFF logo (`assets/logo.jpg`).
+
+### Verification
+- Regenerated via `scratch/build_user_manual_v2.py`; reopened with python-docx and verified Heading 1/2 outline, Figures 1–5 present, no administrator heading. No app code changed, so `npm run check` was not applicable to this docs-only task.
+
+### Known limitations
+- Screenshot placeholders must be replaced with real app screenshots before final submission; page count will grow once screenshots are inserted.
+
+## Phase 113: Courier Application Admin Parity + Rider Self-Service (2026-12-08)
+
+### Completed Work
+- **Admin courier review parity (`app/(web)/system-admin/approvals/rider/[id].tsx`, `components/admin/ApplicationReviewShell.tsx`, `services/admin.ts`, `types/database.ts`)**: courier review now reuses the store review shell, adds Request Revision with quick phrases, revision banner, and an Application History timeline with version snapshots. Courier rows in the Applications list navigate to the review page; approve/reject actions live only on the review page; dashboard rider card and notifications deep-link to the specific application.
+- **Courier revision/audit backend (`supabase/migrations/20261208000500_rider_application_history_and_revision.sql`)**: new `public.rider_application_history` table (RLS: admins + own rider), `build_rider_application_snapshot()`, submission trigger, `admin_request_rider_revision()`, `admin_review_rider_application()` with history logging, and an extended `admin_list_rider_applications()` exposing license fields + revision metadata. Requesting revision on an approved courier revokes the `rider` platform role (account stays active) so dispatch stops until re-approval.
+- **Rider self-service backend (`supabase/migrations/20261208000600_rider_self_status_and_resubmit.sql`, `services/rider-registration.ts`)**: `rider_get_own_application()` and `rider_resubmit_application(...)` validate identity/barangay/LTO license/expiry/document URLs, update `profiles` + `auth.users` metadata, and append a `resubmitted` history entry.
+- **Rider status timeline (`app/(mobile)/auth/rider-verification.tsx`)**: mirrors the store verification screen (Submitted → In Review → Revision/Decision → Approved stepper, revision-note card, refresh/polling, sign-out) and routes approved couriers into the dispatch board.
+- **Rider resubmission form (`app/(mobile)/auth/rider-register.tsx?mode=resubmit`)**: hydrates existing application data, hides account-security fields, reuses stored document URLs unless replaced, and submits through `rider_resubmit_application`.
+- **Session/routing (`services/auth.ts`, `context/SessionContext.tsx`, `app/login.tsx`, `app/index.tsx`, `app/(mobile)/auth/rider-login.tsx`, `app/(mobile)/rider/index.tsx`, `app/(mobile)/_layout.tsx`)**: rider-scope sessions are allowed for accounts carrying a courier application even without the `rider` role; these land on the status timeline instead of dispatch. `isRoleAllowedForScope` is unchanged (tests still assert strict scope isolation).
+
+### Verification
+- Not run for this phase (per instruction). Migrations were pushed to the hosted project on 2026-12-08 via `npx supabase db push --linked` (applied `20261208000500` + `20261208000600`, verified with `supabase migration list --linked`); automated checks and E2E remain with the user.
+
+### Known limitations
+- Migrations `20261208000500` and `20261208000600` are now applied to hosted Supabase; the associated code changes remain uncommitted pending user checks/commits.
+- `rider_application_history` has no backfill for pre-existing couriers; history starts at the first new event.
+- Rider applications rejected/suspended at account level still cannot sign in, so the status timeline is only reachable while `account_status = 'active'`.
+
 ## Phase 112: Centralized Role-Aware Login (2026-12-08)
 
 ### Completed Work

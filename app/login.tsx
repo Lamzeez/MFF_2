@@ -123,6 +123,16 @@ export default function CentralLoginScreen() {
       const session = getSession(scope);
       await session.signIn(cleanEmail, password);
 
+      if (scope === "admin") {
+        // Consumed once by the System Admin layout to show its login
+        // success modal after routing to the console.
+        try {
+          if (typeof window !== "undefined" && window.sessionStorage) {
+            window.sessionStorage.setItem("mff_admin_login_success_pending", "1");
+          }
+        } catch {}
+      }
+
       if (scope === "merchant") {
         const membership = await fetchMerchantMembershipStatus(userId);
         if (!membership.hasMembership) {
@@ -559,12 +569,15 @@ export default function CentralLoginScreen() {
                   </Text>
                   <View className="flex-1 h-px bg-gray-200" />
                 </View>
+                <Text className="text-center text-[11px] font-semibold text-gray-500 mb-3">
+                  Register as
+                </Text>
                 <View className="flex-row flex-wrap gap-2 justify-center">
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Register as a customer"
                     onPress={() => router.push("/(mobile)/auth/customer-register")}
-                    className="px-3 py-2 rounded-lg bg-white border border-gray-200 active:bg-gray-100"
+                    className="px-3 py-2 rounded-lg bg-white border border-gray-200 shadow-sm active:bg-gray-100"
                   >
                     <Text className="text-[11px] font-bold text-gray-700">Customer</Text>
                   </Pressable>
@@ -572,7 +585,7 @@ export default function CentralLoginScreen() {
                     accessibilityRole="button"
                     accessibilityLabel="Register a store"
                     onPress={() => router.push("/(web)/auth/store-register")}
-                    className="px-3 py-2 rounded-lg bg-white border border-gray-200 active:bg-gray-100"
+                    className="px-3 py-2 rounded-lg bg-white border border-gray-200 shadow-sm active:bg-gray-100"
                   >
                     <Text className="text-[11px] font-bold text-gray-700">Store Owner</Text>
                   </Pressable>
@@ -580,11 +593,21 @@ export default function CentralLoginScreen() {
                     accessibilityRole="button"
                     accessibilityLabel="Register as a rider"
                     onPress={() => router.push("/(mobile)/auth/rider-register")}
-                    className="px-3 py-2 rounded-lg bg-white border border-gray-200 active:bg-gray-100"
+                    className="px-3 py-2 rounded-lg bg-white border border-gray-200 shadow-sm active:bg-gray-100"
                   >
                     <Text className="text-[11px] font-bold text-gray-700">Delivery Rider</Text>
                   </Pressable>
                 </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Continue as guest"
+                  onPress={() => router.push("/(mobile)/(tabs)/discover")}
+                  className="items-center mt-4"
+                >
+                  <Text className="text-[11px] font-semibold text-gray-500">
+                    Or continue as <Text className="font-bold text-[#EA5410]">Guest</Text>
+                  </Text>
+                </Pressable>
               </View>
             ) : null}
 

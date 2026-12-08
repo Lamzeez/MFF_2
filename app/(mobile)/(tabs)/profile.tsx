@@ -668,7 +668,7 @@ export default function MobileCustomerProfileScreen() {
               >
                 Mati FoodFinder
               </Text>
-              <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">Profile</Text>
+              <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5" numberOfLines={1}>Manage your account and settings.</Text>
             </View>
           </View>
 

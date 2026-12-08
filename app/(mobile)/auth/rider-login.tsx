@@ -71,13 +71,17 @@ export default function RiderLoginScreen() {
   useEffect(() => {
     if (
       status === "authenticated" &&
-      identity?.roles.includes("rider") &&
+      identity &&
       !showSuccessModal &&
       !isSubmittingLoginRef.current &&
       !navigatedAfterLoginRef.current
     ) {
       navigatedAfterLoginRef.current = true;
-      router.replace("/(mobile)/rider");
+      router.replace(
+        identity.roles.includes("rider")
+          ? "/(mobile)/rider"
+          : "/(mobile)/auth/rider-verification"
+      );
     }
   }, [status, identity, showSuccessModal, router]);
 
@@ -109,24 +113,20 @@ export default function RiderLoginScreen() {
         const { data: userData } = await client.auth.getUser().catch(() => ({ data: { user: null } }));
         const meta = userData?.user?.user_metadata as Record<string, unknown> | undefined;
         const reviewStatus = typeof meta?.rider_application_status === "string" ? meta.rider_application_status : "";
-        const hasPendingRiderApplication = Boolean(
-          meta?.license_number || meta?.license_document_url || meta?.vehicle_document_url
+        const hasRiderApplication = Boolean(
+          reviewStatus || meta?.license_number || meta?.license_document_url || meta?.vehicle_document_url
         );
         isSubmittingLoginRef.current = false;
-        await logoutToGuest();
-        if (reviewStatus === "rejected") {
-          showError(
-            "Application Rejected",
-            "Your courier application was not approved. Please contact the Mati FoodFinder admin team for details or to reapply."
-          );
-        } else if (hasPendingRiderApplication) {
-          showError(
-            "Application Under Review",
-            "Your driver application is currently under review by the Mati FoodFinder admin team. You'll be able to sign in once approved."
-          );
-        } else {
-          setErrorMessage("This account is not registered as a delivery rider in Mati City.");
+        if (hasRiderApplication) {
+          // Pending/revision couriers keep a rider-scope session so they can
+          // track their application status and resubmit required documents.
+          isSubmittingLoginRef.current = false;
+          navigatedAfterLoginRef.current = true;
+          router.replace("/(mobile)/auth/rider-verification");
+          return;
         }
+        await logoutToGuest();
+        setErrorMessage("This account is not registered as a delivery rider in Mati City.");
         return;
       }
 
@@ -520,6 +520,22 @@ export default function RiderLoginScreen() {
                         >
                           <Text className="text-[11px] text-[#EA5410] font-semibold">
                             Apply to deliver
+                          </Text>
+                        </Pressable>
+                      </View>
+
+                      <View className="mt-3 pt-3 border-t border-gray-100 items-center">
+                        <Pressable
+                          accessibilityRole="button"
+                          hitSlop={8}
+                          onPress={() => router.push("/(mobile)/auth/rider-verification")}
+                          className="cursor-pointer"
+                        >
+                          <Text className="text-[11px] text-gray-500 text-center">
+                            Already applied?{" "}
+                            <Text className="text-[#EA5410] font-semibold">
+                              Check application status
+                            </Text>
                           </Text>
                         </Pressable>
                       </View>

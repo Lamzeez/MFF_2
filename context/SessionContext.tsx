@@ -292,11 +292,14 @@ export function useActivePortalSession(): ActivePortalSession {
     };
   }
 
-  if (riderSession.status === "authenticated" && riderSession.identity?.roles.includes("rider")) {
+  if (riderSession.status === "authenticated" && riderSession.identity) {
+    const isApprovedRider = riderSession.identity.roles.includes("rider");
     return {
       activeScope: "rider",
       loading,
-      homeHref: "/(mobile)/rider",
+      homeHref: isApprovedRider
+        ? "/(mobile)/rider"
+        : "/(mobile)/auth/rider-verification",
       signOutActive: riderSession.logoutToGuest,
     };
   }

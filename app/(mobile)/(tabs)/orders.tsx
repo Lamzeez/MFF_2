@@ -1736,7 +1736,7 @@ export default function MobileOrdersScreen() {
                 >
                   Mati FoodFinder
                 </Text>
-                <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">Orders</Text>
+                <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5" numberOfLines={1}>Track your orders and bookings.</Text>
               </View>
             </View>
 

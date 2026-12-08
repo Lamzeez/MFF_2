@@ -123,6 +123,8 @@ function strongPassword(value: string) {
 export interface AccountAuthority {
   identity: AccountIdentity;
   rawRoles: string[];
+  /** True when the account carries an (unapproved or revision-pending) rider application. */
+  hasRiderApplication: boolean;
 }
 
 /**
@@ -161,9 +163,19 @@ async function loadAccountAuthority(
   }
   const roles = rolesResult.data.filter((role): role is ApplicationRole =>
     role === "customer" || role === "merchant" || role === "rider" || role === "admin");
+  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const metaStatus =
+    typeof meta.rider_application_status === "string" ? meta.rider_application_status : "";
+  const hasRiderApplication = Boolean(
+    meta.license_number ||
+      meta.license_document_url ||
+      meta.vehicle_document_url ||
+      metaStatus
+  );
   return {
     identity: { id: user.id, email: user.email ?? "", profile: profileResult.data, roles },
     rawRoles: rolesResult.data,
+    hasRiderApplication,
   };
 }
 
@@ -189,8 +201,13 @@ export async function probePortalScope(
   });
   if (error) throw error;
   try {
-    const { identity, rawRoles } = await loadAccountAuthority(client);
-    const scope = resolvePortalScope(rawRoles);
+    const { identity, rawRoles, hasRiderApplication } = await loadAccountAuthority(client);
+    const resolved = resolvePortalScope(rawRoles);
+    // A pending courier holds only the baseline customer role until an admin
+    // approves the application. Route them to the rider portal so they land on
+    // the courier status timeline instead of customer discovery.
+    const scope =
+      resolved === "customer" && hasRiderApplication ? "rider" : resolved;
     if (!scope) {
       throw new AccountError(
         "This account is not linked to a Mati FoodFinder portal. Contact support.",
@@ -207,8 +224,16 @@ export function createAuthService(
   scope: AuthPortalScope = "customer",
 ) {
   async function loadIdentityForToken(accessToken?: string): Promise<AccountIdentity> {
-    const { identity, rawRoles } = await loadAccountAuthority(client, accessToken);
-    if (!isRoleAllowedForScope(scope, rawRoles)) {
+    const { identity, rawRoles, hasRiderApplication } = await loadAccountAuthority(client, accessToken);
+    const roleAllowed = isRoleAllowedForScope(scope, rawRoles);
+    // A courier applicant has no rider role yet, but still needs a rider-scope
+    // session to read their status, see revision notes, and resubmit documents.
+    // This only unlocks UI; rider RLS still requires the real platform role.
+    const applicantAllowed =
+      scope === "rider" &&
+      hasRiderApplication &&
+      !hasAdminApplicationRole(rawRoles);
+    if (!roleAllowed && !applicantAllowed) {
       throw new ScopeMismatchError(getScopeMismatchMessage(scope, rawRoles));
     }
     return identity;

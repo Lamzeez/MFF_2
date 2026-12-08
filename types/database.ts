@@ -120,13 +120,13 @@ isOneToOne: false
                   ]
                 },"stores": {
                   Row: {
-                    "address_text": string,"approval_status": Database["public"]['Enums']["store_approval_status"],"archived_at": string | null,"barangay": string,"categories"?: string[],"checkin_qr_generated_at"?: string | null,"checkin_qr_token"?: string | null,"cover_image_url": string | null,"created_at": string,"delivery_enabled": boolean,"description": string,"id": string,"is_open": boolean,"location": unknown,"logo_url"?: string | null,"name": string,"operating_hours": string,"public_phone": string | null,"reservations_enabled"?: boolean,"slug": string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"updated_at": string,"verification_document_url"?: string | null
+                    "address_text": string,"approval_status": Database["public"]['Enums']["store_approval_status"],"archived_at": string | null,"barangay": string,"categories"?: string[],"checkin_qr_generated_at"?: string | null,"checkin_qr_token"?: string | null,"cover_image_url": string | null,"created_at": string,"delivery_enabled": boolean,"description": string,"id": string,"is_open": boolean,"location": unknown,"logo_url"?: string | null,"name": string,"operating_hours": string,"public_phone": string | null,"reservations_enabled"?: boolean,"slug": string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"last_resubmitted_at"?: string | null,"updated_at": string,"verification_document_url"?: string | null
                   }
                   Insert: {
-                    "address_text": string,"approval_status"?: Database["public"]['Enums']["store_approval_status"],"archived_at"?: string | null,"barangay"?: string,"categories"?: string[],"checkin_qr_generated_at"?: string | null,"checkin_qr_token"?: string | null,"cover_image_url"?: string | null,"created_at"?: string,"delivery_enabled"?: boolean,"description"?: string,"id"?: string,"is_open"?: boolean,"location"?: unknown,"logo_url"?: string | null,"name": string,"operating_hours"?: string,"public_phone"?: string | null,"reservations_enabled"?: boolean,"slug": string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"updated_at"?: string,"verification_document_url"?: string | null
+                    "address_text": string,"approval_status"?: Database["public"]['Enums']["store_approval_status"],"archived_at"?: string | null,"barangay"?: string,"categories"?: string[],"checkin_qr_generated_at"?: string | null,"checkin_qr_token"?: string | null,"cover_image_url"?: string | null,"created_at"?: string,"delivery_enabled"?: boolean,"description"?: string,"id"?: string,"is_open"?: boolean,"location"?: unknown,"logo_url"?: string | null,"name": string,"operating_hours"?: string,"public_phone"?: string | null,"reservations_enabled"?: boolean,"slug": string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"last_resubmitted_at"?: string | null,"updated_at"?: string,"verification_document_url"?: string | null
                   }
                   Update: {
-                    "address_text"?: string,"approval_status"?: Database["public"]['Enums']["store_approval_status"],"archived_at"?: string | null,"barangay"?: string,"categories"?: string[],"checkin_qr_generated_at"?: string | null,"checkin_qr_token"?: string | null,"cover_image_url"?: string | null,"created_at"?: string,"delivery_enabled"?: boolean,"description"?: string,"id"?: string,"is_open"?: boolean,"location"?: unknown,"logo_url"?: string | null,"name"?: string,"operating_hours"?: string,"public_phone"?: string | null,"reservations_enabled"?: boolean,"slug"?: string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"updated_at"?: string,"verification_document_url"?: string | null
+                    "address_text"?: string,"approval_status"?: Database["public"]['Enums']["store_approval_status"],"archived_at"?: string | null,"barangay"?: string,"categories"?: string[],"checkin_qr_generated_at"?: string | null,"checkin_qr_token"?: string | null,"cover_image_url"?: string | null,"created_at"?: string,"delivery_enabled"?: boolean,"description"?: string,"id"?: string,"is_open"?: boolean,"location"?: unknown,"logo_url"?: string | null,"name"?: string,"operating_hours"?: string,"public_phone"?: string | null,"reservations_enabled"?: boolean,"slug"?: string,"subscribed_at"?: string | null,"subscription_status"?: string,"subscription_tier"?: string,"table_capacity"?: number,"trial_ends_at"?: string | null,"trial_started_at"?: string | null,"last_resubmitted_at"?: string | null,"updated_at"?: string,"verification_document_url"?: string | null
                   }
                   Relationships: [
 
@@ -999,6 +999,7 @@ isOneToOne: false
     owner_name: string | null;
     owner_email: string | null;
     owner_phone: string | null;
+    last_resubmitted_at: string | null;
   }[]
                            },
 "admin_list_rider_applications":
@@ -1018,10 +1019,32 @@ isOneToOne: false
     license_back_document_url: string;
     vehicle_document_url: string;
     rider_application_status: string;
+    revision_note: string | null;
+    revision_requested_at: string | null;
+    last_resubmitted_at: string | null;
   }[]
                            },
 "admin_review_rider_application":
 { Args: { target_user: string; decision: string }; Returns: undefined
+                           },
+"admin_request_rider_revision":
+{ Args: { target_user: string; p_note: string }; Returns: undefined
+                           },
+"rider_get_own_application":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"rider_resubmit_application":
+{ Args: {
+    p_display_name: string;
+    p_phone: string;
+    p_barangay: string;
+    p_motorcycle_info: string;
+    p_license_number: string;
+    p_license_expiry: string;
+    p_license_document_url: string;
+    p_license_back_document_url: string;
+    p_vehicle_document_url: string;
+  }; Returns: Json
                            },
 "admin_get_platform_metrics":
 { Args: Record<PropertyKey, never>; Returns: {

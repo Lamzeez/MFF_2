@@ -798,7 +798,7 @@ export default function MobileHomeScreen() {
               >
                 Mati FoodFinder
               </Text>
-              <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">Home</Text>
+              <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5" numberOfLines={1}>Browse restaurants and dishes in Mati.</Text>
             </View>
           </View>
 

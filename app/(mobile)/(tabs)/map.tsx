@@ -675,11 +675,14 @@ export default function MobileMapScreen() {
                 >
                   Mati FoodFinder
                 </Text>
-                <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">Explore</Text>
+                <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5" numberOfLines={1}>Find food near you.</Text>
               </View>
             </View>
 
             <View className="flex-row items-center gap-2 shrink-0">
+              <Text className="text-[11px] font-semibold text-gray-600" numberOfLines={1}>
+                Detect my location
+              </Text>
               {/* GPS Recenter Button */}
               <Pressable
                 onPress={() => void requestUserLocation(true)}
@@ -709,22 +712,8 @@ export default function MobileMapScreen() {
             </View>
           </View>
 
-          {/* Compact Location Status & Map/List Toggle Row */}
-          <View className="flex-row items-center justify-between gap-2 mt-2.5">
-            <Pressable
-              onPress={() => void requestUserLocation(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Recenter map to your GPS position"
-              className="flex-1 min-w-0 flex-row items-center gap-2 bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-xl cursor-pointer active:bg-gray-100"
-            >
-              <Ionicons name="locate-outline" size={14} color="#2563EB" />
-              <Text className="text-xs font-semibold text-gray-800 flex-1" numberOfLines={1}>
-                {locationName}
-              </Text>
-              <Text className="text-[11px] font-semibold text-gray-500 shrink-0">
-                {deliverableCount} nearby
-              </Text>
-            </Pressable>
+          {/* Map/List Toggle Row */}
+          <View className="flex-row items-center justify-end gap-2 mt-2.5">
 
             {/* View Mode Segmented Switcher (Map vs List) */}
             <View className="flex-row items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200 shrink-0">
@@ -932,7 +921,7 @@ export default function MobileMapScreen() {
                       </Text>
                     </View>
                     <Text className="text-[11px] text-gray-500 font-medium" numberOfLines={1}>
-                      {activeRoute.roadDistanceKm.toFixed(1)} km · Blue route with destination arrow
+                      {activeRoute.roadDistanceKm.toFixed(1)} km
                     </Text>
                   </View>
                 </View>
@@ -993,8 +982,7 @@ export default function MobileMapScreen() {
                   d.store?.toLowerCase() === selectedSpot.name.toLowerCase() ||
                   d.storeId === selectedSpot.id ||
                   d.storeId === selectedSpot.storeId
-              )
-              .slice(0, 2);
+              );
 
             return (
               <View
@@ -1093,13 +1081,18 @@ export default function MobileMapScreen() {
                     </View>
                   </View>
 
-                  {/* Menu Preview with Gated 1-Tap Add */}
+                  {/* Full store menu (scrollable) with gated 1-tap add */}
                   {spotDishes.length > 0 && (
                     <View className="my-2 pt-2.5 border-t border-gray-100">
                       <Text className="text-[11px] font-bold text-gray-500 mb-1.5">
-                        Menu Preview
+                        Menu
                       </Text>
-                      <View className="gap-1.5">
+                      <ScrollView
+                        nestedScrollEnabled
+                        showsVerticalScrollIndicator={true}
+                        style={{ maxHeight: 232 }}
+                      >
+                        <View className="gap-1.5 pr-1.5">
                         {spotDishes.map((dish) => (
                           <View
                             key={dish.id}
@@ -1145,7 +1138,8 @@ export default function MobileMapScreen() {
                             </Pressable>
                           </View>
                         ))}
-                      </View>
+                        </View>
+                      </ScrollView>
                     </View>
                   )}
 

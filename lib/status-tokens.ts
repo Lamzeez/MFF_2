@@ -268,6 +268,18 @@ export function getStoreApprovalTheme(status: string): StatusTheme {
   }
 }
 
+/**
+ * Courier applications use the same visual vocabulary as store applications so
+ * the System Admin never has to relearn a second badge language.
+ */
+export function getRiderApprovalTheme(status: string): StatusTheme {
+  const theme = getStoreApprovalTheme(status);
+  return {
+    ...theme,
+    summary: theme.summary.replace(/^Store/, "Courier"),
+  };
+}
+
 export function getUserAccountStatusTheme(status: string): StatusTheme {
   const normalized = (status || "").toLowerCase().trim();
 

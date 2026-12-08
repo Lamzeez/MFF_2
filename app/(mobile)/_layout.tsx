@@ -37,6 +37,7 @@ export default function MobileGroupRootLayout() {
       <Stack.Screen name="auth/merchant-register" options={{ headerShown: false }} />
       <Stack.Screen name="auth/rider-login" options={{ headerShown: false }} />
       <Stack.Screen name="auth/rider-register" options={{ headerShown: false }} />
+      <Stack.Screen name="auth/rider-verification" options={{ headerShown: false }} />
     </Stack>
   );
 }

@@ -6,13 +6,17 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
 import { hasAdminApplicationRole } from "../../../services/auth";
 import {
+  fetchAdminRiderApplicationEvents,
   fetchAdminRiderApplicationsWithStatus,
+  fetchAdminStoreApplicationEvents,
   fetchAdminStoreApplicationsWithStatus,
   getRiderApplicationStatus,
   subscribeToAdminStores,
   subscribeToAdminUsers,
+  type RiderApplicationHistoryItem,
   type RiderApplicationItem,
   type StoreApplication,
+  type StoreApplicationHistoryItem,
 } from "../../../services/admin";
 import { isAdminNavItemActive } from "../../../lib/admin-report";
 import { canAccessSystemAdmin } from "../../../lib/platform-policy";
@@ -67,6 +71,8 @@ export default function SystemAdminLayout() {
   const [showNotificationsModal, setShowNotificationsModal] = useState<boolean>(false);
   const [pendingStores, setPendingStores] = useState<StoreApplication[]>([]);
   const [pendingRiders, setPendingRiders] = useState<RiderApplicationItem[]>([]);
+  const [storeApplicationEvents, setStoreApplicationEvents] = useState<StoreApplicationHistoryItem[]>([]);
+  const [riderApplicationEvents, setRiderApplicationEvents] = useState<RiderApplicationHistoryItem[]>([]);
   const [readNotifIds, setReadNotifIds] = useState<Record<string, true>>(() => {
     try {
       if (typeof window !== "undefined" && window.localStorage) {
@@ -93,19 +99,41 @@ export default function SystemAdminLayout() {
   const isAdminUnlocked =
     status === "authenticated" && !!identity && hasAdminApplicationRole(identity.roles);
 
+  // Show the login success modal once per actual sign-in. The central login
+  // sets this session-scoped flag only after a successful admin sign-in;
+  // persisted-session reloads never set it, so the modal does not repeat.
+  useEffect(() => {
+    if (!isAdminUnlocked) return;
+    try {
+      if (
+        typeof window !== "undefined" &&
+        window.sessionStorage?.getItem("mff_admin_login_success_pending")
+      ) {
+        window.sessionStorage.removeItem("mff_admin_login_success_pending");
+        setShowLoginSuccess(true);
+      }
+    } catch {}
+  }, [isAdminUnlocked]);
+
   const loadPendingApplications = useCallback(async () => {
     if (!isAdminUnlocked) {
       setPendingStores([]);
       setPendingRiders([]);
+      setStoreApplicationEvents([]);
+      setRiderApplicationEvents([]);
       return;
     }
     try {
-      const [storesRes, ridersRes] = await Promise.all([
+      const [storesRes, ridersRes, storeEventsRes, riderEventsRes] = await Promise.all([
         fetchAdminStoreApplicationsWithStatus(),
         fetchAdminRiderApplicationsWithStatus(),
+        fetchAdminStoreApplicationEvents(),
+        fetchAdminRiderApplicationEvents(),
       ]);
       setPendingStores(storesRes.data || []);
       setPendingRiders(ridersRes.data || []);
+      setStoreApplicationEvents(storeEventsRes);
+      setRiderApplicationEvents(riderEventsRes);
     } catch {
       // Non-blocking background notification refresh
     }
@@ -126,43 +154,181 @@ export default function SystemAdminLayout() {
     };
   }, [isAdminUnlocked, loadPendingApplications]);
 
+  // One notification per application-history version (v1, v2, v3, ...):
+  // entries accumulate and are never overwritten, and each carries a unique
+  // ID so read state is tracked per event, not per applicant. Applications
+  // with no history rows (submitted before history tracking existed) fall
+  // back to a single v1 item derived from their current status.
   const adminNotifications = useMemo(() => {
-    const storeNotifs = pendingStores.map((s) => {
-      const isPending = s.approval_status === "pending";
-      return {
-        id: `store-${s.id}`,
-        kind: "store" as const,
-        isPending,
-        title: isPending ? "New Store Application" : "Store Application",
-        message: isPending
-          ? `${s.name} (${s.owner_name || "Merchant"}) is ready for review.`
-          : `${s.name} (${s.owner_name || "Merchant"}) — ${s.approval_status}.`,
-        createdAt: s.created_at,
+    const storeById = new Map<string, StoreApplication>(
+      pendingStores.map((s) => [s.id, s] as [string, StoreApplication])
+    );
+    const riderById = new Map<string, RiderApplicationItem>(
+      pendingRiders.map((r) => [r.id, r] as [string, RiderApplicationItem])
+    );
+
+    const storeEventNotifs = storeApplicationEvents.flatMap((event) => {
+      const app = storeById.get(event.store_id);
+      if (!app) return [];
+      const label = `${app.name} (${app.owner_name || "Merchant"})`;
+      const titleByEvent: Record<string, string> = {
+        submitted: "New Store Application",
+        resubmitted: "Store Application Resubmitted",
+        revision_requested: "Store Application Revision Requested",
+        approved: "Store Application Approved",
+        rejected: "Store Application Rejected",
+        suspended: "Store Application Suspended",
+        reinstated: "Store Application Reinstated",
       };
+      const message =
+        event.event_type === "submitted"
+          ? `${label} is ready for review.`
+          : event.event_type === "resubmitted"
+            ? `${label} resubmitted changes and is ready for review.`
+            : event.event_type === "revision_requested"
+              ? event.note
+                ? `${label} — revision requested: ${event.note}`
+                : `${label} — revision requested.`
+              : `${label} — ${event.event_type}.`;
+      return [
+        {
+          id: `store-${event.store_id}-v${event.version_number}-${event.id}`,
+          entityId: event.store_id,
+          kind: "store" as const,
+          isPending:
+            app.approval_status === "pending" &&
+            (event.event_type === "submitted" || event.event_type === "resubmitted"),
+          title: `${titleByEvent[event.event_type] ?? "Store Application"} (v${event.version_number})`,
+          message,
+          createdAt: event.created_at,
+        },
+      ];
     });
-    const riderNotifs = pendingRiders.map((r) => {
-      const rStatus = getRiderApplicationStatus(r);
-      const isPending = rStatus === "pending";
-      return {
-        id: `rider-${r.id}`,
-        kind: "rider" as const,
-        isPending,
-        title: isPending ? "New Rider Application" : "Rider Application",
-        message: isPending
-          ? `${r.display_name || r.email || "Courier applicant"} is ready for review.`
-          : `${r.display_name || r.email || "Courier applicant"} — ${rStatus}.`,
-        createdAt: r.created_at,
+
+    const riderEventNotifs = riderApplicationEvents.flatMap((event) => {
+      const app = riderById.get(event.rider_id);
+      if (!app) return [];
+      const label = app.display_name || app.email || "Courier applicant";
+      const titleByEvent: Record<string, string> = {
+        submitted: "New Rider Application",
+        resubmitted: "Rider Application Resubmitted",
+        revision_requested: "Rider Application Revision Requested",
+        approved: "Rider Application Approved",
+        rejected: "Rider Application Rejected",
+        suspended: "Rider Application Suspended",
+        reinstated: "Rider Application Reinstated",
       };
+      const message =
+        event.event_type === "submitted"
+          ? `${label} is ready for review.`
+          : event.event_type === "resubmitted"
+            ? `${label} resubmitted changes and is ready for review.`
+            : event.event_type === "revision_requested"
+              ? event.note
+                ? `${label} — revision requested: ${event.note}`
+                : `${label} — revision requested.`
+              : `${label} — ${event.event_type}.`;
+      return [
+        {
+          id: `rider-${event.rider_id}-v${event.version_number}-${event.id}`,
+          entityId: event.rider_id,
+          kind: "rider" as const,
+          isPending:
+            getRiderApplicationStatus(app) === "pending" &&
+            (event.event_type === "submitted" || event.event_type === "resubmitted"),
+          title: `${titleByEvent[event.event_type] ?? "Rider Application"} (v${event.version_number})`,
+          message,
+          createdAt: event.created_at,
+        },
+      ];
     });
-    return [...storeNotifs, ...riderNotifs].sort(
+
+    const storeIdsWithEvents = new Set(storeApplicationEvents.map((e) => e.store_id));
+    const storeFallbackNotifs = pendingStores
+      .filter((s) => !storeIdsWithEvents.has(s.id))
+      .map((s) => {
+        const isPending = s.approval_status === "pending";
+        const resubmittedAt = s.last_resubmitted_at ?? null;
+        const isResubmitted = isPending && Boolean(resubmittedAt);
+        return {
+          id: `store-${s.id}-v1`,
+          entityId: s.id,
+          kind: "store" as const,
+          isPending,
+          title: `${
+            isResubmitted
+              ? "Store Application Resubmitted"
+              : isPending
+                ? "New Store Application"
+                : "Store Application"
+          } (v1)`,
+          message: isResubmitted
+            ? `${s.name} (${s.owner_name || "Merchant"}) resubmitted changes and is ready for review.`
+            : isPending
+              ? `${s.name} (${s.owner_name || "Merchant"}) is ready for review.`
+              : `${s.name} (${s.owner_name || "Merchant"}) — ${s.approval_status}.`,
+          createdAt: resubmittedAt ?? s.created_at,
+        };
+      });
+
+    const riderIdsWithEvents = new Set(riderApplicationEvents.map((e) => e.rider_id));
+    const riderFallbackNotifs = pendingRiders
+      .filter((r) => !riderIdsWithEvents.has(r.id))
+      .map((r) => {
+        const rStatus = getRiderApplicationStatus(r);
+        const isPending = rStatus === "pending";
+        const resubmittedAt = r.last_resubmitted_at ?? null;
+        const isResubmitted = isPending && Boolean(resubmittedAt);
+        return {
+          id: `rider-${r.id}-v1`,
+          entityId: r.id,
+          kind: "rider" as const,
+          isPending,
+          title: `${
+            isResubmitted
+              ? "Rider Application Resubmitted"
+              : isPending
+                ? "New Rider Application"
+                : "Rider Application"
+          } (v1)`,
+          message: isResubmitted
+            ? `${r.display_name || r.email || "Courier applicant"} resubmitted changes and is ready for review.`
+            : isPending
+              ? `${r.display_name || r.email || "Courier applicant"} is ready for review.`
+              : `${r.display_name || r.email || "Courier applicant"} — ${rStatus}.`,
+          createdAt: resubmittedAt ?? r.created_at,
+        };
+      });
+
+    return [...storeEventNotifs, ...riderEventNotifs, ...storeFallbackNotifs, ...riderFallbackNotifs].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [pendingStores, pendingRiders]);
+  }, [pendingStores, pendingRiders, storeApplicationEvents, riderApplicationEvents]);
 
   const unreadCount = useMemo(
     () => adminNotifications.filter((n) => n.isPending && !readNotifIds[n.id]).length,
     [adminNotifications, readNotifIds]
   );
+
+  const markAllNotifsRead = useCallback(() => {
+    setReadNotifIds((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const notif of adminNotifications) {
+        if (!next[notif.id]) {
+          next[notif.id] = true as const;
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      try {
+        if (typeof window !== "undefined" && window.localStorage) {
+          window.localStorage.setItem("mff_admin_read_notifs", JSON.stringify(next));
+        }
+      } catch {}
+      return next;
+    });
+  }, [adminNotifications]);
 
   const handleConfirmSignOut = () => {
     setShowLogoutConfirm(false);
@@ -391,6 +557,25 @@ export default function SystemAdminLayout() {
               </Pressable>
             </View>
 
+            {adminNotifications.length > 0 ? (
+              <View className="px-5 py-2.5 border-b border-gray-100 flex-row items-center shrink-0">
+                <Pressable
+                  onPress={markAllNotifsRead}
+                  disabled={unreadCount === 0}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: unreadCount === 0 }}
+                  accessibilityLabel="Mark all notifications as read"
+                >
+                  <Text
+                    className="text-xs font-semibold text-[#EA5410]"
+                    style={{ opacity: unreadCount === 0 ? 0.35 : 1 }}
+                  >
+                    Mark all as read
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+
             <ScrollView
               className="flex-1"
               contentContainerStyle={{ flexGrow: adminNotifications.length === 0 ? 1 : 0 }}
@@ -411,7 +596,11 @@ export default function SystemAdminLayout() {
                       onPress={() => {
                         markNotifRead(notif.id);
                         setShowNotificationsModal(false);
-                        router.push("/(web)/system-admin/approvals");
+                        router.push(
+                          notif.kind === "store"
+                            ? `/(web)/system-admin/approvals/${notif.entityId}`
+                            : `/(web)/system-admin/approvals/rider/${notif.entityId}`
+                        );
                       }}
                       className={`w-full px-5 py-3.5 border-b border-gray-100 flex-row items-start gap-3 cursor-pointer ${
                         isRead

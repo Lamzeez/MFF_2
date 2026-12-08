@@ -12,7 +12,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   fetchAdminStoreApplicationsWithStatus,
   fetchAdminRiderApplicationsWithStatus,
@@ -24,24 +24,22 @@ import {
   getRiderApplicationStatus as getEffectiveRiderStatus,
   type StoreApplication,
   type RiderApplicationItem,
-  type RiderApplicationDecision,
 } from "../../../../services/admin";
-import { getStoreApprovalTheme } from "../../../../lib/status-tokens";
+import { getStoreApprovalTheme, getRiderApprovalTheme } from "../../../../lib/status-tokens";
 import { NotificationBanner, type BannerMessage } from "../../../../components/ui/NotificationBanner";
 import { AdminConfirmModal } from "../../../../components/admin/AdminConfirmModal";
 import { ActionSuccessModal } from "../../../../components/ui/ActionSuccessModal";
 
 type ApprovalsConfirmAction =
   | {
-      scope: "rider";
-      rider: RiderApplicationItem;
-      decision: RiderApplicationDecision;
-      isRestore?: boolean;
-    }
-  | {
-      scope: "store";
       store: StoreApplication;
       kind: "approved" | "rejected" | "suspend" | "reinstate";
+      rider?: never;
+    }
+  | {
+      rider: RiderApplicationItem;
+      kind: "suspend" | "restore";
+      store?: never;
     };
 
 type StoreFilterTab = "pending" | "approved" | "suspended" | "rejected";
@@ -54,7 +52,10 @@ function getEffectiveStoreStatus(app: StoreApplication): StoreFilterTab {
 
 export default function ApprovalsPage() {
   const router = useRouter();
-  const [approvalScope, setApprovalScope] = useState<"stores" | "riders">("stores");
+  const { scope } = useLocalSearchParams<{ scope?: string }>();
+  const [approvalScope, setApprovalScope] = useState<"stores" | "riders">(
+    scope === "riders" ? "riders" : "stores"
+  );
   const [activeTab, setActiveTab] = useState<StoreFilterTab>("pending");
   const [riderFilterTab, setRiderFilterTab] = useState<RiderFilterTab>("pending");
   const [search, setSearch] = useState("");
@@ -97,55 +98,12 @@ export default function ApprovalsPage() {
     };
   }, []);
 
-  const handleRiderAction = async (
-    riderId: string,
-    decision: RiderApplicationDecision,
-    isRestore = false
-  ) => {
-    setProcessingId(riderId);
-    try {
-      const res = await reviewRiderApplication(riderId, decision, { isRestore });
-      if (res.success) {
-        setRiderApplications((prev) =>
-          prev.map((r) =>
-            r.id === riderId
-              ? {
-                  ...r,
-                  account_status: decision === "approved" ? "active" : "suspended",
-                  is_approved_rider: decision === "approved",
-                  rider_application_status: decision,
-                }
-              : r
-          )
-        );
-        setSuccessPrompt({
-          title:
-            decision === "approved"
-              ? isRestore
-                ? "Courier Restored"
-                : "Courier Approved"
-              : decision === "rejected"
-                ? "Courier Rejected"
-                : "Courier Suspended",
-          message:
-            decision === "approved"
-              ? isRestore
-                ? "Courier account restored and dispatch access activated."
-                : "Rider application approved and courier dispatch access activated."
-              : decision === "rejected"
-                ? "Rider application rejected. The rider will be notified when they sign in."
-                : "Rider account suspended from active delivery dispatches.",
-        });
-      } else {
-        setBanner({
-          type: "error",
-          message: `Failed to update rider: ${res.error || "Unknown error"}`,
-        });
-      }
-    } finally {
-      setProcessingId(null);
+  useEffect(() => {
+    if (scope === "riders") {
+      setApprovalScope("riders");
+      setSearch("");
     }
-  };
+  }, [scope]);
 
   const handleAction = async (id: string, action: "approved" | "rejected") => {
     setProcessingId(id);
@@ -211,16 +169,53 @@ export default function ApprovalsPage() {
     }
   };
 
+  const handleRiderAvailability = async (
+    rider: RiderApplicationItem,
+    kind: "suspend" | "restore"
+  ) => {
+    setProcessingId(rider.id);
+    try {
+      const decision = kind === "suspend" ? "suspended" : "approved";
+      const res = await reviewRiderApplication(rider.id, decision, {
+        isRestore: kind === "restore",
+      });
+      if (res.success) {
+        setRiderApplications((prev) =>
+          prev.map((r) =>
+            r.id === rider.id
+              ? {
+                  ...r,
+                  account_status: decision === "approved" ? "active" : "suspended",
+                  is_approved_rider: decision === "approved",
+                  rider_application_status: decision,
+                }
+              : r
+          )
+        );
+        setSuccessPrompt({
+          title: kind === "suspend" ? "Courier Suspended" : "Courier Restored",
+          message:
+            kind === "suspend"
+              ? "Rider account suspended from active delivery dispatches."
+              : "Courier account restored and dispatch access activated.",
+        });
+      } else {
+        setBanner({
+          type: "error",
+          message: `Failed to update rider: ${res.error || "Unknown error"}`,
+        });
+      }
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
   const runConfirmedApprovalAction = async () => {
     if (!confirmAction) return;
     setConfirmLoading(true);
     try {
-      if (confirmAction.scope === "rider") {
-        await handleRiderAction(
-          confirmAction.rider.id,
-          confirmAction.decision,
-          confirmAction.isRestore
-        );
+      if (confirmAction.rider) {
+        await handleRiderAvailability(confirmAction.rider, confirmAction.kind);
       } else if (confirmAction.kind === "approved" || confirmAction.kind === "rejected") {
         await handleAction(confirmAction.store.id, confirmAction.kind);
       } else {
@@ -458,16 +453,16 @@ export default function ApprovalsPage() {
               <Text className="flex-1 min-w-[220px] font-bold text-[11px] text-gray-400 uppercase tracking-wider">
                 Courier & Contact
               </Text>
-              <Text className="w-[200px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
+              <Text className="w-[220px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
                 Vehicle & Coverage
               </Text>
-              <Text className="w-[110px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
-                Dispatch Status
+              <Text className="w-[96px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
+                Status
               </Text>
-              <Text className="w-[110px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
-                Registered
+              <Text className="w-[92px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
+                Submitted
               </Text>
-              <Text className="w-[180px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider text-right">
+              <Text className="w-[115px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider text-right">
                 Actions
               </Text>
             </View>
@@ -489,15 +484,18 @@ export default function ApprovalsPage() {
             ) : (
               <View>
                 {filteredRiders.map((rider, index) => {
-                  const isProcessing = processingId === rider.id;
                   const isLast = index === filteredRiders.length - 1;
                   const riderStatus = getEffectiveRiderStatus(rider);
-                  const isActive = riderStatus === "approved";
+                  const statusTheme = getRiderApprovalTheme(riderStatus);
 
                   return (
-                    <View
+                    <Pressable
                       key={rider.id}
-                      className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-gray-50/70 transition-colors ${
+                      accessibilityLabel={`View ${rider.display_name} application`}
+                      onPress={() =>
+                        router.push(`/(web)/system-admin/approvals/rider/${rider.id}`)
+                      }
+                      className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-gray-50/70 transition-colors cursor-pointer ${
                         isLast ? "" : "border-b border-gray-100"
                       }`}
                     >
@@ -511,57 +509,32 @@ export default function ApprovalsPage() {
                             {rider.display_name}
                           </Text>
                           <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
-                            {rider.email}
-                          </Text>
-                          <Text className="text-[10px] text-gray-400 font-medium">
-                            {rider.phone_number || "No contact phone"}
+                            {rider.email || rider.phone_number || "No contact"}
                           </Text>
                         </View>
                       </View>
 
                       {/* Vehicle & Coverage */}
-                      <View className="w-full lg:w-[200px] lg:shrink-0 min-w-0">
+                      <View className="w-full lg:w-[220px] lg:shrink-0 min-w-0">
                         <Text className="text-gray-800 text-xs font-semibold" numberOfLines={1}>
-                          {rider.vehicle_info || "Motorcycle (Verified Delivery)"}
+                          {rider.vehicle_info || "Motorcycle"}
                         </Text>
                         <Text className="text-gray-500 text-[11px] mt-0.5" numberOfLines={1}>
-                          {rider.barangay || "Mati City Wide"}
+                          {rider.barangay || "Mati City"}
                         </Text>
                       </View>
 
-                      {/* Dispatch Status */}
-                      <View className="lg:w-[110px] lg:shrink-0">
-                        <View
-                          className={`self-start px-2.5 py-0.5 rounded-full ${
-                            riderStatus === "approved"
-                              ? "bg-emerald-100"
-                              : riderStatus === "pending"
-                                ? "bg-amber-100"
-                                : "bg-red-100"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[9px] font-bold uppercase tracking-wider ${
-                              riderStatus === "approved"
-                                ? "text-emerald-800"
-                                : riderStatus === "pending"
-                                  ? "text-amber-800"
-                                  : "text-red-800"
-                            }`}
-                          >
-                            {riderStatus === "approved"
-                              ? "Approved"
-                              : riderStatus === "pending"
-                                ? "Pending"
-                                : riderStatus === "rejected"
-                                  ? "Rejected"
-                                  : "Suspended"}
+                      {/* Status */}
+                      <View className="lg:w-[96px] lg:shrink-0">
+                        <View className={`self-start px-2.5 py-0.5 rounded-full ${statusTheme.badgeBg}`}>
+                          <Text className={`text-[9px] font-bold uppercase tracking-wider ${statusTheme.badgeText}`}>
+                            {statusTheme.label}
                           </Text>
                         </View>
                       </View>
 
-                      {/* Registered */}
-                      <Text className="lg:w-[110px] lg:shrink-0 text-gray-500 text-[11px] tabular-nums">
+                      {/* Submitted */}
+                      <Text className="lg:w-[92px] lg:shrink-0 text-gray-500 text-[11px] tabular-nums">
                         {new Date(rider.created_at).toLocaleDateString([], {
                           month: "short",
                           day: "numeric",
@@ -569,87 +542,46 @@ export default function ApprovalsPage() {
                         })}
                       </Text>
 
-                      {/* Credentials / Verification Documents */}
-                      <View className="w-full lg:w-[130px] lg:shrink-0 flex-row items-center gap-1.5 flex-wrap">
-                        {rider.license_document_url ? (
-                          <Pressable
-                            onPress={() => openExternalUrl(rider.license_document_url!)}
-                            className="px-2 py-0.5 bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-md cursor-pointer flex-row items-center gap-1"
-                          >
-                            <Ionicons name="document-text" size={11} color="#0284c7" />
-                            <Text className="text-[10px] font-bold text-sky-800">License (Front)</Text>
-                          </Pressable>
-                        ) : null}
-                        {rider.license_back_document_url ? (
-                          <Pressable
-                            onPress={() => openExternalUrl(rider.license_back_document_url!)}
-                            className="px-2 py-0.5 bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-md cursor-pointer flex-row items-center gap-1"
-                          >
-                            <Ionicons name="document-text" size={11} color="#0284c7" />
-                            <Text className="text-[10px] font-bold text-sky-800">License (Back)</Text>
-                          </Pressable>
-                        ) : null}
-                        {rider.vehicle_document_url ? (
-                          <Pressable
-                            onPress={() => openExternalUrl(rider.vehicle_document_url!)}
-                            className="px-2 py-0.5 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-md cursor-pointer flex-row items-center gap-1"
-                          >
-                            <Ionicons name="card" size={11} color="#4f46e5" />
-                            <Text className="text-[10px] font-bold text-indigo-800">OR/CR</Text>
-                          </Pressable>
-                        ) : null}
-                        {!rider.license_document_url &&
-                        !rider.license_back_document_url &&
-                        !rider.vehicle_document_url ? (
-                          <Text className="text-[10px] text-gray-400 italic">No files</Text>
-                        ) : null}
-                      </View>
-
                       {/* Actions */}
-                      <View className="w-full lg:w-[180px] lg:shrink-0 flex-row items-center gap-1.5 lg:justify-end">
-                        {isActive ? (
+                      <View className="w-full lg:w-[115px] lg:shrink-0 flex-row items-center gap-1.5 lg:justify-end">
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Review ${rider.display_name}`}
+                          onPress={(e) => {
+                            e.stopPropagation?.();
+                            router.push(`/(web)/system-admin/approvals/rider/${rider.id}`);
+                          }}
+                          className="h-8 px-2.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 flex-row items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Ionicons name="eye-outline" size={12} color="#374151" />
+                          <Text className="text-[11px] font-semibold text-gray-700">Review</Text>
+                        </Pressable>
+
+                        {riderStatus === "approved" && (
                           <Pressable
-                            disabled={isProcessing}
-                            onPress={() =>
-                              setConfirmAction({ scope: "rider", rider, decision: "suspended" })
-                            }
+                            onPress={(e) => {
+                              e.stopPropagation?.();
+                              setConfirmAction({ rider, kind: "suspend" });
+                            }}
                             className="h-8 px-3 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                           >
                             <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
                           </Pressable>
-                        ) : (
-                          <>
-                            <Pressable
-                              disabled={isProcessing}
-                              onPress={() =>
-                                setConfirmAction({
-                                  scope: "rider",
-                                  rider,
-                                  decision: "approved",
-                                  isRestore: riderStatus === "suspended",
-                                })
-                              }
-                              className="h-8 px-3 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors items-center justify-center shadow-2xs cursor-pointer"
-                            >
-                              <Text className="text-white font-bold text-[11px]">
-                                {riderStatus === "suspended" ? "Restore" : "Approve Courier"}
-                              </Text>
-                            </Pressable>
-                            {riderStatus === "pending" && (
-                              <Pressable
-                                disabled={isProcessing}
-                                onPress={() =>
-                                  setConfirmAction({ scope: "rider", rider, decision: "rejected" })
-                                }
-                                className="h-8 px-3 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
-                              >
-                                <Text className="text-red-700 font-bold text-[11px]">Reject</Text>
-                              </Pressable>
-                            )}
-                          </>
+                        )}
+
+                        {riderStatus === "suspended" && (
+                          <Pressable
+                            onPress={(e) => {
+                              e.stopPropagation?.();
+                              setConfirmAction({ rider, kind: "restore" });
+                            }}
+                            className="h-8 px-3 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
+                          >
+                            <Text className="text-emerald-700 font-bold text-[11px]">Restore</Text>
+                          </Pressable>
                         )}
                       </View>
-                    </View>
+                    </Pressable>
                   );
                 })}
               </View>
@@ -785,7 +717,7 @@ export default function ApprovalsPage() {
                         disabled={isProcessing}
                         onPress={(e) => {
                           e.stopPropagation?.();
-                          setConfirmAction({ scope: "store", store: app, kind: "suspend" });
+                          setConfirmAction({ store: app, kind: "suspend" });
                         }}
                         className="h-8 px-3 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                       >
@@ -798,7 +730,7 @@ export default function ApprovalsPage() {
                         disabled={isProcessing}
                         onPress={(e) => {
                           e.stopPropagation?.();
-                          setConfirmAction({ scope: "store", store: app, kind: "reinstate" });
+                          setConfirmAction({ store: app, kind: "reinstate" });
                         }}
                         className="h-8 px-3 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
                       >
@@ -1066,7 +998,6 @@ export default function ApprovalsPage() {
                               disabled={Boolean(processingId)}
                               onPress={() =>
                                 setConfirmAction({
-                                  scope: "store",
                                   store: reviewCandidate,
                                   kind: "approved",
                                 })
@@ -1084,7 +1015,6 @@ export default function ApprovalsPage() {
                               disabled={Boolean(processingId)}
                               onPress={() =>
                                 setConfirmAction({
-                                  scope: "store",
                                   store: reviewCandidate,
                                   kind: "rejected",
                                 })
@@ -1107,7 +1037,7 @@ export default function ApprovalsPage() {
                             onPress={() => {
                               const target = reviewCandidate;
                               setReviewCandidate(null);
-                              setConfirmAction({ scope: "store", store: target, kind: "suspend" });
+                              setConfirmAction({ store: target, kind: "suspend" });
                             }}
                             className="px-4 py-2 rounded-lg bg-amber-50 border border-amber-200 hover:bg-amber-100 flex-row items-center gap-1.5 cursor-pointer"
                           >
@@ -1121,7 +1051,6 @@ export default function ApprovalsPage() {
                             disabled={Boolean(processingId)}
                             onPress={() =>
                               setConfirmAction({
-                                scope: "store",
                                 store: reviewCandidate,
                                 kind: "reinstate",
                               })
@@ -1142,7 +1071,6 @@ export default function ApprovalsPage() {
                             disabled={Boolean(processingId)}
                             onPress={() =>
                               setConfirmAction({
-                                scope: "store",
                                 store: reviewCandidate,
                                 kind: "approved",
                               })
@@ -1170,14 +1098,10 @@ export default function ApprovalsPage() {
       <AdminConfirmModal
         visible={Boolean(confirmAction)}
         title={
-          confirmAction?.scope === "rider"
-            ? confirmAction.decision === "approved"
-              ? confirmAction.isRestore
-                ? "Restore Courier"
-                : "Approve Courier"
-              : confirmAction.decision === "rejected"
-                ? "Reject Courier"
-                : "Suspend Courier"
+          confirmAction?.rider
+            ? confirmAction.kind === "suspend"
+              ? "Suspend Courier"
+              : "Restore Courier"
             : confirmAction?.kind === "approved"
               ? "Approve Store"
               : confirmAction?.kind === "rejected"
@@ -1187,31 +1111,23 @@ export default function ApprovalsPage() {
                   : "Restore Store"
         }
         message={
-          confirmAction?.scope === "rider"
-            ? confirmAction.decision === "approved"
-              ? confirmAction.isRestore
-                ? `Restore ${confirmAction.rider.display_name || "this courier"} and grant delivery dispatch access again?`
-                : `Approve ${confirmAction.rider.display_name || "this courier"} and grant delivery dispatch access?`
-              : confirmAction.decision === "rejected"
-                ? `Reject ${confirmAction.rider.display_name || "this courier"}'s application?`
-                : `Suspend ${confirmAction.rider.display_name || "this courier"} from active deliveries?`
+          confirmAction?.rider
+            ? confirmAction.kind === "suspend"
+              ? `Suspend ${confirmAction.rider.display_name || "this courier"} from active deliveries?`
+              : `Restore ${confirmAction.rider.display_name || "this courier"} and grant delivery dispatch access again?`
             : confirmAction?.kind === "approved"
-              ? `Approve ${confirmAction.store.name} for customer discovery and merchant dashboard access?`
+              ? `Approve ${confirmAction?.store?.name || "this store"} for customer discovery and merchant dashboard access?`
               : confirmAction?.kind === "rejected"
-                ? `Reject ${confirmAction.store.name}'s application?`
+                ? `Reject ${confirmAction?.store?.name || "this store"}'s application?`
                 : confirmAction?.kind === "suspend"
-                  ? `Suspend ${confirmAction.store.name} from public discovery until restored?`
-                  : `Restore ${confirmAction?.store.name || "this store"} to active operations?`
+                  ? `Suspend ${confirmAction?.store?.name || "this store"} from public discovery until restored?`
+                  : `Restore ${confirmAction?.store?.name || "this store"} to active operations?`
         }
         confirmLabel={
-          confirmAction?.scope === "rider"
-            ? confirmAction.decision === "approved"
-              ? confirmAction.isRestore
-                ? "Restore"
-                : "Approve"
-              : confirmAction.decision === "rejected"
-                ? "Reject"
-                : "Suspend"
+          confirmAction?.rider
+            ? confirmAction.kind === "suspend"
+              ? "Suspend"
+              : "Restore"
             : confirmAction?.kind === "approved"
               ? "Approve"
               : confirmAction?.kind === "rejected"
@@ -1221,11 +1137,11 @@ export default function ApprovalsPage() {
                   : "Restore"
         }
         tone={
-          (confirmAction?.scope === "rider" && confirmAction.decision === "rejected") ||
-          (confirmAction?.scope === "store" && confirmAction.kind === "rejected")
+          (confirmAction?.rider && confirmAction.kind === "suspend") ||
+          (confirmAction?.store && confirmAction.kind === "rejected")
             ? "danger"
-            : (confirmAction?.scope === "rider" && confirmAction.decision === "approved") ||
-                (confirmAction?.scope === "store" &&
+            : (confirmAction?.rider && confirmAction.kind === "restore") ||
+                (confirmAction?.store &&
                   (confirmAction.kind === "approved" || confirmAction.kind === "reinstate"))
               ? "success"
               : "primary"

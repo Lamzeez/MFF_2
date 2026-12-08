@@ -1,10 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Image,
-  Linking,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -26,11 +23,17 @@ import {
 } from "../../../../services/admin";
 import { getStoreApprovalTheme } from "../../../../lib/status-tokens";
 import {
-  NotificationBanner,
   type BannerMessage,
 } from "../../../../components/ui/NotificationBanner";
 import { AdminConfirmModal } from "../../../../components/admin/AdminConfirmModal";
 import { ActionSuccessModal } from "../../../../components/ui/ActionSuccessModal";
+import {
+  openExternalUrl,
+  ReviewDocumentPanel,
+  ReviewMetaColumn,
+  ReviewMetaContainer,
+  ReviewPage,
+} from "../../../../components/admin/ApplicationReviewShell";
 
 type StoreReviewConfirmKind = "approved" | "rejected" | "suspend" | "reinstate";
 
@@ -126,14 +129,6 @@ export default function StoreApplicationReviewPage() {
       unsub();
     };
   }, [loadStore]);
-
-  const openExternalUrl = (url: string) => {
-    if (Platform.OS === "web" && typeof window !== "undefined") {
-      window.open(url, "_blank", "noopener,noreferrer");
-      return;
-    }
-    void Linking.openURL(url);
-  };
 
   const handleConfirmDecision = async () => {
     if (!store || !confirmKind) return;
@@ -277,134 +272,101 @@ export default function StoreApplicationReviewPage() {
             };
 
   return (
-    <ScrollView
-      ref={scrollViewRef}
-      className="flex-1 bg-[#F8FAFC]"
-      contentContainerStyle={{ paddingBottom: 48 }}
-    >
-      <View className="w-full max-w-[1160px] self-center px-5 lg:px-8 pt-6">
-        {banner && (
-          <View className="mb-4">
-            <NotificationBanner banner={banner} onDismiss={() => setBanner(null)} />
-          </View>
-        )}
-
-        <Pressable
-          onPress={() => router.push("/(web)/system-admin/approvals")}
-          className="self-start flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 mb-3 shadow-2xs cursor-pointer"
-        >
-          <Ionicons name="arrow-back" size={14} color="#374151" />
-          <Text className="text-xs font-semibold text-gray-700">
-            Back to Applications
-          </Text>
-        </Pressable>
-
-        {/* Top Navigation & Action Bar */}
-        <View className="bg-white border border-gray-200/90 rounded-2xl p-5 mb-5 shadow-2xs">
-          <View className="flex-row flex-wrap items-center justify-between gap-4">
-            <View className="flex-1 min-w-[240px]">
-              <View className="flex-row flex-wrap items-center gap-2.5">
-                <Text className="text-xl font-bold text-gray-900">
-                  {displayName}
-                </Text>
-                <View className={`px-2.5 py-0.5 rounded-full ${statusTheme.badgeBg}`}>
-                  <Text
-                    className={`text-[10px] font-bold uppercase tracking-wider ${statusTheme.badgeText}`}
-                  >
-                    {statusTheme.label}
-                  </Text>
-                </View>
-              </View>
-
-              <Text className="text-xs text-gray-500 mt-1">
-                {store.slug} • Submitted{" "}
-                {new Date(store.created_at).toLocaleString([], {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </Text>
-            </View>
-
-            <View className="flex-row flex-wrap items-center gap-2">
-              {!isViewingPastSubmission && effectiveStatus === "pending" && (
-                <>
-                  <Pressable
-                    disabled={processing}
-                    onPress={() => setConfirmKind("approved")}
-                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 items-center justify-center shadow-2xs cursor-pointer"
-                  >
-                    <Text className="text-xs font-bold text-white">
-                      Approve Application
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    disabled={processing}
-                    onPress={() => {
-                      setRevisionError(null);
-                      setRevisionInput(revisionMeta.revision_note || "");
-                      setShowRevisionModal(true);
-                    }}
-                    className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 items-center justify-center cursor-pointer"
-                  >
-                    <Text className="text-xs font-bold text-amber-800">
-                      Request Revision
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    disabled={processing}
-                    onPress={() => setConfirmKind("rejected")}
-                    className="px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 hover:bg-red-100 items-center justify-center cursor-pointer"
-                  >
-                    <Text className="text-xs font-bold text-red-700">
-                      Reject Application
-                    </Text>
-                  </Pressable>
-                </>
-              )}
-
-              {!isViewingPastSubmission && effectiveStatus === "approved" && (
-                <Pressable
-                  disabled={processing}
-                  onPress={() => setConfirmKind("suspend")}
-                  className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 items-center justify-center cursor-pointer"
-                >
-                  <Text className="text-xs font-bold text-amber-800">
-                    Suspend Store
-                  </Text>
-                </Pressable>
-              )}
-
-              {!isViewingPastSubmission && effectiveStatus === "suspended" && (
-                <Pressable
-                  disabled={processing}
-                  onPress={() => setConfirmKind("reinstate")}
-                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 items-center justify-center shadow-2xs cursor-pointer"
-                >
-                  <Text className="text-xs font-bold text-white">
-                    Reinstate Store
-                  </Text>
-                </Pressable>
-              )}
-
-              {!isViewingPastSubmission && effectiveStatus === "rejected" && (
+    <ReviewPage
+      onBack={() => router.push("/(web)/system-admin/approvals")}
+      scrollRef={scrollViewRef}
+      banner={banner}
+      onDismissBanner={() => setBanner(null)}
+      header={{
+        title: displayName,
+        subtitle: `${store.slug} • Submitted ${new Date(
+          store.created_at
+        ).toLocaleString([], {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        })}`,
+        status: statusTheme,
+        actions: (
+          <>
+            {!isViewingPastSubmission && effectiveStatus === "pending" && (
+              <>
                 <Pressable
                   disabled={processing}
                   onPress={() => setConfirmKind("approved")}
                   className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 items-center justify-center shadow-2xs cursor-pointer"
                 >
                   <Text className="text-xs font-bold text-white">
-                    Approve Instead
+                    Approve Application
                   </Text>
                 </Pressable>
-              )}
-            </View>
-          </View>
-        </View>
+                <Pressable
+                  disabled={processing}
+                  onPress={() => {
+                    setRevisionError(null);
+                    setRevisionInput(revisionMeta.revision_note || "");
+                    setShowRevisionModal(true);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 items-center justify-center cursor-pointer"
+                >
+                  <Text className="text-xs font-bold text-amber-800">
+                    Request Revision
+                  </Text>
+                </Pressable>
+                <Pressable
+                  disabled={processing}
+                  onPress={() => setConfirmKind("rejected")}
+                  className="px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 hover:bg-red-100 items-center justify-center cursor-pointer"
+                >
+                  <Text className="text-xs font-bold text-red-700">
+                    Reject Application
+                  </Text>
+                </Pressable>
+              </>
+            )}
 
-        {isViewingPastSubmission && selectedSnapshotEntry && (
+            {!isViewingPastSubmission && effectiveStatus === "approved" && (
+              <Pressable
+                disabled={processing}
+                onPress={() => setConfirmKind("suspend")}
+                className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 items-center justify-center cursor-pointer"
+              >
+                <Text className="text-xs font-bold text-amber-800">
+                  Suspend Store
+                </Text>
+              </Pressable>
+            )}
+
+            {!isViewingPastSubmission && effectiveStatus === "suspended" && (
+              <Pressable
+                disabled={processing}
+                onPress={() => setConfirmKind("reinstate")}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 items-center justify-center shadow-2xs cursor-pointer"
+              >
+                <Text className="text-xs font-bold text-white">
+                  Reinstate Store
+                </Text>
+              </Pressable>
+            )}
+
+            {!isViewingPastSubmission && effectiveStatus === "rejected" && (
+              <Pressable
+                disabled={processing}
+                onPress={() => setConfirmKind("approved")}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 items-center justify-center shadow-2xs cursor-pointer"
+              >
+                <Text className="text-xs font-bold text-white">
+                  Approve Instead
+                </Text>
+              </Pressable>
+            )}
+          </>
+        ),
+      }}
+      headerNote={
+        isViewingPastSubmission && selectedSnapshotEntry ? (
           <View className="mb-4 px-1 flex-row flex-wrap items-center justify-between gap-2">
             <View className="flex-row items-center gap-1.5 flex-1 min-w-[220px]">
               <Ionicons name="information-circle-outline" size={14} color="#4338CA" />
@@ -432,7 +394,9 @@ export default function StoreApplicationReviewPage() {
               </Text>
             </Pressable>
           </View>
-        )}
+        ) : null
+      }
+    >
 
         {!isViewingPastSubmission &&
         effectiveStatus === "pending" &&
@@ -452,99 +416,41 @@ export default function StoreApplicationReviewPage() {
 
         {/* Side-by-Side Document & Storefront Photos */}
         <View className="flex-col lg:flex-row gap-5 mb-5">
-          {/* Business Permit (Required) */}
-          <View className="flex-1 bg-white border border-gray-200/90 rounded-2xl p-5 shadow-2xs">
-            <View className="flex-row items-center justify-between mb-3">
-              <View className="flex-row items-center gap-2">
-                <Ionicons name="document-text-outline" size={16} color="#EA5410" />
-                <Text className="text-xs font-bold text-gray-800 uppercase tracking-wider">
-                  Business Permit (Required)
-                </Text>
-              </View>
-              {displayPermitUrl ? (
-                <Pressable
-                  onPress={() => openExternalUrl(displayPermitUrl)}
-                  className="flex-row items-center gap-1 cursor-pointer"
-                >
-                  <Text className="text-xs font-semibold text-[#EA5410] hover:underline">
-                    Open Full Image
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            {displayPermitUrl ? (
-              <View className="w-full h-72 rounded-xl border border-gray-200 bg-gray-50 overflow-hidden items-center justify-center">
-                <Image
-                  source={{ uri: displayPermitUrl }}
-                  style={{ width: "100%", height: "100%" }}
-                  resizeMode="contain"
-                  accessibilityLabel={`${displayName} Business Permit`}
-                />
-              </View>
-            ) : (
-              <View className="w-full h-72 rounded-xl border border-dashed border-gray-200 bg-gray-50 items-center justify-center px-4">
-                <Ionicons name="document-outline" size={28} color="#9CA3AF" />
-                <Text className="text-xs font-semibold text-gray-600 mt-2">
-                  No Business Permit attached
-                </Text>
-              </View>
-            )}
-          </View>
-
-          {/* Storefront Photo (Optional / Cover Photo Preview) */}
-          <View className="flex-1 bg-white border border-gray-200/90 rounded-2xl p-5 shadow-2xs">
-            <View className="flex-row items-center justify-between mb-3">
-              <View className="flex-row items-center gap-2">
-                <Ionicons name="storefront-outline" size={16} color="#059669" />
-                <Text className="text-xs font-bold text-gray-800 uppercase tracking-wider">
-                  Storefront Photo (Optional)
-                </Text>
-              </View>
-              {displayCoverUrl ? (
-                <Pressable
-                  onPress={() => openExternalUrl(displayCoverUrl)}
-                  className="flex-row items-center gap-1 cursor-pointer"
-                >
-                  <Text className="text-xs font-semibold text-[#EA5410] hover:underline">
-                    Open Full Image
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            {displayCoverUrl ? (
-              <View className="w-full h-72 rounded-xl border border-gray-200 bg-gray-50 overflow-hidden items-center justify-center">
-                <Image
-                  source={{ uri: displayCoverUrl }}
-                  style={{ width: "100%", height: "100%" }}
-                  resizeMode="cover"
-                  accessibilityLabel={`${displayName} Storefront Photo`}
-                />
-              </View>
-            ) : (
-              <View className="w-full h-72 rounded-xl border border-dashed border-gray-200 bg-gray-50 items-center justify-center px-4">
-                <Ionicons name="image-outline" size={28} color="#9CA3AF" />
-                <Text className="text-xs font-semibold text-gray-600 mt-2">
-                  No storefront photo uploaded
-                </Text>
-                <Text className="text-[11px] text-gray-400 text-center mt-0.5">
-                  This field is optional during registration.
-                </Text>
-              </View>
-            )}
-          </View>
+          <ReviewDocumentPanel
+            label="Business Permit (Required)"
+            icon="document-text-outline"
+            iconColor="#EA5410"
+            url={displayPermitUrl}
+            emptyTitle="No Business Permit attached"
+            resizeMode="contain"
+            accessibilityLabel={`${displayName} Business Permit`}
+          />
+          <ReviewDocumentPanel
+            label="Storefront Photo (Optional)"
+            icon="storefront-outline"
+            iconColor="#059669"
+            url={displayCoverUrl}
+            emptyTitle="No storefront photo uploaded"
+            emptyHint="This field is optional during registration."
+            resizeMode="cover"
+            accessibilityLabel={`${displayName} Storefront Photo`}
+          />
         </View>
 
         {/* Balanced 2-Column Metadata Grid */}
-        {/* Single Container for Store Details */}
-        <View className="bg-white border border-gray-200/90 rounded-2xl p-6 shadow-2xs mb-5">
-          <View className="flex-col lg:flex-row gap-6">
-            {/* Store Information */}
-            <View className="flex-1 gap-4">
-              <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-                Store Information
+        <ReviewMetaContainer
+          footer={
+            <View className="border-t border-gray-100 pt-5 mt-5">
+              <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">
+                Store Description & Specialty
               </Text>
+              <Text className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">
+                {displayDescription || "No description provided."}
+              </Text>
+            </View>
+          }
+        >
+          <ReviewMetaColumn title="Store Information">
 
               <View>
                 <Text className="text-[10px] font-semibold text-gray-400 uppercase">
@@ -581,13 +487,9 @@ export default function StoreApplicationReviewPage() {
                   {displayHours || "Not specified"}
                 </Text>
               </View>
-            </View>
+          </ReviewMetaColumn>
 
-            {/* Owner & Location Verification */}
-            <View className="flex-1 gap-4 lg:border-l lg:border-gray-100 lg:pl-6 pt-4 lg:pt-0 border-t lg:border-t-0 border-gray-100">
-              <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-                Owner & Location Verification
-              </Text>
+          <ReviewMetaColumn title="Owner & Location Verification" divided>
 
               <View>
                 <Text className="text-[10px] font-semibold text-gray-400 uppercase">
@@ -644,19 +546,8 @@ export default function StoreApplicationReviewPage() {
                   </Text>
                 )}
               </View>
-            </View>
-          </View>
-
-          {/* Store Description & Specialty */}
-          <View className="border-t border-gray-100 pt-5 mt-5">
-            <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">
-              Store Description & Specialty
-            </Text>
-            <Text className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">
-              {displayDescription || "No description provided."}
-            </Text>
-          </View>
-        </View>
+          </ReviewMetaColumn>
+        </ReviewMetaContainer>
 
         {/* Application History & Audit Log */}
         {(() => {
@@ -807,7 +698,6 @@ export default function StoreApplicationReviewPage() {
             </View>
           );
         })()}
-      </View>
 
       <Modal
         visible={showRevisionModal}
@@ -968,6 +858,6 @@ export default function StoreApplicationReviewPage() {
         message={successPrompt?.message || ""}
         onClose={() => setSuccessPrompt(null)}
       />
-    </ScrollView>
+    </ReviewPage>
   );
 }

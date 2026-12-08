@@ -71,7 +71,7 @@ function getLogoutRedirectHref(): string {
 function shouldRedirectLoggedInRoute(
   activeScope: AuthPortalScope,
   pathname: string,
-  isMerchantResubmit = false
+  isResubmit = false
 ): boolean {
   // The centralized login page owns its own post-auth navigation (including the
   // merchant pending-verification branch), so the global guard never races it.
@@ -82,7 +82,14 @@ function shouldRedirectLoggedInRoute(
     if (
       activeScope === "merchant" &&
       (pathname === "/auth/verification" ||
-        (pathname === "/auth/store-register" && isMerchantResubmit))
+        (pathname === "/auth/store-register" && isResubmit))
+    ) {
+      return false;
+    }
+    if (
+      activeScope === "rider" &&
+      (pathname === "/auth/rider-verification" ||
+        (pathname === "/auth/rider-register" && isResubmit))
     ) {
       return false;
     }
@@ -112,7 +119,7 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useGlobalSearchParams<{ mode?: string }>();
-  const isMerchantResubmit =
+  const isResubmit =
     (Array.isArray(searchParams.mode) ? searchParams.mode[0] : searchParams.mode) ===
     "resubmit";
   const { activeScope, homeHref, signOutActive } = useActivePortalSession();
@@ -164,10 +171,10 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
   // 1. Single-session route locking: keep logged-in users out of Welcome, Login/Register, and other portals
   useEffect(() => {
     if (!activeScope || !homeHref || !pathname) return;
-    if (shouldRedirectLoggedInRoute(activeScope, pathname, isMerchantResubmit)) {
+    if (shouldRedirectLoggedInRoute(activeScope, pathname, isResubmit)) {
       router.replace(homeHref as any);
     }
-  }, [activeScope, homeHref, pathname, isMerchantResubmit, router]);
+  }, [activeScope, homeHref, pathname, isResubmit, router]);
 
   // 2. Mobile hardware Back button: exit app from root portal screens instead of returning to Welcome/Login
   useEffect(() => {

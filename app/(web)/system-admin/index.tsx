@@ -443,7 +443,9 @@ export default function SystemAdminDashboard() {
                 return (
                   <Pressable
                     key={`rider-${rider.id}`}
-                    onPress={() => router.push("/(web)/system-admin/approvals")}
+                    onPress={() =>
+                      router.push(`/(web)/system-admin/approvals/rider/${rider.id}`)
+                    }
                     className="px-5 py-3.5 border-b border-gray-100 flex-col lg:flex-row items-start lg:items-center justify-between hover:bg-gray-50/70 transition-colors gap-2.5 cursor-pointer"
                   >
                     <View className="flex-1 pr-2">

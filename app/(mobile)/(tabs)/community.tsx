@@ -1090,7 +1090,7 @@ export default function MobileCommunityScreen() {
               >
                 Mati FoodFinder
               </Text>
-              <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">Community</Text>
+              <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5" numberOfLines={1}>See what Mati is eating.</Text>
             </View>
           </View>
 

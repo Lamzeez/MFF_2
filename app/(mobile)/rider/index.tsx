@@ -1007,8 +1007,14 @@ export default function MobileRiderMode() {
     return <Redirect href="/portal" />;
   }
 
-  if (!identity || !identity.roles.includes("rider")) {
+  if (!identity) {
     return <Redirect href="/login" />;
+  }
+
+  if (!identity.roles.includes("rider")) {
+    // A pending/revision courier holds a rider-scope session without the rider
+    // role yet. Send them to the application timeline, not the dispatch board.
+    return <Redirect href="/(mobile)/auth/rider-verification" />;
   }
 
   const riderCode = identity.id ? `M-${identity.id.slice(0, 4).toUpperCase()}` : "ACTIVE";

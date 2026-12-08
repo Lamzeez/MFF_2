@@ -42,6 +42,7 @@ export interface StoreApplication {
   owner_name?: string | null;
   owner_email?: string | null;
   owner_phone?: string | null;
+  last_resubmitted_at?: string | null;
 }
 
 export interface StoreMetrics {
@@ -245,7 +246,7 @@ export async function fetchAdminStoreApplicationsWithStatus(): Promise<{
     const fallback = await supabase
       .from("stores")
       .select(
-        "id, name, slug, categories, address_text, barangay, approval_status, archived_at, created_at, public_phone, description, operating_hours, verification_document_url, cover_image_url"
+        "id, name, slug, categories, address_text, barangay, approval_status, archived_at, created_at, public_phone, description, operating_hours, verification_document_url, cover_image_url, last_resubmitted_at"
       )
       .order("created_at", { ascending: false });
 
@@ -428,6 +429,24 @@ export async function fetchStoreApplicationHistory(
       "id, store_id, version_number, event_type, actor_user_id, actor_role, note, snapshot, created_at"
     )
     .eq("store_id", storeId)
+    .order("created_at", { ascending: false });
+
+  if (error || !Array.isArray(data)) {
+    return [];
+  }
+  return data as unknown as StoreApplicationHistoryItem[];
+}
+
+/**
+ * Fetch every store application history event (all stores, newest first) so
+ * the System Admin notification bell can list one unique notification per
+ * application version instead of overwriting a single item per store.
+ */
+export async function fetchAdminStoreApplicationEvents(): Promise<StoreApplicationHistoryItem[]> {
+  const supabase = getSupabaseClient("admin");
+  const { data, error } = await supabase
+    .from("store_application_history" as never)
+    .select("id, store_id, version_number, event_type, actor_user_id, actor_role, note, created_at")
     .order("created_at", { ascending: false });
 
   if (error || !Array.isArray(data)) {
@@ -733,10 +752,15 @@ export interface RiderApplicationItem {
   is_approved_rider: boolean;
   vehicle_info?: string;
   barangay?: string;
+  license_number?: string;
+  license_expiry?: string;
   license_document_url?: string;
   license_back_document_url?: string;
   vehicle_document_url?: string;
   rider_application_status?: "pending" | "approved" | "suspended" | "rejected" | string | null;
+  revision_note?: string | null;
+  revision_requested_at?: string | null;
+  last_resubmitted_at?: string | null;
 }
 
 export type RiderApplicationStatus = "pending" | "approved" | "suspended" | "rejected";
@@ -794,6 +818,9 @@ export async function fetchAdminRiderApplicationsWithStatus(): Promise<{
         (u.rider_application_status as RiderApplicationStatus | null | undefined) ?? null,
       license_number: u.license_number || "",
       license_expiry: u.license_expiry || "",
+      revision_note: u.revision_note ?? null,
+      revision_requested_at: u.revision_requested_at ?? null,
+      last_resubmitted_at: u.last_resubmitted_at ?? null,
     }));
 
     return { data: riderItems };
@@ -848,6 +875,101 @@ export async function setRiderApproval(
 }
 
 /**
+ * Ask a courier applicant to update part of their application before it can be
+ * approved. Mirrors `requestStoreRevision`; the note is stored in the rider's
+ * auth metadata and an immutable history entry is recorded server-side.
+ */
+export async function requestRiderRevision(
+  riderId: string,
+  note: string
+): Promise<void> {
+  const supabase = getSupabaseClient("admin");
+  const { error } = await supabase.rpc(
+    "admin_request_rider_revision" as never,
+    {
+      target_user: riderId,
+      p_note: note.trim(),
+    } as never
+  );
+  if (error) {
+    throw new Error(error.message || "Could not request courier revision.");
+  }
+}
+
+export interface RiderApplicationSnapshot {
+  display_name?: string;
+  email?: string;
+  phone_number?: string;
+  account_status?: string;
+  default_barangay?: string | null;
+  vehicle_info?: string;
+  barangay?: string;
+  license_number?: string;
+  license_expiry?: string;
+  license_document_url?: string;
+  license_back_document_url?: string;
+  vehicle_document_url?: string;
+  rider_application_status?: string;
+  revision_note?: string | null;
+  revision_requested_at?: string | null;
+}
+
+export interface RiderApplicationHistoryItem {
+  id: string;
+  rider_id: string;
+  version_number: number;
+  event_type:
+    | "submitted"
+    | "revision_requested"
+    | "resubmitted"
+    | "approved"
+    | "rejected"
+    | "suspended"
+    | "reinstated";
+  actor_user_id: string | null;
+  actor_role: "rider" | "admin" | "system";
+  note: string | null;
+  snapshot: RiderApplicationSnapshot;
+  created_at: string;
+}
+
+export async function fetchRiderApplicationHistory(
+  riderId: string
+): Promise<RiderApplicationHistoryItem[]> {
+  const supabase = getSupabaseClient("admin");
+  const { data, error } = await supabase
+    .from("rider_application_history" as never)
+    .select(
+      "id, rider_id, version_number, event_type, actor_user_id, actor_role, note, snapshot, created_at"
+    )
+    .eq("rider_id", riderId)
+    .order("created_at", { ascending: false });
+
+  if (error || !Array.isArray(data)) {
+    return [];
+  }
+  return data as unknown as RiderApplicationHistoryItem[];
+}
+
+/**
+ * Fetch every rider application history event (all couriers, newest first)
+ * so the System Admin notification bell can list one unique notification
+ * per application version instead of overwriting a single item per rider.
+ */
+export async function fetchAdminRiderApplicationEvents(): Promise<RiderApplicationHistoryItem[]> {
+  const supabase = getSupabaseClient("admin");
+  const { data, error } = await supabase
+    .from("rider_application_history" as never)
+    .select("id, rider_id, version_number, event_type, actor_user_id, actor_role, note, created_at")
+    .order("created_at", { ascending: false });
+
+  if (error || !Array.isArray(data)) {
+    return [];
+  }
+  return data as unknown as RiderApplicationHistoryItem[];
+}
+
+/**
  * Subscribe to store application / status changes for System Admin
  */
 export function subscribeToAdminStores(onChange: () => void): () => void {
@@ -895,7 +1017,18 @@ export function subscribeToAdminUsers(onChange: () => void): () => void {
       {
         event: "*",
         schema: "public",
-        table: "platform_roles",
+        table: "rider_application_history",
+      },
+      () => {
+        onChange();
+      }
+    )
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "store_application_history",
       },
       () => {
         onChange();

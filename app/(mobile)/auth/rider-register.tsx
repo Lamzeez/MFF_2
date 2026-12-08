@@ -14,7 +14,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { Link, useRouter } from "expo-router";
+import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { BarangayAutofillInput } from "../../../components/ui/BarangayAutofillInput";
 import { useSession } from "../../../context/SessionContext";
 import { authMessage } from "../../../services/auth";
@@ -28,6 +28,11 @@ import {
   SelectedMerchantImageAsset,
 } from "../../../components/merchant/ImageUploadDropzone";
 import { uploadCourierDocument } from "../../../services/storage";
+import {
+  fetchOwnRiderApplication,
+  resubmitRiderApplication,
+  splitRiderVehicleInfo,
+} from "../../../services/rider-registration";
 import { evaluateMerchantPassword } from "../../../services/merchant-registration";
 import { TermsModal } from "../../../components/ui/TermsModal";
 import { EmailAlreadyRegisteredModal } from "../../../components/ui/EmailAlreadyRegisteredModal";
@@ -57,7 +62,11 @@ interface PromptModalState {
 export default function RiderRegisterScreen() {
   const { width, height: windowHeight } = useWindowDimensions();
   const router = useRouter();
-  const { signUp, verifyCode, resendConfirmation } = useSession("rider");
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const { signUp, verifyCode, resendConfirmation, identity, status } = useSession("rider");
+  const isResubmitRequest = params.mode === "resubmit";
+  const isResubmitMode =
+    isResubmitRequest && status === "authenticated" && Boolean(identity?.id);
   const [step, setStep] = useState<"form" | "otp">("form");
   const [otpCode, setOtpCode] = useState("");
   const [verifyingOtp, setVerifyingOtp] = useState(false);
@@ -95,6 +104,15 @@ export default function RiderRegisterScreen() {
   const keyboardHeightRef = useRef(0);
   const keyboardTopYRef = useRef(0);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  // Courier resubmission ("Edit & Resubmit" from the status timeline)
+  const [resubmitHydrated, setResubmitHydrated] = useState(false);
+  const [hydratingResubmit, setHydratingResubmit] = useState(isResubmitRequest);
+  const [resubmitRevisionNote, setResubmitRevisionNote] = useState<string | null>(null);
+  const [resubmitEmail, setResubmitEmail] = useState("");
+  const [existingLicenseFrontUrl, setExistingLicenseFrontUrl] = useState<string | null>(null);
+  const [existingLicenseBackUrl, setExistingLicenseBackUrl] = useState<string | null>(null);
+  const [existingVehicleUrl, setExistingVehicleUrl] = useState<string | null>(null);
 
   const alignFocusedInputAboveKeyboard = (kbHeight: number, target?: any, kbTopY?: number) => {
     if (Platform.OS === "web" || kbHeight <= 0) return;
@@ -150,43 +168,111 @@ export default function RiderRegisterScreen() {
     setPromptModal({ title, message, tone: "error" });
   };
 
+  useEffect(() => {
+    if (!isResubmitRequest || resubmitHydrated) return;
+    if (status !== "authenticated") {
+      if (status !== "loading") {
+        router.replace("/(mobile)/auth/rider-verification");
+      }
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const app = await fetchOwnRiderApplication();
+        if (!app || !active) {
+          if (active) setHydratingResubmit(false);
+          return;
+        }
+        setRiderName(app.display_name || "");
+        setRiderEmail(app.email || "");
+        setResubmitEmail(app.email || "");
+        setRiderPhone(app.phone_number || "");
+        setRiderBarangay(app.barangay || "Central (City Proper/Poblacion)");
+        const vehicle = splitRiderVehicleInfo(app.vehicle_info || "");
+        setRiderMotorcycle(vehicle.motorcycle || "");
+        setRiderPlate(vehicle.plate || "");
+        setRiderLicense(app.license_number || "");
+        setRiderLicenseExpiry(app.license_expiry || "");
+        setExistingLicenseFrontUrl(app.license_document_url || null);
+        setExistingLicenseBackUrl(app.license_back_document_url || null);
+        setExistingVehicleUrl(app.vehicle_document_url || null);
+        setResubmitRevisionNote(app.revision_note || null);
+        setRiderCodAgreed(true);
+        setResubmitHydrated(true);
+      } catch (err: unknown) {
+        if (active) {
+          setPromptModal({
+            title: "Could Not Load Application",
+            message:
+              err instanceof Error
+                ? err.message
+                : "Could not load your existing courier details.",
+            tone: "error",
+          });
+        }
+      } finally {
+        if (active) setHydratingResubmit(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isResubmitRequest, resubmitHydrated, status, router]);
+
   const markTouched = (field: RiderRegistrationFieldKey) => {
     setTouchedFields((prev) => ({ ...prev, [field]: true }));
   };
 
   const passwordEval = useMemo(() => evaluateMerchantPassword(riderPassword), [riderPassword]);
-  const fieldErrors = useMemo(
-    () =>
-      validateRiderRegistrationFields({
-        name: riderName,
-        phone: riderPhone,
-        email: riderEmail,
-        barangay: riderBarangay,
-        motorcycle: riderMotorcycle,
-        plate: riderPlate,
-        license: riderLicense,
-        licenseExpiry: riderLicenseExpiry,
-        hasLicenseDocument: Boolean(licenseAsset && licenseBackAsset),
-        hasVehicleDocument: Boolean(vehicleAsset),
-        password: riderPassword,
-        confirmPassword,
-      }),
-    [
-      riderName,
-      riderPhone,
-      riderEmail,
-      riderBarangay,
-      riderMotorcycle,
-      riderPlate,
-      riderLicense,
-      riderLicenseExpiry,
-      licenseAsset,
-      licenseBackAsset,
-      vehicleAsset,
-      riderPassword,
-      confirmPassword,
-    ]
-  );
+  const fieldErrors = useMemo(() => {
+    // In resubmit mode the email/password were already verified at sign-up;
+    // only the application fields are re-validated (same approach as the store
+    // resubmission form).
+    const resubmitPlaceholderPassword = "ResubmitValidPass1";
+    const errors = validateRiderRegistrationFields({
+      name: riderName,
+      phone: riderPhone,
+      email: isResubmitMode ? resubmitEmail || riderEmail : riderEmail,
+      barangay: riderBarangay,
+      motorcycle: riderMotorcycle,
+      plate: riderPlate,
+      license: riderLicense,
+      licenseExpiry: riderLicenseExpiry,
+      hasLicenseDocument: Boolean(
+        (licenseAsset || existingLicenseFrontUrl) &&
+          (licenseBackAsset || existingLicenseBackUrl)
+      ),
+      hasVehicleDocument: Boolean(vehicleAsset || existingVehicleUrl),
+      password: isResubmitMode ? resubmitPlaceholderPassword : riderPassword,
+      confirmPassword: isResubmitMode ? resubmitPlaceholderPassword : confirmPassword,
+    });
+    if (isResubmitMode) {
+      delete errors.email;
+      delete errors.password;
+      delete errors.confirmPassword;
+    }
+    return errors;
+  }, [
+    riderName,
+    riderPhone,
+    riderEmail,
+    riderBarangay,
+    riderMotorcycle,
+    riderPlate,
+    riderLicense,
+    riderLicenseExpiry,
+    licenseAsset,
+    licenseBackAsset,
+    vehicleAsset,
+    riderPassword,
+    confirmPassword,
+    isResubmitMode,
+    resubmitEmail,
+    existingLicenseFrontUrl,
+    existingLicenseBackUrl,
+    existingVehicleUrl,
+  ]);
   const isFormValid = Object.keys(fieldErrors).length === 0;
   const canSubmit = isFormValid && riderCodAgreed;
 
@@ -251,6 +337,115 @@ export default function RiderRegisterScreen() {
       );
       return;
     }
+
+    if (isResubmitMode) {
+      if (!licenseAsset && !existingLicenseFrontUrl) {
+        showErrorPrompt(
+          "Front License Required",
+          "Please upload the front photo of your Driver's License before resubmitting."
+        );
+        return;
+      }
+      if (!licenseBackAsset && !existingLicenseBackUrl) {
+        showErrorPrompt(
+          "Back License Required",
+          "Please upload the back photo of your Driver's License before resubmitting."
+        );
+        return;
+      }
+      if (!vehicleAsset && !existingVehicleUrl) {
+        showErrorPrompt(
+          "Vehicle Document Required",
+          "Please upload your Vehicle Registration (OR/CR) before resubmitting."
+        );
+        return;
+      }
+
+      setLoading(true);
+      setUploadingDocs(true);
+      try {
+        const applicantId =
+          identity?.id ?? `resubmit_${Date.now()}_${riderPlate.replace(/[^A-Z0-9]/g, "")}`;
+
+        let frontUrl = existingLicenseFrontUrl || "";
+        if (licenseAsset) {
+          const res = await uploadCourierDocument(
+            licenseAsset.blobOrUri,
+            "license",
+            `${applicantId}_front`,
+            { mimeType: licenseAsset.mimeType }
+          );
+          if (res.error || !res.publicUrl) {
+            throw new Error(res.error || "Could not upload the front license photo. Please retry.");
+          }
+          frontUrl = res.publicUrl;
+        }
+
+        let backUrl = existingLicenseBackUrl || "";
+        if (licenseBackAsset) {
+          const res = await uploadCourierDocument(
+            licenseBackAsset.blobOrUri,
+            "license",
+            `${applicantId}_back`,
+            { mimeType: licenseBackAsset.mimeType }
+          );
+          if (res.error || !res.publicUrl) {
+            throw new Error(res.error || "Could not upload the back license photo. Please retry.");
+          }
+          backUrl = res.publicUrl;
+        }
+
+        let vehicleUrl = existingVehicleUrl || "";
+        if (vehicleAsset) {
+          const res = await uploadCourierDocument(
+            vehicleAsset.blobOrUri,
+            "vehicle_or_cr",
+            applicantId,
+            { mimeType: vehicleAsset.mimeType }
+          );
+          if (res.error || !res.publicUrl) {
+            throw new Error(res.error || "Could not upload the vehicle registration. Please retry.");
+          }
+          vehicleUrl = res.publicUrl;
+        }
+
+        await resubmitRiderApplication({
+          displayName: riderName,
+          phone: riderPhone,
+          barangay: riderBarangay,
+          motorcycleInfo: `${riderMotorcycle.trim()} (${riderPlate.trim().toUpperCase()})`,
+          licenseNumber: riderLicense,
+          licenseExpiry: riderLicenseExpiry,
+          licenseDocumentUrl: frontUrl,
+          licenseBackDocumentUrl: backUrl,
+          vehicleDocumentUrl: vehicleUrl,
+        });
+
+        setPromptModal({
+          title: "Application Resubmitted",
+          message:
+            "Your updated courier application has been sent back to the Mati FoodFinder admin team for review.",
+          tone: "success",
+          actionLabel: "View Application Status",
+          onAction: () => {
+            setPromptModal(null);
+            router.replace("/(mobile)/auth/rider-verification");
+          },
+        });
+      } catch (err: unknown) {
+        showErrorPrompt(
+          "Resubmission Failed",
+          err instanceof Error
+            ? err.message
+            : "Could not resubmit your courier application. Please try again."
+        );
+      } finally {
+        setLoading(false);
+        setUploadingDocs(false);
+      }
+      return;
+    }
+
     if (!licenseAsset) {
       showErrorPrompt(
         "Front License Required",
@@ -373,12 +568,12 @@ export default function RiderRegisterScreen() {
       await verifyCode(cleanEmail, otpCode.trim(), "signup");
       setPromptModal({
         title: "Email Verified",
-        message: `Thank you ${riderName.trim() || "Rider"}! Your email is verified. Once approved by the Mati FoodFinder admin team, your rider account will be active.`,
+        message: `Thank you ${riderName.trim() || "Rider"}! Your email is verified and your courier application has been submitted for review.`,
         tone: "success",
-        actionLabel: "Go to Rider Login",
+        actionLabel: "View Application Status",
         onAction: () => {
           setPromptModal(null);
-          router.replace("/login");
+          router.replace("/(mobile)/auth/rider-verification");
         },
       });
     } catch (err: unknown) {
@@ -461,14 +656,43 @@ export default function RiderRegisterScreen() {
             {/* Header Block */}
             <View className="mb-5">
               <Text className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
-                {step === "otp" ? "Verify Your Email" : "Courier Application"}
+                {step === "otp"
+                  ? "Verify Your Email"
+                  : isResubmitMode
+                    ? "Update & Resubmit Application"
+                    : "Courier Application"}
               </Text>
               <Text className="text-gray-500 text-xs mt-1 leading-relaxed">
                 {step === "otp"
                   ? `Enter the 6-digit verification code sent to ${riderEmail.trim().toLowerCase()}.`
-                  : "Provide accurate courier details, vehicle credentials, and verification documents to deliver in Mati City."}
+                  : isResubmitMode
+                    ? "Your existing courier details are saved below. Update only what was requested and resubmit."
+                    : "Provide accurate courier details, vehicle credentials, and verification documents to deliver in Mati City."}
               </Text>
             </View>
+
+            {isResubmitMode && resubmitRevisionNote ? (
+              <View className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-4">
+                <View className="flex-row items-center gap-1.5 mb-1">
+                  <Ionicons name="create-outline" size={14} color="#B45309" />
+                  <Text className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
+                    Requested Changes
+                  </Text>
+                </View>
+                <Text className="text-xs text-amber-900 leading-relaxed whitespace-pre-wrap">
+                  {resubmitRevisionNote}
+                </Text>
+              </View>
+            ) : null}
+
+            {hydratingResubmit ? (
+              <View className="bg-white p-6 rounded-2xl border border-gray-200 shadow-xs mb-4 items-center">
+                <ActivityIndicator size="small" color="#EA5410" />
+                <Text className="text-xs text-gray-500 mt-2 font-medium">
+                  Loading your existing application...
+                </Text>
+              </View>
+            ) : null}
 
             {step === "otp" ? (
               <View className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs mb-4 gap-4">
@@ -604,24 +828,33 @@ export default function RiderRegisterScreen() {
                       value={riderEmail}
                       onChangeText={(text) => setRiderEmail(filterCustomerEmailInput(text))}
                       onBlur={() => markTouched("email")}
+                      editable={!isResubmitMode}
                       keyboardType="email-address"
                       autoCapitalize="none"
                       autoCorrect={false}
                       className={`w-full bg-gray-50 border rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:bg-white ${
-                        (touchedFields.email || riderEmail.length > 0) && fieldErrors.email
-                          ? "border-red-300"
-                          : riderEmail.length > 0 && !fieldErrors.email
-                          ? "border-emerald-300"
-                          : "border-gray-200 focus:border-[#EA5410]"
+                        isResubmitMode
+                          ? "border-gray-200 text-gray-500"
+                          : (touchedFields.email || riderEmail.length > 0) && fieldErrors.email
+                            ? "border-red-300"
+                            : riderEmail.length > 0 && !fieldErrors.email
+                              ? "border-emerald-300"
+                              : "border-gray-200 focus:border-[#EA5410]"
                       }`}
                       placeholderTextColor="#9ca3af"
                     />
-                    <FieldValidationRow
-                      error={fieldErrors.email}
-                      validMessage="Valid email address."
-                      showError={Boolean((touchedFields.email || riderEmail.length > 0) && fieldErrors.email)}
-                      showValid={Boolean(riderEmail.length > 0 && !fieldErrors.email)}
-                    />
+                    {isResubmitMode ? (
+                      <Text className="text-[10px] text-gray-400 mt-1 ml-0.5">
+                        Email is tied to your account and cannot be changed here.
+                      </Text>
+                    ) : (
+                      <FieldValidationRow
+                        error={fieldErrors.email}
+                        validMessage="Valid email address."
+                        showError={Boolean((touchedFields.email || riderEmail.length > 0) && fieldErrors.email)}
+                        showValid={Boolean(riderEmail.length > 0 && !fieldErrors.email)}
+                      />
+                    )}
                   </View>
                 </View>
 
@@ -797,12 +1030,14 @@ export default function RiderRegisterScreen() {
                   <ImageUploadDropzone
                     title="Upload Driver's License (Front)"
                     subtitle="PNG, JPG, or WebP up to 5MB"
-                    previewUrl={licenseAsset?.previewUri || null}
+                    previewUrl={licenseAsset?.previewUri || existingLicenseFrontUrl || null}
                     variant="compact"
                     disabled={loading || uploadingDocs}
                     uploading={uploadingDocs}
                     error={
-                      (touchedFields.licenseDocument || submitAttempted) && !licenseAsset
+                      (touchedFields.licenseDocument || submitAttempted) &&
+                      !licenseAsset &&
+                      !existingLicenseFrontUrl
                         ? "Upload the front photo of your Driver's License."
                         : null
                     }
@@ -812,6 +1047,7 @@ export default function RiderRegisterScreen() {
                     }}
                     onRemoveAsset={() => {
                       setLicenseAsset(null);
+                      setExistingLicenseFrontUrl(null);
                       markTouched("licenseDocument");
                     }}
                     onValidationError={(msg) => showErrorPrompt("License Photo Error", msg)}
@@ -825,12 +1061,14 @@ export default function RiderRegisterScreen() {
                   <ImageUploadDropzone
                     title="Upload Driver's License (Back)"
                     subtitle="PNG, JPG, or WebP up to 5MB"
-                    previewUrl={licenseBackAsset?.previewUri || null}
+                    previewUrl={licenseBackAsset?.previewUri || existingLicenseBackUrl || null}
                     variant="compact"
                     disabled={loading || uploadingDocs}
                     uploading={uploadingDocs}
                     error={
-                      (touchedLicenseBack || submitAttempted) && !licenseBackAsset
+                      (touchedLicenseBack || submitAttempted) &&
+                      !licenseBackAsset &&
+                      !existingLicenseBackUrl
                         ? "Upload the back photo of your Driver's License."
                         : null
                     }
@@ -840,6 +1078,7 @@ export default function RiderRegisterScreen() {
                     }}
                     onRemoveAsset={() => {
                       setLicenseBackAsset(null);
+                      setExistingLicenseBackUrl(null);
                       setTouchedLicenseBack(true);
                     }}
                     onValidationError={(msg) => showErrorPrompt("License Photo Error", msg)}
@@ -853,12 +1092,15 @@ export default function RiderRegisterScreen() {
                   <ImageUploadDropzone
                     title="Upload Vehicle Registration (OR/CR)"
                     subtitle="PNG, JPG, or WebP up to 5MB"
-                    previewUrl={vehicleAsset?.previewUri || null}
+                    previewUrl={vehicleAsset?.previewUri || existingVehicleUrl || null}
                     variant="compact"
                     disabled={loading || uploadingDocs}
                     uploading={uploadingDocs}
                     error={
-                      (touchedFields.vehicleDocument || submitAttempted) && fieldErrors.vehicleDocument
+                      (touchedFields.vehicleDocument || submitAttempted) &&
+                      !vehicleAsset &&
+                      !existingVehicleUrl &&
+                      fieldErrors.vehicleDocument
                         ? fieldErrors.vehicleDocument
                         : null
                     }
@@ -868,6 +1110,7 @@ export default function RiderRegisterScreen() {
                     }}
                     onRemoveAsset={() => {
                       setVehicleAsset(null);
+                      setExistingVehicleUrl(null);
                       markTouched("vehicleDocument");
                     }}
                     onValidationError={(msg) => showErrorPrompt("Vehicle Document Error", msg)}
@@ -876,6 +1119,8 @@ export default function RiderRegisterScreen() {
               </View>
             </View>
 
+            {!isResubmitMode ? (
+              <>
             {/* CARD 4: ACCOUNT SECURITY */}
             <View className="bg-white border border-gray-200/90 rounded-2xl p-5 sm:p-6 mb-5 shadow-2xs">
               <View className="flex-row items-center gap-2 mb-4 pb-2.5 border-b border-gray-100">
@@ -1038,41 +1283,60 @@ export default function RiderRegisterScreen() {
                 </Text>
               </View>
             </View>
+              </>
+            ) : null}
 
             {/* SUBMIT BUTTON */}
             <Pressable
               onPress={handleRegister}
-              disabled={loading}
+              disabled={loading || hydratingResubmit}
               className={`w-full py-3.5 rounded-xl items-center shadow-md mb-4 transition-colors ${
-                loading || !canSubmit
+                loading || hydratingResubmit || !canSubmit
                   ? "bg-gray-300 opacity-70 cursor-pointer"
                   : "bg-[#EA5410] hover:bg-[#D04508] active:bg-[#B83B06] cursor-pointer"
               }`}
-              style={{ opacity: loading || !canSubmit ? 0.7 : 1 }}
+              style={{ opacity: loading || hydratingResubmit || !canSubmit ? 0.7 : 1 }}
             >
               {loading ? (
                 <ActivityIndicator color="#fff" />
               ) : (
                 <Text className="text-white font-bold text-sm tracking-wide">
-                  Submit Courier Application
+                  {isResubmitMode
+                    ? "Resubmit Courier Application"
+                    : "Submit Courier Application"}
                 </Text>
               )}
             </Pressable>
 
-            {/* LINK TO SIGN IN */}
-            <View className="flex-row items-center justify-center gap-1.5 pb-2">
-              <Text className="text-xs text-gray-500">Already an approved courier?</Text>
-              <Pressable
-                accessibilityRole="button"
-                hitSlop={8}
-                onPress={() => router.push("/login")}
-                className="cursor-pointer py-0.5"
-              >
-                <Text className="text-xs font-bold text-[#EA5410]">
-                  Sign In
-                </Text>
-              </Pressable>
-            </View>
+            {isResubmitMode ? (
+              <View className="flex-row items-center justify-center gap-1.5 pb-2">
+                <Text className="text-xs text-gray-500">Changed your mind?</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  onPress={() => router.replace("/(mobile)/auth/rider-verification")}
+                  className="cursor-pointer py-0.5"
+                >
+                  <Text className="text-xs font-bold text-[#EA5410]">
+                    Back to Status
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View className="flex-row items-center justify-center gap-1.5 pb-2">
+                <Text className="text-xs text-gray-500">Already an approved courier?</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  onPress={() => router.push("/login")}
+                  className="cursor-pointer py-0.5"
+                >
+                  <Text className="text-xs font-bold text-[#EA5410]">
+                    Sign In
+                  </Text>
+                </Pressable>
+              </View>
+            )}
             </>
             )}
           </View>
