@@ -382,9 +382,10 @@ export function CheckoutSheet({
   }, [fulfillment, outsideDeliveryRadius, noRidersOnline]);
 
   const deliveryFee = fulfillment === "delivery" ? deliveryFeeBreakdown.totalFee : 0;
-  const discount = appliedVoucher
-    ? calculateVoucherDiscount(appliedVoucher, foodSubtotal, deliveryFee)
-    : 0;
+  const discount =
+    fulfillment === "delivery" && appliedVoucher
+      ? calculateVoucherDiscount(appliedVoucher, foodSubtotal, deliveryFee)
+      : 0;
   // Multi-item checkout formula: (Food Subtotal + Delivery Fee - Discount = Total)
   const total = Math.max(0, foodSubtotal + deliveryFee - discount);
 
@@ -556,8 +557,8 @@ export function CheckoutSheet({
       notes: notes.trim(),
       fulfillment,
       total,
-      voucherCode: appliedVoucher?.code,
-      voucherId: appliedVoucher?.id,
+      voucherCode: fulfillment === "delivery" ? appliedVoucher?.code : undefined,
+      voucherId: fulfillment === "delivery" ? appliedVoucher?.id : undefined,
       discount,
       storeName: effectiveStoreName,
       storeId: cartStoreId || dish?.storeId,
@@ -716,7 +717,7 @@ export function CheckoutSheet({
                         </View>
 
                         {/* Quantity Stepper & Removal */}
-                        <View className="items-end gap-1">
+                        <View className="flex-row items-center gap-2">
                           <View className="flex-row items-center bg-white border border-gray-200 rounded-lg p-0.5 gap-1.5">
                             <Pressable
                               onPress={() => {
@@ -754,10 +755,10 @@ export function CheckoutSheet({
                           {cartItems.length > 0 && (
                             <Pressable
                               onPress={() => removeItem(item.id)}
-                              className="p-0.5 active:opacity-60"
+                              className="p-1 active:opacity-60"
                               accessibilityLabel={`Remove ${item.name}`}
                             >
-                              <Ionicons name="trash-outline" size={13} color="#9CA3AF" />
+                              <Ionicons name="trash-outline" size={13} color="#DC2626" />
                             </Pressable>
                           )}
                         </View>
@@ -964,8 +965,8 @@ export function CheckoutSheet({
                   </View>
                 ) : null}
 
-                {/* Promo Code Input & Instant Validation (Only if Store Opted In) */}
-                {!storeVouchersEnabled ? (
+                {/* Promo Code Input & Instant Validation (Delivery Only + Store Opt-In) */}
+                {fulfillment !== "delivery" ? null : !storeVouchersEnabled ? (
                   <View className="mb-4 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 flex-row items-center gap-2">
                     <Ionicons name="pricetag-outline" size={14} color="#9CA3AF" />
                     <Text className="text-[11px] font-medium text-gray-500 flex-1">
@@ -1084,12 +1085,14 @@ export function CheckoutSheet({
                     </Text>
                     <Text className="text-xs font-bold text-gray-900">₱{foodSubtotal}.00</Text>
                   </View>
-                  <View className="flex-row justify-between mb-1.5">
-                    <Text className="text-xs text-gray-600 font-medium">Delivery Fee</Text>
-                    <Text className="text-xs font-bold text-gray-900">
-                      {deliveryFee === 0 ? "FREE" : `₱${deliveryFee}.00`}
-                    </Text>
-                  </View>
+                  {fulfillment === "delivery" ? (
+                    <View className="flex-row justify-between mb-1.5">
+                      <Text className="text-xs text-gray-600 font-medium">Delivery Fee</Text>
+                      <Text className="text-xs font-bold text-gray-900">
+                        {deliveryFee === 0 ? "FREE" : `₱${deliveryFee}.00`}
+                      </Text>
+                    </View>
+                  ) : null}
                   {discount > 0 && (
                     <View className="flex-row justify-between mb-1.5 bg-emerald-50/80 px-2 py-1 rounded-lg border border-emerald-200 items-center">
                       <View className="flex-row items-center gap-1">
@@ -1349,7 +1352,9 @@ export function CheckoutSheet({
                           : fulfillment === "pickup"
                           ? `Please prepare ₱${total}.00 when picking up your order at the store counter.`
                           : `Please prepare ₱${total}.00 when dining in at the store.`}
-                        {appliedVoucher ? ` (${appliedVoucher.code} applied: saved ₱${discount}.00!)` : ""}
+                        {fulfillment === "delivery" && appliedVoucher && discount > 0
+                          ? ` (${appliedVoucher.code} applied: saved ₱${discount}.00!)`
+                          : ""}
                       </Text>
                     </View>
                   </View>
