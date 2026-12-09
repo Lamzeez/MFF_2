@@ -32,7 +32,8 @@ import {
 } from "../../services/orders";
 import { formatCodPauseDate } from "../../lib/cod-policy";
 import { fetchOnlineRidersSummary, type OnlineRidersSummary } from "../../services/rider-availability";
-import { getSavedAddresses, SavedAddress } from "../../lib/saved-addresses";
+import { getSavedAddresses, persistAddresses, SavedAddress } from "../../lib/saved-addresses";
+import { fetchUserAddresses } from "../../services/addresses";
 import { resolveStoreSubscriptionSummary } from "../../lib/subscription-tiers";
 import { getSupabaseClient } from "../../lib/supabase/client";
 import {
@@ -187,8 +188,22 @@ export function CheckoutSheet({
   const hasSavedDeliveryAddress = savedAddresses.length > 0 || profileDeliveryAddress.length > 0;
 
   useEffect(() => {
-    if (visible) {
-      const addrs = getSavedAddresses();
+    if (!visible) return;
+    let active = true;
+    void (async () => {
+      let addrs: SavedAddress[] | null = null;
+      if (identity?.id) {
+        const res = await fetchUserAddresses(identity.id);
+        if (!active) return;
+        if (!res.error && res.data.length > 0) {
+          addrs = res.data;
+          persistAddresses(addrs);
+        }
+      }
+      if (!addrs) {
+        addrs = getSavedAddresses();
+      }
+      if (!active) return;
       setSavedAddresses(addrs);
       const defaultAddr = addrs.find((a) => a.isDefault) || addrs[0];
       if (defaultAddr && !address) {
@@ -196,8 +211,13 @@ export function CheckoutSheet({
         setAddress(defaultAddr.landmarkDescription);
         setActiveAddressId(defaultAddr.id);
       }
-    }
-  }, [visible]);
+    })();
+    return () => {
+      active = false;
+    };
+    // `address` is intentionally read once when the sheet opens (existing behavior).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, identity?.id]);
 
   useEffect(() => {
     const targetStoreId = cartStoreId || dish?.storeId;

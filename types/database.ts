@@ -1388,6 +1388,51 @@ export type Database = {
           },
         ]
       }
+      user_addresses: {
+        Row: {
+          barangay: string
+          created_at: string
+          icon: string
+          id: string
+          is_default: boolean
+          label: string
+          landmark_description: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          barangay: string
+          created_at?: string
+          icon?: string
+          id?: string
+          is_default?: boolean
+          label: string
+          landmark_description: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          barangay?: string
+          created_at?: string
+          icon?: string
+          id?: string
+          is_default?: boolean
+          label?: string
+          landmark_description?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_addresses_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       voucher_redemptions: {
         Row: {
           discount_applied: number

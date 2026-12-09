@@ -58,11 +58,18 @@ import {
 } from "../../../lib/phone";
 import {
   getSavedAddresses,
+  persistAddresses,
   removeSavedAddress,
   saveAddress,
   SavedAddress,
   setDefaultAddress,
 } from "../../../lib/saved-addresses";
+import {
+  createUserAddress,
+  deleteUserAddress,
+  fetchUserAddresses,
+  setDefaultUserAddress,
+} from "../../../services/addresses";
 import {
   evaluateReservationLifecycle,
   isOrderActiveStatus,
@@ -510,13 +517,69 @@ export default function MobileCustomerProfileScreen() {
   const [newAddressBarangay, setNewAddressBarangay] = useState("Central (City Proper/Poblacion)");
   const [newAddressLandmark, setNewAddressLandmark] = useState("");
 
+  const isServerAddressId = (id: string) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
   useEffect(() => {
-    setAddressList(getSavedAddresses());
-  }, []);
+    let active = true;
+    void (async () => {
+      if (identity?.id) {
+        const res = await fetchUserAddresses(identity.id);
+        if (!active) return;
+        if (!res.error && res.data.length > 0) {
+          setAddressList(res.data);
+          persistAddresses(res.data);
+          return;
+        }
+        if (!res.error) {
+          // One-time migration: upload legacy device-local addresses to the
+          // server so they survive logout and new devices.
+          const legacy = getSavedAddresses();
+          if (legacy.length > 0) {
+            for (const legacyAddr of legacy) {
+              if (!isServerAddressId(legacyAddr.id)) {
+                await createUserAddress(identity.id, {
+                  label: legacyAddr.label,
+                  barangay: legacyAddr.barangay,
+                  landmarkDescription: legacyAddr.landmarkDescription,
+                  icon: legacyAddr.icon,
+                  isDefault: legacyAddr.isDefault,
+                });
+              }
+            }
+            const migrated = await fetchUserAddresses(identity.id);
+            if (!active) return;
+            if (!migrated.error && migrated.data.length > 0) {
+              setAddressList(migrated.data);
+              persistAddresses(migrated.data);
+              return;
+            }
+          }
+          if (active) setAddressList([]);
+          return;
+        }
+      }
+      if (active) setAddressList(getSavedAddresses());
+    })();
+    return () => {
+      active = false;
+    };
+  }, [identity?.id]);
 
   const handleSelectDefaultSavedAddress = async (addr: SavedAddress) => {
-    const updated = setDefaultAddress(addr.id);
+    let updated: SavedAddress[] | null = null;
+    if (identity?.id && isServerAddressId(addr.id)) {
+      const res = await setDefaultUserAddress(identity.id, addr.id);
+      if (res.success) {
+        const refreshed = await fetchUserAddresses(identity.id);
+        if (!refreshed.error) updated = refreshed.data;
+      }
+    }
+    if (!updated) {
+      updated = setDefaultAddress(addr.id);
+    }
     setAddressList(updated);
+    persistAddresses(updated);
     try {
       await updateProfile({
         default_barangay: addr.barangay,
@@ -531,7 +594,7 @@ export default function MobileCustomerProfileScreen() {
     }
   };
 
-  const handleAddCustomAddress = () => {
+  const handleAddCustomAddress = async () => {
     if (!newAddressLabel.trim()) {
       showError("Missing Location", "Please enter a location name (e.g. Home, Office).");
       return;
@@ -550,8 +613,25 @@ export default function MobileCustomerProfileScreen() {
       isDefault: addressList.length === 0,
     };
 
-    const updated = saveAddress(newAddr);
+    let updated: SavedAddress[] | null = null;
+    if (identity?.id) {
+      const res = await createUserAddress(identity.id, {
+        label: newAddr.label,
+        barangay: newAddr.barangay,
+        landmarkDescription: newAddr.landmarkDescription,
+        icon: newAddr.icon,
+        isDefault: newAddr.isDefault,
+      });
+      if (res.success) {
+        const refreshed = await fetchUserAddresses(identity.id);
+        if (!refreshed.error && refreshed.data.length > 0) updated = refreshed.data;
+      }
+    }
+    if (!updated) {
+      updated = saveAddress(newAddr);
+    }
     setAddressList(updated);
+    persistAddresses(updated);
     setNewAddressLabel("");
     setNewAddressLandmark("");
     setShowAddCustomAddress(false);
@@ -577,9 +657,20 @@ export default function MobileCustomerProfileScreen() {
       message: `Remove "${addr.label}" from your saved delivery addresses?`,
       tone: "error",
       actionLabel: "Remove",
-      onAction: () => {
-        const updated = removeSavedAddress(addr.id);
+      onAction: async () => {
+        let updated: SavedAddress[] | null = null;
+        if (identity?.id && isServerAddressId(addr.id)) {
+          const res = await deleteUserAddress(identity.id, addr.id);
+          if (res.success) {
+            const refreshed = await fetchUserAddresses(identity.id);
+            if (!refreshed.error) updated = refreshed.data;
+          }
+        }
+        if (!updated) {
+          updated = removeSavedAddress(addr.id);
+        }
         setAddressList(updated);
+        persistAddresses(updated);
         showSuccess("Address Removed", `"${addr.label}" has been removed from your saved addresses.`);
       },
     });
