@@ -136,7 +136,8 @@ export default function MobileHomeScreen() {
 
   useEffect(() => {
     let active = true;
-    const targetId = viewingGalleryDish?.menuItemId || viewingGalleryDish?.id;
+    const rawTargetId = viewingGalleryDish?.menuItemId || viewingGalleryDish?.id;
+    const targetId = rawTargetId ? String(rawTargetId) : undefined;
     if (!targetId) {
       setDishReviews([]);
       return;

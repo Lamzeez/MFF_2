@@ -815,7 +815,7 @@ export default function StoreDashboardOverview() {
 
     showPrompt({
       title: "Report Unremitted COD Cash?",
-      message: `Report ${order.driverName || "the assigned driver"} for not remitting COD cash for order ${order.orderNumber || order.id.slice(0, 8)} after 24 hours?`,
+      message: `Report ${order.riderName || "the assigned driver"} for not remitting COD cash for order ${order.orderNumber || order.id.slice(0, 8)} after 24 hours?`,
       tone: "error",
       actionLabel: "Submit Report",
       onAction: async () => {

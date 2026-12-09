@@ -178,12 +178,15 @@ export default function StoreProfileScreen() {
   }, [params.id, params.name]);
 
   useEffect(() => {
-    const targetDishId = params.dishId;
+    const rawDishId = Array.isArray(params.dishId) ? params.dishId[0] : params.dishId;
+    const targetDishId = rawDishId ? String(rawDishId) : undefined;
     if (!targetDishId || handledInitialDishRef.current === targetDishId || menuItems.length === 0) {
       return;
     }
     const found = menuItems.find(
-      (item) => item.id === targetDishId || item.menuItemId === targetDishId
+      (item) =>
+        (item.id != null && String(item.id) === targetDishId) ||
+        (item.menuItemId != null && String(item.menuItemId) === targetDishId)
     );
     if (found) {
       handledInitialDishRef.current = targetDishId;

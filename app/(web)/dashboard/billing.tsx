@@ -212,7 +212,7 @@ export default function StoreBilling() {
                   processedSessionRef.current = pendingSessionId;
                   const confirmedTier =
                     res.data?.store_subscription_tier ||
-                    latestPending.plan_tier ||
+                    latestPending.tier ||
                     "Selected";
                   const method = formatPaymentMethodLabel(res.paymentMethod, true);
                   setPaymentSuccessMessage(
@@ -301,7 +301,7 @@ export default function StoreBilling() {
         ) {
           processedSessionRef.current = latestPaidInv.paymongo_checkout_session_id;
           const method = formatPaymentMethodLabel(latestPaidInv.payment_method, true);
-          const paidTier = latestPaidInv.plan_tier || storeProfile?.subscription_tier || "Selected";
+          const paidTier = latestPaidInv.tier || storeProfile?.subscription_tier || "Selected";
           setPaymentSuccessMessage(
             `₱${latestPaidInv.amount || 0} via ${method} confirmed. Your store is now active on the ${String(paidTier).toUpperCase()} Plan.`
           );

@@ -635,7 +635,7 @@ export default function StoreRegister() {
       addressText,
       latitude,
       longitude,
-      ownerName: isResubmitMode ? identity?.fullName || "Store Owner" : ownerName,
+      ownerName: isResubmitMode ? identity?.profile?.display_name || "Store Owner" : ownerName,
       ownerPhone: storePhone,
       email: isResubmitMode ? identity?.email || "owner@example.com" : email,
       password: isResubmitMode ? "ResubmitValidPass1" : password,
@@ -652,7 +652,7 @@ export default function StoreRegister() {
     return rawErrors;
   }, [
     isResubmitMode,
-    identity?.fullName,
+    identity?.profile?.display_name,
     identity?.email,
     storeName,
     categories,

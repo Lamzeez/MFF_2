@@ -172,7 +172,7 @@ export default function StoreProfile() {
 
   const isCurrentlyOpen = useMemo(() => {
     if (isTemporarilyOffline || !isStoreOpen) return false;
-    const hoursStr = buildOperatingHoursString(isOpen24Hours, openTime, closeTime);
+    const hoursStr = buildOperatingHoursString({ isOpen24Hours, openTime, closeTime });
     return isStoreCurrentlyOpen(hoursStr).isOpen;
   }, [isTemporarilyOffline, isStoreOpen, isOpen24Hours, openTime, closeTime]);
 
