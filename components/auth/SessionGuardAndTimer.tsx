@@ -289,7 +289,7 @@ export function SessionGuardAndTimer({ children }: { children: ReactNode }) {
   return (
     <View
       className="flex-1 bg-white"
-      onTouchStartCapture={activeScope ? () => markActivity(false) : undefined}
+      onTouchStart={activeScope ? () => markActivity(false) : undefined}
     >
       {children}
 
