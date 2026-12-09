@@ -71,6 +71,33 @@ type OrderQueueFilter = "all" | "nearest" | "highest_fee" | "urgent";
 type ShiftPeriodFilter = "today" | "yesterday" | "week" | "month";
 type StoreTurnoverFilter = "all" | "due" | "settled";
 
+const NO_SHOW_CONTACT_MIN_MS = 300_000;
+const NO_SHOW_REASONS = [
+  { key: "no_response", label: "Customer did not respond" },
+  { key: "no_one_at_drop_off", label: "No one at drop-off" },
+  { key: "wrong_drop_off", label: "Wrong drop-off / address" },
+  { key: "customer_refused", label: "Customer refused delivery" },
+] as const;
+type NoShowReasonKey = (typeof NO_SHOW_REASONS)[number]["key"];
+
+function calculateDistanceMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const earthRadiusMeters = 6_371_000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return 2 * earthRadiusMeters * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 interface RiderJob {
   id: string | number;
   rawOrderId?: string;
@@ -246,7 +273,8 @@ export default function MobileRiderMode() {
   const [reportingNoShow, setReportingNoShow] = useState(false);
   const [arrivedAtTimestamp, setArrivedAtTimestamp] = useState<number | null>(null);
   const [waitRemainingSeconds, setWaitRemainingSeconds] = useState(0);
-  const [hasAttemptedContact, setHasAttemptedContact] = useState(false);
+  const [contactAttemptedAt, setContactAttemptedAt] = useState<number | null>(null);
+  const [noShowReason, setNoShowReason] = useState<NoShowReasonKey>("no_response");
   const [podImageUri, setPodImageUri] = useState<string | null>(null);
   const [uploadingPod, setUploadingPod] = useState(false);
   const [gpsBeaconEnabled, setGpsBeaconEnabled] = useState(true);
@@ -416,7 +444,8 @@ export default function MobileRiderMode() {
             setJobStage("heading_to_store");
             setArrivedAtTimestamp(null);
             setWaitRemainingSeconds(0);
-            setHasAttemptedContact(false);
+            setContactAttemptedAt(null);
+            setNoShowReason("no_response");
             setLatestCustomerMessage(null);
           }
           return null;
@@ -563,6 +592,25 @@ export default function MobileRiderMode() {
   }, [allStoreTurnovers, turnoverFilter]);
 
   const activeJob = availableJobs.find((j) => j.id === activeJobId);
+  const hasAttemptedContact = contactAttemptedAt !== null;
+  const hasContactAttemptedAfterWait =
+    contactAttemptedAt !== null &&
+    arrivedAtTimestamp !== null &&
+    contactAttemptedAt - arrivedAtTimestamp >= NO_SHOW_CONTACT_MIN_MS;
+  const canReportNoShow =
+    jobStage === "arrived" &&
+    waitRemainingSeconds === 0 &&
+    hasContactAttemptedAfterWait &&
+    !reportingNoShow;
+
+  const markContactAttempted = () => setContactAttemptedAt(Date.now());
+
+  useEffect(() => {
+    setArrivedAtTimestamp(null);
+    setWaitRemainingSeconds(0);
+    setContactAttemptedAt(null);
+    setNoShowReason("no_response");
+  }, [activeJobId]);
 
   // Drop-off 5-minute countdown timer
   useEffect(() => {
@@ -730,6 +778,10 @@ export default function MobileRiderMode() {
     setJobStage("heading_to_store");
     setCashCollectedConfirmed(false);
     setHandshakePin("");
+    setArrivedAtTimestamp(null);
+    setWaitRemainingSeconds(0);
+    setContactAttemptedAt(null);
+    setNoShowReason("no_response");
     setLatestCustomerMessage(null);
     showSuccess("Order Accepted", `Go to ${currentJob.restaurant} for pickup.`);
   };
@@ -810,6 +862,10 @@ export default function MobileRiderMode() {
           await releaseDeliveryJob(currentJob.rawOrderId!, "Rider requested emergency release");
           setActiveJobId(null);
           setJobStage("heading_to_store");
+          setArrivedAtTimestamp(null);
+          setWaitRemainingSeconds(0);
+          setContactAttemptedAt(null);
+          setNoShowReason("no_response");
           setLatestCustomerMessage(null);
           showSuccess("Order Released", "Order returned to available riders.");
           await loadRiderJobs();
@@ -824,6 +880,13 @@ export default function MobileRiderMode() {
     const currentJob = availableJobs.find((j) => j.id === activeJobId);
     if (!currentJob?.rawOrderId) return;
 
+    const order = currentJob.rawOrder;
+
+    if (jobStage !== "arrived") {
+      showError("Mark Arrived First", "Verify drop-off and mark arrived before reporting a no-show.");
+      return;
+    }
+
     if (waitRemainingSeconds > 0) {
       showError(
         "Wait Timer Active",
@@ -832,52 +895,132 @@ export default function MobileRiderMode() {
       return;
     }
 
-    if (!hasAttemptedContact) {
+    if (contactAttemptedAt === null) {
       showError("Contact Customer First", "Call or message the customer before reporting a no-show.");
       return;
     }
 
+    if (!hasContactAttemptedAfterWait) {
+      showError(
+        "Contact Attempt Required",
+        "Call or message the customer at or after 5 minutes before reporting a no-show."
+      );
+      return;
+    }
+
+    if (currentJob.orderStatus !== "out_for_delivery" || order?.status !== "out_for_delivery") {
+      showError("Order Not Ready", "This order is no longer out for delivery.");
+      return;
+    }
+
+    if (order.fulfillmentType !== "delivery") {
+      showError("Delivery Order Required", "Customer no-show only applies to delivery orders.");
+      return;
+    }
+
+    if (order.paymentMethod !== "cod") {
+      showError("COD Order Required", "Customer no-show reporting only applies to COD orders.");
+      return;
+    }
+
+    if (!identity?.id || order.riderId !== identity.id) {
+      showError("Assigned Rider Required", "Only the assigned rider can report this no-show.");
+      return;
+    }
+
+    const selectedReason = NO_SHOW_REASONS.find((reason) => reason.key === noShowReason);
+    if (!selectedReason) {
+      showError("Reason Required", "Choose a valid no-show reason.");
+      return;
+    }
+
+    if (reportingNoShow || !canReportNoShow) return;
+
+    const rawOrderId = currentJob.rawOrderId;
+
     showPrompt({
       title: "Report No-Show?",
-      message: `Confirm you cannot reach ${currentJob.customerName}. Your GPS position will be logged.`,
+      message: `Confirm customer no-show for ${currentJob.customerName}. Reason: ${selectedReason.label}. You must be within 100m of verified drop-off; GPS will be checked.`,
       tone: "error",
       actionLabel: "Confirm",
       onAction: async () => {
+        if (reportingNoShow) return;
         setReportingNoShow(true);
         try {
-          let coords = { latitude: 6.9549, longitude: 126.2165 };
+          let coords: { latitude: number; longitude: number };
           try {
             const { status: locPerm } = await Location.requestForegroundPermissionsAsync();
-            if (locPerm === "granted") {
-              const loc = await Location.getCurrentPositionAsync({
-                accuracy: Location.Accuracy.Balanced,
-              });
-              coords = {
-                latitude: loc.coords.latitude,
-                longitude: loc.coords.longitude,
-              };
+            if (locPerm !== "granted") {
+              showError("Location Required", "Enable location to verify 100m drop-off proximity.");
+              return;
             }
-          } catch (locErr) {
-            console.warn("GPS fallback:", locErr);
+
+            const loc = await Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.High,
+            });
+            coords = { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
+          } catch {
+            showError("Location Required", "Could not verify your location. Try again.");
+            return;
+          }
+
+          if (!Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) {
+            showError("Location Required", "Could not verify your location. Try again.");
+            return;
+          }
+
+          const targetLatitude = order?.customerLatitude;
+          const targetLongitude = order?.customerLongitude;
+          if (
+            typeof targetLatitude !== "number" ||
+            typeof targetLongitude !== "number" ||
+            !Number.isFinite(targetLatitude) ||
+            !Number.isFinite(targetLongitude)
+          ) {
+            showError(
+              "Drop-off Pinpoint Required",
+              "No verified customer drop-off pinpoint. Block no-show rather than guess."
+            );
+            return;
+          }
+
+          const distanceMeters = calculateDistanceMeters(
+            coords.latitude,
+            coords.longitude,
+            targetLatitude,
+            targetLongitude
+          );
+
+          if (distanceMeters > 100) {
+            showError(
+              "Too Far From Drop-Off",
+              `Move within 100m. You are about ${Math.round(distanceMeters)}m away.`
+            );
+            return;
           }
 
           await reportCustomerNoShow(
-            currentJob.rawOrderId!,
+            rawOrderId,
             coords,
-            `Rider verified at drop-off (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}). Customer did not respond after 5 minutes.`,
+            `${selectedReason.key}: ${selectedReason.label}`,
             currentJob.customerId
           );
 
           setActiveJobId(null);
           setJobStage("heading_to_store");
-          setHasAttemptedContact(false);
+          setContactAttemptedAt(null);
           setArrivedAtTimestamp(null);
           setWaitRemainingSeconds(0);
+          setNoShowReason("no_response");
           setLatestCustomerMessage(null);
-          showSuccess("No-Show Logged", "Order cancelled and GPS recorded.");
+          showSuccess("No-Show Logged", "Order cancelled and customer no-show recorded.");
           await loadRiderJobs();
-        } catch (err: any) {
-          showError("Report Failed", err?.message || "Could not log customer no-show.");
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : "Could not log customer no-show.";
+          const title = message.includes("Order cancelled, but no-show strike failed")
+            ? "No-Show Partially Recorded"
+            : "Report Failed";
+          showError(title, message);
         } finally {
           setReportingNoShow(false);
         }
@@ -1040,6 +1183,8 @@ export default function MobileRiderMode() {
             setJobStage("arrived");
             setArrivedAtTimestamp(Date.now());
             setWaitRemainingSeconds(300);
+            setContactAttemptedAt(null);
+            setNoShowReason("no_response");
             showSuccess("Arrived", "Collect cash and verify the 4-digit PIN.");
           }}
           className="w-full py-3 bg-[#EA5410] active:bg-[#D04508] rounded-xl items-center flex-row justify-center gap-1.5 cursor-pointer"
@@ -1051,7 +1196,7 @@ export default function MobileRiderMode() {
     }
 
     if (jobStage === "arrived") {
-      const noShowLocked = reportingNoShow || waitRemainingSeconds > 0 || !hasAttemptedContact;
+      const noShowLocked = !canReportNoShow;
       return (
         <>
           <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl">
@@ -1069,9 +1214,31 @@ export default function MobileRiderMode() {
                 ? "Call or message the customer first."
                 : waitRemainingSeconds > 0
                 ? "Wait 5 minutes before reporting a no-show."
+                : !hasContactAttemptedAfterWait
+                ? "Contact attempt must occur at or after 5 minutes. Try calling or messaging again."
                 : "No-show report is now unlocked."}
             </Text>
           </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Call ${activeJob.customerName}`}
+            onPress={async () => {
+              if (!activeJob.customerPhone) return;
+              const opened = await callPhoneNumber(activeJob.customerPhone, activeJob.customerName);
+              if (opened) markContactAttempted();
+            }}
+            disabled={!activeJob.customerPhone}
+            className="w-full py-2.5 bg-white active:bg-gray-50 rounded-xl items-center flex-row justify-center gap-1.5 border border-gray-200 cursor-pointer"
+          >
+            <Ionicons name="call-outline" size={15} color="#374151" />
+            <View className="flex-1 min-w-0 items-center">
+              <Text className="text-xs font-bold text-gray-800" numberOfLines={1}>Call Customer</Text>
+              <Text className="text-[11px] font-semibold text-gray-500" numberOfLines={1}>
+                {activeJob.customerPhone || "No phone number"}
+              </Text>
+            </View>
+          </Pressable>
 
           <Pressable
             onPress={() => setShowHandshakeModal(true)}
@@ -1083,11 +1250,35 @@ export default function MobileRiderMode() {
 
           {showHandshakeModal ? renderTrackerHandshakeVerification() : null}
 
+          <View className="gap-1.5">
+            <Text className="text-xs font-bold text-gray-800">No-show reason</Text>
+            <View className="flex-row flex-wrap gap-1.5">
+              {NO_SHOW_REASONS.map((reason) => {
+                const selected = noShowReason === reason.key;
+                return (
+                  <Pressable
+                    key={reason.key}
+                    onPress={() => setNoShowReason(reason.key)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    className={`px-2.5 py-1.5 rounded-lg border ${
+                      selected ? "bg-red-50 border-red-300" : "bg-white border-gray-200 active:bg-gray-50"
+                    } cursor-pointer`}
+                  >
+                    <Text className={`text-[11px] font-semibold ${selected ? "text-red-700" : "text-gray-700"}`}>
+                      {reason.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
           <Pressable
             onPress={handleReportCustomerNoShow}
             disabled={noShowLocked}
             className={`w-full py-2.5 rounded-xl items-center flex-row justify-center gap-1.5 border ${
-              waitRemainingSeconds > 0 || !hasAttemptedContact
+              !canReportNoShow
                 ? "bg-gray-50 border-gray-200"
                 : "bg-red-50 border-red-200 active:bg-red-100 cursor-pointer"
             }`}
@@ -1095,18 +1286,14 @@ export default function MobileRiderMode() {
             <Ionicons
               name="alert-circle-outline"
               size={15}
-              color={waitRemainingSeconds > 0 || !hasAttemptedContact ? "#9CA3AF" : "#DC2626"}
+              color={!canReportNoShow ? "#9CA3AF" : "#DC2626"}
             />
-            <Text
-              className={`text-xs font-bold ${
-                waitRemainingSeconds > 0 || !hasAttemptedContact ? "text-gray-400" : "text-red-700"
-              }`}
-            >
+            <Text className={`text-xs font-bold ${!canReportNoShow ? "text-gray-400" : "text-red-700"}`}>
               {reportingNoShow
                 ? "Checking GPS..."
                 : waitRemainingSeconds > 0
                 ? `Report No-Show (${formatTimer(waitRemainingSeconds)})`
-                : !hasAttemptedContact
+                : !hasContactAttemptedAfterWait
                 ? "Contact Customer First"
                 : "Report No-Show"}
             </Text>
@@ -1556,6 +1743,8 @@ export default function MobileRiderMode() {
                       setJobStage("arrived");
                       setArrivedAtTimestamp(Date.now());
                       setWaitRemainingSeconds(300);
+                      setContactAttemptedAt(null);
+                      setNoShowReason("no_response");
                       showSuccess("Arrived", "Collect cash and verify the 4-digit PIN.");
                     }}
                     className="w-full py-3 bg-[#EA5410] active:bg-[#D04508] rounded-xl items-center flex-row justify-center gap-1.5 cursor-pointer"
@@ -1588,6 +1777,8 @@ export default function MobileRiderMode() {
                           ? "Call or message the customer first."
                           : waitRemainingSeconds > 0
                           ? "Wait 5 minutes before reporting a no-show."
+                          : !hasContactAttemptedAfterWait
+                          ? "Contact attempt must occur at or after 5 minutes. Try calling or messaging again."
                           : "No-show report is now unlocked."}
                       </Text>
                     </View>
@@ -1600,11 +1791,35 @@ export default function MobileRiderMode() {
                       <Text className="text-xs font-bold text-white">Verify PIN and Complete</Text>
                     </Pressable>
 
+                    <View className="gap-1.5">
+                      <Text className="text-xs font-bold text-gray-800">No-show reason</Text>
+                      <View className="flex-row flex-wrap gap-1.5">
+                        {NO_SHOW_REASONS.map((reason) => {
+                          const selected = noShowReason === reason.key;
+                          return (
+                            <Pressable
+                              key={reason.key}
+                              onPress={() => setNoShowReason(reason.key)}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected }}
+                              className={`px-2.5 py-1.5 rounded-lg border ${
+                                selected ? "bg-red-50 border-red-300" : "bg-white border-gray-200 active:bg-gray-50"
+                              } cursor-pointer`}
+                            >
+                              <Text className={`text-[11px] font-semibold ${selected ? "text-red-700" : "text-gray-700"}`}>
+                                {reason.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+
                     <Pressable
                       onPress={handleReportCustomerNoShow}
-                      disabled={reportingNoShow || waitRemainingSeconds > 0 || !hasAttemptedContact}
+                      disabled={!canReportNoShow}
                       className={`w-full py-2.5 rounded-xl items-center flex-row justify-center gap-1.5 border ${
-                        waitRemainingSeconds > 0 || !hasAttemptedContact
+                        !canReportNoShow
                           ? "bg-gray-50 border-gray-200"
                           : "bg-red-50 border-red-200 active:bg-red-100 cursor-pointer"
                       }`}
@@ -1612,22 +1827,14 @@ export default function MobileRiderMode() {
                       <Ionicons
                         name="alert-circle-outline"
                         size={15}
-                        color={
-                          waitRemainingSeconds > 0 || !hasAttemptedContact ? "#9CA3AF" : "#DC2626"
-                        }
+                        color={!canReportNoShow ? "#9CA3AF" : "#DC2626"}
                       />
-                      <Text
-                        className={`text-xs font-bold ${
-                          waitRemainingSeconds > 0 || !hasAttemptedContact
-                            ? "text-gray-400"
-                            : "text-red-700"
-                        }`}
-                      >
+                      <Text className={`text-xs font-bold ${!canReportNoShow ? "text-gray-400" : "text-red-700"}`}>
                         {reportingNoShow
                           ? "Checking GPS..."
                           : waitRemainingSeconds > 0
                           ? `Report No-Show (${formatTimer(waitRemainingSeconds)})`
-                          : !hasAttemptedContact
+                          : !hasContactAttemptedAfterWait
                           ? "Contact Customer First"
                           : "Report No-Show"}
                       </Text>
@@ -1675,7 +1882,7 @@ export default function MobileRiderMode() {
                               recipientId: activeJob.customerId,
                               message: chip,
                             });
-                            setHasAttemptedContact(true);
+                            markContactAttempted();
                             showSuccess("Update Sent", chip);
                           } catch (e: any) {
                             showError("Send Failed", e?.message || "Could not send update.");
@@ -1697,9 +1904,9 @@ export default function MobileRiderMode() {
                 <View className="flex-row gap-2">
                   {activeJob.customerPhone ? (
                     <Pressable
-                      onPress={() => {
-                        setHasAttemptedContact(true);
-                        callPhoneNumber(activeJob.customerPhone, activeJob.customerName);
+                      onPress={async () => {
+                        const opened = await callPhoneNumber(activeJob.customerPhone, activeJob.customerName);
+                        if (opened) markContactAttempted();
                       }}
                       accessibilityRole="button"
                       accessibilityLabel={`Call ${activeJob.customerName}`}
@@ -2819,6 +3026,7 @@ export default function MobileRiderMode() {
         liveRiderOverride={gpsBeaconEnabled ? riderGps : undefined}
         onClose={() => setShowFullTracker(false)}
         riderActions={renderRiderTrackerActions()}
+        onContactAttempt={markContactAttempted}
         currentUserId={identity?.id || ""}
         currentUserName={identity?.profile?.display_name || "Rider"}
         recipientId={activeJob?.rawOrder?.customerId || activeJob?.customerId || null}

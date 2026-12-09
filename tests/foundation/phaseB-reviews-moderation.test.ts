@@ -41,7 +41,7 @@ test("aggregateCompliments gracefully handles empty or malformed review lists", 
 });
 
 test("mapStoreToProfile integrates live store RatingSummary accurately", () => {
-  const dummyStore: Store = {
+  const dummyStore = {
     id: "store-test-123",
     name: "Mati Seafood Harbor",
     slug: "mati-seafood-harbor",
@@ -58,7 +58,7 @@ test("mapStoreToProfile integrates live store RatingSummary accurately", () => {
     archived_at: null,
     cover_image_url: null,
     location: null,
-  };
+  } as unknown as Store;
 
   // Case 1: Active store with real reviews
   const activeSummary: RatingSummary = {

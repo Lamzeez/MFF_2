@@ -1,0 +1,520 @@
+MATI FOODFINDER (MFF) - SYSTEM HEALTH CHECK RESULTS AND FIX PLAN
+================================================================================
+Date: 2026-12-10
+Scope of this round: TESTS AND INVESTIGATION ONLY.
+  - No application code was fixed in this round.
+  - No data was written to the hosted Supabase project. All Supabase CLI
+    checks used were read-only (migration list, generated-type comparison,
+    database advisors).
+  - The only file created by this round is this document.
+
+Question asked: "If you execute the fixes, will the system break?"
+Short answer: NOT if the fixes are applied in the phased order below, one
+small phase at a time, with the verification gate after each phase. The
+dangerous way would be a big-bang rewrite or pushing several migrations at
+once. Section 6 explains the risk controls in detail.
+
+================================================================================
+1. EXECUTIVE SUMMARY - HOW HEALTHY IS THE SYSTEM?
+================================================================================
+
+Overall verdict: FUNCTIONALLY USABLE, NOT CLEAN.
+The app bundles and exports for all platforms, the database schema and the
+client types are in perfect sync, and all migrations match the remote
+database. The health problems are concentrated in three places:
+
+  1. The automated test suite is RED at baseline: 189 of 209 tests pass.
+     `npm run check` therefore always fails at the typecheck step.
+  2. TypeScript reports 10 errors. Several of them are REAL display bugs
+     (a renamed field, a wrong function call), which explains some of the
+     UI inconsistencies you have been seeing. They are code-drift bugs,
+     not backend failures.
+  3. The saved-address bug you noticed is REAL and fully explained below
+     (Section 4). It is a client-storage design flaw, not a database loss.
+
+Good news first (verified, not assumed):
+  - `npm run check:client-bundle` ............ PASS (Android + iOS bundles)
+  - `npx expo export --platform all` ......... PASS (web + Android + iOS)
+  - `npm run db:types:check` ................. PASS - "Database types match
+    the applied schema" (requires SUPABASE_PROJECT_ID; see Section 2.4)
+  - `supabase migration list --linked` ....... PASS - all 75 local migration
+    files are applied on the remote project, latest 20261210000100 (the COD
+    strike recovery policy). Zero migration drift.
+  - Unit tests ................................ 189 pass / 20 fail of 209
+  - Typecheck ................................. FAIL - 10 errors (Section 2.1)
+  - Supabase database advisors ............... 97 WARN, 0 ERROR (Section 3.3)
+
+Interpretation for your UI observation: the backend/schema layer is healthy
+and synchronized. Most visible UI inconsistencies trace back to (a) the 10
+type errors causing wrong fallback values on screen, (b) design drift
+between screens (69 distinct hardcoded hex colors), and (c) tests that
+encode older design expectations than the current UI. Details in Sections
+2, 3.4 and 5.
+
+================================================================================
+2. TEST AND CHECK RESULTS (exact commands and outcomes)
+================================================================================
+
+2.1 TypeScript - `npx tsc --noEmit` -> FAIL, 10 errors, 0 in files changed
+    by the recent COD/Moderation work. Classified by real runtime impact:
+
+  REAL DISPLAY BUGS (user-visible wrong values):
+  [T1] app/(web)/dashboard/profile.tsx:175 (buildOperatingHoursString)
+       Passes 3 positional arguments to a function that takes ONE object
+       argument (services/merchant-registration.ts:172). At runtime the
+       boolean lands in `params`, so `params.isOpen24Hours` /
+       `params.openTime` are undefined and the function ALWAYS returns the
+       default hours ("7:00 AM - 9:00 PM Daily" style). Effect: the
+       merchant profile "currently open" badge is computed from default
+       hours instead of the store's real hours. Fix is one line - the same
+       file already calls it correctly with an object at line 890.
+
+  [T2] app/(web)/dashboard/index.tsx:818 - `order.driverName` does not
+       exist on LiveOrder (the field is `riderName`). The "Report
+       Unremitted COD Cash" prompt therefore always shows the generic
+       "the assigned driver" instead of the rider's name.
+
+  [T3] app/(web)/auth/store-register.tsx:638 and :655 - `identity.fullName`
+       does not exist on AccountIdentity. In resubmit mode the owner name
+       silently falls back to "Store Owner" instead of the real name.
+
+  [T4] app/(web)/dashboard/billing.tsx:215 and :304 - `plan_tier` does not
+       exist on the subscription payment row type (renamed in the
+       regenerated types). The payment-success messages fall back to
+       "Selected" plan wording instead of the actual tier in those paths.
+
+  TYPE-ONLY / LOW RUNTIME IMPACT:
+  [T5] app/(mobile)/(tabs)/discover.tsx:145 and app/(mobile)/store/[id].tsx
+       :186 - route params typed `string | number` / array mismatch when
+       fetching dish reviews / opening a dish gallery from deep links.
+       Works in the common string case; normalize with String(...) to be
+       safe for array params.
+
+  [T6] components/auth/SessionGuardAndTimer.tsx:292 - `onTouchStartCapture`
+       is not a valid View prop. Ignored at runtime in React Native; may
+       mean the inactivity-touch handler does nothing on native.
+
+  [T7] components/auth/WebTopPortal.web.tsx:2 - missing @types/react-dom
+       (dev-only type package). No runtime impact.
+
+2.2 Unit tests - `npx tsx --test tests/foundation/*.test.ts`
+    Result: 209 tests, 189 pass, 20 fail. Identical count to the documented
+    pre-existing baseline (see No_Show_Fixes.txt section 5.2). The 20
+    failures, grouped by file:
+
+  responsive-layout.test.ts (10 failures) - source-string UI spec tests:
+    - Merchant web dashboard layout (sub-nav, highlights, tab stability)
+    - System Admin console (fails EARLY on a missing fixture path: the test
+      reads app/(web)/system-admin/approvals.tsx, which no longer exists -
+      approvals moved to approvals/index.tsx. Pre-existing, unrelated to
+      any recent change.)
+    - Store Merchant login/registration/verification theme
+    - Phase 1 Driver In-App Navigation (mati-routing)
+    - Phase 5 Shift History & Admin Courier Approvals
+    - Rider Navigation Tabs & Courier Registration validation
+    - Customer/Guest Home page (live data, QR modals, bottom void)
+    - Explore Map screen (topnav, pin, route, ReservationSheet)
+    - Orders & Bookings screen (mock data removal, cancel scope, expiry)
+    - Phase 86 merchant auto-expiration / GPS pin / pickup UI
+
+  merchant-ops.test.ts (3 failures):
+    - Phase 92 merchant portal containers/badges/no-green-dot/no-emoji
+    - Phase 100 Menu Manager layout and pricing format
+    - Phase 104 store profile interactive pinned map
+
+  reviews.test.ts (2 failures) - PURE LOGIC, needs a product decision:
+    - computeRatingSummary: test expects an EMPTY review list to return a
+      default averageRating of 5.0; code now returns 0. Showing "5.0 stars"
+      for a store with zero reviews is arguably the bug - but this is a
+      product-semantics decision, not a mechanical fix.
+    - computeStoreDetailedRatingSummary: same family of expectations.
+
+  terms-and-conditions.test.ts (2 failures):
+    - All 3 registration portals integrate Terms modals
+    - Merchant Store Registration UI layout/labels
+
+  geo-serviceability.test.ts (1 failure) - STALE FIXTURE, verify data:
+    - Expects City Hall -> Dahican straight-line of 7.0-8.5 km based on old
+      Dahican centroid (6.918, 126.275). The centroid in
+      lib/geo-serviceability.ts is now (6.9467, 126.2603), which computes
+      to roughly 5 km, so the range assertion fails. The centroid change
+      itself affects delivery-radius fallbacks for Dahican addresses, so
+      the centroid's correctness must be confirmed BEFORE updating the test.
+
+  community-ranking.test.ts (1 failure):
+    - Guest community feed write-gating expectations (source-string test).
+
+  qa-relationship-fixes.test.ts (1 failure):
+    - Phase 94 Point 5 reservation guards / realtime filters / review
+      query batching expectations.
+
+  Classification summary: of the 20 failures, ~14 are "test encodes an
+  older UI/source layout than the current code" (spec drift - someone must
+  decide whether the test or the screen is right), 2 are a rating-semantics
+  product decision, 1 is a stale geo fixture tied to a data change, and the
+  rest need per-test triage in Phase 3 of the fix plan. NONE of the 20
+  failures is caused by the recent No-Show/COD or Moderation work.
+
+2.3 Bundling / export - PASS
+  - `npm run check:client-bundle`: Android and iOS bundles built.
+  - `npx expo export --platform all --max-workers 2`: web, Android, and iOS
+    production exports completed successfully. (The web export includes the
+    new moderation chunk, confirming the COD-in-Moderation change bundles.)
+
+2.4 Database types - PASS with an environment note
+  - First run failed for a non-code reason: the repo has .env.local but no
+    .env, and the script needs SUPABASE_PROJECT_ID (or SUPABASE_DB_URL) set.
+  - Re-run with SUPABASE_PROJECT_ID taken from the .env.local URL (read-only,
+    nothing printed but the project ref): "Database types match the applied
+    schema." Conclusion: types/database.ts is CURRENTLY in sync with the
+    remote schema. (This supersedes the older brief's "incomplete types"
+    caveat - that was fixed when types were regenerated on 2026-12-10.)
+  - Suggestion for Phase 0: document SUPABASE_PROJECT_ID in .env.example so
+    this check is one command for anyone.
+
+2.5 Migrations (remote, read-only) - PASS, no drift
+  - `supabase migration list --linked`: every local migration version has
+    the identical version applied remotely; the newest,
+    20261210000100_cod_strike_recovery_policy.sql, is applied. There is no
+    "missing column"-style drift to explain UI problems right now.
+
+================================================================================
+3. BACKEND HEALTH (Supabase advisors, read-only)
+================================================================================
+
+`supabase db advisors --linked`: 97 findings, ALL level WARN, zero ERROR.
+
+  authenticated_security_definer_function_executable ... 58
+  anon_security_definer_function_executable ............. 12
+  auth_rls_initplan (performance) ....................... 12
+  multiple_permissive_policies (performance) ............ 11
+  function_search_path_mutable ..........................  3
+  auth_leaked_password_protection disabled ..............  1
+
+3.1 The 58 "authenticated can execute security-definer function" warnings
+    are mostly BY DESIGN: this platform intentionally exposes guarded RPCs
+    (admin_*, accept_delivery_job, record_customer_no_show_strike, ...).
+    Each function body re-checks the caller's role. These warnings must NOT
+    be mass-"fixed" by revoking EXECUTE - that would break the app. They
+    need a one-time audit confirming each function checks identity/role
+    internally, then they can be accepted as known warnings.
+
+3.2 The 12 "anon can execute" functions deserve real triage. Public-read
+    ones are plausibly intentional (get_store_rating_summary,
+    get_rider_rating_summary, get_store_reviews_with_authors,
+    get_menu_item_reviews_with_authors, get_online_riders_summary).
+    Mutating/sensitive ones must be verified first, then anon EXECUTE
+    revoked if the function requires a signed-in caller:
+      merchant_rebroadcast_order, set_store_open_status,
+      build_store_application_snapshot, enforce_store_gallery_limit,
+      log_rider_submission_history, log_store_decision_history,
+      rls_auto_enable
+    Even if the function bodies check auth internally (most do), least
+    privilege says anonymous users should not be able to call them at all.
+
+3.3 Performance warnings (12 auth_rls_initplan + 11 multiple_permissive):
+    RLS policies re-evaluate auth.uid() per row, and several tables have
+    overlapping permissive SELECT policies (stores, menu_items, orders,
+    profiles, vouchers, history tables, cod_reinstatement_requests...).
+    At current scale this is a latency nit, not a correctness bug - but it
+    CAN contribute to slow lists and stale-feeling screens as data grows.
+    Fixes are policy rewrites: valuable, but they are migration-risk items
+    and belong late in the plan (Phase 5), one table family at a time.
+
+3.4 Other advisor items:
+  - function_search_path_mutable x3 (get_rider_rating_summary,
+    get_store_rating_summary, merchant_rebroadcast_order): set an explicit
+    search_path. Small, safe migration.
+  - auth_leaked_password_protection is DISABLED: enable checking new
+    passwords against known-breached lists. This is an Auth dashboard
+    setting; turning it on can reject previously-acceptable passwords at
+    registration/reset, so it is a deliberate product/security decision.
+
+3.5 Known architectural caveats that remain true (from the project brief,
+    re-verified against the code): order totals/fees are still computed on
+    the client and inserted directly (server does not recompute prices);
+    customer payment is COD/counter-pay only despite a `gcash` value
+    existing in types; remote push has token/queue plumbing but no sender
+    in this repo; map ETA is a Haversine estimate, not live routing. None
+    of these were introduced by recent work and none should be "fixed"
+    casually inside this repair plan - they are separate roadmap decisions.
+
+================================================================================
+4. SAVED-ADDRESS BUG - ROOT CAUSE (your reported issue)
+================================================================================
+
+Symptom: customer saves a delivery address, logs out, logs back in, and
+the saved address is gone.
+
+Root cause: saved addresses are NEVER stored on the server as a list.
+Evidence:
+
+  - lib/saved-addresses.ts stores the address LIST only in browser
+    localStorage under the single global key "mff_saved_delivery_addresses"
+    (line 17), with an in-memory array as fallback (line 21).
+  - On native (the mobile app), `localStorage` does not exist. Both
+    getSavedAddresses() and persistAddresses() silently skip persistence
+    (lines 28 and 50) and keep addresses ONLY in the in-memory variable.
+    That variable dies on every app restart/reload - which is exactly the
+    logout -> login cycle you described.
+  - Because the key is global (not per-user), on web the same browser
+    would also show one customer's addresses to a DIFFERENT customer who
+    logs in afterwards - the opposite bug, same root cause.
+  - The database does receive ONE piece of data: when an address is added
+    as default or selected as default, profile.tsx calls updateProfile()
+    with default_barangay + delivery_address (profile.tsx:520-524 and
+    560-563), writing two columns on public.profiles (confirmed present in
+    the regenerated types). But on login NOTHING reads those columns back
+    into the address book - profile.tsx:513-515 only calls
+    getSavedAddresses() (local storage). CheckoutSheet does seed the
+    barangay/address text fields from the profile (lines 318-322), so the
+    DEFAULT address text may reappear in the checkout form, while the
+    saved-address list/chips stay empty - matching the "gone" experience.
+  - Logout itself does not delete the localStorage key (no code clears
+    it); on web in the same browser the list would survive logout. It
+    disappears with a new browser/device, cleared site data, private
+    mode - or, on native, every restart.
+
+Conclusion: this is a client storage design flaw, NOT data being deleted
+by the backend, and NOT an RLS/migration problem. The fix requires real
+per-user persistence (Section 5, Phase 2).
+
+================================================================================
+5. UI INCONSISTENCY FINDINGS (why screens feel inconsistent)
+================================================================================
+
+  - Hardcoded colors everywhere: 1,680 hex-color occurrences across the
+    app/components .tsx files, 69 DISTINCT colors. One brand orange
+    (#EA5410) dominates (740 uses, 44%), surrounded by many one-off grays
+    and semantic colors typed inline per screen (rider/index.tsx has 127
+    hex occurrences alone). There is no enforced token layer in practice,
+    so drift is inevitable screen by screen.
+  - Field renames after the types regeneration left stale property reads:
+    driverName (T2), fullName (T3), plan_tier (T4) - each renders a generic
+    fallback ("the assigned driver", "Store Owner", "Selected" plan),
+    which reads as inconsistency.
+  - Duplicate helper with the same name and DIFFERENT signatures/returns:
+    isStoreCurrentlyOpen exists in lib/geo-serviceability.ts (returns an
+    evaluation object) AND lib/map-filters.ts (returns a boolean). This is
+    the same confusion family as T1 and a future bug magnet.
+  - The failing responsive-layout/merchant-ops tests are largely
+    source-string assertions about layouts from earlier design passes
+    (fixed heights, specific highlight classes, "zero emojis", etc.).
+    Some screens genuinely drifted from those specs; some specs are stale.
+    Until a human decides the intended design per screen, the tests cannot
+    go green - and forcing code to match stale strings would be wrong.
+  - Only 2 .tsx files contain emoji characters, so emoji-as-imagery is
+    mostly under control already.
+
+================================================================================
+6. FIX PLAN - IN ORDER, WITH BREAKAGE CONTROLS
+================================================================================
+
+Ordering principle: cheapest/safest correctness first, user-visible data
+bug second, test-suite truth third, then type zero, then backend hardening,
+then cosmetic tokenization. Each phase ends at a verification gate; do not
+proceed to the next phase with a red gate.
+
+PHASE 0 - Protect the current state (before ANY fix)
+  - Commit or stash the current dirty working tree (20 uncommitted entries,
+    including the No-Show/COD work). This is the single biggest breakage
+    risk today: mixing repairs into uncommitted work makes rollback fuzzy.
+  - Record the baseline from this document: tsc 10 errors, tests 189/209,
+    bundle PASS, export PASS, types MATCH, migrations MATCH.
+  - Document SUPABASE_PROJECT_ID in .env.example (docs-only).
+  Gate: clean `git status`, baseline numbers written down.
+  Risk: none (no code change).
+
+PHASE 1 - One-line correctness fixes for the type errors (T1-T4, T5-safe)
+  - T1 dashboard/profile.tsx: buildOperatingHoursString({ isOpen24Hours,
+    openTime, closeTime }) - object form, exactly as line 890 already does.
+  - T2 dashboard/index.tsx: driverName -> the real LiveOrder field
+    (riderName) after confirming the mapper in services/orders.ts.
+  - T3 store-register.tsx: identity?.fullName -> identity?.profile
+    .display_name (confirm AccountIdentity shape in services/auth.ts).
+  - T4 billing.tsx (x2): plan_tier -> the regenerated row's actual tier
+    field (confirm name in types/database.ts; keep the existing fallbacks).
+  - T5 discover.tsx / store/[id].tsx: normalize route param with
+    String(...) / Array.isArray guard before use.
+  Gate: tsc error count drops by up to 7 with ZERO new errors; bundle probe;
+  manual click-through of merchant profile open-badge, COD report prompt,
+  store resubmit name, billing success message.
+  Risk: LOW. Each fix replaces an already-broken fallback value with the
+  intended one; no flows, algorithms, or state machines are touched.
+
+PHASE 2 - Saved addresses done properly (the reported bug)
+  Preferred end state (backend-authoritative, survives logout/device):
+  - New migration: public.user_addresses (id, user_id FK, label, barangay,
+    landmark/address text, is_default, timestamps) with RLS (owner-only
+    SELECT/INSERT/UPDATE/DELETE; admin read if desired). Backfill one row
+    per user from profiles.default_barangay/delivery_address where present.
+    Migration is ADDITIVE only - no existing table/column changes.
+  - services layer: fetch/create/update/delete/set-default functions using
+    the customer-scoped client, mirroring existing service patterns.
+  - lib/saved-addresses.ts becomes a thin per-user cache (key includes user
+    id) over the server list, or is replaced by the service; profile.tsx
+    and CheckoutSheet.tsx consume the service, with the profile
+    default_barangay/delivery_address kept in sync from the default row
+    (existing columns/behavior preserved).
+  - Migration safety: review SQL fully before push; apply with
+    `supabase db push --linked` only on your go-ahead; client code must
+    tolerate the table's absence during rollout (fall back to current
+    local behavior) so a failed push cannot break checkout.
+  Interim alternative (if backend work must wait): per-user keyed
+  AsyncStorage/SQLite on native + localStorage on web, AND reconstruct the
+  list on login from profiles.default_barangay/delivery_address. This
+  fixes the logout symptom on the same device but NOT cross-device.
+  Gate: typecheck, bundle, tests; manual matrix - save address -> logout ->
+  login (same device), fresh browser/device login, second user same
+  browser (must NOT inherit addresses), checkout chips show saved list,
+  default propagates to checkout fields.
+  Risk: MEDIUM (first new table), controlled by additive migration +
+  client fallback + the test matrix above. No existing flow logic changes.
+
+PHASE 3 - Make the test suite truthful (20 failures)
+  - Triage each failure into: (a) stale test -> update test to current
+    INTENDED behavior, (b) real code bug -> fix code (should be rare; T1
+    class issues belong in Phase 1), (c) product decision -> get your
+    ruling, then align both sides.
+  - Known decisions needed from you:
+      * Empty-review average: 0/no-rating (current code) vs fake 5.0
+        baseline (current test). Recommendation: 0 with "No ratings yet"
+        UI - never display invented stars.
+      * Dahican centroid: confirm (6.9467, 126.2603) is the correct
+        barangay centroid; if yes, update the geo test range.
+      * Responsive-layout/merchant-ops design specs: for each failing
+        screen, confirm current UI is the intended design (update test)
+        or the test spec is intended (fix UI). Human visual check required.
+      * Community guest-gating and terms-modal tests: confirm current
+        intended gating/copy, then update tests.
+  - Fix the System Admin test's dead fixture path (approvals.tsx ->
+    approvals/index.tsx + rider/[id].tsx) as part of triage.
+  Gate: npm test trending to 209/209 with NO product-code changes made
+  solely to satisfy stale strings.
+  Risk: LOW for users (test-only), HIGH value thereafter: a green suite is
+  the regression alarm for every later phase.
+
+PHASE 4 - Typecheck to zero (remaining T6/T7 + helper dedup)
+  - T6 SessionGuardAndTimer: replace the invalid View prop with the correct
+    web/native handler pattern used elsewhere; verify the inactivity timer
+    still resets on touch/click/keypress.
+  - T7: add @types/react-dom as a devDependency (types-only, no runtime).
+  - Consolidate the duplicate isStoreCurrentlyOpen helpers: rename one
+    (e.g. map-filters version -> evaluateStoreOpenByHours) and migrate
+    callers file-by-file. This touches many callers - do it ONLY after
+    Phase 3 makes the suite an alarm system, in small commits.
+  Gate: `npm run typecheck` exits 0 for the first time; full test suite
+  still green; bundle + export still pass.
+  Risk: LOW-MEDIUM (the rename is mechanical; SessionGuard needs a manual
+  idle-logout smoke test).
+
+PHASE 5 - Backend hardening from advisors (one migration at a time)
+  5a. Revoke anon EXECUTE on the mutating functions in 3.2 after verifying
+      (i) each function re-checks caller identity/role internally and
+      (ii) every client caller uses an authenticated scoped client.
+      Keep anon EXECUTE on genuinely public reads.
+  5b. Set explicit search_path on the 3 mutable-path functions.
+  5c. Enable leaked-password protection (Auth setting) - announce/policy
+      decision; test registration + reset flows after enabling.
+  5d. RLS performance: wrap auth.uid() in (select auth.uid()) in the 12
+      initplan policies; merge overlapping permissive policies per table
+      (own-read OR admin-read as one policy expression). One table family
+      per migration, with EXPLAIN/query sanity checks; there is no staging
+      environment, so each migration must be reviewed SQL-first and pushed
+      individually with a rollback plan (forward-fix migration prepared).
+  5e. Accept-and-document the 58 authenticated security-definer warnings
+      after the 5a audit confirms internal role checks. Do NOT revoke
+      these wholesale - that breaks every RPC flow.
+  Gate after EACH sub-phase: migration list sync, db:types:check, bundle,
+  smoke of affected flows (orders, reservations, community, admin).
+  Risk: MEDIUM-HIGH if rushed; LOW-MEDIUM with the per-migration discipline
+  above. This phase is hardening/performance, not user-visible fixes - it
+  can be deferred without affecting correctness.
+
+PHASE 6 - UI consistency system (cosmetic, last by design)
+  - Establish semantic tokens from the values already dominant in the code
+    (brand #EA5410, grays, success/warning/danger) in the existing
+    NativeWind/global.css setup; migrate screens one by one (highest-traffic
+    first: discover, store, checkout, profile, rider) replacing inline hex
+    with tokens. Target: distinct hex colors shrink from 69 toward the
+    token set; no layout/behavior changes in this phase.
+  - Standardize repeated patterns via existing components/ui primitives
+    (buttons, badges, empty/error states) instead of per-screen copies.
+  Gate: visual diff/review per screen, tests green, export pass.
+  Risk: LOW per screen, but NEVER big-bang across all screens at once.
+
+================================================================================
+7. "WILL THE SYSTEM BREAK?" - DIRECT ANSWER
+================================================================================
+
+Honest answer: any change carries some risk, which is exactly why the plan
+is phased. Concretely:
+
+  - Phases 0-1 cannot meaningfully break flows: Phase 0 changes nothing,
+    and Phase 1 only replaces values that are ALREADY wrong (generic
+    fallbacks) with the intended ones, verified by dropping the tsc count.
+  - Phase 2 (addresses) is additive: a new table + RLS + client fallback.
+    Existing profile columns and checkout behavior are preserved, so even
+    a rolled-back deploy leaves today's behavior intact.
+  - Phase 3 changes tests, not product behavior (except where you rule a
+    code fix is intended).
+  - Phase 4's rename is mechanical and guarded by a now-green suite.
+  - Phase 5 is the only phase touching production database objects; it is
+    split into single-purpose migrations, each reviewed before push, with
+    the app's authenticated RPC surface explicitly protected from blanket
+    revocations (the fastest way to break everything would be obeying all
+    58 warnings literally - the plan forbids that).
+  - At every gate: typecheck count, unit tests, client bundle, and a short
+    manual smoke list (sign-in per portal, browse, order COD, merchant
+    accept, rider claim/PIN, reservation, community post). Any red gate
+    stops the line; fixes are per-phase commits, so rollback = revert that
+    phase's commit (plus a forward-fix migration in Phase 5d if needed).
+
+What WOULD break the system: applying all phases at once, pushing
+unreviewed migrations, revoking security-definer EXECUTE wholesale,
+"fixing" screens to match stale test strings without visual confirmation,
+or building on top of the current uncommitted tree without a checkpoint
+commit (Phase 0). The plan avoids all five.
+
+================================================================================
+8. OPEN DECISIONS FOR YOU (before implementation starts)
+================================================================================
+
+  D1. Reviews with zero ratings: display 0 / "No ratings yet" (recommended)
+      vs the test's fake 5.0 baseline?
+  D2. Dahican centroid (6.9467, 126.2603): correct? (Affects the geo test
+      AND real delivery-radius fallbacks.)
+  D3. Saved addresses: approve the backend-table approach (Phase 2
+      preferred) or the interim per-user local-storage approach?
+  D4. Responsive-layout/merchant-ops specs: is the CURRENT UI the intended
+      design (update tests), per screen? Needs your visual pass.
+  D5. Leaked-password protection: enable at registration/reset, accepting
+      that breached passwords will be rejected?
+  D6. Checkpoint: may I commit the current dirty tree (No-Show/COD +
+      Moderation work) as the Phase 0 baseline before any fix? (Committed
+      only on your explicit go-ahead, per repo rules.)
+
+================================================================================
+9. APPENDIX - COMMANDS RUN THIS ROUND
+================================================================================
+
+  npx tsc --noEmit ............................ FAIL (10 errors, Sec. 2.1)
+  npx tsx --test tests/foundation/*.test.ts ... 189 pass / 20 fail (Sec. 2.2)
+  npm run check:client-bundle ................. PASS
+  npx expo export --platform all (workers 2) .. PASS
+  npm run db:types:check (with project id) .... PASS - types match schema
+  supabase migration list --linked ............ PASS - 75/75 in sync
+  supabase db advisors --linked (read-only) ... 97 WARN / 0 ERROR (Sec. 3)
+  Code traces: lib/saved-addresses.ts, profile.tsx, CheckoutSheet.tsx,
+  services/auth.ts (profile columns), lib/geo-serviceability.ts,
+  services/merchant-registration.ts, dashboard billing/profile/index,
+  store-register, discover, store/[id], SessionGuardAndTimer.
+
+  Note: `npm run check` (= typecheck + tests) was not used as a single gate
+  because typecheck exits first; both halves were run individually above.
+  Docker-based scripts were not run (skipped by policy; not needed - all
+  checks above run natively or against the hosted project read-only).
+
+END OF REPORT - No fixes were implemented in this round, per your scope
+choice (tests + plan only). Awaiting your instruction on D1-D6 and the
+go-ahead for Phase 0/1.

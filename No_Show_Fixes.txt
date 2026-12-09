@@ -1,0 +1,451 @@
+NO-SHOW / COD RECOVERY FIXES
+Session record - December 10, 2026
+Project: Mati FoodFinder (MFF)
+
+
+==========================================================
+1. GOAL
+==========================================================
+
+A customer can lose COD delivery access after delivery
+no-shows. Before this change, the customer saw a hard block
+with no recovery path. Checkout could also show two or more
+contradicting errors at the same time.
+
+This work adds:
+
+1. A clear policy: warning first, then a 30-day COD pause.
+2. A recovery path: the customer sends a review request.
+3. Admin visibility: a notification and a dedicated page.
+4. Customer feedback: a notification for the admin decision.
+5. One error at a time on checkout.
+
+
+==========================================================
+2. FINAL POLICY
+==========================================================
+
+Strike 1
+  - The customer gets a warning.
+  - COD delivery stays active.
+
+Strike 2 and later
+  - COD delivery is paused for 30 days.
+  - The pause end date is stored in
+    profiles.cod_suspended_until.
+  - Self-Pickup and Dine-In stay available.
+
+After the pause ends
+  - The system restores COD delivery automatically.
+  - The strike count resets to 1, not 0.
+    This is a probation state.
+
+Recovery request rules
+  - A customer can have only one open (pending) request.
+  - After a rejected request, the customer can send a new
+    request after 7 days.
+  - Admin approves: strikes clear and COD returns.
+  - Admin rejects: the pause continues.
+
+Admin manual reset
+  - Clears strikes.
+  - Clears cod_suspended_until.
+  - Approves any pending request.
+  - Notifies the customer.
+
+The order status vocabulary did not change. A no-show order
+still ends as `cancelled`.
+
+
+==========================================================
+3. DATABASE CHANGES
+==========================================================
+
+File:
+  supabase/migrations/20261210000100_cod_strike_recovery_policy.sql
+
+Status: applied to the hosted Supabase project by the user
+on December 10, 2026.
+
+3.1 New column
+  public.profiles.cod_suspended_until timestamptz null
+
+  Backfill: rows with cod_eligible = false get
+  now() + interval '30 days'.
+
+3.2 New table
+  public.cod_reinstatement_requests
+
+  Columns:
+    id, customer_id, message, status, admin_note,
+    resolved_by, created_at, resolved_at
+
+  status values: pending | approved | rejected
+  message length: 10 to 500 characters
+
+  RLS:
+    - The customer reads own rows.
+    - The customer inserts own rows.
+    - Admins read all rows.
+    - Only the RPCs change status.
+
+  Partial unique index:
+    one pending request per customer.
+
+3.3 Replaced function: record_customer_no_show_strike
+
+  - Adds one strike.
+  - Strike 1: warning state, COD stays active.
+  - Strike 2 or more: sets cod_eligible = false and
+    cod_suspended_until = now() + 30 days.
+  - Writes a customer notification for the warning or the
+    pause.
+
+3.4 New function: get_my_cod_status()
+
+  Returns: cod_strikes, cod_eligible, cod_suspended_until,
+  reinstated, latest_request_status,
+  latest_request_created_at.
+
+  Side effect 1: if the pause end date has passed, it
+  restores COD access (cod_strikes = 1) and writes a
+  notification.
+
+  Side effect 2: when the pause ends automatically, any
+  pending request becomes approved.
+
+3.5 New function: request_cod_reinstatement(p_message)
+
+  - Checks sign-in.
+  - Rejects a second pending request.
+  - Enforces the 7-day cooldown after a rejection.
+  - Inserts the request.
+  - Inserts one notification for each platform admin.
+    Message example: "Maria asked for a COD delivery
+    review." The message is visible in the admin header
+    bell.
+
+3.6 New function: admin_list_cod_reinstatement_requests()
+
+  Admin only. Returns the latest 100 requests with
+  customer name, phone, strikes, pause end date, message,
+  status, note, created_at, and resolved_at.
+  Pending rows come first.
+
+3.7 New function: admin_resolve_cod_reinstatement_request(
+    p_request_id, p_approve, p_note)
+
+  Admin only.
+
+  Approve:
+    - cod_strikes = 0
+    - cod_eligible = true
+    - cod_suspended_until = null
+
+  Reject:
+    - The pause continues.
+
+  Both paths also:
+    - Mark the request approved or rejected.
+    - Store the admin note.
+    - Insert a customer notification.
+      Approved: "COD delivery restored."
+      Rejected: "COD review declined", with the automatic
+      return date in Asia/Manila time.
+
+3.8 Replaced function: admin_reset_customer_cod_strikes(
+    target_user)
+
+  - Clears strikes, cod_eligible, and cod_suspended_until.
+  - Approves any pending request.
+  - Notifies the customer when it closes an open request.
+
+3.9 New trigger: private.protect_cod_standing_columns
+
+  A security-invoker trigger on public.profiles.
+
+  It blocks direct changes to cod_strikes, cod_eligible, and
+  cod_suspended_until from normal `authenticated` and `anon`
+  users. This stops a customer from clearing their own pause
+  with a direct table update.
+
+  Admins and security-definer RPCs are still allowed.
+
+3.10 Realtime
+
+  The table is added to the supabase_realtime publication.
+  The admin page updates without a manual refresh.
+
+
+==========================================================
+4. CLIENT CODE CHANGES
+==========================================================
+
+4.1 lib/cod-policy.ts (new)
+
+  COD_STRIKE_LIMIT = 2
+  COD_PAUSE_DAYS = 30
+  formatCodPauseDate() - formats a date as
+  "Jan 9, 2027", or returns null.
+
+4.2 services/orders.ts
+
+  - New type CodEligibilityStatus.
+  - checkCustomerCodEligibility():
+    Calls get_my_cod_status() first. If the RPC is missing,
+    it reads the profiles row instead. If that read fails,
+    it fails open (eligible = true).
+  - requestCodReinstatement(message):
+    Calls request_cod_reinstatement. Returns a friendly
+    error string.
+  - createOrder() soft guard:
+    A delivery order for a paused customer throws
+    "COD delivery is paused until <date> after N delivery
+    no-shows. Choose Self-Pickup, or send a review request
+    from checkout."
+    Self-Pickup and Dine-In are not blocked.
+
+4.3 services/admin.ts
+
+  - CodReinstatementRequest type.
+  - fetchCodReinstatementRequests()
+  - resolveCodReinstatementRequest(requestId, approve, note)
+  - subscribeToAdminCodReviews() - realtime channel.
+  - admin reset fallback also clears cod_suspended_until.
+  - Optional RPC arguments now pass `undefined` instead of
+    `null`, to match the generated database types.
+
+4.4 components/checkout/CheckoutSheet.tsx
+
+  Single-error behavior:
+  - One persistent "COD Delivery Paused" card shows in
+    step 1 and step 2. It shows the pause date, the strike
+    count, and the review form.
+  - The delivery tile subtitle shows "COD paused".
+  - Tapping the paused delivery tile opens the review form.
+    It does not add a second error.
+  - The payment box does not repeat the pause message.
+  - Submit checks run in this order, and the first match
+    stops the flow:
+      1. COD pause
+      2. pickup-only store
+      3. outside delivery radius
+      4. no online riders
+  - The delivery tile onPress uses the same order.
+
+  Review form:
+  - Message field with a 500 character limit.
+  - Send button with a loading state.
+  - If a request is pending, the card shows the pending
+    state instead of the form.
+  - If the last request was rejected, the card shows the
+    7-day note.
+
+  Other:
+  - COD status refetches each time checkout opens.
+  - A paused customer is forced to Self-Pickup.
+  - Note text no longer has a space before the period.
+
+4.5 app/(web)/system-admin/cod-reviews.tsx (new)
+
+  Dedicated review page.
+
+  - Summary counts for pending, approved, and rejected.
+  - Pending and History filters.
+  - Each card shows customer, phone, strikes, pause end
+    date, message, and submit date.
+  - Approve & Restore button.
+  - Decline button.
+  - Optional admin note.
+  - Success and error banners.
+  - Realtime refresh.
+
+4.6 app/(web)/system-admin/_layout.tsx
+
+  - New "COD Reviews" sidebar item.
+  - Separate badges: Applications and COD Reviews.
+  - Pending COD requests appear in the admin header bell
+    and open the COD Reviews page.
+
+4.7 app/(web)/system-admin/users.tsx
+
+  - The old COD review panel, state, and handler were
+    removed. The page now points to the dedicated review
+    page.
+
+4.8 types/database.ts
+
+  - Regenerated from the hosted project with
+    `npm run db:types`.
+  - Includes cod_suspended_until, the new table, and all
+    new RPC signatures.
+  - `npm run db:types:check` confirms the file matches the
+    applied schema.
+
+
+==========================================================
+5. VERIFICATION
+==========================================================
+
+Run on December 10, 2026, after the migration was applied.
+
+5.1 Type check
+  Command: npx tsc --noEmit
+  Result: 10 errors, 0 in files changed by this work.
+
+  Current tree: 10 errors.
+  Git HEAD before this work: 29 errors.
+
+  All 10 remaining errors also exist at HEAD:
+    app/(mobile)/(tabs)/discover.tsx(145,26)
+    app/(mobile)/store/[id].tsx(186,17)
+    app/(web)/auth/store-register.tsx(638,45)
+    app/(web)/auth/store-register.tsx(655,15)
+    app/(web)/dashboard/billing.tsx(215,35)
+    app/(web)/dashboard/billing.tsx(304,42)
+    app/(web)/dashboard/index.tsx(818,32)
+    app/(web)/dashboard/profile.tsx(175,63)
+    components/auth/SessionGuardAndTimer.tsx(292,7)
+    components/auth/WebTopPortal.web.tsx(2,30)
+
+  Note: `npm run check` stops at typecheck because of these
+  pre-existing errors, so `npm test` was run directly.
+
+5.2 Unit tests
+  Command: npx tsx --test tests/foundation/*.test.ts
+  Result: 209 tests, 189 pass, 20 fail.
+
+  The same 20 tests fail at unmodified HEAD, with the same
+  20 locations. This work adds no test regression.
+
+  Failing areas (all pre-existing):
+    community-ranking, geo-serviceability, merchant-ops,
+    qa-relationship-fixes, responsive-layout, reviews,
+    terms-and-conditions.
+
+  Examples:
+    - resized window / responsive layout fixtures
+    - rate-limit and review moderation expectations
+    - distance calculation range
+    - terms modal text checks
+
+5.3 Database types check
+  Command: npm run db:types:check
+  Result: pass. "Database types match the applied schema."
+
+5.4 Client bundle probe
+  Command: npm run check:client-bundle
+  Result: pass. Android and iOS bundles built.
+
+5.5 Manual checks (pending, for the user)
+  1. Sign in as a customer with 2 no-show strikes.
+  2. Open checkout. Confirm one pause card, one error.
+  3. Send a review request.
+  4. Sign in as System Admin. Confirm the bell entry and
+     the COD Reviews badge.
+  5. Approve. Confirm the customer sees "COD delivery
+     restored."
+  6. Repeat with Decline. Confirm the customer sees the
+     return date.
+
+5.6 Extra fixes from the type regeneration
+
+  The regenerated database types are stricter than the old
+  hand-maintained file. These small fixes were needed to
+  keep the change set clean:
+
+  - services/community.ts: optional RPC argument now passes
+    `undefined` instead of `null`.
+  - services/merchant-registration.ts:
+    * public phone now uses the sanitized string. SQL turns
+      an empty string into null.
+    * latitude and longitude are checked for null before
+      the RPC call.
+    * cover image URL uses `undefined` when empty.
+    * RPC result cast now goes through `unknown`.
+  - services/quick-dispatch.ts: senderRole is narrowed to
+    "rider" | "customer".
+  - tests/foundation/phase4-parity-pod-controls.test.ts,
+    phaseB-reviews-moderation.test.ts,
+    phaseC-storage-persistence.test.ts:
+    fixtures now cast to the full row type because the
+    generated Store and Order rows contain more columns
+    than the fixtures define. Runtime behavior is the
+    same.
+
+  The type regeneration also removed 19 old errors in
+  CheckoutSheet, services/admin, services/catalog, and
+  services/orders.
+
+
+==========================================================
+6. FILES CHANGED
+==========================================================
+
+New:
+  supabase/migrations/20261210000100_cod_strike_recovery_policy.sql
+  lib/cod-policy.ts
+  app/(web)/system-admin/cod-reviews.tsx
+  No_Show_Fixes.txt
+
+Modified:
+  components/checkout/CheckoutSheet.tsx
+  services/orders.ts
+  services/admin.ts
+  app/(web)/system-admin/_layout.tsx
+  types/database.ts
+  services/community.ts
+  services/merchant-registration.ts
+  services/quick-dispatch.ts
+  tests/foundation/phase4-parity-pod-controls.test.ts
+  tests/foundation/phaseB-reviews-moderation.test.ts
+  tests/foundation/phaseC-storage-persistence.test.ts
+
+Not touched (unrelated uncommitted work):
+  app/(mobile)/rider/index.tsx
+  components/orders/DeliveryTrackerModal.tsx
+  progress.md
+  MFF_User_Manual.docx
+
+No commit was made.
+
+
+==========================================================
+7. KNOWN GAPS
+==========================================================
+
+1. record_customer_no_show_strike(p_customer_id) does not
+   verify the caller. Any signed-in user can add a strike to
+   any customer. A full fix needs a rider-scoped order RPC
+   that proves the caller handled the order. This is a
+   separate task and is NOT fixed here.
+
+2. The createOrder COD guard is a soft client check. The
+   database does not yet block a COD delivery insert for a
+   paused customer. Server-side enforcement should be added
+   before this policy is treated as final.
+
+3. The pause length and strike limit are duplicated in
+   lib/cod-policy.ts and the SQL migration. Change both
+   together.
+
+4. Ten pre-existing type errors remain in unrelated screens.
+
+5. Twenty pre-existing unit test failures remain in
+   unrelated areas.
+
+
+==========================================================
+8. NEXT RECOMMENDED TASKS
+==========================================================
+
+1. Add caller verification to
+   record_customer_no_show_strike, or replace it with a
+   rider order-completion RPC.
+2. Add a server-side COD pause check on delivery order
+   creation.
+3. Fix the 10 remaining type errors, starting with
+   app/(web)/dashboard/billing.tsx (missing plan_tier) and
+   app/(web)/auth/store-register.tsx (fullName).
+4. Review the 20 failing tests and update the stale
+   fixtures or fix the code.

@@ -25,7 +25,12 @@ import {
   calculateVoucherDiscount,
   Voucher,
 } from "../../services/vouchers";
-import { checkCustomerCodEligibility } from "../../services/orders";
+import {
+  checkCustomerCodEligibility,
+  requestCodReinstatement,
+  type CodEligibilityStatus,
+} from "../../services/orders";
+import { formatCodPauseDate } from "../../lib/cod-policy";
 import { fetchOnlineRidersSummary, type OnlineRidersSummary } from "../../services/rider-availability";
 import { getSavedAddresses, SavedAddress } from "../../lib/saved-addresses";
 import { resolveStoreSubscriptionSummary } from "../../lib/subscription-tiers";
@@ -79,7 +84,7 @@ export function CheckoutSheet({
 }: CheckoutSheetProps) {
   const router = useRouter();
   const { identity } = useSession();
-  const { showError, showPrompt } = usePrompt();
+  const { showError, showPrompt, showSuccess } = usePrompt();
   const {
     items: cartItems,
     storeName: cartStoreName,
@@ -286,13 +291,22 @@ export function CheckoutSheet({
   };
 
   // COD Eligibility state
-  const [codEligibility, setCodEligibility] = useState<{ eligible: boolean; strikes: number }>({
+  const [codEligibility, setCodEligibility] = useState<CodEligibilityStatus>({
     eligible: true,
     strikes: 0,
+    suspendedUntil: null,
+    reinstated: false,
+    latestRequestStatus: null,
+    latestRequestAt: null,
   });
+  const [codReviewOpen, setCodReviewOpen] = useState(false);
+  const [codReviewMessage, setCodReviewMessage] = useState("");
+  const [codReviewSubmitting, setCodReviewSubmitting] = useState(false);
 
   useEffect(() => {
     if (visible && identity?.id) {
+      setCodReviewOpen(false);
+      setCodReviewMessage("");
       checkCustomerCodEligibility(identity.id).then((res) => {
         setCodEligibility(res);
         if (!res.eligible) {
@@ -375,11 +389,111 @@ export function CheckoutSheet({
   const canUseDelivery =
     storeDeliveryEnabled && codEligibility.eligible && !noRidersOnline && !outsideDeliveryRadius;
 
+  // COD recovery notice: always visible while paused, not only on the delivery tile.
+  const codPauseDateLabel = formatCodPauseDate(codEligibility.suspendedUntil);
+  const codReviewPending = codEligibility.latestRequestStatus === "pending";
+  const codSuspensionNotice = !codEligibility.eligible ? (
+    <View className="bg-rose-50 border border-rose-300 rounded-xl p-3 mt-2 mb-3">
+      <View className="flex-row items-center gap-2">
+        <View className="w-8 h-8 rounded-lg bg-rose-100 items-center justify-center">
+          <Ionicons name="alert-circle" size={18} color="#E11D48" />
+        </View>
+        <View className="flex-1">
+          <Text className="text-xs font-black text-rose-900">COD Delivery Paused</Text>
+          <Text className="text-[10px] text-rose-800 leading-snug mt-0.5">
+            {codEligibility.strikes} delivery no-shows are recorded.{" "}
+            {codPauseDateLabel
+              ? `COD delivery returns automatically on ${codPauseDateLabel} with 1 strike remaining.`
+              : "COD delivery stays paused until an admin restores it."}
+          </Text>
+        </View>
+      </View>
+
+      <View className="mt-2 rounded-lg bg-white/70 border border-rose-200 px-2.5 py-2">
+        <Text className="text-[10px] text-rose-900 leading-snug">
+          Self-Pickup works right now. To bring COD delivery back sooner, send a review
+          request. An admin decision restores it on approval.
+        </Text>
+      </View>
+
+      {codReviewPending ? (
+        <View className="mt-2 flex-row items-center gap-1.5">
+          <Ionicons name="time-outline" size={13} color="#BE123C" />
+          <Text className="text-[10px] font-bold text-rose-900">
+            {`Review requested${
+              codEligibility.latestRequestAt
+                ? ` on ${formatCodPauseDate(codEligibility.latestRequestAt)}`
+                : ""
+            }. Waiting for an admin decision.`}
+          </Text>
+        </View>
+      ) : codReviewOpen ? (
+        <View className="mt-2">
+          <TextInput
+            value={codReviewMessage}
+            onChangeText={setCodReviewMessage}
+            placeholder="Tell us what happened (for example: the rider could not reach me, but I was home)."
+            placeholderTextColor="#9CA3AF"
+            multiline
+            maxLength={500}
+            className="bg-white border border-rose-200 rounded-lg px-2.5 py-2 text-[11px] text-gray-900"
+            style={{ minHeight: 64, textAlignVertical: "top" }}
+          />
+          <View className="flex-row gap-2 mt-2">
+            <Pressable
+              onPress={() => {
+                setCodReviewOpen(false);
+                setCodReviewMessage("");
+              }}
+              className="px-3 py-2 rounded-lg bg-white border border-rose-200 active:bg-rose-100"
+            >
+              <Text className="text-[10px] font-bold text-rose-800">Cancel</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handleSubmitCodReview()}
+              disabled={codReviewSubmitting}
+              className={`flex-1 py-2 rounded-lg items-center justify-center flex-row gap-1.5 ${
+                codReviewSubmitting ? "bg-rose-300" : "bg-rose-600 active:opacity-90"
+              }`}
+            >
+              {codReviewSubmitting ? (
+                <ActivityIndicator size="small" color="white" />
+              ) : (
+                <Ionicons name="send" size={12} color="white" />
+              )}
+              <Text className="text-white font-black text-[10px]">
+                {codReviewSubmitting ? "Sending..." : "Send Review Request"}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        <View className="mt-2">
+          {codEligibility.latestRequestStatus === "rejected" ? (
+            <Text className="text-[10px] text-rose-800 leading-snug mb-1.5">
+              A new review request can be sent 7 days after the last decision.
+            </Text>
+          ) : null}
+          <Pressable
+            onPress={() => setCodReviewOpen(true)}
+            className="py-2 rounded-lg bg-rose-600 items-center justify-center flex-row gap-1.5 active:opacity-90"
+          >
+            <Ionicons name="chatbubble-ellipses-outline" size={13} color="white" />
+            <Text className="text-white font-black text-[10px]">Request a Review</Text>
+          </Pressable>
+        </View>
+      )}
+    </View>
+  ) : null;
+
   useEffect(() => {
-    if (fulfillment === "delivery" && (outsideDeliveryRadius || noRidersOnline)) {
+    if (
+      fulfillment === "delivery" &&
+      (!codEligibility.eligible || outsideDeliveryRadius || noRidersOnline)
+    ) {
       setFulfillment("pickup");
     }
-  }, [fulfillment, outsideDeliveryRadius, noRidersOnline]);
+  }, [fulfillment, codEligibility.eligible, outsideDeliveryRadius, noRidersOnline]);
 
   const deliveryFee = fulfillment === "delivery" ? deliveryFeeBreakdown.totalFee : 0;
   const discount =
@@ -479,6 +593,34 @@ export function CheckoutSheet({
     });
   };
 
+  const handleSubmitCodReview = async () => {
+    if (codReviewSubmitting) return;
+    const message = codReviewMessage.trim();
+    if (message.length < 10) {
+      showError("Add More Detail", "Please describe what happened in at least 10 characters.");
+      return;
+    }
+    setCodReviewSubmitting(true);
+    const result = await requestCodReinstatement(message);
+    setCodReviewSubmitting(false);
+    if (!result.success) {
+      showError("Request Not Sent", result.error || "Could not send your review request.");
+      return;
+    }
+    setCodEligibility((prev) => ({
+      ...prev,
+      latestRequestStatus: "pending",
+      latestRequestAt: new Date().toISOString(),
+    }));
+    setCodReviewOpen(false);
+    setCodReviewMessage("");
+    showSuccess(
+      "Review Request Sent",
+      "An admin will review your no-show record. You can keep ordering Self-Pickup while you wait.",
+      "Got it"
+    );
+  };
+
   const handleNextStep = () => {
     if (effectiveItems.length === 0) {
       showError("Empty Basket", "Please add at least one item to proceed.");
@@ -506,17 +648,20 @@ export function CheckoutSheet({
       showError("Store Closed", storeClosedNotice);
       return;
     }
+    if (fulfillment === "delivery" && !codEligibility.eligible) {
+      const pauseLabel = formatCodPauseDate(codEligibility.suspendedUntil);
+      showError(
+        "COD Delivery Paused",
+        `${codEligibility.strikes} delivery no-shows are recorded.${
+          pauseLabel ? ` COD delivery returns automatically on ${pauseLabel}.` : ""
+        } Switch to Self-Pickup, or send a review request.`
+      );
+      return;
+    }
     if (fulfillment === "delivery" && !storeDeliveryEnabled) {
       showError(
         "Pickup Only",
         "This store offers counter pickup only. Please switch fulfillment to Self-Pickup."
-      );
-      return;
-    }
-    if (fulfillment === "delivery" && noRidersOnline) {
-      showError(
-        "No Riders Online",
-        "No delivery riders are online right now. Choose Self-Pickup or try again later."
       );
       return;
     }
@@ -525,6 +670,13 @@ export function CheckoutSheet({
         "Outside Delivery Radius",
         deliveryServiceability?.notice ||
           "This address is outside the store's delivery zone. Choose Self-Pickup."
+      );
+      return;
+    }
+    if (fulfillment === "delivery" && noRidersOnline) {
+      showError(
+        "No Riders Online",
+        "No delivery riders are online right now. Choose Self-Pickup or try again later."
       );
       return;
     }
@@ -767,6 +919,8 @@ export function CheckoutSheet({
                   </View>
                 )}
 
+                {codSuspensionNotice}
+
                 {/* Fulfillment Method Selection */}
                 <Text className="text-xs font-bold text-gray-700 mt-1.5 mb-2">
                   Fulfillment Method *
@@ -776,17 +930,17 @@ export function CheckoutSheet({
                     disabled={isStoreClosed}
                     onPress={() => {
                       if (isStoreClosed) return;
+                      // While paused, the tile is not a dead end: open the review form
+                      // instead of showing a second "COD paused" error on top of the
+                      // notice that is already on screen.
+                      if (!codEligibility.eligible) {
+                        if (!codReviewPending) setCodReviewOpen(true);
+                        return;
+                      }
                       if (!storeDeliveryEnabled) {
                         showError(
                           "Counter Pickup Only",
                           "This store currently offers counter self-pickup only."
-                        );
-                        return;
-                      }
-                      if (noRidersOnline) {
-                        showError(
-                          "No Riders Online",
-                          "No delivery riders are online right now. Choose Self-Pickup or try again later."
                         );
                         return;
                       }
@@ -798,10 +952,10 @@ export function CheckoutSheet({
                         );
                         return;
                       }
-                      if (!codEligibility.eligible) {
+                      if (noRidersOnline) {
                         showError(
-                          "COD Delivery Suspended",
-                          `This account has ${codEligibility.strikes} unfulfilled delivery attempts. Cash on Delivery is disabled. Please select Self-Pickup.`
+                          "No Riders Online",
+                          "No delivery riders are online right now. Choose Self-Pickup or try again later."
                         );
                         return;
                       }
@@ -841,12 +995,14 @@ export function CheckoutSheet({
                       <Text className="text-[9px] text-gray-500" numberOfLines={1}>
                         {isStoreClosed
                           ? "Unavailable"
+                          : !codEligibility.eligible
+                          ? "COD paused"
                           : !storeDeliveryEnabled
                           ? "Pickup only"
-                          : noRidersOnline
-                          ? "No riders online"
                           : outsideDeliveryRadius
                           ? "Outside radius"
+                          : noRidersOnline
+                          ? "No riders online"
                           : `Rider (₱${deliveryFeeBreakdown.totalFee})`}
                       </Text>
                     </View>
@@ -1319,20 +1475,8 @@ export function CheckoutSheet({
                 />
 
                 {/* Payment Reminder Box or Suspended Notice */}
-                {!codEligibility.eligible && fulfillment === "delivery" ? (
-                  <View className="bg-rose-50 border border-rose-300 p-3 rounded-xl mb-4 flex-row items-center gap-2.5">
-                    <View className="w-8 h-8 rounded-lg bg-rose-100 items-center justify-center">
-                      <Ionicons name="alert-circle" size={20} color="#e11d48" />
-                    </View>
-                    <View className="flex-1">
-                      <Text className="text-xs font-black text-rose-900">
-                        COD Delivery Suspended
-                      </Text>
-                      <Text className="text-[10px] text-rose-800 leading-snug mt-0.5">
-                        This account has {codEligibility.strikes} unfulfilled delivery attempts. COD is disabled. Please tap Back and select Self-Pickup.
-                      </Text>
-                    </View>
-                  </View>
+                {!codEligibility.eligible ? (
+                  codSuspensionNotice
                 ) : (
                   <View className="bg-amber-50 border border-amber-200 p-3 rounded-xl mb-4 flex-row items-center gap-2.5">
                     <View className="w-8 h-8 rounded-lg bg-amber-100 items-center justify-center">

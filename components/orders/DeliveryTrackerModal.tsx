@@ -34,6 +34,8 @@ interface DeliveryTrackerModalProps {
   forceStoreToCustomer?: boolean;
   /** Rider-only actions rendered inside the tracker so no screen changes are needed. */
   riderActions?: ReactNode;
+  /** Called when rider successfully sends contact to the customer. */
+  onContactAttempt?: () => void;
   currentUserId?: string;
   currentUserName?: string;
   recipientId?: string | null;
@@ -120,6 +122,7 @@ export function DeliveryTrackerModal({
   liveRiderOverride,
   forceStoreToCustomer = false,
   riderActions,
+  onContactAttempt,
   currentUserId,
   currentUserName,
   recipientId,
@@ -349,6 +352,7 @@ export function DeliveryTrackerModal({
         message: trimmed,
       });
       appendChatMessage(sentMsg);
+      if (chatSenderRole === "rider") onContactAttempt?.();
       if (messageText === undefined) setChatDraft("");
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Could not send message. Please try again.";

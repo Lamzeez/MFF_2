@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { View, Text, Pressable, ScrollView, ActivityIndicator } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useLocalSearchParams } from "expo-router";
 import {
   fetchAdminModerationReportsWithStatus,
   moderateReportedPost,
@@ -8,13 +9,20 @@ import {
 } from "../../../services/community";
 import {
   fetchAdminRemittanceReportsWithStatus,
+  fetchCodReinstatementRequests,
   resolveAdminRemittanceReport,
+  resolveCodReinstatementRequest,
+  subscribeToAdminCodReviews,
+  type CodReinstatementRequest,
   type RemittanceReportResolutionAction,
   type RiderRemittanceReportItem,
 } from "../../../services/admin";
+import { formatCodPauseDate } from "../../../lib/cod-policy";
 import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
 import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+
+type ModerationScope = "community" | "remittance" | "cod";
 
 type ModerationConfirmState =
   | {
@@ -26,12 +34,32 @@ type ModerationConfirmState =
       scope: "remittance";
       report: RiderRemittanceReportItem;
       action: RemittanceReportResolutionAction;
+    }
+  | {
+      scope: "cod";
+      request: CodReinstatementRequest;
+      action: "approve" | "reject";
     };
 
+function formatCodSubmittedAt(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("en-PH", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 export default function ModerationPage() {
-  const [activeScope, setActiveScope] = useState<"community" | "remittance">("community");
+  const { scope: scopeParam } = useLocalSearchParams<{ scope?: string }>();
+  const [activeScope, setActiveScope] = useState<ModerationScope>(
+    scopeParam === "remittance" || scopeParam === "cod" ? scopeParam : "community"
+  );
   const [reports, setReports] = useState<ModerationReport[]>([]);
   const [remittanceReports, setRemittanceReports] = useState<RiderRemittanceReportItem[]>([]);
+  const [codRequests, setCodRequests] = useState<CodReinstatementRequest[]>([]);
+  const [codFilter, setCodFilter] = useState<"pending" | "history">("pending");
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
   const [resolvedCount, setResolvedCount] = useState<number>(0);
@@ -41,61 +69,127 @@ export default function ModerationPage() {
     null
   );
 
-  const loadReports = async () => {
-    setIsLoading(true);
+  const loadReports = async (showLoading = true) => {
+    if (showLoading) setIsLoading(true);
     try {
-      const [communityRes, remittanceRes] = await Promise.all([
+      const [communityRes, remittanceRes, codRes] = await Promise.all([
         fetchAdminModerationReportsWithStatus(),
         fetchAdminRemittanceReportsWithStatus(),
+        fetchCodReinstatementRequests(),
       ]);
 
       if (communityRes.error) {
         setReports([]);
-        setResolvedCount(0);
-        setBanner({
-          type: "error",
-          message: `Could not load moderation reports: ${communityRes.error}`,
-        });
       } else {
         setReports(communityRes.reports.filter((r) => r.status === "pending"));
-        setResolvedCount(
-          communityRes.reports.filter((r) => r.status !== "pending").length +
-            remittanceRes.data.filter((r) => r.status !== "pending").length
-        );
       }
 
       if (remittanceRes.error) {
         setRemittanceReports([]);
-        if (!communityRes.error) {
-          setBanner({
-            type: "error",
-            message: `Could not load rider cash reports: ${remittanceRes.error}`,
-          });
-        }
       } else {
         setRemittanceReports(remittanceRes.data.filter((r) => r.status === "pending"));
+      }
+
+      if (codRes.error) {
+        setCodRequests([]);
+      } else {
+        setCodRequests(codRes.data);
+      }
+
+      setResolvedCount(
+        (communityRes.error
+          ? 0
+          : communityRes.reports.filter((r) => r.status !== "pending").length) +
+          remittanceRes.data.filter((r) => r.status !== "pending").length +
+          codRes.data.filter((r) => r.status !== "pending").length
+      );
+
+      if (communityRes.error) {
+        setBanner({
+          type: "error",
+          message: `Could not load moderation reports: ${communityRes.error}`,
+        });
+      } else if (remittanceRes.error) {
+        setBanner({
+          type: "error",
+          message: `Could not load rider cash reports: ${remittanceRes.error}`,
+        });
+      } else if (codRes.error) {
+        setBanner({
+          type: "error",
+          message: `Could not load COD reviews: ${codRes.error}`,
+        });
       }
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : "Could not load moderation reports.";
       setReports([]);
       setRemittanceReports([]);
+      setCodRequests([]);
       setResolvedCount(0);
       setBanner({
         type: "error",
         message,
       });
     } finally {
-      setIsLoading(false);
+      if (showLoading) setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    loadReports();
+    if (scopeParam === "remittance" || scopeParam === "cod" || scopeParam === "community") {
+      setActiveScope(scopeParam);
+    }
+  }, [scopeParam]);
+
+  useEffect(() => {
+    void loadReports();
+    const unsubscribe = subscribeToAdminCodReviews(() => {
+      void loadReports(false);
+    });
+    return unsubscribe;
   }, []);
 
   const handleConfirmAction = async () => {
     if (!confirmState) return;
+
+    if (confirmState.scope === "cod") {
+      const { request, action } = confirmState;
+      setActionInProgress(request.id);
+      try {
+        const res = await resolveCodReinstatementRequest(request.id, action === "approve");
+        setConfirmState(null);
+        if (!res.success) {
+          setBanner({
+            type: "error",
+            message: res.error || "Failed to resolve the COD review.",
+          });
+          return;
+        }
+        setCodRequests((prev) =>
+          prev.map((r) =>
+            r.id === request.id
+              ? {
+                  ...r,
+                  status: action === "approve" ? "approved" : "rejected",
+                  resolved_at: new Date().toISOString(),
+                }
+              : r
+          )
+        );
+        setResolvedCount((c) => c + 1);
+        setSuccessPrompt({
+          title: action === "approve" ? "COD Delivery Restored" : "Review Declined",
+          message:
+            action === "approve"
+              ? `${request.display_name || "This customer"} can use COD delivery again. The strike record is now clear.`
+              : `${request.display_name || "This customer"} keeps the pause until its end date. The customer was notified.`,
+        });
+      } finally {
+        setActionInProgress(null);
+      }
+      return;
+    }
 
     if (confirmState.scope === "remittance") {
       const { report, action } = confirmState;
@@ -186,6 +280,12 @@ export default function ModerationPage() {
     }
   };
 
+  const pendingCodRequests = codRequests.filter((r) => r.status === "pending");
+  const visibleCodRequests =
+    codFilter === "pending"
+      ? pendingCodRequests
+      : codRequests.filter((r) => r.status !== "pending");
+
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
       {/* Header */}
@@ -194,7 +294,7 @@ export default function ModerationPage() {
           Moderation
         </Text>
         <Text className="text-gray-500 text-xs mt-0.5">
-          Review and resolve reported community posts.
+          Review and resolve community reports, rider cash reports, and COD reinstatement requests.
         </Text>
       </View>
 
@@ -213,7 +313,7 @@ export default function ModerationPage() {
             </View>
           </View>
           <Text className="text-xl font-bold text-rose-600">
-            {reports.length + remittanceReports.length}
+            {reports.length + remittanceReports.length + pendingCodRequests.length}
           </Text>
         </View>
 
@@ -271,7 +371,61 @@ export default function ModerationPage() {
             Rider Cash Reports ({remittanceReports.length})
           </Text>
         </Pressable>
+
+        <Pressable
+          onPress={() => setActiveScope("cod")}
+          className={`px-3.5 py-2 rounded-lg flex-row items-center gap-1.5 cursor-pointer ${
+            activeScope === "cod" ? "bg-white shadow-2xs" : "bg-transparent"
+          }`}
+        >
+          <Ionicons
+            name="wallet-outline"
+            size={13}
+            color={activeScope === "cod" ? "#EA5410" : "#6B7280"}
+          />
+          <Text
+            className={`text-xs font-bold ${
+              activeScope === "cod" ? "text-[#EA5410]" : "text-gray-600"
+            }`}
+          >
+            COD Reviews ({pendingCodRequests.length})
+          </Text>
+        </Pressable>
       </View>
+
+      {/* COD Pending/History Sub-Filter */}
+      {activeScope === "cod" ? (
+        <View className="flex-row items-center gap-1 bg-gray-100 p-1 rounded-xl self-start mb-4">
+          <Pressable
+            onPress={() => setCodFilter("pending")}
+            className={`h-7 px-3 rounded-lg items-center justify-center ${
+              codFilter === "pending" ? "bg-white shadow-2xs" : "bg-transparent"
+            }`}
+          >
+            <Text
+              className={`text-[11px] font-semibold ${
+                codFilter === "pending" ? "text-[#EA5410]" : "text-gray-500"
+              }`}
+            >
+              Pending{pendingCodRequests.length > 0 ? ` (${pendingCodRequests.length})` : ""}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setCodFilter("history")}
+            className={`h-7 px-3 rounded-lg items-center justify-center ${
+              codFilter === "history" ? "bg-white shadow-2xs" : "bg-transparent"
+            }`}
+          >
+            <Text
+              className={`text-[11px] font-semibold ${
+                codFilter === "history" ? "text-[#EA5410]" : "text-gray-500"
+              }`}
+            >
+              History
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {/* Reports List */}
       <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
@@ -280,6 +434,119 @@ export default function ModerationPage() {
             <ActivityIndicator size="small" color="#EA5410" />
             <Text className="text-[11px] font-semibold text-gray-500 mt-2">Loading reports...</Text>
           </View>
+        ) : activeScope === "cod" ? (
+          visibleCodRequests.length === 0 ? (
+            <View className="bg-white p-12 rounded-2xl border border-gray-200/80 items-center justify-center shadow-2xs">
+              <Ionicons
+                name={codFilter === "pending" ? "checkmark-done-circle-outline" : "time-outline"}
+                size={32}
+                color="#047857"
+              />
+              <Text className="text-gray-900 font-bold text-sm mt-2.5">
+                {codFilter === "pending" ? "No Pending COD Reviews" : "No Past COD Reviews"}
+              </Text>
+              <Text className="text-gray-400 text-[11px] mt-1 text-center max-w-xs">
+                {codFilter === "pending"
+                  ? "Customer COD reinstatement requests appear here."
+                  : "Resolved COD requests appear here."}
+              </Text>
+            </View>
+          ) : (
+            <View className="gap-3.5 pb-6">
+              {visibleCodRequests.map((request) => {
+                const pausedUntilLabel = formatCodPauseDate(request.cod_suspended_until);
+                const isPending = request.status === "pending";
+                return (
+                  <View
+                    key={request.id}
+                    className="bg-white p-4 lg:p-5 rounded-2xl shadow-2xs border border-gray-200/80"
+                  >
+                    <View className="flex-row items-center justify-between gap-2 flex-wrap mb-2">
+                      <View className="flex-row items-center gap-2 flex-wrap">
+                        <View
+                          className={`px-2.5 py-0.5 rounded-full border ${
+                            isPending
+                              ? "bg-orange-100 border-orange-200"
+                              : request.status === "approved"
+                                ? "bg-emerald-100 border-emerald-200"
+                                : "bg-rose-100 border-rose-200"
+                          }`}
+                        >
+                          <Text
+                            className={`text-[10px] font-bold uppercase ${
+                              isPending
+                                ? "text-orange-800"
+                                : request.status === "approved"
+                                  ? "text-emerald-800"
+                                  : "text-rose-800"
+                            }`}
+                          >
+                            {isPending ? "Pending" : request.status}
+                          </Text>
+                        </View>
+                        <Text className="text-xs font-bold text-gray-900">
+                          {request.display_name || "Customer"}
+                        </Text>
+                      </View>
+                      <Text className="text-gray-400 text-[11px] font-medium">
+                        {formatCodSubmittedAt(request.created_at)}
+                      </Text>
+                    </View>
+
+                    <Text className="text-xs text-gray-600">
+                      {request.contact_phone || "No phone"} · {request.cod_strikes} strike
+                      {request.cod_strikes === 1 ? "" : "s"}
+                      {pausedUntilLabel ? ` · Paused until ${pausedUntilLabel}` : ""}
+                    </Text>
+
+                    <View className="bg-gray-50 p-3 rounded-xl border border-gray-100 mt-2">
+                      <Text className="text-xs text-gray-700 leading-relaxed italic">
+                        "{request.message}"
+                      </Text>
+                    </View>
+
+                    {request.admin_note ? (
+                      <Text className="text-[11px] text-gray-500 mt-2">
+                        Admin note: {request.admin_note}
+                      </Text>
+                    ) : null}
+
+                    {isPending ? (
+                      <View className="flex-row flex-wrap gap-2 mt-4 pt-3 border-t border-gray-100">
+                        <Pressable
+                          disabled={actionInProgress === request.id}
+                          onPress={() =>
+                            setConfirmState({ scope: "cod", request, action: "approve" })
+                          }
+                          className="px-3.5 py-2 bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors cursor-pointer"
+                        >
+                          <Text className="text-white font-semibold text-xs">
+                            Approve & Restore
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          disabled={actionInProgress === request.id}
+                          onPress={() =>
+                            setConfirmState({ scope: "cod", request, action: "reject" })
+                          }
+                          className="px-3.5 py-2 bg-white rounded-lg hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
+                        >
+                          <Text className="text-rose-700 font-semibold text-xs">Decline</Text>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <Text className="text-[11px] text-gray-400 font-medium mt-3">
+                        {request.resolved_at
+                          ? `Resolved ${formatCodSubmittedAt(request.resolved_at)}`
+                          : "Resolved"}
+                      </Text>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+          )
         ) : activeScope === "remittance" ? (
           remittanceReports.length === 0 ? (
             <View className="bg-white p-12 rounded-2xl border border-gray-200/80 items-center justify-center shadow-2xs">
@@ -455,75 +722,102 @@ export default function ModerationPage() {
       <AdminConfirmModal
         visible={Boolean(confirmState)}
         title={
-          confirmState?.scope === "remittance"
-            ? confirmState.action === "suspend_rider"
-              ? "Suspend Rider"
-              : confirmState.action === "mark_settled"
-                ? "Mark Cash Settled"
-                : "Dismiss Report"
-            : confirmState?.action === "delete"
-              ? "Delete Reported Post"
-              : confirmState?.action === "hide"
-                ? "Hide Reported Post"
-                : "Dismiss Report"
+          confirmState?.scope === "cod"
+            ? confirmState.action === "approve"
+              ? "Restore COD Delivery"
+              : "Decline COD Review"
+            : confirmState?.scope === "remittance"
+              ? confirmState.action === "suspend_rider"
+                ? "Suspend Rider"
+                : confirmState.action === "mark_settled"
+                  ? "Mark Cash Settled"
+                  : "Dismiss Report"
+              : confirmState?.action === "delete"
+                ? "Delete Reported Post"
+                : confirmState?.action === "hide"
+                  ? "Hide Reported Post"
+                  : "Dismiss Report"
         }
         message={
-          confirmState?.scope === "remittance"
-            ? confirmState.action === "suspend_rider"
-              ? `Suspend ${confirmState.report.rider_name}'s courier access for failing to remit ₱${(
-                  confirmState.report.amount_centavos / 100
-                ).toFixed(2)} on ${confirmState.report.order_number}?`
-              : confirmState.action === "mark_settled"
-                ? `Mark order ${confirmState.report.order_number} (₱${(
+          confirmState?.scope === "cod"
+            ? confirmState.action === "approve"
+              ? `Restore COD delivery for ${confirmState.request.display_name || "this customer"}? Their no-show strike record will be cleared.`
+              : (() => {
+                  const pausedUntilLabel = formatCodPauseDate(
+                    confirmState.request.cod_suspended_until
+                  );
+                  return `${confirmState.request.display_name || "This customer"} keeps the COD pause${
+                    pausedUntilLabel ? ` until ${pausedUntilLabel}` : ""
+                  }. Decline this review?`;
+                })()
+            : confirmState?.scope === "remittance"
+              ? confirmState.action === "suspend_rider"
+                ? `Suspend ${confirmState.report.rider_name}'s courier access for failing to remit ₱${(
                     confirmState.report.amount_centavos / 100
-                  ).toFixed(2)}) as cash settled?`
-                : `Dismiss this rider cash report for ${confirmState.report.order_number}?`
-            : confirmState?.action === "delete"
-              ? "Are you sure you want to permanently delete this community post?"
-              : confirmState?.action === "hide"
-                ? "Are you sure you want to hide this post from the community feed?"
-                : "Are you sure you want to dismiss this moderation report?"
+                  ).toFixed(2)} on ${confirmState.report.order_number}?`
+                : confirmState.action === "mark_settled"
+                  ? `Mark order ${confirmState.report.order_number} (₱${(
+                      confirmState.report.amount_centavos / 100
+                    ).toFixed(2)}) as cash settled?`
+                  : `Dismiss this rider cash report for ${confirmState.report.order_number}?`
+              : confirmState?.action === "delete"
+                ? "Are you sure you want to permanently delete this community post?"
+                : confirmState?.action === "hide"
+                  ? "Are you sure you want to hide this post from the community feed?"
+                  : "Are you sure you want to dismiss this moderation report?"
         }
         confirmLabel={
-          confirmState?.scope === "remittance"
-            ? confirmState.action === "suspend_rider"
-              ? "Suspend Rider"
-              : confirmState.action === "mark_settled"
-                ? "Mark Settled"
-                : "Dismiss"
-            : confirmState?.action === "delete"
-              ? "Delete Post"
-              : confirmState?.action === "hide"
-                ? "Hide Post"
-                : "Dismiss"
+          confirmState?.scope === "cod"
+            ? confirmState.action === "approve"
+              ? "Approve & Restore"
+              : "Decline"
+            : confirmState?.scope === "remittance"
+              ? confirmState.action === "suspend_rider"
+                ? "Suspend Rider"
+                : confirmState.action === "mark_settled"
+                  ? "Mark Settled"
+                  : "Dismiss"
+              : confirmState?.action === "delete"
+                ? "Delete Post"
+                : confirmState?.action === "hide"
+                  ? "Hide Post"
+                  : "Dismiss"
         }
         tone={
           (confirmState?.scope === "remittance" && confirmState.action === "suspend_rider") ||
-          (confirmState?.scope === "community" && confirmState.action === "delete")
+          (confirmState?.scope === "community" && confirmState.action === "delete") ||
+          (confirmState?.scope === "cod" && confirmState.action === "reject")
             ? "danger"
-            : confirmState?.scope === "remittance" && confirmState.action === "mark_settled"
+            : (confirmState?.scope === "remittance" && confirmState.action === "mark_settled") ||
+                (confirmState?.scope === "cod" && confirmState.action === "approve")
               ? "success"
               : "primary"
         }
         icon={
-          confirmState?.scope === "remittance"
-            ? confirmState.action === "suspend_rider"
-              ? "ban-outline"
-              : confirmState.action === "mark_settled"
-                ? "checkmark-circle-outline"
-                : "checkmark-done-outline"
-            : confirmState?.action === "delete"
-              ? "trash-outline"
-              : confirmState?.action === "hide"
-                ? "eye-off-outline"
-                : "checkmark-done-outline"
+          confirmState?.scope === "cod"
+            ? confirmState.action === "approve"
+              ? "checkmark-circle-outline"
+              : "close-circle-outline"
+            : confirmState?.scope === "remittance"
+              ? confirmState.action === "suspend_rider"
+                ? "ban-outline"
+                : confirmState.action === "mark_settled"
+                  ? "checkmark-circle-outline"
+                  : "checkmark-done-outline"
+              : confirmState?.action === "delete"
+                ? "trash-outline"
+                : confirmState?.action === "hide"
+                  ? "eye-off-outline"
+                  : "checkmark-done-outline"
         }
         loading={Boolean(
           confirmState &&
             actionInProgress ===
               (confirmState.scope === "remittance"
                 ? confirmState.report.id
-                : confirmState.reportId)
+                : confirmState.scope === "cod"
+                  ? confirmState.request.id
+                  : confirmState.reportId)
         )}
         onCancel={() => setConfirmState(null)}
         onConfirm={handleConfirmAction}

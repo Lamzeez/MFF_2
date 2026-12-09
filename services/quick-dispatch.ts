@@ -248,7 +248,7 @@ export async function fetchOrderMessages(
       orderNumber,
       senderId: row.sender_id || "",
       senderName: row.sender_name || (row.sender_role === "rider" ? "Courier" : "Customer"),
-      senderRole: row.sender_role,
+      senderRole: row.sender_role === "rider" ? "rider" : "customer",
       recipientId: row.recipient_id || null,
       message: row.message,
       timestamp: safeCreatedAtMs

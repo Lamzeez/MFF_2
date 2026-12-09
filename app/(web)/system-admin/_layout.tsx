@@ -10,9 +10,12 @@ import {
   fetchAdminRiderApplicationsWithStatus,
   fetchAdminStoreApplicationEvents,
   fetchAdminStoreApplicationsWithStatus,
+  fetchCodReinstatementRequests,
   getRiderApplicationStatus,
+  subscribeToAdminCodReviews,
   subscribeToAdminStores,
   subscribeToAdminUsers,
+  type CodReinstatementRequest,
   type RiderApplicationHistoryItem,
   type RiderApplicationItem,
   type StoreApplication,
@@ -73,6 +76,7 @@ export default function SystemAdminLayout() {
   const [pendingRiders, setPendingRiders] = useState<RiderApplicationItem[]>([]);
   const [storeApplicationEvents, setStoreApplicationEvents] = useState<StoreApplicationHistoryItem[]>([]);
   const [riderApplicationEvents, setRiderApplicationEvents] = useState<RiderApplicationHistoryItem[]>([]);
+  const [codReviewRequests, setCodReviewRequests] = useState<CodReinstatementRequest[]>([]);
   const [readNotifIds, setReadNotifIds] = useState<Record<string, true>>(() => {
     try {
       if (typeof window !== "undefined" && window.localStorage) {
@@ -121,19 +125,22 @@ export default function SystemAdminLayout() {
       setPendingRiders([]);
       setStoreApplicationEvents([]);
       setRiderApplicationEvents([]);
+      setCodReviewRequests([]);
       return;
     }
     try {
-      const [storesRes, ridersRes, storeEventsRes, riderEventsRes] = await Promise.all([
+      const [storesRes, ridersRes, storeEventsRes, riderEventsRes, codRes] = await Promise.all([
         fetchAdminStoreApplicationsWithStatus(),
         fetchAdminRiderApplicationsWithStatus(),
         fetchAdminStoreApplicationEvents(),
         fetchAdminRiderApplicationEvents(),
+        fetchCodReinstatementRequests(),
       ]);
       setPendingStores(storesRes.data || []);
       setPendingRiders(ridersRes.data || []);
       setStoreApplicationEvents(storeEventsRes);
       setRiderApplicationEvents(riderEventsRes);
+      setCodReviewRequests(codRes.data || []);
     } catch {
       // Non-blocking background notification refresh
     }
@@ -148,9 +155,13 @@ export default function SystemAdminLayout() {
     const unsubUsers = subscribeToAdminUsers(() => {
       void loadPendingApplications();
     });
+    const unsubCodReviews = subscribeToAdminCodReviews(() => {
+      void loadPendingApplications();
+    });
     return () => {
       unsubStores();
       unsubUsers();
+      unsubCodReviews();
     };
   }, [isAdminUnlocked, loadPendingApplications]);
 
@@ -300,13 +311,38 @@ export default function SystemAdminLayout() {
         };
       });
 
-    return [...storeEventNotifs, ...riderEventNotifs, ...storeFallbackNotifs, ...riderFallbackNotifs].sort(
+    const codReviewNotifs = codReviewRequests
+      .filter((request) => request.status === "pending")
+      .map((request) => ({
+        id: `cod-review-${request.id}`,
+        entityId: request.id,
+        kind: "cod" as const,
+        isPending: true,
+        title: "COD Reinstatement Request",
+        message: `${request.display_name || "A customer"} asked for a COD delivery review (${request.cod_strikes} strike${request.cod_strikes === 1 ? "" : "s"}).`,
+        createdAt: request.created_at,
+      }));
+
+    return [...storeEventNotifs, ...riderEventNotifs, ...storeFallbackNotifs, ...riderFallbackNotifs, ...codReviewNotifs].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [pendingStores, pendingRiders, storeApplicationEvents, riderApplicationEvents]);
+  }, [pendingStores, pendingRiders, storeApplicationEvents, riderApplicationEvents, codReviewRequests]);
 
   const unreadCount = useMemo(
     () => adminNotifications.filter((n) => n.isPending && !readNotifIds[n.id]).length,
+    [adminNotifications, readNotifIds]
+  );
+
+  const pendingCodReviewCount = useMemo(
+    () => codReviewRequests.filter((request) => request.status === "pending").length,
+    [codReviewRequests]
+  );
+
+  const applicationsUnreadCount = useMemo(
+    () =>
+      adminNotifications.filter(
+        (n) => n.kind !== "cod" && n.isPending && !readNotifIds[n.id]
+      ).length,
     [adminNotifications, readNotifIds]
   );
 
@@ -432,7 +468,12 @@ export default function SystemAdminLayout() {
             <View className="gap-1">
               {ADMIN_NAV_ITEMS.map((item) => {
                 const isActive = isAdminNavItemActive(pathname, item.href);
-                const isApplications = item.href === "/(web)/system-admin/approvals";
+                const badgeCount =
+                  item.href === "/(web)/system-admin/approvals"
+                    ? applicationsUnreadCount
+                    : item.href === "/(web)/system-admin/moderation"
+                      ? pendingCodReviewCount
+                      : 0;
                 return (
                   <Link key={item.label} href={item.href as any} asChild>
                     <Pressable
@@ -456,10 +497,10 @@ export default function SystemAdminLayout() {
                       >
                         {item.label}
                       </Text>
-                      {isApplications && unreadCount > 0 ? (
+                      {badgeCount > 0 ? (
                         <View className="px-1.5 py-0.5 rounded-full bg-[#EA5410]">
                           <Text className="text-[9px] font-bold text-white tabular-nums">
-                            {unreadCount}
+                            {badgeCount}
                           </Text>
                         </View>
                       ) : null}
@@ -599,7 +640,9 @@ export default function SystemAdminLayout() {
                         router.push(
                           notif.kind === "store"
                             ? `/(web)/system-admin/approvals/${notif.entityId}`
-                            : `/(web)/system-admin/approvals/rider/${notif.entityId}`
+                            : notif.kind === "rider"
+                              ? `/(web)/system-admin/approvals/rider/${notif.entityId}`
+                              : "/(web)/system-admin/moderation?scope=cod"
                         );
                       }}
                       className={`w-full px-5 py-3.5 border-b border-gray-100 flex-row items-start gap-3 cursor-pointer ${
@@ -614,7 +657,13 @@ export default function SystemAdminLayout() {
                         }`}
                       >
                         <Ionicons
-                          name={notif.kind === "store" ? "storefront-outline" : "bicycle-outline"}
+                          name={
+                            notif.kind === "store"
+                              ? "storefront-outline"
+                              : notif.kind === "rider"
+                                ? "bicycle-outline"
+                                : "cash-outline"
+                          }
                           size={16}
                           color={isRead ? "#6B7280" : "#EA5410"}
                         />

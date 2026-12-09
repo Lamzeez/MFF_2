@@ -22,6 +22,7 @@ import {
   stripCustomerDropoffCoordsTag,
 } from "../lib/orders-lifecycle";
 import { resolveStoreSubscriptionSummary } from "../lib/subscription-tiers";
+import { COD_STRIKE_LIMIT, formatCodPauseDate } from "../lib/cod-policy";
 
 export interface CreateOrderPayload {
   storeId: string;
@@ -206,6 +207,20 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
   const user = (await client.auth.getUser()).data.user;
   if (!user) {
     throw new Error("You must be signed in to place an order.");
+  }
+
+  // COD recovery policy: a paused customer cannot place a COD delivery order.
+  // Self-Pickup and Dine-In stay available.
+  if (payload.fulfillmentType === "delivery") {
+    const codStatus = await checkCustomerCodEligibility(user.id);
+    if (!codStatus.eligible) {
+      const pauseLabel = formatCodPauseDate(codStatus.suspendedUntil);
+      throw new Error(
+        `COD delivery is paused${pauseLabel ? ` until ${pauseLabel}` : ""} after ${
+          codStatus.strikes || COD_STRIKE_LIMIT
+        } delivery no-shows. Choose Self-Pickup, or send a review request from checkout.`
+      );
+    }
   }
 
   const subtotalPesos = payload.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -1118,43 +1133,77 @@ export async function reportCustomerNoShow(
   reason: string = "Customer unreachable after waiting at drop-off location",
   customerId?: string
 ): Promise<void> {
+  if (!Number.isFinite(gps.latitude) || !Number.isFinite(gps.longitude)) {
+    throw new Error("Failed to report customer no-show: valid GPS coordinates are required.");
+  }
+
   const client = getSupabaseClient("rider");
   const timestamp = new Date().toLocaleTimeString();
   const gpsFormatted = `(${gps.latitude.toFixed(4)}° N, ${gps.longitude.toFixed(4)}° E)`;
-  const auditNote = `[Cancelled: Customer No-Show verified by courier GPS ${gpsFormatted} - ${reason} at ${timestamp}]`;
+  const noShowReason = reason.trim() || "Customer did not respond";
+  const auditNote = `[Cancelled: Customer No-Show verified by courier GPS ${gpsFormatted} - ${noShowReason} at ${timestamp}]`;
 
-  // Fetch customer_id if not explicitly provided
-  let targetCustomerId = customerId;
-  if (!targetCustomerId) {
-    const { data: orderData } = await client
-      .from("orders")
-      .select("customer_id")
-      .eq("id", orderId)
-      .maybeSingle();
-    targetCustomerId = orderData?.customer_id;
+  const { data: orderData, error: orderReadError } = await client
+    .from("orders")
+    .select("customer_id, notes")
+    .eq("id", orderId)
+    .eq("status", "out_for_delivery")
+    .maybeSingle();
+
+  if (orderReadError) {
+    throw new Error(`Failed to report customer no-show: ${orderReadError.message}`);
+  }
+  if (!orderData) {
+    throw new Error("Failed to report customer no-show: order is no longer out for delivery.");
   }
 
-  const { error } = await client
+  if (customerId && customerId !== orderData.customer_id) {
+    throw new Error("Failed to report customer no-show: customer id does not match order.");
+  }
+
+  const targetCustomerId = orderData.customer_id;
+  if (!targetCustomerId) {
+    throw new Error("Failed to report customer no-show: customer id is missing.");
+  }
+
+  const existingNotes = typeof orderData.notes === "string" ? orderData.notes : "";
+  const nextNotes = existingNotes ? `${existingNotes} ${auditNote}` : auditNote;
+  if (nextNotes.length > 1000) {
+    throw new Error("Failed to report customer no-show: notes would exceed the 1000-character limit.");
+  }
+
+  const { data: cancelledOrder, error } = await client
     .from("orders")
     .update({
       status: "cancelled",
-      notes: auditNote,
+      notes: nextNotes,
     })
-    .eq("id", orderId);
+    .eq("id", orderId)
+    .eq("status", "out_for_delivery")
+    .select("id")
+    .maybeSingle();
 
   if (error) {
     throw new Error(`Failed to report customer no-show: ${error.message}`);
   }
+  if (!cancelledOrder) {
+    throw new Error("Failed to report customer no-show: order was already changed.");
+  }
 
-  // Record no-show strike on customer profile (disables COD on 2 strikes)
-  if (targetCustomerId) {
-    try {
-      await client.rpc("record_customer_no_show_strike", {
-        p_customer_id: targetCustomerId,
-      });
-    } catch (strikeErr) {
-      console.warn("[orders] Failed to record customer no-show strike:", strikeErr);
-    }
+  // Record no-show strike on customer profile (COD delivery pauses for 30 days
+  // when the 2nd strike is recorded; Self-Pickup stays available).
+  // Cancellation above has committed; inspect RPC-returned error and report partial failure honestly.
+  let strikeFailure: string | null = null;
+  try {
+    const { error: strikeError } = await client.rpc("record_customer_no_show_strike", {
+      p_customer_id: targetCustomerId,
+    });
+    strikeFailure = strikeError?.message || null;
+  } catch (strikeErr) {
+    strikeFailure = strikeErr instanceof Error ? strikeErr.message : String(strikeErr);
+  }
+  if (strikeFailure) {
+    throw new Error(`Order cancelled, but no-show strike failed: ${strikeFailure}`);
   }
 }
 
@@ -1185,12 +1234,61 @@ export async function merchantRebroadcastOrder(
 
 /**
  * Checks if a customer is eligible for Cash On Delivery (COD) based on their no-show strike record.
+ *
+ * The authoritative path is `get_my_cod_status()`. It is self-scoped and it also
+ * lifts an expired pause, so a blocked customer can recover without an admin.
  */
+export interface CodEligibilityStatus {
+  eligible: boolean;
+  strikes: number;
+  suspendedUntil: string | null;
+  reinstated: boolean;
+  latestRequestStatus: "pending" | "approved" | "rejected" | null;
+  latestRequestAt: string | null;
+}
+
+const DEFAULT_COD_STATUS: CodEligibilityStatus = {
+  eligible: true,
+  strikes: 0,
+  suspendedUntil: null,
+  reinstated: false,
+  latestRequestStatus: null,
+  latestRequestAt: null,
+};
+
 export async function checkCustomerCodEligibility(
   customerId: string
-): Promise<{ eligible: boolean; strikes: number }> {
+): Promise<CodEligibilityStatus> {
+  const client = getSupabaseClient();
+
   try {
-    const client = getSupabaseClient();
+    const { data, error } = await client.rpc("get_my_cod_status");
+    if (!error && data) {
+      const row = data as {
+        cod_eligible?: boolean;
+        cod_strikes?: number;
+        cod_suspended_until?: string | null;
+        reinstated?: boolean;
+        latest_request_status?: string | null;
+        latest_request_created_at?: string | null;
+      };
+      if (typeof row.cod_eligible === "boolean") {
+        return {
+          eligible: row.cod_eligible,
+          strikes: row.cod_strikes ?? 0,
+          suspendedUntil: row.cod_suspended_until ?? null,
+          reinstated: row.reinstated ?? false,
+          latestRequestStatus:
+            (row.latest_request_status as CodEligibilityStatus["latestRequestStatus"]) ?? null,
+          latestRequestAt: row.latest_request_created_at ?? null,
+        };
+      }
+    }
+  } catch {
+    // Fall back to the profile read below.
+  }
+
+  try {
     const { data, error } = await client
       .from("profiles")
       .select("cod_eligible, cod_strikes")
@@ -1198,14 +1296,34 @@ export async function checkCustomerCodEligibility(
       .maybeSingle();
 
     if (error || !data) {
-      return { eligible: true, strikes: 0 };
+      return { ...DEFAULT_COD_STATUS };
     }
     return {
+      ...DEFAULT_COD_STATUS,
       eligible: data.cod_eligible ?? true,
       strikes: data.cod_strikes ?? 0,
     };
   } catch {
-    return { eligible: true, strikes: 0 };
+    return { ...DEFAULT_COD_STATUS };
+  }
+}
+
+/**
+ * Sends a customer review request for an early COD delivery reinstatement.
+ * One open request is allowed at a time.
+ */
+export async function requestCodReinstatement(
+  message: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const client = getSupabaseClient();
+    const { error } = await client.rpc("request_cod_reinstatement", {
+      p_message: message.trim(),
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Could not send your review request." };
   }
 }
 
@@ -1504,7 +1622,7 @@ export async function submitRiderRemittanceReport(
   const { error } = await client.rpc("submit_rider_remittance_report", {
     p_order_id: orderId,
     p_reason: reason,
-    p_details: details || null,
+    p_details: details || undefined,
   });
 
   if (error) {

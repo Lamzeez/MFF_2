@@ -4,6 +4,26 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-06.
 
+## Phase 119: Customer No-Show Verification Hardening (2026-12-09)
+
+### Completed Work
+- **Contact + readiness** (`app/(mobile)/rider/index.tsx`): replaced boolean contact tracking with `contactAttemptedAt`; contact requires a call attempt or successfully sent rider chat at/after 5 minutes; contact state resets on order change, `Mark Arrived`, release, no-show, and no-show reason resets; `Call Customer` checks `callPhoneNumber` returned `true`; in-tracker + original contact actions mark attempts only after success; `canReportNoShow` is rechecked in handler.
+- **Drop-off verification**: real current GPS only; removed Mati City Hall fallback; requires verified order `customerLatitude` / `customerLongitude`; rejects permission/GPS failure and driver-to-drop-off distance >100 m using an unrounded Haversine check; no `resolveMatiCoordinates` guessing; requires `out_for_delivery`, delivery, COD, assigned rider, and valid reason.
+- **Reasons + chat** (`components/orders/DeliveryTrackerModal.tsx`): inline `no_response`, `no_one_at_drop_off`, `wrong_drop_off`, `customer_refused`; optional `onContactAttempt`, called after successful rider quick/free-text chat sends; rider wires it to contact timestamp.
+- **Order + strike** (`services/orders.ts`): `reportCustomerNoShow` requires currently-`out_for_delivery`, verifies an order row was cancelled, `.eq(status=out_for_delivery)`, verifies passed `customerId` matches order, preserves + appends audit notes instead of replacing (with DB 1000-char check), valid GPS + reason, correct customer target; checks order read/update `.error`; checks `record_customer_no_show_strike` returned `.error` + thrown failure; partial failure says order cancelled but strike failed. No schema/status/COD/remittance/rider/store/voucher changes.
+- No-show remains `cancelled`; existing `record_customer_no_show_strike` 2-strike COD restriction + pickup + admin reset unchanged. No reservation, return-to-sender, release, non-COD, or unrelated changes.
+
+### Verification
+- `npx tsx --test tests/foundation/orders-edge-cases.test.ts` — 6/6 pass; includes pre-existing no-show audit test.
+- `npx tsc --noEmit` — not clean; **29 repo-wide errors**. Clean `HEAD` baseline has same 29 count; changed-file filter has no no-show errors. No test run against live Supabase/device.
+- `npm test` — 189/209 pass; **20 failures**. Clean `HEAD` baseline has identical failing test names and 189/209 result; no newly introduced failure.
+- `npm run check:client-bundle` — Android + iOS bundle passed.
+- `npx expo export --platform all` — web + Android + iOS production export passed.
+- `npm run check` combined command not claimed as passed because typecheck + full tests are not clean baseline.
+
+### Known Limitations
+- Simplest app-only version: GPS proximity, contact, 5-minute wait, correct pinpoint, status, rider, COD, and cancellation + strike are not enforced atomically server-side; no server re-validation of arrival/contact/no-show reason; cancellation + strike can partially commit if strike fails; no retry/idempotency beyond `.eq(status=out_for_delivery)`; notes append can block when DB notes capacity is exceeded. Live device + Supabase E2E still required.
+
 ## Phase 118: Unique Per-Version Admin Notifications (2026-12-09)
 
 ### Completed Work

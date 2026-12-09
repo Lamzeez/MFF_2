@@ -1,0 +1,790 @@
+NO-SHOW IMPLEMENTATION PLAN
+Mati FoodFinder - Customer No-Show Only
+=======================================
+
+SCOPE
+-----
+Assess and implement only customer no-show after delivery `out_for_delivery`.
+Do not change unrelated working code.
+Do not implement rider-release changes, return-to-sender, leave-at-drop-off,
+non-COD payment, reservation no-show, or any new order status.
+Keep changes minimal and reuse current services, components, RPCs, tables, and
+notifications wherever possible.
+
+--------------------------------------------------------------------------------
+CURRENT STATE (CHECKED-IN SOURCE)
+--------------------------------------------------------------------------------
+
+Entry point
+  - Driver action `Report No-Show` is rendered in
+    `app/(mobile)/rider/index.tsx` inside `renderRiderTrackerActions`.
+  - It is rendered when `jobStage === "arrived"`.
+  - Delivery Tracker receives rider actions in
+    `components/orders/DeliveryTrackerModal.tsx`.
+  - An original rider-page version also exists.
+
+Current preconditions
+  - `waitRemainingSeconds === 0`
+  - `hasAttemptedContact === true`
+  - `reportingNoShow === false`
+  - `waitRemainingSeconds` starts at 300 seconds when `Mark Arrived` is pressed.
+  - `Mark Arrived` sets `jobStage="arrived"`, `arrivedAtTimestamp`, and
+    `waitRemainingSeconds`.
+  - `hasAttemptedContact` is currently a boolean.
+  - No check verifies when contact was attempted.
+  - No check verifies driver GPS distance to drop-off.
+  - No check verifies customer actually answered or read anything.
+  - No check verifies a drop-off location pinpoint itself was correct beyond
+    using current order destination fields.
+
+Current contact attempts
+  - Existing `callPhoneNumber()` in `lib/phone.ts`.
+    - Opens `tel:<number>`.
+    - Number is populated.
+    - User must press dial in phone app.
+    - `callPhoneNumber` returns `Promise<boolean>`.
+    - `canOpenURL` checks dialer availability, not call attempt/completion.
+    - Callers currently ignore returned value or set contact `true` after
+      invoking it without checking result.
+  - `sendQuickDispatchMessage()` in `services/quick-dispatch.ts`.
+    - Requires order `out_for_delivery`.
+    - Saves message in `order_messages` if migration is applied.
+    - Has `created_at`, `sender_id`, `sender_role`, `recipient_id`, `message`.
+    - Realtime sends event `quick_dispatch_message`.
+    - Currently checks realtime `sendResult === "ok"`.
+    - Does NOT check `delivered_at`, `read_at`, or `received_at`.
+    - `"ok"` does not necessarily prove recipient read or received on phone;
+      checked Supabase `send()` behavior. If `broadcast.ack` is disabled,
+      `"ok"` may resolve without recipient receipt.
+    - Has realtime-only fallback if `order_messages` table is missing.
+  - Chat inside `DeliveryTrackerModal`.
+    - Sends messages using `sendQuickDispatchMessage`.
+    - `appendChatMessage(sentMsg)`.
+    - Does NOT currently notify rider `hasAttemptedContact`.
+  - Original rider quick-dispatch chips.
+    - `sendQuickDispatchMessage`.
+    - Currently `setHasAttemptedContact(true)` after successful send.
+  - Original `Call Customer`.
+    - `callPhoneNumber(activeJob.customerPhone, activeJob.customerName)`.
+    - Currently `setHasAttemptedContact(true)` without checking whether
+      `callPhoneNumber` returned `true`.
+  - Call button inside Delivery Tracker `renderRiderTrackerActions`:
+    - Not currently rendered there; only in original active rider panel.
+    - Requirement says add/reuse inside no-show Delivery Tracker flow.
+
+Current order action
+  `reportCustomerNoShow(orderId, gps, reason, customerId?)` in
+  `services/orders.ts`
+
+Current database effect
+  ```ts
+  status: "cancelled",
+  notes: `[Cancelled: Customer No-Show verified by courier GPS ...]`
+  ```
+
+  - `.eq("id", orderId)`.
+  - No `.eq("status", "out_for_delivery")`.
+  - No server check `fulfillment_type` or `rider_id`.
+  - No server check 5 minutes elapsed.
+  - No server check contact attempt.
+  - No server check GPS distance.
+  - No server check selected reason.
+  - No server check already-reported / idempotency.
+  - Order is not `no_show`; canonical order status is `cancelled`.
+  - Original `notes` are currently replaced, not appended.
+  - No `cancelled_reason`, `no_show_reason`, `arrived_at`,
+    `contact_attempted_at`, `reported_at`, `reported_by`, `gps_distance_m`,
+    `gps_accuracy`, or `no_show_type`.
+  - `rider_id` is not cleared.
+  - `handshake_pin`, `pod`, `pod_timestamp`, `COD`, or payment state is not
+    changed because delivery was not completed.
+
+Current contact location
+  - `reportCustomerNoShow` receives `gps`.
+  - App attempts `Location.requestForegroundPermissionsAsync`.
+  - App uses `Location.getCurrentPositionAsync(Location.Accuracy.Balanced)`.
+  - If permission or GPS fails, app currently falls back to:
+    ```ts
+    { latitude: 6.9549, longitude: 126.2165 }
+    ```
+    which is NOT acceptable for verifying 100m proximity.
+  - Server receives GPS only as generated audit text in `notes`; no validation.
+  - `customer_latitude` / `customer_longitude` are preferred by app for
+    destination in other tracking code.
+  - `customerLatitude`, `customerLongitude`, `barangay`, `deliveryAddress`
+    exist on `LiveOrder`.
+  - Fallback `resolveMatiCoordinates(order.barangay || order.deliveryAddress)`
+    exists, but should only be used if exact `customer_latitude` /
+    `customer_longitude` are unavailable, and must be called out as estimated.
+  - Requirement says verify distance to actual address/pinpoint; exact drop-off
+    coordinates are preferred.
+  - `calculateHaversineDistanceKm` already exists in `lib/geo-serviceability`.
+  - `100m = 0.1 km`.
+
+Current no-show reason
+  - `reportCustomerNoShow(..., reason=...)`.
+  - App currently passes hardcoded:
+    ```
+    Rider verified at drop-off (...). Customer did not respond after 5 minutes.
+    ```
+  - No reason picker.
+  - No `NO_SHOW_REASONS`.
+  - `PromptContext.showPrompt` supports only one action, not choices; use
+    inline `Pressable` chips or `MerchantFilterDropdown`, not `modal-on-modal`.
+
+Current `COD`, rider, store, customer outcomes
+  COD
+  - Order payment `cod`; only COD is in scope.
+  - No-show order does not call `completeDeliveryWithPin`.
+  - No COD amount is collected.
+  - No `calculateCodSettlement`; it filters `status="delivered"` only.
+  - No COD `order.total` remittance.
+  - No `calculateOrderNetStoreRemittance`.
+  - No `confirmCodRemittance`.
+  - No `order.isRemitted`, `codRemitted`, `codRemittedAt`, `codRemittedBy`.
+  - No `rider_remittance_reports`, `rider remittance`, `store remittance`, or
+    `no-show fee` created.
+  - No order cancellation fee.
+  - No customer charge because COD was not collected.
+  - No separate customer responsibility field; only no-show `notes` marker.
+  - Any voucher redemption, `order.discount`, voucher `times_used`, or promo
+    effects from order creation are not rolled back in `reportCustomerNoShow`.
+    Leave this alone for simplest version unless explicitly requested.
+
+  Rider
+  - No rider earnings for no-show currently.
+  - `todayEarnings`, `todayCompletedTrips`, `completedTrips` only increase on
+    `completeDeliveryWithPin`.
+  - `calculateCodSettlement` only uses `delivered`.
+  - No penalty, no rider no-show strike, no compensation for waiting time.
+  - Local rider state resets:
+    `activeJobId=null`, `jobStage=heading_to_store`, `hasAttemptedContact=false`,
+    `arrivedAtTimestamp=null`, `waitRemainingSeconds=0`,
+    `latestCustomerMessage=null`, `reportingNoShow=false`.
+  - `loadRiderJobs()` refreshes.
+
+  Store
+  - No store `subtotal`, `order.total`, `deliveryFee`, `discount`, COD, or
+    `remittance`.
+  - No `calculateCodSettlement`.
+  - No store cancellation compensation.
+  - No store no-show strike.
+  - Store loses potential order; can inspect `cancelled` order + `notes`.
+
+  Customer
+  - `record_customer_no_show_strike` called with `customerId`, or queried from
+    `orders.customer_id`.
+  - RPC increments `profiles.cod_strikes`.
+  - `profiles.cod_eligible=false` when `(cod_strikes + 1) >= 2`.
+  - Effectively **2 recorded no-shows disable COD delivery**.
+  - `CheckoutSheet` `checkCustomerCodEligibility`.
+    - if `cod_eligible=false`, forces `fulfillment="pickup"`.
+    - disables delivery.
+    - prints no-show/COD restriction UI.
+  - Customer can still use pickup.
+  - No automatic account suspension.
+  - `checkCustomerCodEligibility` returns eligible on query error / no data,
+    i.e. checkout check currently fails open.
+  - `createOrder` does not independently recheck `cod_eligible`.
+  - `admin_reset_customer_cod_strikes` resets `cod_strikes=0`,
+    `cod_eligible=true`, requires admin.
+  - No automatic reset after successful delivery.
+
+  Strike reliability concern
+  - `reportCustomerNoShow` does:
+    ```ts
+    await client.rpc("record_customer_no_show_strike", {...});
+    ```
+    but does not inspect returned `.error`.
+  - Supabase JS `.rpc()` normally returns `{ data, error }`; it doesn't reject
+    merely because PostgreSQL returned `error`.
+  - `catch` catches thrown/network errors, not returned `.error`.
+  - Therefore order cancellation can succeed while strike fails.
+  - Order cancel + strike are not atomic.
+  - Order cancelled + strike effects are separate DB operations.
+
+Notifications
+  - Order `cancelled` realtime refresh.
+  - `orders.tsx` `getOrderStatusNotificationCopy("cancelled",...)`.
+  - Generic `Order Cancelled`, not `Customer No-Show`.
+  - `getOrderStatusNotificationCopy` has no no-show-specific branch.
+  - `reportCustomerNoShow` itself doesn't call `createNotification`,
+    `notifyCustomerOrderLifecycle`, `sendSystemNotification`, or
+    `sendQuickDispatchMessage`.
+  - `sendSystemNotification` only sends local OS notification; it does not
+    itself insert Supabase `notifications`.
+  - `notifyCustomerOrderLifecycle` can create in-app + local + remote push,
+    but no-show doesn't call it.
+  - If Orders screen is mounted, it can emit local cancelled notification on
+    realtime transition. In-app `notifications` history isn't guaranteed.
+
+--------------------------------------------------------------------------------
+CONFIRMED REQUIREMENTS
+--------------------------------------------------------------------------------
+1. Applies once driver marks `Mark Arrived` at verified drop-off while order is
+   `out_for_delivery`.
+2. Once confirmed no-show, order becomes `cancelled`.
+3. Driver GPS must be within **100m** of customer drop-off address/pinpoint.
+4. Destination:
+   - Prefer `order.customerLatitude`, `order.customerLongitude`.
+   - Fallback `resolveMatiCoordinates(order.barangay || order.deliveryAddress)`.
+   - If no actual pinpoint can be verified, block no-show rather than guess.
+5. Contact attempt can be **call attempt OR chat delivered**.
+6. Contact attempt must occur at **5 minutes** after `Mark Arrived`.
+   Recommended interpretation: at or after
+     `arrivedAt + 300_000`.
+   Keep `waitRemainingSeconds===0`; it only proves time elapsed, not contact.
+   Contact attempt cannot count if it happened earlier than 5 minutes unless
+   another attempt occurs at/after 5 minutes.
+7. Reuse `callPhoneNumber`.
+   - Customer phone shown.
+   - Phone app opens with number already populated; user dials.
+   - `callPhoneNumber` returning `true` means dialer opened, not call attempt
+     connected. Requirement says call attempt, not call completed.
+8. Chat contact reuse `sendQuickDispatchMessage`.
+   - Successful chat send can count as `chat_attempt`, and as `chat_delivered`
+     only if `order_messages` insert + realtime `"ok"` are the intended meaning.
+   - True read/receipt would require `delivered_at` / `read_at`; don't add
+     unless explicitly required.
+   - Wire Delivery Tracker chat `onContactAttempt`.
+9. Driver can choose among no-show reasons.
+   - Contact attempt is based only on call attempt OR chat delivered.
+   - Don't add reasons requiring answered call or read chat.
+   - Keep reason selection inline in current no-show Driver Actions.
+10. Since only COD:
+   - Completion requires hand-to-customer + correct PIN + `completeDeliveryWithPin`.
+   - No `leave_at_drop_off`, `leave_with_guard`, `leave_with_reception`,
+     `hand_to_agent`, `payless`, `return_to_sender`, or `no_drop_off_attempt`
+     completion reason.
+   - `no_one_at_drop_off` / `no_drop_off` no-show reason is okay after verified
+     correct location + contact attempt + 5-minute wait + customer no response.
+   - If rider can't find correct drop-off, don't mark customer no-show; use
+     current release/rebroadcast/store/return-customer workaround only if
+     already implemented, or leave order active pending customer clarification.
+11. Customer is responsible for no-show when verified contact attempt + wait +
+    correct drop-off + no customer handoff occurs.
+12. Keep it simple. No complex flow, no new status, no unnecessary fields.
+
+Suggested no-show reason keys/labels:
+```ts
+const NO_SHOW_REASONS = [
+  { key: "no_response", label: "Customer did not respond" },
+  { key: "no_one_at_drop_off", label: "No one at drop-off" },
+  { key: "wrong_drop_off", label: "Wrong drop-off / address" },
+  { key: "customer_refused", label: "Customer refused delivery" },
+] as const;
+```
+Only `customer_refused` needs no separate contact proof; contact attempt itself
+can be satisfied by call/chat. `wrong_drop_off` doesn't remove the contact +
+5-minute + location checks. If `customer_refused`, no-show can be recorded
+without response, but don't add separate release flow.
+
+--------------------------------------------------------------------------------
+SIMPLEST EXECUTABLE IMPLEMENTATION
+--------------------------------------------------------------------------------
+
+Files likely touched
+1. `app/(mobile)/rider/index.tsx`
+2. `components/orders/DeliveryTrackerModal.tsx`
+3. `services/orders.ts`
+No schema migration for minimal app-only version.
+No test/progress changes requested for assessment; implement tests only when
+instruction says to implement.
+
+Step 1 - Contact state
+Replace `hasAttemptedContact` boolean with timestamp, or keep boolean and add
+timestamp.
+
+Recommended minimal compatible change:
+```ts
+const [hasAttemptedContact, setHasAttemptedContact] = useState(false);
+const [contactAttemptedAt, setContactAttemptedAt] = useState<number | null>(null);
+```
+
+Or simpler:
+```ts
+const [contactAttemptedAt, setContactAttemptedAt] = useState<number | null>(null);
+const hasAttemptedContact = contactAttemptedAt !== null;
+```
+
+Helper:
+```ts
+const markContactAttempted = () => setContactAttemptedAt(Date.now());
+```
+
+On `Mark Arrived`:
+```ts
+setArrivedAtTimestamp(Date.now());
+setContactAttemptedAt(null);
+setWaitRemainingSeconds(300);
+```
+
+On order change / no-show / release:
+```ts
+setContactAttemptedAt(null);
+setArrivedAtTimestamp(null);
+setWaitRemainingSeconds(0);
+```
+
+Reset `noShowReason` on `Mark Arrived` or order change if added.
+
+Step 2 - Call button
+Inside `renderRiderTrackerActions`, `jobStage === "arrived"`, reuse
+`callPhoneNumber`, `Ionicons`, active job phone fields.
+
+```tsx
+<Pressable
+  onPress={async () => {
+    if (!activeJob.customerPhone) return;
+    const opened = await callPhoneNumber(
+      activeJob.customerPhone,
+      activeJob.customerName
+    );
+    if (opened) markContactAttempted();
+  }}
+  disabled={!activeJob.customerPhone}
+>
+  <Ionicons name="call-outline" size={15} />
+  <Text>Call Customer</Text>
+  <Text>{activeJob.customerPhone || "No phone number"}</Text>
+</Pressable>
+```
+
+`callPhoneNumber` only needs `tel`, not `callPhoneNumber(...args)` extra.
+`hasAttemptedContact` must not be set if `canOpenURL` returned `false`.
+No need verify customer dialed.
+
+Step 3 - Chat contact
+`components/orders/DeliveryTrackerModal.tsx`:
+```ts
+onContactAttempt?: () => void;
+```
+Call `onContactAttempt?.()` after successful `sendQuickDispatchMessage`.
+
+Rider passes:
+```ts
+onContactAttempt={markContactAttempted}
+```
+
+Rider original chat chips:
+```ts
+await sendQuickDispatchMessage(...);
+markContactAttempted();
+```
+Remove or replace `setHasAttemptedContact(true)`.
+
+Customer-side chat need not affect rider contact state.
+
+Step 4 - `arrivedAt` + contact time + no-show readiness
+Assume `arrivedAtTimestamp` + `contactAttemptedAt`, `waitRemainingSeconds`.
+
+```ts
+const arrivedAt = arrivedAtTimestamp;
+const contactAttemptedAt5Minutes =
+  arrivedAt !== null &&
+  contactAttemptedAt !== null &&
+  contactAttemptedAt - arrivedAt >= 300_000;
+```
+
+```ts
+const canReportNoShow =
+  jobStage === "arrived" &&
+  waitRemainingSeconds === 0 &&
+  contactAttemptedAt5Minutes &&
+  !reportingNoShow;
+```
+Render button `disabled={!canReportNoShow}`.
+Recheck inside `handleReportCustomerNoShow`, not only UI disabled.
+
+If requirement only says contact attempt "should be at 5mins", simplest check is
+`waitRemainingSeconds===0 && contactAttemptedAt`. But recommended check above
+proves contact was attempted at/after 5 mins since arrival.
+
+Step 5 - Reason picker
+```ts
+type NoShowReason =
+  | "no_response"
+  | "no_one_at_drop_off"
+  | "wrong_drop_off"
+  | "customer_refused";
+
+const [noShowReason, setNoShowReason] = useState<NoShowReason>("no_response");
+```
+
+Render `NO_SHOW_REASONS.map(...)`, `Pressable`, selected style. No new modal.
+
+```ts
+const selectedReason =
+  NO_SHOW_REASONS.find((reason) => reason.key === noShowReason)?.label ||
+  noShowReason;
+```
+
+Call existing `reportCustomerNoShow`:
+```ts
+await reportCustomerNoShow(
+  currentJob.rawOrderId!,
+  coords,
+  `${selectedReason}. Verified contact attempt; 5 minutes elapsed; rider within 100m.`,
+  currentJob.customerId
+);
+```
+Do not invent `!`; check `currentJob.rawOrderId`.
+
+Step 6 - GPS verification
+In `handleReportCustomerNoShow`, obtain real location. Remove Mati City Hall
+fallback.
+
+```ts
+let coords: { latitude: number; longitude: number };
+try {
+  const { status } = await Location.requestForegroundPermissionsAsync();
+  if (status !== "granted") {
+    showError("Location Required", "Enable location to verify 100m drop-off proximity.");
+    return;
+  }
+
+  const loc = await Location.getCurrentPositionAsync({
+    accuracy: Location.Accuracy.High, // optional; Balanced can remain minimal
+  });
+
+  coords = { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
+} catch {
+  showError("Location Required", "Could not verify your location. Try again.");
+  return;
+}
+```
+
+Order target:
+```ts
+const order = currentJob.rawOrder;
+const exactTarget =
+  typeof order?.customerLatitude === "number" &&
+  typeof order?.customerLongitude === "number"
+    ? { latitude: order.customerLatitude, longitude: order.customerLongitude }
+    : resolveMatiCoordinates(order?.barangay || order?.deliveryAddress);
+```
+Requirement says verify actual address/pinpoint. Prefer exact order pinpoint; if
+using `resolveMatiCoordinates`, tell driver location check is estimated OR block
+no-show. Simplest strict version requires `order.customerLatitude` +
+`order.customerLongitude`.
+
+```ts
+const distanceKm = calculateHaversineDistanceKm(
+  coords.latitude,
+  coords.longitude,
+  target.latitude,
+  target.longitude
+);
+
+if (distanceKm > 0.1) {
+  showError(
+    "Too Far From Drop-Off",
+    `Move within 100m. You are about ${Math.round(distanceKm * 1000)}m away.`
+  );
+  return;
+}
+```
+
+Optional `loc.coords.accuracy` check only if strict; not required by requested
+100m distance-to-drop-off check. If added, require accuracy <= 100m, but that
+can block no-show on poor phone GPS. Keep simple.
+
+Step 7 - Order status + rider + delivery checks in app
+At least check currently rendered `orderStatus==="out_for_delivery"`. Inside
+`handleReportCustomerNoShow`, check:
+```ts
+currentJob?.rawOrder?.status === "out_for_delivery"
+```
+or fetch current order `status`. 
+Check `fulfillmentType==="delivery"`.
+Check `currentJob.rawOrder.riderId` or `currentJob.rawOrderId`, current rider id
+if available. Currently `handleReportCustomerNoShow` only checks `rawOrderId`.
+Because server RLS only checks `rider_id`, assigned-rider no-show would work,
+but client checks aren't security.
+
+Server `record_customer_no_show_strike` can't verify no-show order; inspect
+`.error` at minimum:
+```ts
+const { error: strikeError } = await client.rpc(
+  "record_customer_no_show_strike",
+  { p_customer_id: targetCustomerId }
+);
+if (strikeError) throw new Error(strikeError.message);
+```
+But then order would already be cancelled while strike failed; don't imply
+atomic. Throwing would show no-show failed even though order cancelled. Better
+`console.warn` OR report `Order cancelled, but strike failed`. Simplest current
+code logs warn; improve to check `.error`, don't silently claim strike. Do not
+create rollback unless implementing atomic RPC.
+
+Step 8 - Order notes
+Currently `notes` overwrites original instructions. Minimal safe change:
+```ts
+notes: ??? append existing `notes`
+```
+But `reportCustomerNoShow` doesn't read existing notes. Fetch `notes`, then:
+```ts
+notes: `${existingNotes || ""} ${auditNote}`.trim()
+```
+This preserves original note + no-show marker. But preserve `[Promo...]`,
+`[Customer Dropoff Coords...]`, dispatch notes. Not strictly required but safe
+and no schema.
+No need add `cancelled_reason`.
+
+Step 9 - Notification (minimal reuse)
+No-show already produces `cancelled`, which customer receives. If customer
+no-show-specific message required, smallest reuse:
+```ts
+createNotification({
+  userId: targetCustomerId,
+  title: "Order Cancelled - Customer No-Show",
+  message: `Order ... was cancelled because customer no-show was verified.`,
+  type: "order",
+}, scope)
+```
+But don't duplicate generic cancelled notification already emitted by Orders
+screen. Requirement didn't explicitly demand new notification. Suggest only if
+desired.
+
+--------------------------------------------------------------------------------
+OUTCOME IF SIMPLEST VERSION IS IMPLEMENTED
+--------------------------------------------------------------------------------
+Order
+  - `cancelled`
+  - no-show audit appended/or replaced in `notes`
+  - no `no_show` status
+  - `cancelled_at`, `cancelled_reason`, no-show reason in `notes` only
+  - active rider removed only from local app; DB `rider_id` remains unless
+    explicitly cleared
+  - no POD, no PIN completion, no COD handoff
+
+Customer
+  - `cod_strikes +1`
+  - `cod_eligible=false` at 2 strikes
+  - COD delivery disabled + pickup forced in checkout
+  - no cancellation fee in simple version
+  - no COD charge because none was collected
+  - pickup remains possible
+  - admin can reset `cod_strikes` + `cod_eligible`
+  - customer responsible once verified contact + wait + drop-off + no handoff
+
+Rider
+  - no COD remittance
+  - no rider earnings
+  - no `delivery_fee` recovery
+  - no store remittance responsibility for rider
+  - no penalty
+  - no payment for waiting time
+  - no no-show `completed` record; order `cancelled` + `notes`
+  - cancelled no-show excluded from `calculateCodSettlement`
+
+Store
+  - no revenue for cancelled order
+  - no COD remittance
+  - no `subtotal`, `order.total`, `deliveryFee`, `discount`
+  - no automatic compensation
+  - can inspect `cancelled` order + `notes`
+
+Platform
+  - no-show counting exists only through `profiles.cod_strikes`; no separate
+    no-show count table
+  - no no-show `order_status`
+  - no `cancelled_reason`
+  - no `order_messages` effect besides checking contact `created_at`
+  - no new remote push in no-show path unless explicitly added
+
+--------------------------------------------------------------------------------
+NO-SHOW CONDITIONS CHECKLIST
+--------------------------------------------------------------------------------
+Server/client checks recommended for simplest executable version:
+- order `status === "out_for_delivery"`
+- `fulfillment_type === "delivery"`
+- `payment_method === "cod"` (all in-scope orders are COD; don't reject unless
+  required)
+- assigned rider is current rider
+- `Mark Arrived` happened; `arrivedAtTimestamp != null`
+- 5 minutes elapsed; `waitRemainingSeconds===0`
+- `contactAttemptedAt != null`
+- `contactAttemptedAt - arrivedAtTimestamp >= 300_000`
+- contact attempt = call attempt OR chat delivered/sent
+- contact attempt occurred at/after 5-minute mark, not only before it
+- driver `GPS` readable; no Mati City Hall fallback
+- driver-to-customer distance <= 100m
+- destination = exact `customer_latitude/longitude`, else explicitly allow
+  `resolveMatiCoordinates(order.barangay || order.deliveryAddress)`, else block
+- `jobStage==='arrived'`
+- order not already `cancelled`, `delivered`, `no_show`, or no-show reported
+- `reportingNoShow` prevents duplicate submission
+- order `handshake` was not completed
+- customer did not receive order / no `PIN` verification / no `POD`
+- no-show reason selected + valid
+- notes preserved + no-show marker appended
+- `record_customer_no_show_strike` called once + returned `.error` checked
+- order update error + strike error handled honestly; don't show strike success
+  if RPC failed
+- notification only if required; reuse `createNotification` or
+  `notifyCustomerOrderLifecycle`, avoid duplicate cancelled notifications
+- state reset after success
+
+--------------------------------------------------------------------------------
+WHAT NOT TO ADD FOR SIMPLEST VERSION
+--------------------------------------------------------------------------------
+- No `no_show` canonical order status. Reuse `cancelled`.
+- No `no_show_reason`, `cancelled_reason`, `arrived_at`, `contact_attempted_at`,
+  `no_show_reported_at`, `gps_distance_m`, `gps_accuracy`, `reported_by`
+  columns unless explicitly chosen.
+- No `delivered_at`, `read_at`, `received_at` on `order_messages`.
+- No separate chat table; `order_messages` already exists.
+- No separate GPS/geofence flow; reuse `expo-location` +
+  `calculateHaversineDistanceKm`.
+- No separate phone-call service; reuse `callPhoneNumber`.
+- No `expo-sharing`, `expo-intent-launcher`, `react-native-qrcode-svg`, etc.
+- No `return_to_sender`, `leave_at_drop_off`, `leave_with_guard`, `hand_to_agent`.
+- No `no_drop_off_attempt` completion; COD requires hand-to-customer.
+- No `return to customer` separate flow. Requirement says hand to customer.
+- No automatic COD remission, rider compensation, store compensation,
+  cancellation fee, or voucher reversal unless separately requested.
+- No disabling customer COD permanently on first no-show; currently threshold is
+  2 strikes + `cod_eligible=false`.
+- No block customer account beyond COD restriction; `pickup` remains.
+- No duplicate strike on retry unless atomic idempotency added.
+- No server-side atomic `report_customer_no_show` RPC unless simplest app-only
+  version proves insufficient.
+
+--------------------------------------------------------------------------------
+OPTIONAL SERVER HARDENING (NOT NEEDED FOR SIMPLEST VERSION)
+--------------------------------------------------------------------------------
+If app-only checks are insufficient, add one atomic RPC
+`report_customer_no_show`. Reuse existing tables/functions. Keep canonical
+`cancelled`. Require admin-free rider auth but strict checks.
+
+RPC checks
+  - `auth.uid()` + rider role
+  - order `FOR UPDATE`
+  - order `out_for_delivery`
+  - `fulfillment_type='delivery'`
+  - assigned `rider_id=auth.uid()`
+  - correct customer id
+  - `arrived_at` persisted server-side at `Mark Arrived`
+  - `arrived_at <= now() - interval '5 minutes'`
+  - `contact_attempted_at` persisted server-side
+  - `contact_attempted_at >= arrived_at + interval '5 minutes'`
+  - contact type `call` OR `chat`
+  - if contact type `chat`, query `order_messages` OR `contact_attempted_at`;
+    verify `created_at`; no `delivered_at` in simple version
+  - persist `arrived_latitude`, `arrived_longitude`, `drop_off_latitude`,
+    `drop_off_longitude`
+  - verify `distance_km <= 0.1`
+  - no `delivered`, `cancelled`, `no_show`, duplicate no-show
+  - `no_show_reason` valid
+
+Small schema only if server verification is required
+  - `orders.arrived_at timestamptz`
+  - `orders.contact_attempted_at timestamptz`
+  - `orders.contact_attempt_type text check ('call','chat')`
+  - `orders.no_show_reason text`
+  - `orders.arrived_latitude/double precision`
+  - `orders.arrived_longitude/double precision`
+  - `orders.arrived_gps_accuracy/double precision` optional
+  - `orders.no_show_reported_at timestamptz`
+  - `orders.cancelled_reason text` optional
+  - `orders.no_show_idempotency_key` optional
+Avoid these unless checked-in simple version can't satisfy requirements.
+
+Atomic body
+  1. Lock order.
+  2. Revalidate all conditions server-side.
+  3. `status='cancelled'`.
+  4. append no-show marker + reason; preserve original `notes`.
+  5. `cancelled_at` if column exists, otherwise `updated_at`.
+  6. `cancelled_reason='customer_no_show'` if column exists.
+  7. Call `record_customer_no_show_strike(order.customer_id)`.
+  8. Ensure strike can't be applied twice; retry returns existing result.
+  9. `REVOKE EXECUTE FROM PUBLIC, anon`; `GRANT EXECUTE TO authenticated`;
+     inside function restrict caller to assigned rider.
+  10. Send existing notification / realtime; don't create duplicate.
+
+COD consequence in hardening remains simple
+  - no-show order doesn't remit COD
+  - no rider earnings
+  - no store remittance
+  - customer `cod_strikes +1`
+  - `cod_eligible=false` at 2
+  - pickup still allowed
+  - admin reset exists
+  - no cancellation fee / no rider compensation
+
+--------------------------------------------------------------------------------
+ANSWERS TO REMAINING QUESTIONS
+--------------------------------------------------------------------------------
+What happens to COD?
+  Cancelled no-show means no COD collected, no `completeDeliveryWithPin`, no
+  store `COD remittance`, no `rider remittance`. Keep current `cancelled`
+  exclusion from `calculateCodSettlement`. Don't create new payment handling.
+
+What happens to rider earnings?
+  None currently. No `delivery_fee`, `order.total`, `COD`, `store`, or rider
+  remittance on no-show. Simplest version keeps it this way. If customer
+  responsibility implies waiting-time compensation, can't reuse existing code;
+  requires new no-show fee/earning + remittance handling. Recommend skip for
+  simplest version.
+
+What happens to store?
+  No `subtotal`, `order.total`, `delivery_fee`, `discount`, COD remittance, or
+  compensation. Store loses order. Store can see `cancelled` + no-show `notes`.
+  No automatic store `no-show fee`. Keep simple.
+
+What happens to customer?
+  Order `cancelled`. COD no-show `cod_strikes +1`. At 2 strikes,
+  `cod_eligible=false`; COD delivery disabled + pickup forced. No COD amount
+  due. No cancellation fee. `admin_reset_customer_cod_strikes` can restore.
+
+What notifications?
+  Existing `cancelled` realtime + generic `Order Cancelled`. No dedicated
+  no-show notification currently. Reuse `createNotification` only if needed;
+  avoid duplicate cancelled notifications. No new remote push required for
+  simplest version.
+
+What if customer eventually shows up after 5 minutes but before no-show?
+  If no-show not submitted and order still `out_for_delivery`, rider can still
+  collect COD + correct PIN + `completeDeliveryWithPin`. Once no-show has
+  cancelled order, no separate `no_show` reversal exists. Admin reset only
+  resets `cod_strikes`, not reopen order. Keep simplest version; don't invent
+  reversal.
+
+What if no-drop-off attempt because only COD?
+  Don't leave package. Complete only with actual customer handoff + PIN. If
+  customer can't receive at correct location after verified contact + 5 min +
+  100m checks, `customer_no_show` cancels. Otherwise current `release` /
+  `merchantRebroadcast` / `startStoreSelfDelivery` / `switchOrderToPickup`
+  can reroute order only if appropriate; no `no_drop_off_attempt` no-show
+  reason needed.
+
+Circumstances
+  - Contact attempt alone isn't enough; need 5 minutes + verified correct
+    drop-off + customer no response/no handoff.
+  - Call attempted + customer didn't answer = `no_response`.
+  - Contact attempted + no one at correct drop-off = `no_one_at_drop_off`.
+  - Call/chat attempted + customer said wrong address = `wrong_drop_off`, but
+    can't verify contact at wrong location; clarify correct drop-off instead of
+    no-show unless verified correct location checks can't ever pass. Current
+    schema has no corrected-address workflow; simplest version cancels as
+    no-show only if verified drop-off itself was correct.
+  - Call/chat attempted + customer refused = `customer_refused`, cancel as
+    no-show if other checks pass; no `release` unless customer wants it.
+  - Rider too far from customer = block no-show; move within 100m.
+  - GPS unavailable = block no-show.
+  - Chat sent but not read = can count only under simplified `chat_attempt`;
+    can't prove `delivered` / read without `delivered_at` / `read_at`.
+  - Call opened dialer but user didn't dial = can count `call_attempt`? Requirement
+    says call attempt, but current `callPhoneNumber` returning `true` only
+    means dialer opened. Set `contactAttemptedAt` after `callPhoneNumber`
+    returns `true`; can't verify actual call. If actual call attempt is needed,
+    driver confirmation button `Call attempted` can mark contact timestamp
+    without verifying phone app call.
+
+--------------------------------------------------------------------------------
+WAIT FOR NEXT INSTRUCTION
+--------------------------------------------------------------------------------
+No-show implementation plan only. No code changes were made for this assessment.
+Focus remains no-show. Wait for explicit instruction before editing.

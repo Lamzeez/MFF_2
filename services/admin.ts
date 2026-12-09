@@ -67,7 +67,7 @@ export async function fetchPlatformMetricsWithStatus(): Promise<{
       console.warn("Could not fetch platform metrics:", error?.message);
       return { data: null, error: error?.message || "Platform metrics unavailable." };
     }
-    return { data: data as PlatformMetrics };
+    return { data: data as unknown as PlatformMetrics };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Could not fetch platform metrics.";
     console.warn("fetchPlatformMetrics exception:", err);
@@ -169,13 +169,67 @@ export async function adminResetCustomerCodStrikes(
       // Fallback direct profile update
       const { error: directError } = await supabase
         .from("profiles")
-        .update({ cod_strikes: 0, cod_eligible: true })
+        .update({ cod_strikes: 0, cod_eligible: true, cod_suspended_until: null })
         .eq("id", userId);
       if (directError) return { success: false, error: directError.message };
     }
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message };
+  }
+}
+
+export interface CodReinstatementRequest {
+  id: string;
+  customer_id: string;
+  display_name: string | null;
+  contact_phone: string | null;
+  cod_strikes: number;
+  cod_suspended_until: string | null;
+  message: string;
+  status: "pending" | "approved" | "rejected";
+  admin_note: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+/**
+ * Lists customer COD reinstatement requests for admin review.
+ */
+export async function fetchCodReinstatementRequests(): Promise<{
+  data: CodReinstatementRequest[];
+  error?: string;
+}> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { data, error } = await supabase.rpc("admin_list_cod_reinstatement_requests");
+    if (error) return { data: [], error: error.message };
+    return { data: (data as CodReinstatementRequest[]) ?? [] };
+  } catch (err: any) {
+    return { data: [], error: err?.message || "Could not load COD review requests." };
+  }
+}
+
+/**
+ * Approves or rejects a customer COD reinstatement request.
+ * Approval clears strikes and ends the pause immediately.
+ */
+export async function resolveCodReinstatementRequest(
+  requestId: string,
+  approve: boolean,
+  note?: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { error } = await supabase.rpc("admin_resolve_cod_reinstatement_request", {
+      p_request_id: requestId,
+      p_approve: approve,
+      p_note: note?.trim() || undefined,
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Could not resolve the review request." };
   }
 }
 
@@ -470,7 +524,7 @@ export async function fetchMerchantStoreMetrics(
       console.warn("Could not fetch store metrics:", error?.message);
       return null;
     }
-    return data as StoreMetrics;
+    return data as unknown as StoreMetrics;
   } catch (err) {
     console.warn("fetchMerchantStoreMetrics exception:", err);
     return null;
@@ -1041,6 +1095,31 @@ export function subscribeToAdminUsers(onChange: () => void): () => void {
   };
 }
 
+/**
+ * Subscribe to COD reinstatement request changes for System Admin.
+ */
+export function subscribeToAdminCodReviews(onChange: () => void): () => void {
+  const supabase = getSupabaseClient("admin");
+  const channel = supabase
+    .channel(`admin_cod_reviews_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "cod_reinstatement_requests",
+      },
+      () => {
+        onChange();
+      }
+    )
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}
+
 export interface RiderRemittanceReportItem {
   id: string;
   order_id: string;
@@ -1090,7 +1169,7 @@ export async function resolveAdminRemittanceReport(
     const { error } = await supabase.rpc("admin_resolve_remittance_report", {
       p_report_id: reportId,
       p_action: action,
-      p_notes: options?.notes || null,
+      p_notes: options?.notes || undefined,
     });
     if (error) return { success: false, error: error.message };
 

@@ -4,7 +4,7 @@ import { mapStoreToProfile } from "../../services/catalog";
 import type { Store } from "../../types/restaurant";
 
 test("mapStoreToProfile maps custom cover_image_url and operating_hours correctly", () => {
-  const storeWithBranding: Store = {
+  const storeWithBranding = {
     id: "store-branding-789",
     name: "Dahican Surf & Grill",
     slug: "dahican-surf-and-grill",
@@ -21,7 +21,7 @@ test("mapStoreToProfile maps custom cover_image_url and operating_hours correctl
     public_phone: "+63 919 888 7777",
     cover_image_url: "https://supabase.co/storage/v1/object/public/store-branding/covers/store-branding-789_12345.jpg",
     operating_hours: "06:30 AM - 10:00 PM Daily",
-  };
+  } as unknown as Store;
 
   const profile = mapStoreToProfile(storeWithBranding);
 

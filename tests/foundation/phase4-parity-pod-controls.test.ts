@@ -8,7 +8,7 @@ import type { Database } from "../../types/database";
 type OrderRow = Database["public"]["Tables"]["orders"]["Row"];
 
 test("mapStoreToProfile accurately preserves isOpen status", () => {
-  const openStoreRow: Store = {
+  const openStoreRow = {
     id: "store-open-123",
     name: "Mati Seafood Shack",
     slug: "mati-seafood-shack",
@@ -25,7 +25,7 @@ test("mapStoreToProfile accurately preserves isOpen status", () => {
     public_phone: "+63 917 111 2222",
     cover_image_url: null,
     operating_hours: "7:00 AM - 8:30 PM Daily",
-  };
+  } as unknown as Store;
 
   const openProfile = mapStoreToProfile(openStoreRow);
   assert.equal(openProfile.isOpen, true);
@@ -42,7 +42,7 @@ test("mapStoreToProfile accurately preserves isOpen status", () => {
 });
 
 test("mapDatabaseOrderToLiveOrder accurately maps POD photo URL and timestamp", () => {
-  const mockOrderRow: OrderRow = {
+  const mockOrderRow = {
     id: "order-pod-001",
     customer_id: "user-123",
     customer_phone: "+63 917 000 1111",
@@ -66,7 +66,7 @@ test("mapDatabaseOrderToLiveOrder accurately maps POD photo URL and timestamp", 
     voucher_id: null,
     pod_image_url: "https://mock-supabase.co/storage/v1/object/public/delivery-proofs/order-pod-001-pod.jpg",
     pod_timestamp: "2026-10-13T10:30:00.000Z",
-  };
+  } as unknown as OrderRow;
 
   const liveOrder = mapDatabaseOrderToLiveOrder({
     ...mockOrderRow,

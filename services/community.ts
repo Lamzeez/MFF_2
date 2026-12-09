@@ -925,7 +925,7 @@ export async function reportCommunityPost(
   const { error } = await supabase.rpc("report_community_post", {
     p_post_id: postId,
     p_reason: reason.trim(),
-    p_details: details?.trim() || null,
+    p_details: details?.trim() || undefined,
   });
 
   if (error) {

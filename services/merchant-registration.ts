@@ -481,7 +481,11 @@ export async function submitMerchantStoreApplication(payload: {
   const cleanCategories = normalizeStoreCategories(payload.categories);
   const effectiveCategories = cleanCategories.length > 0 ? cleanCategories : [STORE_CUISINE_OPTIONS[0]];
 
-  if (!isWithinMatiBounds(payload.latitude, payload.longitude)) {
+  if (
+    payload.latitude === null ||
+    payload.longitude === null ||
+    !isWithinMatiBounds(payload.latitude, payload.longitude)
+  ) {
     throw new Error("Pin your store location inside Mati City before submitting.");
   }
 
@@ -503,7 +507,7 @@ export async function submitMerchantStoreApplication(payload: {
     p_name: stripControlChars(payload.name).replace(/\s+/g, " ").trim(),
     p_address_text: stripControlChars(payload.addressText).replace(/\s+/g, " ").trim(),
     p_barangay: payload.barangay.trim(),
-    p_public_phone: sanitizePhoneNumber(payload.publicPhone) || null,
+    p_public_phone: sanitizePhoneNumber(payload.publicPhone),
     p_description: sanitizeMultilineDescription(payload.description).trim(),
     p_operating_hours: payload.operatingHours.trim() || "07:00 AM - 08:00 PM Daily",
     p_delivery_enabled: payload.deliveryEnabled,
@@ -511,14 +515,14 @@ export async function submitMerchantStoreApplication(payload: {
     p_longitude: payload.longitude,
     p_verification_document_url: payload.verificationDocumentUrl,
     p_categories: effectiveCategories,
-    p_cover_image_url: validCoverImageUrl,
+    p_cover_image_url: validCoverImageUrl || undefined,
   });
 
   if (error || !data) {
     throw new Error(error?.message || "Could not submit your store application.");
   }
 
-  return data as StoreApplicationResult;
+  return data as unknown as StoreApplicationResult;
 }
 
 export interface MerchantMembershipSummary {
