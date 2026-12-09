@@ -518,3 +518,77 @@ commit (Phase 0). The plan avoids all five.
 END OF REPORT - No fixes were implemented in this round, per your scope
 choice (tests + plan only). Awaiting your instruction on D1-D6 and the
 go-ahead for Phase 0/1.
+
+================================================================================
+ADDENDUM (2026-12-10, later session) - DECISIONS RECEIVED AND EXECUTION OUTCOME
+================================================================================
+
+Decisions: D1 "No ratings yet" | D2 Dahican centroid confirmed, do not touch
+(as data) | D3 backend-table saved addresses | D4 current UI is intended
+(stale tests updated) | D5 leaked-password protection stays OFF (existing
+client-side password health checker remains) | D6 checkpoint commit approved
+(user committed 97f51a0 before the fix session).
+
+Executed, in phase order, each behind its gate:
+  Phase 0  Checkpoint commit 97f51a0 (pre-existing dirty tree). DONE by user.
+  Phase 1  Type-drift display fixes (T1-T5): operating-hours object arg,
+           riderName, profile.display_name, billing tier field, dish-id
+           String() normalization. tsc 10 -> 2 errors. Commit 1a99ac7.
+  Phase 2  Saved addresses: migration 20261210000200_user_addresses.sql
+           applied to hosted Supabase (additive table, owner-only RLS,
+           backfill from profiles defaults); services/addresses.ts;
+           profile + checkout backend-first with legacy local fallback and
+           one-time legacy upload. Types regenerated (+45 lines).
+           Commit (addresses) on top of 1a99ac7.
+  Phase 3  Test triage to green: reviews empty-state semantics aligned to
+           D1 in code (RPC fallbacks 5.0 -> 0) + tests; geo/Dahican test
+           ranges updated to the confirmed centroid (data untouched);
+           reservations gains the creation-side capacity guard the sheet
+           already implied; responsive/merchant/terms/community/qa specs
+           updated to the current intended UI (brand headers, split
+           approvals pages, current categories/labels/heights).
+           Full suite: 209/209 pass. Commit fb7ac62.
+  Phase 4  Typecheck to ZERO: SessionGuard onTouchStartCapture ->
+           onTouchStart; @types/react-dom ~19.2 (dev-only). Commit e7ed649.
+           `npm run check` now exits 0 (first time).
+  Phase 5  Backend hardening migration 20261210000300_harden_rpc_grants.sql
+           APPLIED: merchant_rebroadcast_order recreated WITH store-role/
+           admin authorization (it previously had NONE and was anon-
+           executable); anon/public EXECUTE revoked on
+           build_store_application_snapshot (leaked verification URLs),
+           the 3 trigger-only functions, rls_auto_enable, and
+           set_store_open_status (PUBLIC default removed; body already
+           checks membership); rating-summary RPCs coalesce 0 instead of
+           5.0 and got search_path=''. Advisors: 97 -> 86 WARN, 0 ERROR;
+           anon-executable now exactly the 5 intentional public reads
+           (online-rider count, 2 rating summaries, 2 review lists).
+           Types still match the applied schema after the migration.
+
+Deliberately DEFERRED (not broken, not half-done):
+  - Phase 5d RLS performance policy rewrites (12 initplan + 15 multiple-
+    permissive warnings): performance-only at current scale, and policy
+    rewrites on the live project without staging are the highest-risk item.
+    Revisit as one-table-at-a-time migrations when scale warrants.
+  - Approval-side reservation capacity check (merchant confirming beyond
+    capacity from pending requests): creation is now guarded; approval
+    overbooking remains a known limitation.
+  - Duplicate isStoreCurrentlyOpen helper rename (geo vs map-filters):
+    mechanical but wide; no gate depends on it.
+  - Phase 6 design-token migration (69 hex colors): cosmetic, big-bang
+    risk; do screen-by-screen later.
+  - Leaked-password protection: OFF per D5.
+
+Final verification after all phases:
+  npm run check .............. EXIT 0 (tsc clean, 209/209 tests)
+  check:client-bundle ........ PASS
+  expo export --platform all . PASS
+  db:types:check ............. PASS (types match applied schema)
+  migration list --linked .... 20261210000200 + 20261210000300 applied remote
+  advisors ................... 86 WARN / 0 ERROR (was 97)
+
+Still needs human live QA (cannot be done by automated checks):
+  save address -> logout -> login (same device + fresh browser), second
+  user on same browser must not inherit addresses; merchant profile
+  open/closed badge vs real hours; idle session-timeout smoke test;
+  dashboard COD rebroadcast button (unchanged direct-update path);
+  store/rider cards with zero reviews showing "No ratings yet".

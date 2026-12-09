@@ -4,6 +4,27 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-06.
 
+## Phase 120: System Health Remediation — Tests/Typecheck Green, Saved Addresses Server-Side, RPC Hardening (2026-12-10)
+
+### Completed Work
+- **Baseline (checkpoint `97f51a0` by user)**: full health audit written to `Errors_And_Fix_Plan.txt` (results + phased plan + addendum with outcomes/decisions D1–D6).
+- **Phase 1 type-drift display bugs (commit `1a99ac7`)**: `buildOperatingHoursString({…})` object arg in merchant profile (open badge used default hours); `driverName`→`riderName`; `identity.fullName`→`identity.profile.display_name`; billing `plan_tier`→`tier`; dish deep-link ids normalized via `String()`. tsc 10→2.
+- **Phase 2 saved addresses (backend table)**: migration `20261210000200_user_addresses.sql` applied to hosted Supabase (additive `public.user_addresses`, owner-only RLS + admin-all, one-default partial unique index, backfill from `profiles.default_barangay/delivery_address`); `services/addresses.ts` CRUD/set-default/delete-promotes-next; mobile profile + checkout are backend-first with legacy local-storage fallback and one-time legacy upload on profile load; `types/database.ts` regenerated (+45 lines, new table only). Fixes logout/new-device address loss (addresses were localStorage/in-memory only, never per-user server data).
+- **Phase 3 test triage to green (commit `fb7ac62`)**: D1 "No ratings yet" — empty rating summaries are 0 (service RPC fallbacks `5.0`→`0`, merchant reviews header, tests); reservation creation gains the confirmed-count capacity guard the sheet already implied (fail-open on query error); stale specs updated to current intended UI (D2 Dahican centroid 6.9467/126.2603 trusted, data untouched; brand headers; split approvals list/detail; current categories/heights/labels; Completed/Cancelled order sections). Suite 189/209 → **209/209**.
+- **Phase 4 typecheck zero (commit `e7ed649`)**: `SessionGuardAndTimer` `onTouchStartCapture`→`onTouchStart`; `@types/react-dom@~19.2` devDependency. `npm run check` exits 0 for the first time.
+- **Phase 5 RPC hardening (migration `20261210000300_harden_rpc_grants.sql`, applied)**: `merchant_rebroadcast_order` recreated WITH store-role/admin authorization (previously SECURITY DEFINER with **no** auth check and anon-executable; client uses direct RLS update, unchanged); anon/public EXECUTE revoked on `build_store_application_snapshot` (exposed `verification_document_url`), trigger-only `log_store_decision_history`/`log_rider_submission_history`/`enforce_store_gallery_limit`, `rls_auto_enable`, and `set_store_open_status` (PUBLIC default removed; body already checks membership); rating-summary RPCs coalesce `0` (was `5.0`) + `search_path=''`. Advisors 97→86 WARN, 0 ERROR; remaining anon-executable = 5 intentional public reads only. Leaked-password protection intentionally left OFF per user decision (client-side password checker remains).
+
+### Verification
+- `npm run check` — **exit 0**: `tsc --noEmit` clean, tests **209/209 pass**.
+- `npm run check:client-bundle` — Android+iOS PASS. `npx expo export --platform all --max-workers 2` — PASS.
+- `npm run db:types:check` (with `SUPABASE_PROJECT_ID` from `.env.local` URL) — "Database types match the applied schema" before and after both new migrations.
+- `supabase migration list --linked` — `20261210000200` + `20261210000300` applied on remote; dry-runs showed only the intended migration pending each time.
+- `supabase db advisors --linked` (read-only) — 86 WARN / 0 ERROR (53 authenticated secdef by-design RPCs, 15 multiple-permissive incl. new table's own-or-admin pattern, 12 auth_rls_initplan, 5 intentional anon public reads, 1 leaked-password OFF by decision).
+
+### Known limitations / deferred
+- Deferred by decision/risk: RLS initplan + multiple-permissive policy consolidation (perf-only, live-project policy rewrites), approval-side reservation capacity check (creation-side guard added; merchant can still over-confirm from pendings), duplicate `isStoreCurrentlyOpen` rename (geo vs map-filters), Phase 6 design-token migration (69 distinct hex colors; screen-by-screen later).
+- Live manual QA still required from user: saved-address logout→login same/new device + second-user isolation on one browser; merchant open-badge vs real hours; idle session-timeout smoke; zero-review "No ratings yet" on store/rider cards.
+
 ## Phase 119: Customer No-Show Verification Hardening (2026-12-09)
 
 ### Completed Work
