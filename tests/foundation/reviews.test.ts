@@ -61,9 +61,9 @@ test("computeRatingSummary computes accurate averages rounded to 1 decimal place
   assert.equal(summary3.averageRating, 4.4);
   assert.equal(summary3.totalReviews, 7);
 
-  // Empty list returns default 5.0 baseline with 0 total reviews
+  // Empty list returns 0 with 0 total reviews ("No ratings yet" in UI - never a fake 5.0)
   const summaryEmpty = computeRatingSummary([]);
-  assert.equal(summaryEmpty.averageRating, 5.0);
+  assert.equal(summaryEmpty.averageRating, 0);
   assert.equal(summaryEmpty.totalReviews, 0);
 });
 
@@ -135,10 +135,10 @@ test("computeStoreDetailedRatingSummary accurately computes star counts, percent
   // Empty ratings pool defaults safely without division by zero
   const emptyDetailed = computeStoreDetailedRatingSummary([]);
   assert.equal(emptyDetailed.totalReviews, 0);
-  assert.equal(emptyDetailed.averageRating, 5.0);
+  assert.equal(emptyDetailed.averageRating, 0);
   assert.equal(emptyDetailed.starCounts[5], 0);
   assert.equal(emptyDetailed.starPercentages[5], 0);
-  assert.equal(emptyDetailed.positivePercentage, 100);
+  assert.equal(emptyDetailed.positivePercentage, 0);
 });
 
 test("canStoreViewCustomerReviews enforces plan entitlement gating", () => {

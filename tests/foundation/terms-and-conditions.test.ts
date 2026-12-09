@@ -121,7 +121,10 @@ test("All 3 registration portals integrate Terms & Conditions modals and agreeme
   assert.equal(storeRegSource.includes("TermsModal"), true);
   assert.equal(storeRegSource.includes('role="merchant"'), true);
   assert.equal(storeRegSource.includes("termsAgreed"), true);
-  assert.equal(storeRegSource.includes("disabled={!canSubmit}"), true);
+  // Submit stays pressable (dimmed via canSubmit) so validation feedback shows;
+  // the handler itself blocks submission until terms are agreed.
+  assert.equal(storeRegSource.includes("disabled={loading}"), true);
+  assert.equal(storeRegSource.includes("if (!termsAgreed)"), true);
 
   // 3. Courier Rider Registration
   const riderRegPath = path.resolve(process.cwd(), "app/(mobile)/auth/rider-register.tsx");
@@ -150,9 +153,9 @@ test("Merchant Store Registration UI conforms to simplified labels, 1:1 map, and
 
   // Simplified and clean wording
   assert.equal(storeRegSource.includes("3. Personal Information"), true);
-  assert.equal(storeRegSource.includes("Mobile Number *"), true);
+  assert.equal(storeRegSource.includes("Store Contact Phone *"), true);
   assert.equal(storeRegSource.includes("Full Name *"), true);
-  assert.equal(storeRegSource.includes("2. Address"), true);
+  assert.equal(storeRegSource.includes("2. Store Address"), true);
   assert.equal(storeRegSource.includes("Clear Draft"), true);
 
   // Removed redundant labels

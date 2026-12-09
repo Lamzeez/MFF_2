@@ -46,7 +46,7 @@ export async function createReservation(input: CreateReservationInput): Promise<
     const { data: storeInfo } = await supabase
       .from("stores")
       .select(
-        "name, is_open, reservations_enabled, subscription_tier, subscription_status, trial_started_at, trial_ends_at, subscribed_at"
+        "name, is_open, reservations_enabled, table_capacity, subscription_tier, subscription_status, trial_started_at, trial_ends_at, subscribed_at"
       )
       .eq("id", input.storeId)
       .maybeSingle();
@@ -74,6 +74,28 @@ export async function createReservation(input: CreateReservationInput): Promise<
         throw new Error(
           `[Booking Guard] ${storeInfo.name || "This restaurant"} is closed today. Please choose another date.`
         );
+      }
+      // Capacity guard (mirrors the ReservationSheet availability check):
+      // block creation when confirmed bookings for the date reach capacity.
+      // Fails open on query error, consistent with the guards above.
+      const capacity =
+        typeof storeInfo.table_capacity === "number" ? storeInfo.table_capacity : 8;
+      if (capacity > 0) {
+        const { count: confirmedCount, error: countError } = await supabase
+          .from("table_reservations")
+          .select("id", { count: "exact", head: true })
+          .eq("store_id", input.storeId)
+          .eq("reservation_date", input.reservationDate)
+          .eq("status", "confirmed");
+        if (
+          !countError &&
+          typeof confirmedCount === "number" &&
+          confirmedCount >= capacity
+        ) {
+          throw new Error(
+            `[Booking Guard] All tables are fully booked at ${storeInfo.name || "This restaurant"} for ${input.reservationDate}. Please choose another date.`
+          );
+        }
       }
     }
   } catch (guardErr: unknown) {

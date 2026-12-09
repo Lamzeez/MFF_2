@@ -56,7 +56,9 @@ export function StoreReviewsSection({
         <View className="flex-row items-center gap-1.5">
           <Ionicons name="star" size={13} color="#EA5410" />
           <Text className="text-xs font-bold text-gray-900 tabular-nums">
-            {detailedRating.totalReviews > 0 ? detailedRating.averageRating.toFixed(1) : "0.0"}
+            {detailedRating.totalReviews > 0
+              ? detailedRating.averageRating.toFixed(1)
+              : "No ratings yet"}
           </Text>
           <Text className="text-[11px] text-gray-500">
             ({detailedRating.totalReviews}{" "}

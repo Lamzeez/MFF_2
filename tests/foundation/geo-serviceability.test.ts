@@ -65,7 +65,7 @@ test("projectGeoToMapPercent scales coordinates within bounded canvas percentage
 
 test("Haversine and road route calculations distinguish straight-line from travel time", () => {
   const cityHall = MATI_CITY_HALL_COORDS; // 6.955, 126.2165
-  const dahican = MATI_BARANGAY_CENTROIDS["Dahican"]; // 6.918, 126.275
+  const dahican = MATI_BARANGAY_CENTROIDS["Dahican"]; // 6.9467, 126.2603 (confirmed centroid - do not change)
 
   const straightLine = calculateHaversineDistanceKm(
     cityHall.latitude,
@@ -73,14 +73,14 @@ test("Haversine and road route calculations distinguish straight-line from trave
     dahican.latitude,
     dahican.longitude
   );
-  // City Hall to Dahican is ~7.6 to 7.8 km straight-line
-  assert.ok(straightLine > 7.0 && straightLine < 8.5);
+  // City Hall to Dahican is ~4.9 km straight-line with the confirmed centroid
+  assert.ok(straightLine > 4.5 && straightLine < 5.5);
 
   const roadKm = estimateRoadDistanceKm(straightLine);
   assert.ok(roadKm > straightLine); // Road distance is longer than straight-line
 
   const travelMinutes = estimateRoadRouteMinutes(straightLine);
-  assert.ok(travelMinutes >= 25); // At least 25 min travel + prep buffer
+  assert.ok(travelMinutes >= 15); // Road estimate + prep buffer
 
   const straightLineText = formatStraightLineDistance(straightLine);
   assert.ok(straightLineText.includes("straight-line"));

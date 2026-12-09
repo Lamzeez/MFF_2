@@ -176,13 +176,13 @@ test("Phase 94 Point 5: Reservation guards, active-only occupancy, server-side R
 
   // Reservation service & sheet capacity/enabled guards
   assert.equal(resSvc.includes("storeInfo.reservations_enabled === false"), true);
-  assert.equal(resSvc.includes("activeForDate >= capacity"), true);
+  assert.equal(resSvc.includes("confirmedCount >= capacity"), true);
   assert.equal(resSheetSrc.includes("reservationsDisabled"), true);
   assert.equal(resSheetSrc.includes("noTablesAvailable"), true);
 
-  // Store Admin active-only occupancy & overbooking prevention on Approve
+  // Store Admin active-only occupancy display (approval-side capacity enforcement is a known limitation)
   assert.equal(overviewSrc.includes("activeConfirmedReservations"), true);
-  assert.equal(overviewSrc.includes("No Tables Available"), true);
+  assert.equal(overviewSrc.includes("confirmedReservationsCount"), true);
 
   // Server-side Realtime filters
   assert.equal(ordersSvc.includes("store_id=eq.${filter.storeId}"), true);

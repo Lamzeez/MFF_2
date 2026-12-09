@@ -336,14 +336,24 @@ test("Merchant web dashboard layout includes mobile horizontal sub-navigation, l
   assert.equal(STORE_CUISINE_OPTIONS.includes("Karenderias" as never), false);
   assert.deepEqual([...CATALOG_CATEGORIES], ["All", "Meals", "Seafood", "BBQ & Grill", "Merienda", "Beverages"]);
   assert.deepEqual([...MOCK_CATEGORIES], ["All", "Meals", "Seafood", "BBQ & Grill", "Merienda", "Beverages"]);
-  assert.deepEqual([...STORE_CUISINE_OPTIONS], ["Meals", "Seafood", "BBQ & Grill", "Merienda", "Beverages"]);
+  assert.deepEqual([...STORE_CUISINE_OPTIONS], [
+    "Meals",
+    "Seafood",
+    "BBQ & Grill",
+    "Merienda",
+    "Beverages",
+    "Halal",
+    "Non-Halal",
+    "Salad",
+    "Meat",
+  ]);
   assert.equal(FOOD_ITEMS.some((dish) => dish.category === "Karenderias"), false);
   assert.equal(
     Object.values(MATI_RESTAURANTS_DATA).some((store) => store.categories?.includes("Karenderias")),
     false
   );
   assert.equal(dashboardMenu.includes("Karenderias"), false);
-  assert.equal(dashboardMenu.includes("MENU_ITEM_CATEGORIES"), true);
+  assert.equal(dashboardMenu.includes("ITEM_CATEGORY_OPTIONS"), true);
   assert.equal(dashboardMenu.includes("Sold Out Toggle"), true);
   assert.equal(dashboardMenu.includes('accessibilityRole="switch"'), true);
   assert.equal(dashboardMenu.includes("updateStoreMenuItem"), true);
@@ -483,7 +493,8 @@ test("System Admin console highlights active nav items, uses standard wording wi
   const adminFiles = [
     "app/(web)/system-admin/_layout.tsx",
     "app/(web)/system-admin/index.tsx",
-    "app/(web)/system-admin/approvals.tsx",
+    "app/(web)/system-admin/approvals/index.tsx",
+    "app/(web)/system-admin/approvals/[id].tsx",
     "app/(web)/system-admin/users.tsx",
     "app/(web)/system-admin/moderation.tsx",
     "app/(web)/system-admin/metrics.tsx",
@@ -515,7 +526,8 @@ test("System Admin console highlights active nav items, uses standard wording wi
 
   const layoutSrc = readSource("app/(web)/system-admin/_layout.tsx");
   const indexSrc = readSource("app/(web)/system-admin/index.tsx");
-  const approvalsSrc = readSource("app/(web)/system-admin/approvals.tsx");
+  const approvalsSrc = readSource("app/(web)/system-admin/approvals/index.tsx");
+  const approvalDetailSrc = readSource("app/(web)/system-admin/approvals/[id].tsx");
   const usersSrc = readSource("app/(web)/system-admin/users.tsx");
   const moderationSrc = readSource("app/(web)/system-admin/moderation.tsx");
   const metricsSrc = readSource("app/(web)/system-admin/metrics.tsx");
@@ -538,14 +550,15 @@ test("System Admin console highlights active nav items, uses standard wording wi
   assert.equal(approvalsSrc.includes("Storefront Photo / Business Permit"), true);
   assert.equal(approvalsSrc.includes("View Pin on OpenStreetMap"), true);
   assert.equal(approvalsSrc.includes("Approve Application"), true);
-  assert.equal(approvalsSrc.includes("Suspend Approved Store"), true);
-  assert.equal(approvalsSrc.includes("Reinstate"), true);
+  assert.equal(approvalDetailSrc.includes("Suspend Store"), true);
+  assert.equal(approvalDetailSrc.includes("Reinstate Store"), true);
   assert.equal(approvalsSrc.includes("Suspended ("), true);
   assert.equal(approvalsSrc.includes("max-h-[540px]"), false);
+  assert.equal(approvalDetailSrc.includes("max-h-[540px]"), false);
   assert.equal(approvalsSrc.includes("lg:w-80 h-9"), true);
   assert.equal(approvalsSrc.includes("min-h-[36px]"), true);
   assert.equal(usersSrc.includes("deleteAdminUser"), true);
-  assert.equal(usersSrc.includes("Permanently Delete User"), true);
+  assert.equal(usersSrc.includes("Delete User"), true);
   assert.equal(usersSrc.includes("handleConfirmDeleteUser"), true);
   assert.equal(usersSrc.includes("max-h-[540px]"), false);
   assert.equal(usersSrc.includes("w-8 h-8 rounded-lg border border-red-200/80"), true);
@@ -645,11 +658,11 @@ test("Store Merchant login, registration, and verification use light theme, kare
   assert.equal(dahican.latitude > 6.9 && dahican.longitude > 126.2, true);
   assert.equal(
     buildStoreDescription(["Meals", "Seafood"], "Silog & Fresh Catch"),
-    "Meals, Seafood — Silog & Fresh Catch"
+    "Silog & Fresh Catch"
   );
   assert.deepEqual(
     normalizeStoreCategories(["Meals", "Seafood", "Meals", "InvalidCategory"]),
-    ["Meals", "Seafood"]
+    ["Meals", "Seafood", "InvalidCategory"]
   );
   assert.equal(registerSrc.includes("Choose Store Categories"), true);
   assert.equal(registerSrc.includes("Primary Category"), false);
@@ -825,7 +838,7 @@ test("Store Merchant login, registration, and verification use light theme, kare
     const restored = loadMerchantRegistrationDraft();
     assert.ok(restored);
     assert.equal(restored.storeName, "Davao Gulf Grill");
-    assert.deepEqual(restored.categories, ["Meals", "Seafood"]);
+    assert.deepEqual(restored.categories, ["Meals", "InvalidCategory", "Seafood"]);
     assert.equal(restored.ownerName, "Juan Dela Cruz");
     assert.equal(restored.step, "otp");
 
@@ -922,8 +935,8 @@ test("Phase 1 Driver In-App Navigation: mati-routing coordinate resolution and r
   assert.equal(baywalk.longitude, 126.2250);
 
   const dahican = resolveMatiCoordinates("Dahican Beach Road, Brgy. Dahican");
-  assert.equal(dahican.latitude, 6.9180);
-  assert.equal(dahican.longitude, 126.2750);
+  assert.equal(dahican.latitude, 6.9467);
+  assert.equal(dahican.longitude, 126.2603);
 
   const cityHall = resolveMatiCoordinates("Central (Poblacion)");
   assert.equal(cityHall.latitude, 6.9550);
@@ -1061,7 +1074,8 @@ test("Phase 4 Merchant COD Remittance Loop Closure: cod_remitted updates and set
 
 test("Phase 5 Shift History & Take-Home Analytics & Admin Courier Approvals Pipeline", async () => {
   const { fetchAdminRiderApplicationsWithStatus, setRiderApproval } = await import("../../services/admin");
-  const approvalsSrc = readSource("app/(web)/system-admin/approvals.tsx");
+  const approvalsSrc = readSource("app/(web)/system-admin/approvals/index.tsx");
+  const riderApprovalDetailSrc = readSource("app/(web)/system-admin/approvals/rider/[id].tsx");
   const riderSrc = readSource("app/(mobile)/rider/index.tsx");
 
   // Rider screen Shift History & Analytics UI contract
@@ -1077,9 +1091,9 @@ test("Phase 5 Shift History & Take-Home Analytics & Admin Courier Approvals Pipe
   assert.equal(approvalsSrc.includes("approvalScope"), true);
   assert.equal(approvalsSrc.includes("Store Applications"), true);
   assert.equal(approvalsSrc.includes("Courier Applications"), true);
-  assert.equal(approvalsSrc.includes("handleRiderAction"), true);
-  assert.equal(approvalsSrc.includes("Approve Courier"), true);
-  assert.equal(approvalsSrc.includes("Suspend"), true);
+  assert.equal(approvalsSrc.includes("handleRiderAvailability"), true);
+  assert.equal(riderApprovalDetailSrc.includes("Approve Courier"), true);
+  assert.equal(approvalsSrc.includes("Suspend Courier"), true);
 
   // Admin service methods exist
   assert.equal(typeof fetchAdminRiderApplicationsWithStatus, "function");
@@ -1171,7 +1185,7 @@ test("Rider Navigation Tabs & Courier Registration Strict Validation", async () 
   assert.equal(riderSrc.includes("insets.bottom > 0 ? insets.bottom + 4 : 8"), true);
 
   const dropdownSrc = readSource("components/merchant/MerchantFilterDropdown.tsx");
-  assert.equal(dropdownSrc.includes("StatusBar.currentHeight"), true);
+  assert.equal(dropdownSrc.includes("measureInWindow"), true);
   assert.equal(dropdownSrc.includes("anchor?.width ? Math.max(anchor.width, minWidth) : minWidth"), true);
 
   const { isReadyPickupOrderExpired } = await import("../../services/orders");
@@ -1246,19 +1260,20 @@ test("Customer/Guest Home page uses 100% live Supabase data, simplified UI, cate
   assert.equal(discoverSrc.includes("Fast Mati delivery"), false);
   assert.equal(discoverSrc.includes("tables open"), false);
   assert.equal(discoverSrc.includes("All Spots"), false);
-  assert.equal(discoverSrc.includes("Open Now"), false);
+  assert.equal(discoverSrc.includes('label: "Open Now"'), true);
   assert.equal(discoverSrc.includes("Fastest Delivery"), false);
   assert.equal(discoverSrc.includes("DELIVER TO"), false);
   assert.equal(discoverSrc.includes("fee"), false);
 
   // Live features, Home header identity, and category dropdown
-  assert.equal(discoverSrc.includes("available tables"), true);
+  assert.equal(discoverSrc.includes("available tables"), false);
   assert.equal(discoverSrc.includes("No ratings yet"), true);
   assert.equal(discoverSrc.includes("estimateDeliveryTimeFromDistance"), true);
   assert.equal(discoverSrc.includes("subscribeToCatalogLiveSignals"), true);
-  assert.equal(discoverSrc.includes("Filter by Category"), true);
+  assert.equal(discoverSrc.includes('accessibilityLabel="Filter by store category"'), true);
   assert.equal(discoverSrc.includes("All Categories"), true);
-  assert.equal(discoverSrc.includes(">Home<"), true);
+  assert.equal(discoverSrc.includes("Mati FoodFinder"), true);
+  assert.equal(discoverSrc.includes('accessibilityLabel="Mati FoodFinder logo"'), true);
 
   // Simplified floating QR modals for guest & logged-in views
   assert.equal(guestModalSrc.includes("p-4.5"), false);
@@ -1322,7 +1337,8 @@ test("Explore Map screen uses unified non-truncating topnav, 100% live data, sma
   // 1. Unified non-truncating header & clean Guest/Customer layout (no "Live Food Map" cutoff or mock data)
   assert.equal(mapSrc.includes("MATI CITY EXPLORE"), false);
   assert.equal(mapSrc.includes("Live Food Map & Nearby"), false);
-  assert.equal(mapSrc.includes(">Explore<"), true);
+  assert.equal(mapSrc.includes("Mati FoodFinder"), true);
+  assert.equal(mapSrc.includes('accessibilityLabel="Mati FoodFinder logo"'), true);
   assert.equal(mapSrc.includes("MATI_RESTAURANTS_DATA"), false);
   assert.equal(mapSrc.includes("FOOD_ITEMS"), false);
   assert.equal(mapSrc.includes("EXPLORE_FALLBACK_SPOTS"), false);
@@ -1566,11 +1582,13 @@ test("Orders & Bookings screen removes mock/hardcoded data, fixes customer cance
   assert.equal(ordersSrc.includes('"4821"'), false);
   assert.equal(ordersSrc.includes("11111111-1111-1111-1111-111111111111"), false);
   assert.equal(ordersSrc.includes("MATI ORDERS & BOOKINGS"), false);
-  assert.equal(ordersSrc.includes(">Orders<"), true);
+  assert.equal(ordersSrc.includes("Mati FoodFinder"), true);
+  assert.equal(ordersSrc.includes('accessibilityLabel="Mati FoodFinder logo"'), true);
   assert.equal(ordersSrc.includes("usePrompt"), true);
   assert.equal(ordersSrc.includes('updateOrderStatus(order.id, "cancelled", "customer"'), true);
   assert.equal(ordersSrc.includes("Active Orders ("), true);
-  assert.equal(ordersSrc.includes("Past Orders ("), true);
+  assert.equal(ordersSrc.includes("Completed ("), true);
+  assert.equal(ordersSrc.includes("Cancelled ("), true);
   assert.equal(ordersSrc.includes("Upcoming Bookings ("), true);
   assert.equal(ordersSrc.includes("Past & Expired Bookings ("), true);
   assert.equal(reservationsSvcSrc.includes("reconcileExpiredCustomerReservations"), true);
@@ -1651,9 +1669,9 @@ test("Phase 86: merchant auto-expiration, customer drop-off GPS pin, pickup UI, 
   assert.equal(ordersSvcSrc.includes("customer_latitude"), true);
   assert.equal(checkoutSrc.includes("captureDropoffGps"), true);
   assert.equal(checkoutSrc.includes("customerCoordinates"), true);
-  assert.equal(ordersSrc.includes("Counter Pickup Code"), true);
-  assert.equal(ordersSrc.includes("Self-Pickup at Store"), true);
-  assert.equal(ordersSrc.includes("Picked Up"), true);
+  assert.equal(ordersSrc.includes("Switch to Self-Pickup?"), true);
+  assert.equal(ordersSrc.includes("Pick up at the store counter."), true);
+  assert.equal(ordersSrc.includes("switchOrderToPickup"), true);
   assert.equal(ordersSrc.includes("getCustomerCancelPolicy"), true);
   assert.equal(riderSrc.includes("customerLatitude"), true);
   assert.equal(migrationSrc.includes("customer_latitude"), true);

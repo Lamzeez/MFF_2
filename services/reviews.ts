@@ -274,7 +274,7 @@ export async function fetchRiderRatingSummary(riderId: string): Promise<RiderRat
       if (!rpcErr && rpcData) {
         const parsed = rpcData as { average_rating?: number; total_reviews?: number };
         return {
-          averageRating: Number(parsed.average_rating ?? 5.0),
+          averageRating: Number(parsed.average_rating ?? 0),
           totalReviews: Number(parsed.total_reviews ?? 0),
           compliments: {},
         };
@@ -283,7 +283,7 @@ export async function fetchRiderRatingSummary(riderId: string): Promise<RiderRat
       console.warn("[services/reviews] get_rider_rating_summary RPC notice:", rpcErr);
     }
 
-    return { averageRating: 5.0, totalReviews: 0, compliments: {} };
+    return { averageRating: 0, totalReviews: 0, compliments: {} };
   }
 
   const ratings = data
@@ -501,7 +501,7 @@ export async function fetchStoreRatingSummary(storeId: string): Promise<RatingSu
     if (!error && data) {
       const parsed = data as { average_rating?: number; total_reviews?: number };
       return {
-        averageRating: Number(parsed.average_rating ?? 5.0),
+        averageRating: Number(parsed.average_rating ?? 0),
         totalReviews: Number(parsed.total_reviews ?? 0),
       };
     }
@@ -515,7 +515,7 @@ export async function fetchStoreRatingSummary(storeId: string): Promise<RatingSu
     .eq("store_id", storeId);
 
   if (error || !data) {
-    return { averageRating: 5.0, totalReviews: 0 };
+    return { averageRating: 0, totalReviews: 0 };
   }
 
   const ratings = data.map((d) => d.food_rating).filter((r): r is number => typeof r === "number");

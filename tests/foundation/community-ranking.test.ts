@@ -280,10 +280,13 @@ test("Guest users can browse community feed while all write interactions and com
   assert.equal(communitySource.includes("isOwnCommunityPost"), true);
   assert.equal(postDetailSource.includes("!isOwnPost"), true);
 
-  // 7. Topnav removes "Mati City" on both Home and Feed; bottom tab bar has non-clipping height/label sizing
-  assert.equal(discoverSource.includes(">Home<"), true);
+  // 7. Shared brand topnav ("Mati FoodFinder" + logo) on both Home and Feed - no standalone
+  //    "Home"/"Community"/"Mati City" title node; bottom tab bar has non-clipping height/label sizing
+  assert.equal(discoverSource.includes("Mati FoodFinder"), true);
+  assert.equal(discoverSource.includes('accessibilityLabel="Mati FoodFinder logo"'), true);
   assert.equal(discoverSource.includes(">\n                  Mati City\n                <"), false);
-  assert.equal(communitySource.includes(">Community<"), true);
+  assert.equal(communitySource.includes("Mati FoodFinder"), true);
+  assert.equal(communitySource.includes('accessibilityLabel="Mati FoodFinder logo"'), true);
   assert.equal(communitySource.includes(">\n                  Mati City\n                <"), false);
   assert.equal(tabsLayoutSource.includes("const tabHeight = 68 + bottomInset"), true);
   assert.equal(tabsLayoutSource.includes("lineHeight: 14"), true);

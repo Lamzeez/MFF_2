@@ -281,7 +281,7 @@ test("Phase 92: Merchant Portal enforces true fixed-height containers, dropdown 
   assert.equal(overviewSrc.includes("{ height: 420 }"), true);
   assert.equal(overviewSrc.includes("{ height: 380 }"), true);
   assert.equal(reviewsSectionSrc.includes("{ maxHeight: 340 }"), true);
-  assert.equal(menuSrc.includes("{ height: 460 }"), true);
+  assert.equal(menuSrc.includes("{ height: isCompactScreen ? 480 : 580 }"), true);
 
   // Reviews live in Store Profile page, not Overview
   assert.equal(profileSrc.includes("StoreReviewsSection"), true);
@@ -489,8 +489,8 @@ test("Phase 100: Menu Manager uses right-aligned Add New Item, aligned filters, 
   assert.equal(dropdownSrc.includes("fullWidth"), true);
   assert.equal(menuSrc.includes("fullWidth={isCompactScreen}"), true);
   assert.equal(menuSrc.includes("{ height: 150 }"), true);
-  assert.equal(menuSrc.includes("{ height: 460 }"), true);
-  assert.equal(menuSrc.includes("{ maxHeight: 460 }"), true);
+  assert.equal(menuSrc.includes("{ height: isCompactScreen ? 480 : 580 }"), true);
+  assert.equal(menuSrc.includes("{ maxHeight: isCompactScreen ? 480 : 580 }"), true);
 
   // Dish Customizations & Modifiers section removed cleanly
   assert.equal(menuSrc.includes("Dish Customizations & Add-ons"), false);
@@ -619,8 +619,8 @@ test("Phase 104: Store Profile supports live interactive pinned map editing (mer
   assert.equal(profileSrc.includes("Edit Profile"), true);
   assert.equal(profileSrc.includes("hasUnsavedChanges"), true);
   assert.equal(profileSrc.includes("handleCancelEdit"), true);
-  assert.equal(profileSrc.includes("handleLocateAddress"), true);
-  assert.equal(profileSrc.includes("Locate on Map"), true);
+  assert.equal(profileSrc.includes("editable={isEditing}"), true);
+  assert.equal(profileSrc.includes("Click or drag the pin"), true);
   assert.equal(profileSrc.includes("latitude,\n      longitude"), true);
   assert.equal(nativePickerSrc.includes("__MFF_SET_EDITABLE"), true);
   assert.equal(webPickerSrc.includes("MFF_SET_EDITABLE"), true);
