@@ -8,6 +8,16 @@ services:
       - type: rewrite
         source: /*
         destination: /index.html
+    headers:
+      - path: /Mati_FoodFinder.apk
+        name: Content-Disposition
+        value: attachment; filename="Mati_FoodFinder.apk"
+      - path: /Mati_FoodFinder.apk
+        name: Content-Type
+        value: application/vnd.android.package-archive
+      - path: /Mati_FoodFinder.apk
+        name: Cache-Control
+        value: public, max-age=3600, s-maxage=3600
     envVars:
       - key: NODE_VERSION
         value: 20
