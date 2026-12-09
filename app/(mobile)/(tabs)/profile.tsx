@@ -467,7 +467,7 @@ export default function MobileCustomerProfileScreen() {
       setEditName(user.name);
       setEditPhone(filterPhoneInput(user.phone || ""));
     }
-  }, [user]);
+  }, [user?.id, user?.name, user?.phone]);
 
   const handleSaveProfile = async () => {
     const trimmedName = editName.trim();

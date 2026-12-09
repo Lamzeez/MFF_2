@@ -41,18 +41,19 @@ import {
   sendSystemNotification,
 } from "../../../services/device-notifications";
 import { PostDeliveryRatingModal } from "../../../components/orders/PostDeliveryRatingModal";
-import { DeliveryTrackerModal } from "../../../components/orders/DeliveryTrackerModal";
+import {
+  DeliveryTrackerModal,
+  getDeliveryTrackerStatusLabel,
+} from "../../../components/orders/DeliveryTrackerModal";
 import { fetchOrderReviewsBatch, OrderReview } from "../../../services/reviews";
-import { getOrderStatusTheme, getReservationStatusTheme } from "../../../lib/status-tokens";
+import { getReservationStatusTheme } from "../../../lib/status-tokens";
 import {
   evaluateReservationLifecycle,
   formatRemainingGraceLabel,
   getCustomerCancelPolicy,
-  getLiveOrderEtaLabel,
   getReservationCancelPolicy,
   getReservationFilterCounts,
   isOrderActiveStatus,
-  isOrderStaleUnaccepted,
   matchesReservationFilter,
   ReservationFilterKey,
 } from "../../../lib/orders-lifecycle";
@@ -62,15 +63,14 @@ import {
   loadActorCancellationTimestamps,
   recordActorCancellationTimestamp,
 } from "../../../lib/merchant-ops";
-import MatiInteractiveMap, { MapMarker } from "../../../components/map/MatiInteractiveMap";
-import { resolveMatiCoordinates } from "../../../lib/mati-routing";
-import { calculateHaversineDistanceKm } from "../../../lib/geo-serviceability";
 
 const mffLogo = require("../../../assets/logo.jpg");
 
 const isUuid = (val?: string | null): val is string =>
   typeof val === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+
+type CustomerOrderFilter = "all" | "active" | "completed" | "cancelled";
 
 export default function MobileOrdersScreen() {
   const { isLoggedIn, user } = useAuth();
@@ -81,6 +81,7 @@ export default function MobileOrdersScreen() {
   const [activeTab, setActiveTab] = useState<"deliveries" | "reservations">(
     params.tab === "reservations" ? "reservations" : "deliveries"
   );
+  const [orderFilter, setOrderFilter] = useState<CustomerOrderFilter>("all");
   const [bookingFilter, setBookingFilter] = useState<ReservationFilterKey>("all");
   const [liveOrders, setLiveOrders] = useState<LiveOrder[]>([]);
   const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
@@ -239,19 +240,40 @@ export default function MobileOrdersScreen() {
     };
   }, [liveOrders]);
 
-  // Split orders into Active vs Past cleanly
+  const orderFilterCounts = useMemo<Record<CustomerOrderFilter, number>>(
+    () => ({
+      all: liveOrders.length,
+      active: liveOrders.filter((order) => isOrderActiveStatus(order.status)).length,
+      completed: liveOrders.filter((order) => order.status === "delivered").length,
+      cancelled: liveOrders.filter((order) => order.status === "cancelled").length,
+    }),
+    [liveOrders]
+  );
+
+  const filteredOrders = useMemo(() => {
+    if (orderFilter === "all") return liveOrders;
+    if (orderFilter === "active") return liveOrders.filter((order) => isOrderActiveStatus(order.status));
+    if (orderFilter === "completed") return liveOrders.filter((order) => order.status === "delivered");
+    return liveOrders.filter((order) => order.status === "cancelled");
+  }, [liveOrders, orderFilter]);
+
+  // Split filtered orders into Active, Completed, and Cancelled cleanly
   const orderSections = useMemo(() => {
-    const active = liveOrders.filter((o) => isOrderActiveStatus(o.status));
-    const past = liveOrders.filter((o) => !isOrderActiveStatus(o.status));
+    const active = filteredOrders.filter((o) => isOrderActiveStatus(o.status));
+    const completed = filteredOrders.filter((o) => o.status === "delivered");
+    const cancelled = filteredOrders.filter((o) => o.status === "cancelled");
     const sections: Array<{ title: string; data: LiveOrder[] }> = [];
     if (active.length > 0) {
       sections.push({ title: `Active Orders (${active.length})`, data: active });
     }
-    if (past.length > 0) {
-      sections.push({ title: `Past Orders (${past.length})`, data: past });
+    if (completed.length > 0) {
+      sections.push({ title: `Completed (${completed.length})`, data: completed });
+    }
+    if (cancelled.length > 0) {
+      sections.push({ title: `Cancelled (${cancelled.length})`, data: cancelled });
     }
     return sections;
-  }, [liveOrders]);
+  }, [filteredOrders]);
 
   const activeOrderCount = useMemo(
     () => liveOrders.filter((o) => isOrderActiveStatus(o.status)).length,
@@ -625,813 +647,87 @@ export default function MobileOrdersScreen() {
     return <Redirect href="/(mobile)/(tabs)/discover" />;
   }
 
-  // Render Order Card
-  const renderOrderItem = ({ item: order }: { item: LiveOrder }) => {
+  const renderMinimalOrderItem = (order: LiveOrder) => {
     const restaurantTitle = order.storeName || "Restaurant";
-    const isPickup = order.fulfillmentType === "pickup";
-    const isStep1 = [
-      "placed",
-      "accepted",
-      "confirmed",
-      "preparing",
-      "prepped",
-      "ready_for_pickup",
-      "out_for_delivery",
-      "on_the_way",
-      "delivered",
-    ].includes(order.status);
-    const isStep2 = [
-      "accepted",
-      "preparing",
-      "prepped",
-      "ready_for_pickup",
-      "out_for_delivery",
-      "on_the_way",
-      "delivered",
-    ].includes(order.status);
-    const isStep3 = isPickup
-      ? ["ready_for_pickup", "delivered"].includes(order.status)
-      : ["out_for_delivery", "on_the_way", "delivered"].includes(order.status);
-    const isStep4 = order.status === "delivered";
-
-    const orderTheme = getOrderStatusTheme(order.status, order.fulfillmentType);
-    const isStalePlaced = isOrderStaleUnaccepted(order.status, order.createdAt, nowTick);
-    const cancelPolicy = getCustomerCancelPolicy(order.status, order.updatedAt, nowTick);
-
-    // Real PostGIS store coordinates & exact customer checkout drop-off GPS coordinates when available
-    const storeCoords =
-      typeof order.storeLatitude === "number" && typeof order.storeLongitude === "number"
-        ? { latitude: order.storeLatitude, longitude: order.storeLongitude }
-        : resolveMatiCoordinates(order.storeAddress || order.storeName);
-    const hasExactDropoffPin =
-      typeof order.customerLatitude === "number" && typeof order.customerLongitude === "number";
-    const custCoords = hasExactDropoffPin
-      ? { latitude: order.customerLatitude!, longitude: order.customerLongitude! }
-      : resolveMatiCoordinates(order.barangay || order.deliveryAddress);
-
-    const courierCoords =
-      typeof order.courierLatitude === "number" && typeof order.courierLongitude === "number"
-        ? {
-            latitude: order.courierLatitude,
-            longitude: order.courierLongitude,
-            heading: order.courierHeading ?? 0,
-          }
-        : undefined;
-
-    const distToCustomer = courierCoords
-      ? calculateHaversineDistanceKm(
-          courierCoords.latitude,
-          courierCoords.longitude,
-          custCoords.latitude,
-          custCoords.longitude
-        )
-      : null;
-
-    const isCourierNearby = distToCustomer !== null && distToCustomer < 0.5;
-    const liveEtaLabel = getLiveOrderEtaLabel(
-      order.status,
-      distToCustomer,
-      order.fulfillmentType || "delivery"
-    );
-    const isCancelling = cancellingOrderId === order.id;
-    const isReordering = reorderingOrderId === order.id;
+    const orderStatusLabel = getDeliveryTrackerStatusLabel(order.status);
+    const createdAt = new Date(order.createdAt);
+    const dateLabel = Number.isNaN(createdAt.getTime())
+      ? ""
+      : `${createdAt.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} · ${createdAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    const canViewDeliveryTracker =
+      order.fulfillmentType === "delivery" && order.status !== "cancelled";
 
     return (
       <View className="w-full max-w-3xl self-center px-3.5 sm:px-4">
-        <View className="bg-white rounded-2xl border border-gray-200 p-3.5 mb-3">
-          {/* Order Header */}
-          <View className="flex-row justify-between items-start border-b border-gray-100 pb-2.5 mb-2.5 gap-2">
+        <View className="bg-white rounded-2xl border border-gray-200 p-3.5 mb-3 gap-2.5">
+          <View className="flex-row items-start justify-between gap-2 border-b border-gray-100 pb-2.5">
             <View className="flex-1 min-w-0">
-              <View className="flex-row items-center gap-1.5 mb-1 flex-wrap">
-                <Text className="font-black text-gray-900 text-sm">{order.orderNumber}</Text>
-                <View className="bg-gray-100 border border-gray-200 px-1.5 py-0.5 rounded-md">
-                  <Text className="text-[10px] font-bold text-gray-700 uppercase">
-                    {order.fulfillmentType === "pickup" ? "Pickup" : "COD"}
-                  </Text>
-                </View>
-                <View className={`${orderTheme.badgeBg} px-2 py-0.5 rounded-md`}>
-                  <Text className={`text-[10px] font-bold uppercase ${orderTheme.badgeText}`}>
-                    {orderTheme.label}
-                  </Text>
-                </View>
-              </View>
-
-              <View className="flex-row items-center gap-2 flex-wrap">
-                <Text className="text-xs text-gray-700 font-semibold">{restaurantTitle}</Text>
-                {order.storePhone ? (
-                  <Pressable
-                    onPress={() => callPhoneNumber(order.storePhone, restaurantTitle)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Call ${restaurantTitle}`}
-                    className="flex-row items-center gap-1 px-2 py-0.5 rounded-full bg-gray-50 border border-gray-200 active:bg-gray-100 cursor-pointer"
-                  >
-                    <Ionicons name="call-outline" size={10} color="#EA5410" />
-                    <Text className="text-[10px] font-bold text-[#EA5410]">Call Store</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
-
-            <View className="items-end shrink-0">
-              <Text className="font-black text-[#EA5410] text-base">
-                ₱{order.total.toFixed(2)}
+              <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                Order ID
               </Text>
-              {order.discount && order.discount > 0 ? (
-                <Text className="text-[10px] text-emerald-700 font-semibold">
-                  Saved ₱{order.discount.toFixed(2)}
-                </Text>
-              ) : null}
-              <Text className="text-[10px] text-gray-400 font-medium mt-0.5">
-                {new Date(order.createdAt).toLocaleDateString([], {
-                  month: "short",
-                  day: "numeric",
-                })}{" "}
-                ·{" "}
-                {new Date(order.createdAt).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
+              <Text className="font-black text-gray-900 text-sm mt-0.5" numberOfLines={1}>
+                {order.orderNumber || order.id}
+              </Text>
+            </View>
+            <View className="bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-md shrink-0 max-w-[52%]">
+              <Text className="text-[10px] font-bold uppercase text-gray-700" numberOfLines={1}>
+                {orderStatusLabel}
               </Text>
             </View>
           </View>
 
-          {/* Order Items & Delivery Address */}
-          <View className="gap-1.5 mb-3 bg-gray-50 p-3 rounded-xl border border-gray-100">
-            {order.items.length > 0 ? (
-              order.items.map((item, idx) => (
-                <View key={item.id || idx} className="flex-row justify-between items-center gap-2">
-                  <Text className="text-xs text-gray-800 font-medium flex-1" numberOfLines={1}>
-                    {item.quantity}x {item.name}
-                  </Text>
-                  <Text className="text-xs text-gray-600 font-semibold shrink-0">
-                    ₱{(item.price * item.quantity).toFixed(2)}
-                  </Text>
-                </View>
-              ))
-            ) : (
-              <Text className="text-xs text-gray-500">Order items unavailable</Text>
-            )}
-
-            {order.deliveryFee > 0 && (
-              <View className="flex-row justify-between items-center">
-                <Text className="text-[11px] text-gray-500 font-medium">Delivery Fee</Text>
-                <Text className="text-[11px] text-gray-500 font-semibold">
-                  ₱{order.deliveryFee.toFixed(2)}
-                </Text>
-              </View>
-            )}
-
-            {order.discount && order.discount > 0 ? (
-              <View className="flex-row justify-between items-center bg-emerald-50 px-2 py-1 rounded-lg border border-emerald-200 mt-0.5">
-                <View className="flex-row items-center gap-1">
-                  <Ionicons name="pricetag-outline" size={11} color="#059669" />
-                  <Text className="text-[11px] font-bold text-emerald-800">
-                    Voucher {order.voucherCode ? `(${order.voucherCode})` : "Discount"}
-                  </Text>
-                </View>
-                <Text className="text-[11px] font-bold text-emerald-700">
-                  -₱{order.discount.toFixed(2)}
-                </Text>
-              </View>
-            ) : null}
-
-            <View className="flex-row items-center gap-1.5 pt-1.5 mt-0.5 border-t border-gray-200/70">
-              <Ionicons name="location-outline" size={12} color="#6B7280" />
-              <Text className="text-[11px] text-gray-600 flex-1" numberOfLines={1}>
-                {order.deliveryAddress}
-                {order.barangay ? `, Brgy. ${order.barangay}` : ""}
+          <View className="flex-row justify-between items-center gap-2">
+            <Text className="text-[11px] text-gray-500 font-medium">Date</Text>
+            <Text className="text-xs text-gray-800 font-semibold text-right">{dateLabel}</Text>
+          </View>
+          <View className="flex-row justify-between items-center gap-2">
+            <Text className="text-[11px] text-gray-500 font-medium">PIN</Text>
+            <View className="bg-gray-900 px-3 py-1.5 rounded-lg shrink-0">
+              <Text className="text-sm font-black text-white font-mono tracking-widest">
+                {order.handshakePin || "—"}
               </Text>
             </View>
           </View>
+          <View className="flex-row justify-between items-center gap-2">
+            <Text className="text-[11px] text-gray-500 font-medium">Store</Text>
+            <Text className="text-xs text-gray-800 font-semibold flex-1 text-right" numberOfLines={1}>
+              {restaurantTitle}
+            </Text>
+          </View>
+          <View className="flex-row justify-between items-center gap-2">
+            <Text className="text-[11px] text-gray-500 font-medium">Total</Text>
+            <Text className="font-black text-[#EA5410] text-base">
+              ₱{order.total.toFixed(2)}
+            </Text>
+          </View>
 
-          {/* Cancellation Notice OR Live Progress Stepper + Tracking + PIN */}
-          {order.status === "cancelled" ? (
-            <View className="bg-rose-50 rounded-xl p-3 border border-rose-200 mb-3">
-              <View className="flex-row items-center gap-1.5 mb-1">
-                <Ionicons name="alert-circle-outline" size={15} color="#be123c" />
-                <Text className="text-xs font-bold text-rose-800">
-                  {order.notes?.toLowerCase().includes("no-show")
-                    ? "Delivery Cancelled — Customer No-Show"
-                    : "Order Cancelled"}
-                </Text>
-              </View>
-              <Text className="text-xs text-rose-700 leading-5">
-                {order.notes?.toLowerCase().includes("no-show")
-                  ? "The courier arrived at your delivery address but could not reach you. Repeated no-shows may restrict COD privileges."
-                  : order.notes || "This order has been cancelled."}
-              </Text>
-            </View>
-          ) : (
-            <>
-              {/* Stale Unaccepted Order Alert */}
-              {isStalePlaced && (
-                <View className="bg-amber-50 rounded-xl p-3 border border-amber-200 mb-3 flex-row items-start gap-2">
-                  <Ionicons
-                    name="time-outline"
-                    size={15}
-                    color="#B45309"
-                    style={{ marginTop: 1 }}
-                  />
-                  <View className="flex-1">
-                    <Text className="text-xs font-bold text-amber-900">
-                      Still awaiting store response
-                    </Text>
-                    <Text className="text-[11px] text-amber-800 leading-4 mt-0.5">
-                      {restaurantTitle} has not accepted this order yet. You can call the store or cancel below at no charge.
-                    </Text>
-                  </View>
-                </View>
-              )}
-
-              {/* Live Progress Stepper (Truthful Status & Live Beacon ETA) */}
-              <View className="bg-gray-50 rounded-xl p-3 border border-gray-200/80 mb-3">
-                <View className="flex-row justify-between items-center gap-2 mb-2.5">
-                  <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
-                    <View
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        isStep4 ? "bg-emerald-600" : "bg-[#EA5410]"
-                      }`}
-                    />
-                    <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
-                      {orderTheme.label}
-                    </Text>
-                  </View>
-                  <Text
-                    className={`text-[11px] font-bold shrink-0 ${
-                      isStep4
-                        ? "text-emerald-700"
-                        : order.status === "out_for_delivery"
-                        ? "text-[#2563EB]"
-                        : "text-gray-600"
-                    }`}
-                  >
-                    {liveEtaLabel}
-                  </Text>
-                </View>
-
-                {/* 4-Step Visual Stepper */}
-                <View className="flex-row items-center justify-between px-1">
-                  <View className="items-center">
-                    <View
-                      className={`w-6 h-6 rounded-full items-center justify-center ${
-                        isStep1 ? "bg-[#EA5410]" : "bg-gray-200"
-                      }`}
-                    >
-                      <Ionicons
-                        name="receipt-outline"
-                        size={12}
-                        color={isStep1 ? "white" : "#6B7280"}
-                      />
-                    </View>
-                    <Text
-                      className={`text-[9px] mt-1 font-bold ${
-                        isStep1 ? "text-gray-900" : "text-gray-400"
-                      }`}
-                    >
-                      Placed
-                    </Text>
-                  </View>
-
-                  <View className={`flex-1 h-0.5 mx-1 ${isStep2 ? "bg-[#EA5410]" : "bg-gray-200"}`} />
-
-                  <View className="items-center">
-                    <View
-                      className={`w-6 h-6 rounded-full items-center justify-center ${
-                        isStep2 ? "bg-[#EA5410]" : "bg-gray-200"
-                      }`}
-                    >
-                      <Ionicons
-                        name="restaurant-outline"
-                        size={12}
-                        color={isStep2 ? "white" : "#6B7280"}
-                      />
-                    </View>
-                    <Text
-                      className={`text-[9px] mt-1 font-bold ${
-                        isStep2 ? "text-gray-900" : "text-gray-400"
-                      }`}
-                    >
-                      Preparing
-                    </Text>
-                  </View>
-
-                  <View className={`flex-1 h-0.5 mx-1 ${isStep3 ? "bg-[#EA5410]" : "bg-gray-200"}`} />
-
-                  <View className="items-center">
-                    <View
-                      className={`w-6 h-6 rounded-full items-center justify-center ${
-                        isStep3 ? (isPickup ? "bg-[#EA5410]" : "bg-[#2563EB]") : "bg-gray-200"
-                      }`}
-                    >
-                      <Ionicons
-                        name={isPickup ? "bag-handle-outline" : "bicycle-outline"}
-                        size={12}
-                        color={isStep3 ? "white" : "#6B7280"}
-                      />
-                    </View>
-                    <Text
-                      className={`text-[9px] mt-1 font-bold ${
-                        isStep3
-                          ? isPickup
-                            ? "text-[#EA5410]"
-                            : "text-[#2563EB]"
-                          : "text-gray-400"
-                      }`}
-                    >
-                      {isPickup ? "Ready" : "On The Way"}
-                    </Text>
-                  </View>
-
-                  <View
-                    className={`flex-1 h-0.5 mx-1 ${isStep4 ? "bg-emerald-600" : "bg-gray-200"}`}
-                  />
-
-                  <View className="items-center">
-                    <View
-                      className={`w-6 h-6 rounded-full items-center justify-center ${
-                        isStep4 ? "bg-emerald-600" : "bg-gray-200"
-                      }`}
-                    >
-                      <Ionicons
-                        name={isPickup ? "checkmark-done-outline" : "home-outline"}
-                        size={12}
-                        color={isStep4 ? "white" : "#6B7280"}
-                      />
-                    </View>
-                    <Text
-                      className={`text-[9px] mt-1 font-bold ${
-                        isStep4 ? "text-emerald-700" : "text-gray-400"
-                      }`}
-                    >
-                      {isPickup ? "Picked Up" : "Delivered"}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-
-              {/* Full-Screen Live Delivery Tracker Button (Delivery orders only) */}
-              {!isPickup && order.status !== "cancelled" && (
-                <Pressable
-                  onPress={() => setTrackingOrderId(order.id)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open full-screen delivery tracker"
-                  className="mb-3 h-9 rounded-xl bg-gray-900 px-3.5 flex-row items-center justify-between active:opacity-90"
-                >
-                  <View className="flex-row items-center gap-2">
-                    <Ionicons name="navigate" size={14} color="#FB923C" />
-                    <Text className="text-xs font-bold text-white">
-                      Open Full-Screen Delivery Tracker
-                    </Text>
-                  </View>
-                  <Ionicons name="expand-outline" size={14} color="#9CA3AF" />
-                </Pressable>
-              )}
-
-              {/* Live Courier Tracking Map during Out for Delivery (Delivery orders only) */}
-              {!isPickup &&
-                (order.status === "out_for_delivery" || (order.status as string) === "on_the_way") && (
-                <View className="mb-3 rounded-2xl overflow-hidden border border-gray-200 bg-white">
-                  <View className="bg-gray-900 px-3.5 py-2 flex-row items-center justify-between">
-                    <View className="flex-row items-center gap-1.5">
-                      <Ionicons name="bicycle" size={14} color="#60A5FA" />
-                      <Text className="text-[11px] font-bold text-white">
-                        Live Courier Tracking
-                      </Text>
-                    </View>
-                    <Text className="text-[10px] font-semibold text-gray-300">
-                      {courierCoords ? "GPS Live" : "Awaiting GPS"}
-                    </Text>
-                  </View>
-
-                  {(() => {
-                    const markers: MapMarker[] = [
-                      {
-                        id: "store",
-                        latitude: storeCoords.latitude,
-                        longitude: storeCoords.longitude,
-                        title: restaurantTitle,
-                        subtitle: "Restaurant Kitchen",
-                        type: "store",
-                      },
-                      {
-                        id: "customer",
-                        latitude: custCoords.latitude,
-                        longitude: custCoords.longitude,
-                        title: "Delivery Address",
-                        subtitle: `${order.deliveryAddress}, Brgy. ${order.barangay}`,
-                        type: "customer",
-                      },
-                    ];
-
-                    return (
-                      <>
-                        <MatiInteractiveMap
-                          markers={markers}
-                          liveRider={courierCoords}
-                          showLandmarks={true}
-                          interactive={true}
-                          height={200}
-                        />
-
-                        {isCourierNearby ? (
-                          <View className="bg-blue-50 border-t border-blue-200 p-2.5 flex-row items-center gap-2">
-                            <Ionicons name="navigate" size={15} color="#2563EB" />
-                            <View className="flex-1">
-                              <Text className="text-xs font-bold text-gray-900">
-                                Courier is nearby (&lt;500m)
-                              </Text>
-                              <Text className="text-[11px] text-gray-600">
-                                Prepare exact COD cash (₱{order.total.toFixed(2)})
-                                {order.handshakePin ? ` and PIN ${order.handshakePin}` : ""}.
-                              </Text>
-                            </View>
-                          </View>
-                        ) : (
-                          <View className="bg-white px-3 py-2 border-t border-gray-100 flex-row items-center justify-between">
-                            <View className="flex-row items-center gap-1.5">
-                              <View className="w-2 h-2 rounded-full bg-emerald-500" />
-                              <Text className="text-[11px] font-semibold text-gray-700">
-                                {courierCoords
-                                  ? "Courier location updating live"
-                                  : "Courier en route to destination"}
-                              </Text>
-                            </View>
-                            {distToCustomer !== null && (
-                              <Text className="text-[11px] font-bold text-[#2563EB]">
-                                {distToCustomer.toFixed(1)} km away
-                              </Text>
-                            )}
-                          </View>
-                        )}
-                      </>
-                    );
-                  })()}
-                </View>
-              )}
-
-              {/* Verified Proof of Delivery Photo (if captured) */}
-              {order.status === "delivered" && order.podImageUrl ? (
-                <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl mb-3 flex-row items-center gap-3">
-                  <Image
-                    source={{ uri: order.podImageUrl }}
-                    className="w-14 h-14 rounded-xl bg-gray-200 shrink-0"
-                    resizeMode="cover"
-                  />
-                  <View className="flex-1 min-w-0">
-                    <View className="flex-row items-center gap-1.5 mb-0.5">
-                      <Ionicons name="camera-outline" size={13} color="#059669" />
-                      <Text className="text-xs font-bold text-gray-900">
-                        Proof of Delivery Verified
-                      </Text>
-                    </View>
-                    <Text className="text-[11px] text-gray-500">
-                      Captured by courier upon handoff.
-                    </Text>
-                    {order.podTimestamp && (
-                      <Text className="text-[10px] text-gray-400 mt-0.5">
-                        {new Date(order.podTimestamp).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </Text>
-                    )}
-                  </View>
-                </View>
-              ) : null}
-
-              {/* Delivered Actions (Re-order + Rate) OR Active Handshake PIN */}
-              {order.status === "delivered" ? (
-                <View className="mb-3 gap-2">
-                  <Pressable
-                    onPress={() => handleReorder(order)}
-                    disabled={isReordering}
-                    className="w-full py-2.5 px-3 bg-[#EA5410] rounded-xl flex-row items-center justify-center gap-1.5 active:opacity-90 cursor-pointer"
-                  >
-                    {isReordering ? (
-                      <ActivityIndicator size="small" color="white" />
-                    ) : (
-                      <Ionicons name="repeat" size={14} color="white" />
-                    )}
-                    <Text className="text-white text-xs font-bold">
-                      {isReordering ? "Placing Order..." : "Order Again"}
-                    </Text>
-                  </Pressable>
-
-                  {orderReviews[order.id] ? (
-                    <View className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl flex-row items-center justify-between gap-2">
-                      <View className="flex-row items-center gap-2 flex-1 min-w-0">
-                        <Ionicons name="checkmark-circle" size={16} color="#059669" />
-                        <View className="flex-1 min-w-0">
-                          <Text className="text-xs font-bold text-emerald-950">
-                            Rated {orderReviews[order.id].foodRating}/5 Food
-                            {orderReviews[order.id].riderRating
-                              ? ` · ${orderReviews[order.id].riderRating}/5 Courier`
-                              : ""}
-                          </Text>
-                          <Text className="text-[11px] text-emerald-700">
-                            Thank you for rating your order.
-                          </Text>
-                        </View>
-                      </View>
-                      {orderReviews[order.id].postedToCommunity && (
-                        <View className="bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-full shrink-0">
-                          <Text className="text-[10px] font-bold text-emerald-800">Shared</Text>
-                        </View>
-                      )}
-                    </View>
-                  ) : (
-                    <Pressable
-                      onPress={() => {
-                        setSelectedRatingOrder(order);
-                        setShowRatingModal(true);
-                      }}
-                      className="bg-gray-50 border border-gray-200 p-3 rounded-xl flex-row items-center justify-between gap-2 active:bg-gray-100 cursor-pointer"
-                    >
-                      <View className="flex-row items-center gap-2 flex-1 min-w-0">
-                        <Ionicons name="star" size={15} color="#EA5410" />
-                        <View className="flex-1 min-w-0">
-                          <Text className="text-xs font-bold text-gray-900">
-                            Rate Food & Courier
-                          </Text>
-                          <Text className="text-[11px] text-gray-500">
-                            Share your feedback to help update store ratings.
-                          </Text>
-                        </View>
-                      </View>
-                      <View className="bg-[#EA5410] px-3 py-1.5 rounded-lg shrink-0">
-                        <Text className="text-xs font-bold text-white">Rate</Text>
-                      </View>
-                    </Pressable>
-                  )}
-                </View>
-              ) : order.handshakePin ? (
-                <View className="bg-orange-50/50 p-3 rounded-xl border border-orange-200/80 mb-3 flex-row items-center justify-between gap-2.5">
-                  <View className="flex-1 min-w-0">
-                    <View className="flex-row items-center gap-1.5 mb-0.5">
-                      <Ionicons
-                        name={isPickup ? "bag-handle-outline" : "shield-checkmark-outline"}
-                        size={13}
-                        color="#EA5410"
-                      />
-                      <Text className="text-[11px] font-bold text-[#EA5410]">
-                        {isPickup ? "Counter Pickup Code" : "Delivery Handshake PIN"}
-                      </Text>
-                    </View>
-                    <Text className="text-[11px] text-gray-600 leading-4">
-                      {isPickup
-                        ? "Show this 4-digit code at the store counter when collecting your order."
-                        : "Share this 4-digit code with your courier upon arrival for COD handoff."}
-                    </Text>
-                  </View>
-                  <View className="bg-gray-900 px-3 py-1.5 rounded-lg shrink-0">
-                    <Text className="text-sm font-black text-white font-mono tracking-widest">
-                      {order.handshakePin}
-                    </Text>
-                  </View>
-                </View>
-              ) : null}
-            </>
-          )}
-
-          {/* Latest Quick Dispatch Message Banner (Live Rider <-> Customer Sync) */}
-          {!isPickup && latestMessages[order.id] && (
-            <View className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl mb-3 flex-row items-start gap-2.5">
-              <View className="w-7 h-7 rounded-full bg-emerald-100 items-center justify-center shrink-0">
-                <Ionicons
-                  name={
-                    latestMessages[order.id].senderRole === "rider"
-                      ? "bicycle-outline"
-                      : "chatbubble-ellipses-outline"
-                  }
-                  size={14}
-                  color="#059669"
-                />
-              </View>
+          {canViewDeliveryTracker ? (
+            <Pressable
+              onPress={() => setTrackingOrderId(order.id)}
+              accessibilityRole="button"
+              accessibilityLabel="View full-screen delivery tracker"
+              accessibilityHint="Shows route, distance, ETA, live location, drop-off, and order progress"
+              className="w-full py-3 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer mt-1"
+            >
+              <Ionicons name="navigate" size={16} color="#FB923C" />
               <View className="flex-1 min-w-0">
-                <View className="flex-row justify-between items-center gap-2 mb-0.5">
-                  <Text className="text-[11px] font-bold text-emerald-800" numberOfLines={1}>
-                    {latestMessages[order.id].senderRole === "rider"
-                      ? `Courier (${latestMessages[order.id].senderName})`
-                      : "Your Message"}
-                  </Text>
-                  <Text className="text-[10px] text-emerald-600 shrink-0">
-                    {latestMessages[order.id].timestamp}
-                  </Text>
-                </View>
-                <Text className="text-xs font-semibold text-emerald-950">
-                  "{latestMessages[order.id].message}"
+                <Text className="text-xs font-bold text-white" numberOfLines={1}>
+                  View Delivery Tracker
+                </Text>
+                <Text className="text-[10px] font-medium text-gray-300" numberOfLines={1}>
+                  Route · Distance · ETA · Live GPS
                 </Text>
               </View>
-            </View>
-          )}
-
-          {/* Layer 4 Fallback: Unclaimed Delivery Escalation (Switch to Self-Pickup or Cancel) */}
-          {!isPickup &&
-            !order.riderId &&
-            (isDeliveryUnclaimedEscalated(
-              order.status,
-              order.updatedAt,
-              order.riderId,
-              order.fulfillmentType,
-              15,
-              nowTick
-            ) ||
-              (order.isRebroadcast && order.status === "ready_for_pickup")) && (
-              <View className="bg-amber-50 border border-amber-200 p-3 rounded-xl mb-3">
-                <View className="flex-row items-center gap-2 mb-2">
-                  <Ionicons name="alert-circle-outline" size={16} color="#B45309" />
-                  <View className="flex-1">
-                    <Text className="text-xs font-bold text-amber-900">
-                      No Rider Accepted Yet
-                    </Text>
-                    <Text className="text-[11px] text-amber-800 mt-0.5">
-                      Switch to Self-Pickup (delivery fee waived) or wait for the next available rider.
-                    </Text>
-                  </View>
-                </View>
-                <View className="flex-row gap-2">
-                  <Pressable
-                    onPress={() => handleSwitchOrderToPickup(order)}
-                    disabled={switchingPickupOrderId === order.id}
-                    className="flex-1 py-2 px-3 bg-[#EA5410] active:bg-[#D04508] rounded-xl items-center cursor-pointer"
-                  >
-                    <Text className="text-[11px] font-bold text-white">
-                      {switchingPickupOrderId === order.id
-                        ? "Switching..."
-                        : "Switch to Self-Pickup"}
-                    </Text>
-                  </Pressable>
-                  {order.status !== "ready_for_pickup" ? (
-                    <Pressable
-                      onPress={() => handleCancelOrder(order)}
-                      disabled={isCancelling}
-                      className="py-2 px-3 bg-white border border-amber-300 rounded-xl items-center cursor-pointer"
-                    >
-                      <Text className="text-[11px] font-bold text-amber-900">Cancel</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              </View>
-            )}
-
-          {/* Courier Re-broadcast / Re-assignment Notice (Delivery orders only) */}
-          {!isPickup && order.isRebroadcast && order.status === "ready_for_pickup" && (
-            <View className="bg-amber-50 border border-amber-200 p-3 rounded-xl mb-3 flex-row items-center gap-2.5">
-              <Ionicons name="megaphone-outline" size={16} color="#B45309" />
-              <View className="flex-1">
-                <Text className="text-xs font-bold text-amber-900">
-                  Courier Re-assignment in Progress
-                </Text>
-                <Text className="text-[11px] text-amber-800 leading-4">
-                  The store re-broadcasted your order to find an available nearby courier.
-                </Text>
-              </View>
-            </View>
-          )}
-
-          {/* Self-Pickup Store Card OR Delivery Courier Status Card */}
-          {isPickup ? (
-            <View className="flex-row items-center justify-between bg-gray-50 p-3 rounded-xl border border-gray-100 gap-2">
-              <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
-                <View className="w-8 h-8 rounded-full bg-orange-50 border border-orange-200 items-center justify-center shrink-0">
-                  <Ionicons name="storefront-outline" size={15} color="#EA5410" />
-                </View>
-                <View className="flex-1 min-w-0">
-                  <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
-                    {order.status === "ready_for_pickup"
-                      ? "Ready for Counter Pickup"
-                      : order.status === "delivered"
-                      ? "Self-Pickup Completed"
-                      : order.status === "cancelled"
-                      ? "Pickup Order Cancelled"
-                      : "Self-Pickup at Store"}
-                  </Text>
-                  <Text className="text-[11px] text-gray-500" numberOfLines={1}>
-                    {order.storeAddress || restaurantTitle}
-                  </Text>
-                </View>
-              </View>
-
-              {order.status !== "cancelled" && (
-                <Pressable
-                  onPress={() =>
-                    router.push({
-                      pathname: "/(mobile)/(tabs)/map",
-                      params: { storeName: restaurantTitle, storeId: order.storeId },
-                    })
-                  }
-                  accessibilityRole="button"
-                  accessibilityLabel={`Directions to ${restaurantTitle}`}
-                  className="px-2.5 py-1.5 bg-blue-50 border border-blue-200 rounded-xl flex-row items-center gap-1 active:bg-blue-100 cursor-pointer shrink-0"
-                >
-                  <Ionicons name="navigate-outline" size={12} color="#2563EB" />
-                  <Text className="text-[11px] font-bold text-[#2563EB]">Directions</Text>
-                </Pressable>
-              )}
-            </View>
-          ) : (
-            <View className="flex-row items-center justify-between bg-gray-50 p-3 rounded-xl border border-gray-100 gap-2">
-              <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
-                <View
-                  className={`w-8 h-8 rounded-full items-center justify-center shrink-0 ${
-                    order.riderName ? "bg-gray-900" : "bg-gray-200"
-                  }`}
-                >
-                  <Ionicons
-                    name={order.riderName ? "bicycle" : "time-outline"}
-                    size={15}
-                    color={order.riderName ? "white" : "#4B5563"}
-                  />
-                </View>
-                <View className="flex-1 min-w-0">
-                  <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
-                    {order.riderName
-                      ? `${order.riderName} (Courier)`
-                      : order.status === "cancelled"
-                      ? "Order Cancelled"
-                      : order.isRebroadcast
-                      ? "Re-broadcasting to Couriers"
-                      : order.status === "ready_for_pickup"
-                      ? "Waiting for Nearby Courier"
-                      : "Awaiting Courier Dispatch"}
-                  </Text>
-                  <Text className="text-[11px] text-gray-500" numberOfLines={1}>
-                    {order.riderName
-                      ? order.riderPhone || "Assigned Delivery Courier"
-                      : order.status === "cancelled"
-                      ? "No courier assigned"
-                      : order.status === "ready_for_pickup"
-                      ? "Order is ready for pickup"
-                      : "Assigned once kitchen prepares your order"}
-                  </Text>
-                </View>
-              </View>
-
-              {order.riderName && order.status !== "cancelled" ? (
-                <View className="flex-row items-center gap-1.5 shrink-0">
-                  <Pressable
-                    onPress={() => {
-                      setActiveMessageOrder(order);
-                      setShowQuickMessageModal(true);
-                    }}
-                    className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-xl flex-row items-center gap-1 active:bg-gray-100 cursor-pointer"
-                  >
-                    <Ionicons name="chatbubble-ellipses-outline" size={12} color="#374151" />
-                    <Text className="text-[11px] font-bold text-gray-700">Message</Text>
-                  </Pressable>
-                  {order.riderPhone ? (
-                    <Pressable
-                      onPress={() => callPhoneNumber(order.riderPhone, order.riderName)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Call ${order.riderName}`}
-                      className="w-8 h-8 bg-white border border-gray-200 rounded-full items-center justify-center active:bg-gray-100 cursor-pointer"
-                    >
-                      <Ionicons name="call-outline" size={14} color="#EA5410" />
-                    </Pressable>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-          )}
-
-          {/* Customer Cancellation Policy Footer (placed & 5-min accepted grace -> Cancel Order; expired/preparing -> Call Store) */}
-          {cancelPolicy.mode !== "none" && (
-            <View className="mt-2.5 pt-2.5 border-t border-gray-100 flex-row items-center justify-between gap-2">
-              <View className="flex-1 min-w-0">
-                <Text
-                  className={`text-[11px] font-medium ${
-                    cancelPolicy.mode === "pre_prep" ? "text-amber-700 font-semibold" : "text-gray-500"
-                  }`}
-                >
-                  {cancelPolicy.hint}
-                </Text>
-              </View>
-              {cancelPolicy.canDirectCancel ? (
-                <Pressable
-                  onPress={() => handleCancelOrder(order)}
-                  disabled={isCancelling}
-                  className="px-3 py-1.5 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl cursor-pointer shrink-0"
-                >
-                  <Text className="text-xs font-bold text-gray-700">
-                    {isCancelling ? "Cancelling..." : "Cancel Order"}
-                  </Text>
-                </Pressable>
-              ) : (cancelPolicy.mode === "call_store" || cancelPolicy.mode === "grace_expired") &&
-                order.storePhone ? (
-                <Pressable
-                  onPress={() => callPhoneNumber(order.storePhone, restaurantTitle)}
-                  className="px-3 py-1.5 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl flex-row items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <Ionicons name="call-outline" size={12} color="#EA5410" />
-                  <Text className="text-xs font-bold text-[#EA5410]">Call Store</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          )}
+              <Ionicons name="chevron-forward" size={14} color="#FB923C" />
+            </Pressable>
+          ) : null}
         </View>
       </View>
     );
   };
+
+  // Render Order Card
+  const renderOrderItem = ({ item: order }: { item: LiveOrder }) => renderMinimalOrderItem(order);
 
   // Render Table Reservation Card (with automatic past-date & expired-pending handling)
   const renderReservationItem = ({ item: res }: { item: CustomerReservation }) => {
@@ -1823,6 +1119,48 @@ export default function MobileOrdersScreen() {
             </Pressable>
           </View>
 
+          {/* Orders Status Filter Pills */}
+          {activeTab === "deliveries" && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              className="mt-2.5"
+              contentContainerStyle={{ gap: 6, paddingRight: 8 }}
+            >
+              {(["all", "active", "completed", "cancelled"] as CustomerOrderFilter[]).map((chipKey) => {
+                const isSelected = orderFilter === chipKey;
+                const label =
+                  chipKey === "all"
+                    ? "All"
+                    : chipKey === "active"
+                    ? "Active"
+                    : chipKey === "completed"
+                    ? "Completed"
+                    : "Cancelled";
+                return (
+                  <Pressable
+                    key={chipKey}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    onPress={() => setOrderFilter(chipKey)}
+                    className={`px-3 py-1.5 rounded-full border flex-row items-center gap-1.5 cursor-pointer ${
+                      isSelected
+                        ? "bg-[#EA5410] border-[#EA5410]"
+                        : "bg-white border-gray-200 active:bg-gray-50"
+                    }`}
+                  >
+                    <Text className={`text-xs font-bold ${isSelected ? "text-white" : "text-gray-700"}`}>
+                      {label}
+                    </Text>
+                    <Text className={`text-[10px] font-bold ${isSelected ? "text-orange-100" : "text-gray-400"}`}>
+                      {orderFilterCounts[chipKey] ?? 0}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+
           {/* Table Bookings Status Filter Pills */}
           {activeTab === "reservations" && (
             <ScrollView
@@ -1876,7 +1214,7 @@ export default function MobileOrdersScreen() {
         </View>
       </View>
 
-      {/* Live Lists Split Cleanly Into Active vs Past Sections */}
+      {/* Live Lists Split Cleanly Into Active, Completed, and Cancelled Sections */}
       {isLoadingInitial ? (
         <View className="flex-1 items-center justify-center py-16">
           <ActivityIndicator size="small" color="#EA5410" />
@@ -1899,17 +1237,30 @@ export default function MobileOrdersScreen() {
               <View className="bg-white p-7 rounded-2xl border border-gray-200 items-center justify-center my-6">
                 <Ionicons name="fast-food-outline" size={30} color="#9CA3AF" />
                 <Text className="text-sm font-bold text-gray-900 mt-2">
-                  No orders yet
+                  {orderFilter === "all"
+                    ? "No orders yet"
+                    : `No ${orderFilter} orders`}
                 </Text>
                 <Text className="text-xs text-gray-500 text-center mt-1 mb-4 max-w-xs leading-5">
-                  Browse local restaurants and place an order with Cash on Delivery.
+                  {orderFilter === "all"
+                    ? "Browse local restaurants and place an order with Cash on Delivery."
+                    : `You don't have any orders matching the ${orderFilter.replace(/_/g, " ")} filter right now.`}
                 </Text>
-                <Pressable
-                  onPress={() => router.push("/(mobile)/(tabs)/discover")}
-                  className="bg-[#EA5410] px-5 py-2.5 rounded-xl active:opacity-90 cursor-pointer"
-                >
-                  <Text className="text-white font-bold text-xs">Browse Restaurants</Text>
-                </Pressable>
+                {orderFilter !== "all" ? (
+                  <Pressable
+                    onPress={() => setOrderFilter("all")}
+                    className="bg-[#EA5410] px-5 py-2.5 rounded-xl active:opacity-90 cursor-pointer"
+                  >
+                    <Text className="text-white font-bold text-xs">Show All Orders</Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={() => router.push("/(mobile)/(tabs)/discover")}
+                    className="bg-[#EA5410] px-5 py-2.5 rounded-xl active:opacity-90 cursor-pointer"
+                  >
+                    <Text className="text-white font-bold text-xs">Browse Restaurants</Text>
+                  </Pressable>
+                )}
               </View>
             </View>
           }
@@ -2029,6 +1380,12 @@ export default function MobileOrdersScreen() {
         order={trackingOrder}
         role="customer"
         onClose={() => setTrackingOrderId(null)}
+        currentUserId={user?.id || ""}
+        currentUserName={user?.name || "Customer"}
+        recipientId={trackingOrder?.riderId || null}
+        initialChatMessages={
+          trackingOrder && latestMessages[trackingOrder.id] ? [latestMessages[trackingOrder.id]] : []
+        }
       />
     </SafeAreaView>
   );

@@ -39,6 +39,7 @@ import { EmailAlreadyRegisteredModal } from "../../../components/ui/EmailAlready
 import { FloatingErrorModal } from "../../../components/ui/FloatingErrorModal";
 import { LivePasswordSentence } from "../../../components/auth/LivePasswordSentence";
 import { FieldValidationRow } from "../../../components/auth/FieldValidationRow";
+import { DriverPageIntro } from "../../../components/ui/DriverPageIntro";
 import {
   filterCustomerEmailInput,
   filterCustomerNameInput,
@@ -655,6 +656,7 @@ export default function RiderRegisterScreen() {
 
             {/* Header Block */}
             <View className="mb-5">
+              <DriverPageIntro className="mb-2" />
               <Text className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
                 {step === "otp"
                   ? "Verify Your Email"

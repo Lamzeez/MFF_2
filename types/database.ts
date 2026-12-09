@@ -132,6 +132,39 @@ isOneToOne: false
 
                   ]
                 },
+            "order_messages": {
+              Row: {
+                id: string;
+                order_id: string;
+                sender_id: string;
+                sender_name: string;
+                sender_role: "customer" | "rider";
+                recipient_id: string | null;
+                message: string;
+                created_at: string;
+              };
+              Insert: {
+                id?: string;
+                order_id: string;
+                sender_id: string;
+                sender_name: string;
+                sender_role: "customer" | "rider";
+                recipient_id?: string | null;
+                message: string;
+                created_at?: string;
+              };
+              Update: {
+                id?: string;
+                order_id?: string;
+                sender_id?: string;
+                sender_name?: string;
+                sender_role?: "customer" | "rider";
+                recipient_id?: string | null;
+                message?: string;
+                created_at?: string;
+              };
+              Relationships: [];
+            },
             "orders": {
                   Row: {
                     "barangay": string,

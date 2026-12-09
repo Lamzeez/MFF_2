@@ -24,13 +24,8 @@ import { callPhoneNumber, filterPhoneInput, sanitizePhoneNumber } from "../../..
 import { uploadCustomerProfilePhoto } from "../../../services/storage";
 import { getCustomerProfile, saveCustomerProfile } from "../../../lib/customer-profile";
 import { getSupabaseClient } from "../../../lib/supabase/client";
-import MatiInteractiveMap, { MapMarker } from "../../../components/map/MatiInteractiveMap";
 import { DeliveryTrackerModal } from "../../../components/orders/DeliveryTrackerModal";
-import {
-  MatiRouteResult,
-  fetchMatiRoadRoute,
-  resolveMatiCoordinates,
-} from "../../../lib/mati-routing";
+import { resolveMatiCoordinates } from "../../../lib/mati-routing";
 import {
   calculateHaversineDistanceKm,
   estimateRoadRouteMinutes,
@@ -68,6 +63,7 @@ import {
   MerchantFilterDropdown,
   type MerchantFilterOption,
 } from "../../../components/merchant/MerchantFilterDropdown";
+import { DriverPageIntro } from "../../../components/ui/DriverPageIntro";
 
 const mffLogo = require("../../../assets/logo.jpg");
 
@@ -237,6 +233,7 @@ export default function MobileRiderMode() {
   );
   const [loadJobsError, setLoadJobsError] = useState<string | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [routePreviewOrder, setRoutePreviewOrder] = useState<LiveOrder | null>(null);
 
   // Upgraded anchored dropdown filter states
   const [orderQueueFilter, setOrderQueueFilter] = useState<OrderQueueFilter>("all");
@@ -257,13 +254,11 @@ export default function MobileRiderMode() {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [showLogoutSuccess, setShowLogoutSuccess] = useState(false);
 
-  const [activeRoute, setActiveRoute] = useState<MatiRouteResult | null>(null);
   const [riderGps, setRiderGps] = useState<{
     latitude: number;
     longitude: number;
     heading?: number;
   } | null>(null);
-  const [loadingRoute, setLoadingRoute] = useState(false);
 
   // Load real vehicle info from Supabase Auth user metadata (saved during rider registration)
   useEffect(() => {
@@ -604,30 +599,6 @@ export default function MobileRiderMode() {
     );
   }, [activeJob?.rawOrderId]);
 
-  // Compute road route for active order
-  useEffect(() => {
-    if (!activeJob) {
-      setActiveRoute(null);
-      return;
-    }
-    const storeCoords = resolveMatiCoordinates(
-      activeJob.pickupArea,
-      activeJob.storeLat ? { latitude: activeJob.storeLat, longitude: activeJob.storeLng! } : null
-    );
-    const customerCoords = resolveMatiCoordinates(
-      activeJob.dropoffArea,
-      activeJob.customerLat
-        ? { latitude: activeJob.customerLat, longitude: activeJob.customerLng! }
-        : null
-    );
-
-    setLoadingRoute(true);
-    fetchMatiRoadRoute(storeCoords, customerCoords)
-      .then((res) => setActiveRoute(res))
-      .catch((err) => console.warn("[rider] Route fetch notice:", err))
-      .finally(() => setLoadingRoute(false));
-  }, [activeJob?.id]);
-
   // Live GPS telemetry wired directly to gpsBeaconEnabled toggle
   useEffect(() => {
     let subscription: Location.LocationSubscription | null = null;
@@ -688,39 +659,6 @@ export default function MobileRiderMode() {
       if (subscription) subscription.remove();
     };
   }, [Boolean(activeJob), activeJob?.rawOrderId, gpsBeaconEnabled]);
-
-  const mapMarkers: MapMarker[] = useMemo(() => {
-    if (!activeJob) return [];
-    const storeCoords = resolveMatiCoordinates(
-      activeJob.pickupArea,
-      activeJob.storeLat ? { latitude: activeJob.storeLat, longitude: activeJob.storeLng! } : null
-    );
-    const customerCoords = resolveMatiCoordinates(
-      activeJob.dropoffArea,
-      activeJob.customerLat
-        ? { latitude: activeJob.customerLat, longitude: activeJob.customerLng! }
-        : null
-    );
-
-    return [
-      {
-        id: "store",
-        latitude: storeCoords.latitude,
-        longitude: storeCoords.longitude,
-        title: activeJob.restaurant,
-        subtitle: `Pickup: ${activeJob.pickupArea}`,
-        type: "store",
-      },
-      {
-        id: "customer",
-        latitude: customerCoords.latitude,
-        longitude: customerCoords.longitude,
-        title: activeJob.customerName,
-        subtitle: `Drop-off: ${activeJob.dropoffArea}`,
-        type: "customer",
-      },
-    ];
-  }, [activeJob]);
 
   const handlePickPodPhoto = async () => {
     try {
@@ -845,7 +783,16 @@ export default function MobileRiderMode() {
     setAvailableJobs((prev) => prev.filter((j) => j.id !== activeJobId));
     setActiveJobId(null);
 
-    showSuccess("Delivery Complete", `Earned ₱${fee.toFixed(2)}.`);
+    const completedOrder = currentJob?.rawOrder;
+    const amountToRemit = completedOrder ? calculateOrderNetStoreRemittance(completedOrder) : 0;
+    const storeName = currentJob?.restaurant || completedOrder?.storeName || "Store";
+    const earnedMessage = `Earned ₱${fee.toFixed(2)}.`;
+    const remittanceMessage =
+      completedOrder?.paymentMethod === "gcash"
+        ? "No COD remittance is due for this order."
+        : `Remember to remit ₱${amountToRemit.toFixed(2)} to ${storeName}.`;
+
+    showSuccess("Delivery Complete", `${earnedMessage} ${remittanceMessage}`);
     void loadRiderJobs();
   };
 
@@ -936,6 +883,239 @@ export default function MobileRiderMode() {
         }
       },
     });
+  };
+
+  const renderTrackerHandshakeVerification = () => {
+    if (!activeJob) return null;
+
+    return (
+      <View className="mt-1 bg-white border border-gray-200 p-3 rounded-xl gap-3">
+        <View>
+          <Text className="text-xs font-bold text-gray-900">Verify Delivery</Text>
+          <Text className="text-[11px] text-gray-500 mt-0.5">
+            Ask <Text className="font-bold text-gray-800">{activeJob.customerName}</Text> for their 4-digit delivery PIN.
+          </Text>
+        </View>
+
+        <View>
+          <Text className="text-xs font-bold text-gray-700 mb-1.5 text-center">4-Digit PIN</Text>
+          <TextInput
+            value={handshakePin}
+            onChangeText={(val) => setHandshakePin(val.replace(/[^0-9]/g, "").slice(0, 4))}
+            placeholder="0000"
+            keyboardType="number-pad"
+            maxLength={4}
+            className="bg-gray-50 text-center font-mono font-black text-2xl py-3 rounded-xl border border-gray-300 text-gray-900 tracking-widest"
+            placeholderTextColor="#9CA3AF"
+          />
+        </View>
+
+        <View className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 gap-2">
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="flex-row items-center gap-1.5 flex-1">
+              <Ionicons name="camera-outline" size={15} color="#EA5410" />
+              <Text className="text-xs font-bold text-gray-900">Delivery Photo</Text>
+            </View>
+            <Text className="text-[11px] text-gray-500 font-semibold">{podImageUri ? "Attached" : "Optional"}</Text>
+          </View>
+
+          {podImageUri ? (
+            <View className="flex-row items-center gap-3">
+              <Image source={{ uri: podImageUri }} className="w-14 h-14 rounded-lg bg-gray-200" resizeMode="cover" />
+              <View className="flex-1">
+                <Text className="text-xs font-bold text-emerald-700">Photo ready</Text>
+                <Pressable
+                  onPress={handlePickPodPhoto}
+                  className="mt-1.5 self-start py-1 px-2.5 bg-white border border-gray-200 rounded-lg active:bg-gray-100 cursor-pointer"
+                >
+                  <Text className="text-[11px] font-bold text-gray-700">Retake</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : (
+            <Pressable
+              onPress={handlePickPodPhoto}
+              className="w-full py-2.5 bg-white border border-dashed border-gray-300 rounded-xl items-center flex-row justify-center gap-1.5 active:bg-gray-100 cursor-pointer"
+            >
+              <Ionicons name="camera-outline" size={16} color="#EA5410" />
+              <Text className="text-xs font-bold text-gray-800">Add Delivery Photo</Text>
+            </Pressable>
+          )}
+        </View>
+
+        <Pressable
+          onPress={() => setCashCollectedConfirmed(!cashCollectedConfirmed)}
+          className={`p-3.5 rounded-xl border flex-row items-center gap-3 cursor-pointer ${
+            cashCollectedConfirmed ? "bg-emerald-50 border-emerald-300" : "bg-gray-50 border-gray-200"
+          }`}
+        >
+          <Ionicons name={cashCollectedConfirmed ? "checkbox" : "square-outline"} size={22} color={cashCollectedConfirmed ? "#059669" : "#6B7280"} />
+          <View className="flex-1">
+            <Text className="text-xs font-bold text-gray-900">COD cash collected</Text>
+            <Text className="text-xs text-[#EA5410] font-bold mt-0.5">Amount: {activeJob.codAmount}</Text>
+          </View>
+        </Pressable>
+
+        <Pressable
+          onPress={handleVerifyHandshakeAndComplete}
+          disabled={uploadingPod}
+          className="w-full py-3.5 bg-[#EA5410] active:bg-[#D04508] rounded-xl items-center cursor-pointer"
+        >
+          <Text className="text-white font-bold text-xs">{uploadingPod ? "Completing..." : "Complete Delivery"}</Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            setShowHandshakeModal(false);
+            setPodImageUri(null);
+          }}
+          className="py-2 items-center cursor-pointer"
+        >
+          <Text className="text-xs font-semibold text-gray-500">Cancel</Text>
+        </Pressable>
+      </View>
+    );
+  };
+
+  const renderRiderTrackerActions = () => {
+    if (!activeJob) return null;
+
+    if (jobStage === "heading_to_store") {
+      const waitingForStore =
+        activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing";
+      return (
+        <>
+          {waitingForStore ? (
+            <View className="bg-orange-50 border border-orange-200 p-3 rounded-xl flex-row items-center gap-2">
+              <Ionicons name="restaurant-outline" size={15} color="#EA5410" />
+              <Text className="text-xs font-semibold text-gray-800 flex-1">
+                {activeJob.orderStatus === "preparing"
+                  ? "Kitchen is cooking. Wait for Ready before pickup."
+                  : "Order accepted. Head to store while kitchen prepares."}
+              </Text>
+            </View>
+          ) : null}
+
+          <Pressable
+            disabled={waitingForStore}
+            onPress={async () => {
+              if (activeJob.rawOrderId && activeJob.orderStatus === "ready_for_pickup") {
+                try {
+                  await riderConfirmPickup(activeJob.rawOrderId);
+                } catch (err: unknown) {
+                  const message = err instanceof Error ? err.message : "";
+                  showError("Not Ready Yet", message || "Wait for the store to mark this order ready.");
+                  return;
+                }
+              }
+              setJobStage("picked_up");
+              showSuccess("Pickup Confirmed", `Deliver to ${activeJob.customerName}.`);
+              void loadRiderJobs();
+            }}
+            className={`w-full py-3 rounded-xl items-center flex-row justify-center gap-1.5 ${
+              waitingForStore ? "bg-gray-200" : "bg-[#EA5410] active:bg-[#D04508] cursor-pointer"
+            }`}
+          >
+            <Ionicons name="bag-check-outline" size={15} color={waitingForStore ? "#6B7280" : "#FFFFFF"} />
+            <Text className={`text-xs font-bold ${waitingForStore ? "text-gray-500" : "text-white"}`}>
+              {waitingForStore ? "Waiting for Store Ready" : "Confirm Pickup"}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleReleaseJob}
+            className="w-full py-2.5 bg-white active:bg-red-50 rounded-xl items-center flex-row justify-center gap-1.5 border border-red-200 cursor-pointer"
+          >
+            <Ionicons name="close-circle-outline" size={15} color="#DC2626" />
+            <Text className="text-xs font-bold text-red-700">Release Order</Text>
+          </Pressable>
+        </>
+      );
+    }
+
+    if (jobStage === "picked_up") {
+      return (
+        <Pressable
+          onPress={() => {
+            setJobStage("arrived");
+            setArrivedAtTimestamp(Date.now());
+            setWaitRemainingSeconds(300);
+            showSuccess("Arrived", "Collect cash and verify the 4-digit PIN.");
+          }}
+          className="w-full py-3 bg-[#EA5410] active:bg-[#D04508] rounded-xl items-center flex-row justify-center gap-1.5 cursor-pointer"
+        >
+          <Ionicons name="location-outline" size={15} color="#FFFFFF" />
+          <Text className="text-xs font-bold text-white">Mark Arrived</Text>
+        </Pressable>
+      );
+    }
+
+    if (jobStage === "arrived") {
+      const noShowLocked = reportingNoShow || waitRemainingSeconds > 0 || !hasAttemptedContact;
+      return (
+        <>
+          <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl">
+            <View className="flex-row justify-between items-center mb-1">
+              <View className="flex-row items-center gap-1.5">
+                <Ionicons name="time-outline" size={14} color="#EA5410" />
+                <Text className="text-xs font-bold text-gray-800">Wait Timer</Text>
+              </View>
+              <Text className={`text-xs font-bold ${waitRemainingSeconds > 0 ? "text-[#EA5410]" : "text-emerald-700"}`}>
+                {waitRemainingSeconds > 0 ? `${formatTimer(waitRemainingSeconds)} left` : "5 min complete"}
+              </Text>
+            </View>
+            <Text className="text-[11px] text-gray-500">
+              {!hasAttemptedContact
+                ? "Call or message the customer first."
+                : waitRemainingSeconds > 0
+                ? "Wait 5 minutes before reporting a no-show."
+                : "No-show report is now unlocked."}
+            </Text>
+          </View>
+
+          <Pressable
+            onPress={() => setShowHandshakeModal(true)}
+            className="w-full py-3 bg-emerald-600 active:bg-emerald-700 rounded-xl items-center flex-row justify-center gap-1.5 cursor-pointer"
+          >
+            <Ionicons name="lock-closed-outline" size={15} color="#FFFFFF" />
+            <Text className="text-xs font-bold text-white">Verify PIN and Complete</Text>
+          </Pressable>
+
+          {showHandshakeModal ? renderTrackerHandshakeVerification() : null}
+
+          <Pressable
+            onPress={handleReportCustomerNoShow}
+            disabled={noShowLocked}
+            className={`w-full py-2.5 rounded-xl items-center flex-row justify-center gap-1.5 border ${
+              waitRemainingSeconds > 0 || !hasAttemptedContact
+                ? "bg-gray-50 border-gray-200"
+                : "bg-red-50 border-red-200 active:bg-red-100 cursor-pointer"
+            }`}
+          >
+            <Ionicons
+              name="alert-circle-outline"
+              size={15}
+              color={waitRemainingSeconds > 0 || !hasAttemptedContact ? "#9CA3AF" : "#DC2626"}
+            />
+            <Text
+              className={`text-xs font-bold ${
+                waitRemainingSeconds > 0 || !hasAttemptedContact ? "text-gray-400" : "text-red-700"
+              }`}
+            >
+              {reportingNoShow
+                ? "Checking GPS..."
+                : waitRemainingSeconds > 0
+                ? `Report No-Show (${formatTimer(waitRemainingSeconds)})`
+                : !hasAttemptedContact
+                ? "Contact Customer First"
+                : "Report No-Show"}
+            </Text>
+          </Pressable>
+        </>
+      );
+    }
+
+    return null;
   };
 
   const performSignOut = () => {
@@ -1050,6 +1230,7 @@ export default function MobileRiderMode() {
                 <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">
                   Rider
                 </Text>
+                <DriverPageIntro className="mt-0.5" />
               </View>
             </View>
 
@@ -1215,78 +1396,47 @@ export default function MobileRiderMode() {
                 </View>
               </View>
 
-              {/* Route Map */}
-              <View className="mb-3 rounded-xl overflow-hidden border border-gray-200 bg-gray-50">
-                <View className="bg-white px-3 py-2 border-b border-gray-200 flex-row items-center justify-between gap-2">
-                  <View className="flex-row items-center gap-1.5">
-                    <Ionicons name="navigate-outline" size={14} color="#EA5410" />
-                    <Text className="text-xs font-bold text-gray-900">Route Map</Text>
-                  </View>
-                  <View className="flex-row items-center gap-2">
-                    {activeRoute ? (
-                      <Text className="text-[11px] font-semibold text-gray-600">
-                        {activeRoute.summary}
-                      </Text>
-                    ) : loadingRoute ? (
-                      <ActivityIndicator size="small" color="#EA5410" />
-                    ) : null}
-                    {activeJob?.rawOrder ? (
-                      <Pressable
-                        onPress={() => setShowFullTracker(true)}
-                        className="px-2.5 py-1 rounded-lg bg-gray-900 flex-row items-center gap-1 active:opacity-90"
-                      >
-                        <Ionicons name="expand-outline" size={11} color="#FB923C" />
-                        <Text className="text-[10px] font-bold text-white">Full-Screen</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                </View>
-
-                <MatiInteractiveMap
-                  markers={mapMarkers}
-                  routePolyline={activeRoute?.polyline || []}
-                  liveRider={gpsBeaconEnabled ? riderGps || undefined : undefined}
-                  showLandmarks={false}
-                  interactive={true}
-                  borderless={true}
-                  height={210}
-                />
-
-                <View className="bg-white px-3 py-2 border-t border-gray-200 flex-row items-center justify-between">
-                  <View className="flex-row items-center gap-1.5">
-                    <View
-                      className={`w-2 h-2 rounded-full ${
-                        !gpsBeaconEnabled
-                          ? "bg-gray-400"
-                          : riderGps
-                          ? "bg-emerald-500"
-                          : "bg-orange-500"
-                      }`}
-                    />
-                    <Text className="text-[11px] font-semibold text-gray-600">
-                      {!gpsBeaconEnabled
-                        ? "GPS Paused"
-                        : riderGps
-                        ? "GPS Active"
-                        : "Connecting GPS..."}
+              {/* Full-screen delivery tracker + external navigation */}
+              <View className="mb-3 flex-row items-center gap-2">
+                <Pressable
+                  onPress={() => setShowFullTracker(true)}
+                  disabled={!activeJob.rawOrder}
+                  accessibilityRole="button"
+                  accessibilityLabel="View full-screen delivery tracker"
+                  accessibilityHint="Shows route, distance, ETA, live location, drop-off, and order progress"
+                  className={`flex-1 py-3 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer ${
+                    !activeJob.rawOrder ? "opacity-50" : ""
+                  }`}
+                >
+                  <Ionicons name="navigate" size={16} color="#FB923C" />
+                  <View className="flex-1 min-w-0">
+                    <Text className="text-xs font-bold text-white" numberOfLines={1}>
+                      View Delivery Tracker
+                    </Text>
+                    <Text className="text-[10px] font-medium text-gray-300" numberOfLines={1}>
+                      Route · Distance · ETA · Live GPS
                     </Text>
                   </View>
-                  <Pressable
-                    onPress={() => {
-                      const dest =
-                        activeJob.customerLat && activeJob.customerLng
-                          ? `${activeJob.customerLat},${activeJob.customerLng}`
-                          : encodeURIComponent(`${activeJob.dropoffArea}, Mati City`);
-                      void Linking.openURL(
-                        `https://www.google.com/maps/dir/?api=1&destination=${dest}`
-                      );
-                    }}
-                    className="flex-row items-center gap-1 py-1 px-2 rounded-lg bg-gray-100 active:bg-gray-200 cursor-pointer"
-                  >
-                    <Ionicons name="open-outline" size={12} color="#374151" />
-                    <Text className="text-[11px] font-semibold text-gray-700">Open Maps</Text>
-                  </Pressable>
-                </View>
+                  <Ionicons name="chevron-forward" size={14} color="#FB923C" />
+                </Pressable>
+
+                <Pressable
+                  onPress={() => {
+                    const dest =
+                      activeJob.customerLat && activeJob.customerLng
+                        ? `${activeJob.customerLat},${activeJob.customerLng}`
+                        : encodeURIComponent(`${activeJob.dropoffArea}, Mati City`);
+                    void Linking.openURL(
+                      `https://www.google.com/maps/dir/?api=1&destination=${dest}`
+                    );
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open drop-off in external maps"
+                  className="py-3 px-3 rounded-xl items-center justify-center gap-1 bg-gray-100 active:bg-gray-200 cursor-pointer"
+                >
+                  <Ionicons name="open-outline" size={12} color="#374151" />
+                  <Text className="text-[11px] font-semibold text-gray-700">Maps</Text>
+                </Pressable>
               </View>
 
               {/* Pickup & Drop-off Details */}
@@ -1512,8 +1662,9 @@ export default function MobileRiderMode() {
                     {BISAYA_RIDER_DISPATCH_CHIPS.map((chip) => (
                       <Pressable
                         key={chip}
+                        disabled={activeJob.orderStatus !== "out_for_delivery"}
                         onPress={async () => {
-                          if (!activeJob?.rawOrderId) return;
+                          if (!activeJob?.rawOrderId || activeJob.orderStatus !== "out_for_delivery") return;
                           try {
                             await sendQuickDispatchMessage({
                               orderId: activeJob.rawOrderId,
@@ -1530,7 +1681,11 @@ export default function MobileRiderMode() {
                             showError("Send Failed", e?.message || "Could not send update.");
                           }
                         }}
-                        className="bg-white border border-gray-200 px-2.5 py-1.5 rounded-lg active:bg-orange-50 cursor-pointer"
+                        className={`bg-white border border-gray-200 px-2.5 py-1.5 rounded-lg ${
+                          activeJob.orderStatus === "out_for_delivery"
+                            ? "active:bg-orange-50 cursor-pointer"
+                            : "opacity-50"
+                        }`}
                       >
                         <Text className="text-[11px] font-semibold text-gray-700">{chip}</Text>
                       </Pressable>
@@ -1703,6 +1858,20 @@ export default function MobileRiderMode() {
                           </Text>
                         </View>
                       </View>
+
+                      <Pressable
+                        onPress={() => {
+                          if (job.rawOrder) setRoutePreviewOrder(job.rawOrder);
+                        }}
+                        disabled={!job.rawOrder}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Check store to customer route for order ${job.id}`}
+                        accessibilityHint="Shows road route, distance, and ETA before accepting"
+                        className="w-full py-2.5 mb-2 rounded-xl items-center flex-row justify-center gap-1.5 border border-gray-200 bg-gray-50 active:bg-gray-100 cursor-pointer"
+                      >
+                        <Ionicons name="navigate-outline" size={14} color="#EA5410" />
+                        <Text className="font-bold text-xs text-gray-800">Check Route</Text>
+                      </Pressable>
 
                       <Pressable
                         onPress={() => acceptJob(job.id)}
@@ -2194,7 +2363,7 @@ export default function MobileRiderMode() {
 
       {/* COD HANDSHAKE VERIFICATION MODAL */}
       <Modal
-        visible={showHandshakeModal}
+        visible={showHandshakeModal && !showFullTracker}
         transparent={true}
         animationType="slide"
         onRequestClose={() => setShowHandshakeModal(false)}
@@ -2536,7 +2705,7 @@ export default function MobileRiderMode() {
                 color={activeTab === "deliveries" ? "#EA5410" : "#98A2B3"}
               />
               {activeJob && (
-                <View className="absolute top-0.5 right-1.5 w-2 h-2 bg-emerald-500 rounded-full" />
+                <View className="absolute top-0.5 right-1.5 w-2 h-2 bg-[#EA5410] rounded-full" />
               )}
             </View>
             <Text
@@ -2649,6 +2818,19 @@ export default function MobileRiderMode() {
         role="rider"
         liveRiderOverride={gpsBeaconEnabled ? riderGps : undefined}
         onClose={() => setShowFullTracker(false)}
+        riderActions={renderRiderTrackerActions()}
+        currentUserId={identity?.id || ""}
+        currentUserName={identity?.profile?.display_name || "Rider"}
+        recipientId={activeJob?.rawOrder?.customerId || activeJob?.customerId || null}
+        initialChatMessages={latestCustomerMessage ? [latestCustomerMessage] : []}
+      />
+
+      <DeliveryTrackerModal
+        visible={Boolean(routePreviewOrder)}
+        order={routePreviewOrder}
+        role="customer"
+        forceStoreToCustomer
+        onClose={() => setRoutePreviewOrder(null)}
       />
     </SafeAreaView>
   );

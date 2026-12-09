@@ -18,7 +18,8 @@ import {
   fetchActiveDineInVisits,
   isWithinStoreRadiusMeters,
 } from "../../../services/visits";
-import { fetchCustomerOrders, type LiveOrder } from "../../../services/orders";
+import { fetchCustomerOrders, subscribeToOrders, type LiveOrder } from "../../../services/orders";
+import { isOrderActiveStatus } from "../../../lib/orders-lifecycle";
 import { fetchOrderReview } from "../../../services/reviews";
 import { PostDeliveryRatingModal } from "../../../components/orders/PostDeliveryRatingModal";
 
@@ -29,6 +30,7 @@ export default function MobileTabsLayout() {
   const { identity } = useSession();
   const insets = useSafeAreaInsets();
   const [dineInPromptOrder, setDineInPromptOrder] = useState<LiveOrder | null>(null);
+  const [hasActiveDelivery, setHasActiveDelivery] = useState(false);
   const checkingGeofenceRef = useRef(false);
 
   const personalizationEnabled = identity?.profile?.personalization_consent !== false;
@@ -111,6 +113,24 @@ export default function MobileTabsLayout() {
     [isLoggedIn, user?.id, personalizationEnabled]
   );
 
+  const refreshActiveDelivery = useCallback(async () => {
+    if (!isLoggedIn) {
+      setHasActiveDelivery(false);
+      return;
+    }
+    try {
+      const orders = await fetchCustomerOrders();
+      setHasActiveDelivery(
+        orders.some(
+          (order) =>
+            order.fulfillmentType === "delivery" && isOrderActiveStatus(order.status)
+        )
+      );
+    } catch {
+      setHasActiveDelivery(false);
+    }
+  }, [isLoggedIn]);
+
   useEffect(() => {
     if (!isLoggedIn || !user?.id || !personalizationEnabled) return;
 
@@ -152,6 +172,21 @@ export default function MobileTabsLayout() {
       locationSub?.remove();
     };
   }, [isLoggedIn, user?.id, personalizationEnabled, evaluateDineInExitGeofence]);
+
+  useEffect(() => {
+    void refreshActiveDelivery();
+  }, [refreshActiveDelivery, user?.id]);
+
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    return subscribeToOrders(
+      user?.id ? { customerId: user.id } : null,
+      () => {
+        void refreshActiveDelivery();
+      },
+      "customer"
+    );
+  }, [isLoggedIn, user?.id, refreshActiveDelivery]);
 
   useEffect(() => {
     initializeNotificationChannels();
@@ -305,6 +340,7 @@ export default function MobileTabsLayout() {
                 height: 28,
                 borderRadius: 14,
                 backgroundColor: focused ? "#FEF1E8" : "transparent",
+                position: "relative",
               }}
             >
               <Ionicons
@@ -312,6 +348,19 @@ export default function MobileTabsLayout() {
                 size={20}
                 color={focused ? "#EA5410" : "#98A2B3"}
               />
+              {hasActiveDelivery && (
+                <View
+                  style={{
+                    position: "absolute",
+                    top: 1,
+                    right: 3,
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor: "#EA5410",
+                  }}
+                />
+              )}
             </View>
           ),
         }}

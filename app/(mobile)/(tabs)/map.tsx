@@ -3,6 +3,7 @@ import {
   View,
   Text,
   ScrollView,
+  TextInput,
   Pressable,
   ActivityIndicator,
   Image,
@@ -143,6 +144,7 @@ export default function MobileMapScreen() {
   } | null>(null);
   const [activeFilter, setActiveFilter] = useState<MapQuickFilter>("all");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const [searchQuery, setSearchQuery] = useState("");
   const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [viewMode, setViewMode] = useState<"map" | "list">("map");
@@ -409,9 +411,16 @@ export default function MobileMapScreen() {
     [spotsWithEvaluation, selectedCategory]
   );
 
-  // Filter & Sort live stores (Category + Near Me <=3km / Open Now / Deliverable + Personalization favorites)
+  // Filter & Sort live stores (Name + Category + Near Me <=3km / Open Now / Deliverable + Personalization favorites)
+  const cleanSearchQuery = searchQuery.trim().toLowerCase();
   const sortedSpots = useMemo(() => {
-    const base = filterAndSortMapSpots(spotsWithEvaluation, {
+    const searchFilteredSpots =
+      cleanSearchQuery === ""
+        ? spotsWithEvaluation
+        : spotsWithEvaluation.filter((spot) =>
+            spot.name.toLowerCase().includes(cleanSearchQuery)
+          );
+    const base = filterAndSortMapSpots(searchFilteredSpots, {
       activeFilter,
       selectedCategory,
       nearMeMaxKm: NEAR_ME_MAX_ROAD_KM,
@@ -426,15 +435,18 @@ export default function MobileMapScreen() {
     });
   }, [
     spotsWithEvaluation,
+    cleanSearchQuery,
     activeFilter,
     selectedCategory,
     personalizationEnabled,
     favoriteStoreIds,
   ]);
 
-  const hasActiveFilter = selectedCategory !== "All" || activeFilter !== "all";
+  const hasActiveFilter =
+    cleanSearchQuery.length > 0 || selectedCategory !== "All" || activeFilter !== "all";
 
   const handleResetFilters = () => {
+    setSearchQuery("");
     setSelectedCategory("All");
     setActiveFilter("all");
   };
@@ -446,6 +458,20 @@ export default function MobileMapScreen() {
       setActiveRoute(null);
     }
   }, [sortedSpots, selectedSpotId]);
+
+  // Keep the map centered on the leading result as a restaurant-name search is refined
+  const topMatchId = cleanSearchQuery ? sortedSpots[0]?.id ?? "" : "";
+  const topMatchLatitude = cleanSearchQuery ? sortedSpots[0]?.latitude ?? 0 : 0;
+  const topMatchLongitude = cleanSearchQuery ? sortedSpots[0]?.longitude ?? 0 : 0;
+  useEffect(() => {
+    if (!cleanSearchQuery || !topMatchId) return;
+    setCameraFocus({
+      latitude: topMatchLatitude,
+      longitude: topMatchLongitude,
+      zoom: 16,
+      key: `search-${cleanSearchQuery}-${topMatchId}`,
+    });
+  }, [cleanSearchQuery, topMatchId, topMatchLatitude, topMatchLongitude]);
 
   const deliverableCount = useMemo(
     () => spotsWithEvaluation.filter((s) => s.evaluation.isServiceable).length,
@@ -713,7 +739,29 @@ export default function MobileMapScreen() {
           </View>
 
           {/* Map/List Toggle Row */}
-          <View className="flex-row items-center justify-end gap-2 mt-2.5">
+          <View className="flex-row items-center gap-2 mt-2.5">
+            <View className="flex-1 min-w-0 flex-row items-center bg-white border border-gray-200 rounded-xl px-3 py-2">
+              <Ionicons name="search" size={16} color="#9CA3AF" />
+              <TextInput
+                placeholder="Search restaurants..."
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                className="flex-1 text-xs text-gray-900 ml-2 font-medium"
+                placeholderTextColor="#9CA3AF"
+                accessibilityLabel="Search restaurants"
+                autoCorrect={false}
+              />
+              {searchQuery ? (
+                <Pressable
+                  onPress={() => setSearchQuery("")}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear restaurant search"
+                >
+                  <Ionicons name="close-circle" size={16} color="#9CA3AF" />
+                </Pressable>
+              ) : null}
+            </View>
 
             {/* View Mode Segmented Switcher (Map vs List) */}
             <View className="flex-row items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200 shrink-0">

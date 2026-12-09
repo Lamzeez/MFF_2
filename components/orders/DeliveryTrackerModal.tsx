@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Modal,
   Pressable,
   ScrollView,
   Text,
+  TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -13,6 +14,14 @@ import MatiInteractiveMap, { type MapMarker } from "../map/MatiInteractiveMap";
 import { calculateHaversineDistanceKm } from "../../lib/geo-serviceability";
 import { fetchMatiRoadRoute, resolveMatiCoordinates, type MatiRouteResult } from "../../lib/mati-routing";
 import type { LiveOrder } from "../../services/orders";
+import {
+  BISAYA_CUSTOMER_RESPONSES,
+  BISAYA_RIDER_DISPATCH_CHIPS,
+  fetchOrderMessages,
+  sendQuickDispatchMessage,
+  subscribeToQuickDispatch,
+  type QuickDispatchMessage,
+} from "../../services/quick-dispatch";
 
 export type DeliveryTrackerRole = "customer" | "rider" | "merchant";
 
@@ -22,12 +31,31 @@ interface DeliveryTrackerModalProps {
   role: DeliveryTrackerRole;
   onClose: () => void;
   liveRiderOverride?: { latitude: number; longitude: number } | null;
+  forceStoreToCustomer?: boolean;
+  /** Rider-only actions rendered inside the tracker so no screen changes are needed. */
+  riderActions?: ReactNode;
+  currentUserId?: string;
+  currentUserName?: string;
+  recipientId?: string | null;
+  initialChatMessages?: QuickDispatchMessage[];
 }
 
 // Live remaining-route recompute thresholds: avoids hammering the public OSRM
 // service on every GPS tick while keeping the blue line tight to the rider.
 const ROUTE_RECOMPUTE_MIN_MOVE_KM = 0.2;
 const ROUTE_RECOMPUTE_MIN_INTERVAL_MS = 20_000;
+
+interface TrackerPoint {
+  latitude: number;
+  longitude: number;
+}
+
+interface CompletedDeliverySnapshot {
+  orderId: string;
+  store: TrackerPoint;
+  customer: TrackerPoint;
+  courier?: TrackerPoint;
+}
 
 type TrackerRouteLegKind = "store_to_customer" | "rider_to_customer" | "rider_to_store";
 
@@ -66,17 +94,41 @@ function formatDistanceLabel(km: number): string {
   return `${km.toFixed(1)} km`;
 }
 
+export function getDeliveryTrackerStatusLabel(status: string): string {
+  if (status === "cancelled") return "Order Cancelled";
+  const normalized = status === "on_the_way" ? "out_for_delivery" : status;
+  const idx = DELIVERY_TIMELINE_STEPS.findIndex((step) => step.key === normalized);
+  if (idx >= 0) return DELIVERY_TIMELINE_STEPS[idx].label;
+  return getStepIndex(status) === 0 ? DELIVERY_TIMELINE_STEPS[0].label : String(status).replace(/_/g, " ");
+}
+
+function formatMessageTimestamp(msg: QuickDispatchMessage): string {
+  if (typeof msg.createdAtMs === "number" && Number.isFinite(msg.createdAtMs)) {
+    const created = new Date(msg.createdAtMs);
+    if (!Number.isNaN(created.getTime())) {
+      return created.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+  }
+  return msg.timestamp || "";
+}
+
 export function DeliveryTrackerModal({
   visible,
   order,
   role,
   onClose,
   liveRiderOverride,
+  forceStoreToCustomer = false,
+  riderActions,
+  currentUserId,
+  currentUserName,
+  recipientId,
+  initialChatMessages = [],
 }: DeliveryTrackerModalProps) {
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
 
-  const storeCoords = useMemo(() => {
+  const liveStoreCoords = useMemo<TrackerPoint>(() => {
     if (
       order &&
       typeof order.storeLatitude === "number" &&
@@ -88,7 +140,7 @@ export function DeliveryTrackerModal({
     return resolveMatiCoordinates(order?.storeAddress || order?.storeName);
   }, [order]);
 
-  const custCoords = useMemo(() => {
+  const liveCustCoords = useMemo<TrackerPoint>(() => {
     if (
       order &&
       typeof order.customerLatitude === "number" &&
@@ -100,7 +152,7 @@ export function DeliveryTrackerModal({
     return resolveMatiCoordinates(order?.barangay || order?.deliveryAddress);
   }, [order]);
 
-  const courierCoords = useMemo(() => {
+  const liveCourierCoords = useMemo<TrackerPoint | undefined>(() => {
     if (
       liveRiderOverride &&
       typeof liveRiderOverride.latitude === "number" &&
@@ -121,6 +173,28 @@ export function DeliveryTrackerModal({
   const isCancelled = order?.status === "cancelled";
   const isDelivered = order?.status === "delivered";
   const isTerminalStatus = Boolean(isCancelled || isDelivered);
+
+  // Once an order is delivered, keep every plotted participant frozen at the
+  // last captured position. Live GPS updates must not alter completed snapshots.
+  const completedSnapshotRef = useRef<CompletedDeliverySnapshot | null>(null);
+  if (isDelivered && order?.id) {
+    if (completedSnapshotRef.current?.orderId !== order.id) {
+      completedSnapshotRef.current = {
+        orderId: order.id,
+        store: { ...liveStoreCoords },
+        customer: { ...liveCustCoords },
+        courier: liveCourierCoords ? { ...liveCourierCoords } : undefined,
+      };
+    }
+  }
+  const completedSnapshot =
+    isDelivered && order?.id && completedSnapshotRef.current?.orderId === order.id
+      ? completedSnapshotRef.current
+      : null;
+  const storeCoords = completedSnapshot?.store ?? liveStoreCoords;
+  const custCoords = completedSnapshot?.customer ?? liveCustCoords;
+  const courierCoords = isDelivered ? completedSnapshot?.courier : liveCourierCoords;
+
   const isOutForDelivery = Boolean(
     order && (order.status === "out_for_delivery" || (order.status as string) === "on_the_way")
   );
@@ -133,6 +207,16 @@ export function DeliveryTrackerModal({
     if (!order) return null;
     const store = storeCoords;
     const customer = custCoords;
+
+    if (forceStoreToCustomer) {
+      return {
+        kind: "store_to_customer",
+        from: store,
+        to: customer,
+        live: false,
+        key: `${order.id}:store_to_customer_preview`,
+      };
+    }
 
     if (isTerminalStatus) {
       return {
@@ -181,18 +265,121 @@ export function DeliveryTrackerModal({
       live: false,
       key: `${order.id}:store_to_customer`,
     };
-  }, [order, role, isTerminalStatus, isOutForDelivery, courierCoords, storeCoords, custCoords]);
+  }, [order, role, isTerminalStatus, isOutForDelivery, courierCoords, storeCoords, custCoords, forceStoreToCustomer]);
 
   const [roadRoute, setRoadRoute] = useState<MatiRouteResult | null>(null);
   const [fitRouteKey, setFitRouteKey] = useState(0);
+  const [chatMessages, setChatMessages] = useState<QuickDispatchMessage[]>([]);
+  const [chatDraft, setChatDraft] = useState("");
+  const [chatSending, setChatSending] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const chatScrollRef = useRef<ScrollView | null>(null);
   const hasFramedCourierRef = useRef(false);
-  // Keep the courier inside the framed bounds too; otherwise the map fits the
-  // store -> customer route and the rider is left off-screen until zoomed out.
+
+  const chatEnabled = (role === "customer" || role === "rider") && !forceStoreToCustomer;
+  const chatSenderRole = role === "rider" ? "rider" : "customer";
+  const canSendChat = Boolean(chatEnabled && isOutForDelivery);
+  const predefinedChatMessages =
+    chatSenderRole === "rider" ? BISAYA_RIDER_DISPATCH_CHIPS : BISAYA_CUSTOMER_RESPONSES;
+  const orderId = order?.id || "";
+
+  const appendChatMessage = useCallback((msg: QuickDispatchMessage) => {
+    setChatMessages((prev) => {
+      if (prev.some((item) => item.id === msg.id)) return prev;
+      return [...prev, msg].sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+    });
+  }, []);
+
+  const lastChatMessageId = chatMessages[chatMessages.length - 1]?.id;
+  useEffect(() => {
+    if (!lastChatMessageId) return;
+    chatScrollRef.current?.scrollToEnd({ animated: true });
+  }, [lastChatMessageId, chatMessages.length]);
+
+  useEffect(() => {
+    setChatMessages(initialChatMessages.length > 0 ? [...initialChatMessages] : []);
+    setChatDraft("");
+    setChatError(null);
+    // Reset only when switching orders; incoming updates should not clear chat.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderId]);
+
+  useEffect(() => {
+    if (!visible || !orderId || !chatEnabled) return;
+
+    let active = true;
+    void fetchOrderMessages(orderId, chatSenderRole, order?.orderNumber)
+      .then((messages) => {
+        if (!active) return;
+        messages.forEach(appendChatMessage);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        const message = err instanceof Error ? err.message : "Could not load chat history.";
+        setChatError(message || "Could not load chat history.");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [visible, orderId, chatEnabled, chatSenderRole, appendChatMessage, order?.orderNumber]);
+
+  useEffect(() => {
+    if (!visible || !orderId || !chatEnabled) return;
+    return subscribeToQuickDispatch(orderId, appendChatMessage, chatSenderRole);
+  }, [visible, orderId, chatEnabled, chatSenderRole, appendChatMessage]);
+
+  const sendChatMessage = async (messageText?: string) => {
+    const trimmed = (messageText ?? chatDraft).trim();
+    if (!order || !orderId || !trimmed || chatSending || !canSendChat) return;
+
+    setChatSending(true);
+    setChatError(null);
+    try {
+      const sentMsg = await sendQuickDispatchMessage({
+        orderId,
+        orderNumber: order.orderNumber,
+        senderId: currentUserId || "",
+        senderName:
+          currentUserName ||
+          (chatSenderRole === "rider" ? order.riderName || "Rider" : order.customerName || "Customer"),
+        senderRole: chatSenderRole,
+        recipientId:
+          recipientId ?? (chatSenderRole === "rider" ? order.customerId : order.riderId || null),
+        message: trimmed,
+      });
+      appendChatMessage(sentMsg);
+      if (messageText === undefined) setChatDraft("");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Could not send message. Please try again.";
+      setChatError(message || "Could not send message. Please try again.");
+    } finally {
+      setChatSending(false);
+    }
+  };
+  // Automatically frame every participant (store, customer, and courier) while
+  // retaining any road-route points. Completed orders read from a frozen snapshot.
   const fitRoutePoints = useMemo(() => {
-    const points: { latitude: number; longitude: number }[] = roadRoute ? [...roadRoute.polyline] : [];
-    if (courierCoords) points.push(courierCoords);
+    const points: TrackerPoint[] = [storeCoords, custCoords];
+    if (!forceStoreToCustomer && courierCoords) points.push(courierCoords);
+    if (roadRoute) points.push(...roadRoute.polyline);
     return points;
-  }, [roadRoute, courierCoords]);
+  }, [storeCoords, custCoords, roadRoute, courierCoords, forceStoreToCustomer]);
+  const fitRouteSignature = useMemo(
+    () =>
+      [
+        storeCoords.latitude,
+        storeCoords.longitude,
+        custCoords.latitude,
+        custCoords.longitude,
+        courierCoords?.latitude ?? "none",
+        courierCoords?.longitude ?? "none",
+        roadRoute?.polyline.length ?? 0,
+        forceStoreToCustomer ? "store-preview" : "delivery",
+        isDelivered ? "completed" : "live",
+      ].join("|"),
+    [storeCoords, custCoords, courierCoords, roadRoute, forceStoreToCustomer, isDelivered]
+  );
   const routeRequestIdRef = useRef(0);
   const routeFetchRef = useRef<{
     orderId: string;
@@ -256,16 +443,28 @@ export function DeliveryTrackerModal({
   // The courier GPS usually arrives after the planned store -> customer route.
   // Refit once so the rider pin is not left outside the initial frame.
   useEffect(() => {
-    if (!roadRoute || !courierCoords || hasFramedCourierRef.current) return;
+    if (forceStoreToCustomer || !roadRoute || !courierCoords || hasFramedCourierRef.current) return;
     hasFramedCourierRef.current = true;
     setFitRouteKey((key) => key + 1);
-  }, [roadRoute, courierCoords]);
+  }, [roadRoute, courierCoords, forceStoreToCustomer]);
 
   const progressInfo = useMemo(() => {
     if (!order) return null;
     const routeKm = roadRoute?.roadDistanceKm ?? null;
     const minutes = roadRoute ? Math.max(1, Math.ceil(roadRoute.estMinutes)) : null;
     const distanceLabel = routeKm !== null ? formatDistanceLabel(routeKm) : null;
+
+    if (forceStoreToCustomer) {
+      return {
+        label: !roadRoute
+          ? "Store → Customer"
+          : roadRoute.isRealRoad
+          ? "Road Route · Store → Customer"
+          : "Estimated Route · Store → Customer",
+        value: minutes !== null ? `~${minutes} min` : "Calculating...",
+        distanceLabel,
+      };
+    }
 
     if (isDelivered) {
       return {
@@ -295,11 +494,22 @@ export function DeliveryTrackerModal({
             : "Order Placed";
 
     return { label: "Order Status", value: statusText, distanceLabel };
-  }, [order, roadRoute, isDelivered, isCancelled, isOutForDelivery]);
+  }, [order, roadRoute, isDelivered, isCancelled, isOutForDelivery, forceStoreToCustomer]);
 
   if (!visible || !order) return null;
 
   const currentStepIdx = getStepIndex(order.status);
+
+  const chatCustomerName = chatMessages.find((msg) => msg.senderRole === "customer")?.senderName;
+  const chatRiderName = chatMessages.find((msg) => msg.senderRole === "rider")?.senderName;
+  const customerDetailName =
+    (order.customerName && order.customerName !== "Mati Foodie" ? order.customerName : chatCustomerName) ||
+    order.customerName ||
+    "Customer";
+  const riderDetailName =
+    order.riderName ||
+    chatRiderName ||
+    (order.isStoreSelfDelivery ? "Store Staff" : "Awaiting Rider");
 
   const markers: MapMarker[] = [
     {
@@ -338,26 +548,43 @@ export function DeliveryTrackerModal({
               <Text className="text-sm font-black text-gray-900" numberOfLines={1}>
                 Live Delivery Tracker · #{order.orderNumber || order.id.slice(0, 8)}
               </Text>
-              <Text className="text-[11px] text-gray-500 font-medium" numberOfLines={1}>
-                {order.storeName}
-              </Text>
+              <View className="flex-row items-center gap-2 min-w-0">
+                <Text className="text-[11px] text-gray-500 font-medium shrink" numberOfLines={1}>
+                  {order.storeName}
+                </Text>
+                {order.storePhone ? (
+                  <Text className="text-[11px] text-gray-500 font-semibold shrink-0" numberOfLines={1}>
+                    {order.storePhone}
+                  </Text>
+                ) : null}
+              </View>
             </View>
           </View>
 
           <View className="flex-row items-center gap-2 shrink-0">
             <View
               className={`px-2.5 py-1 rounded-full border ${
-                courierCoords
+                forceStoreToCustomer
+                  ? "bg-orange-50 border-orange-200"
+                  : courierCoords
                   ? "bg-emerald-50 border-emerald-200"
                   : "bg-gray-100 border-gray-200"
               }`}
             >
               <Text
                 className={`text-[10px] font-bold ${
-                  courierCoords ? "text-emerald-700" : "text-gray-600"
+                  forceStoreToCustomer
+                    ? "text-[#EA5410]"
+                    : courierCoords
+                    ? "text-emerald-700"
+                    : "text-gray-600"
                 }`}
               >
-                {courierCoords ? "GPS Live" : "Awaiting GPS"}
+                {forceStoreToCustomer
+                  ? "Route Preview"
+                  : courierCoords
+                  ? "GPS Live"
+                  : "Awaiting GPS"}
               </Text>
             </View>
             <Pressable
@@ -451,11 +678,11 @@ export function DeliveryTrackerModal({
             <View className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-2xs relative">
               <MatiInteractiveMap
                 markers={markers}
-                liveRider={courierCoords}
+                liveRider={forceStoreToCustomer ? undefined : courierCoords}
                 routePolyline={roadRoute?.polyline ?? []}
                 emphasizedRoute={Boolean(roadRoute)}
-                fitRouteKey={roadRoute ? fitRouteKey : undefined}
-                fitRouteBounds={roadRoute ? { key: fitRouteKey, points: fitRoutePoints } : undefined}
+                fitRouteKey={fitRouteKey}
+                fitRouteBounds={{ key: `${fitRouteKey}:${fitRouteSignature}`, points: fitRoutePoints }}
                 showLandmarks
                 interactive
                 borderless
@@ -557,13 +784,147 @@ export function DeliveryTrackerModal({
               )}
             </View>
 
-            {/* Delivery & Order Details (PIN hidden for Driver role) */}
+            {role === "rider" && riderActions ? (
+              <View className="bg-white rounded-2xl border border-gray-200 p-4 gap-3">
+                <Text className="text-xs font-black text-gray-900 uppercase tracking-wider">
+                  Driver Actions
+                </Text>
+                <View className="gap-2">{riderActions}</View>
+              </View>
+            ) : null}
+
+            {chatEnabled ? (
+              <View className="bg-white rounded-2xl border border-gray-200 p-4 gap-3">
+                <View className="flex-row items-center justify-between gap-2">
+                  <View className="flex-1">
+                    <Text className="text-xs font-black text-gray-900 uppercase tracking-wider">
+                      Courier & Customer Chat
+                    </Text>
+                    <Text className="text-[11px] text-gray-500 mt-0.5">
+                      Messages for this order · timestamps shown for tracking
+                    </Text>
+                  </View>
+                  <Ionicons name="chatbubble-ellipses-outline" size={18} color="#EA5410" />
+                </View>
+
+                <ScrollView
+                  ref={chatScrollRef}
+                  className="max-h-48"
+                  contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
+                  showsVerticalScrollIndicator={false}
+                  onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
+                >
+                  {chatMessages.length === 0 ? (
+                    <View className="rounded-xl bg-gray-50 border border-gray-200 p-3">
+                      <Text className="text-xs text-gray-500">
+                        No messages yet. Send an update for {order.customerName || "the customer"}.
+                      </Text>
+                    </View>
+                  ) : (
+                    chatMessages.map((msg) => {
+                      const isMine = currentUserId
+                        ? msg.senderId === currentUserId
+                        : msg.senderRole === chatSenderRole;
+                      const senderLabel = isMine ? "You" : msg.senderName || (msg.senderRole === "rider" ? "Courier" : "Customer");
+                      const timestamp = formatMessageTimestamp(msg);
+                      return (
+                        <View
+                          key={msg.id}
+                          className={`rounded-xl border p-3 ${
+                            isMine ? "bg-orange-50 border-orange-200" : "bg-gray-50 border-gray-200"
+                          }`}
+                        >
+                          <View className="flex-row items-center justify-between gap-2 mb-1">
+                            <Text className="text-[11px] font-bold text-gray-800 flex-1" numberOfLines={1}>
+                              {senderLabel}
+                              {msg.senderRole === "rider" ? " · Courier" : " · Customer"}
+                            </Text>
+                            {timestamp ? (
+                              <Text className="text-[10px] font-semibold text-gray-500 tabular-nums shrink-0">
+                                {timestamp}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Text className="text-xs text-gray-800 leading-5">{msg.message}</Text>
+                        </View>
+                      );
+                    })
+                  )}
+                </ScrollView>
+
+                {!canSendChat ? (
+                  <View className="rounded-xl bg-amber-50 border border-amber-200 p-3">
+                    <Text className="text-[11px] font-semibold text-amber-800">
+                      Messages can only be sent while food is out for delivery.
+                    </Text>
+                  </View>
+                ) : (
+                  <>
+                    <View className="gap-1.5">
+                      <Text className="text-[11px] font-bold text-gray-700">Quick Messages</Text>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
+                      >
+                        {predefinedChatMessages.map((messageText) => (
+                          <Pressable
+                            key={messageText}
+                            onPress={() => void sendChatMessage(messageText)}
+                            disabled={chatSending || !canSendChat}
+                            className="rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1.5 active:bg-orange-50 disabled:opacity-50"
+                          >
+                            <Text className="text-[11px] font-semibold text-gray-700">{messageText}</Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    </View>
+
+                    <View className="flex-row items-end gap-2">
+                      <TextInput
+                        value={chatDraft}
+                        onChangeText={setChatDraft}
+                        placeholder={chatSenderRole === "rider" ? "Message customer..." : "Message courier..."}
+                        placeholderTextColor="#9CA3AF"
+                        multiline
+                        maxLength={500}
+                        className="flex-1 min-h-[42px] max-h-24 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-xs text-gray-900"
+                        onSubmitEditing={() => void sendChatMessage()}
+                        returnKeyType="send"
+                        blurOnSubmit={false}
+                        editable={!chatSending && canSendChat}
+                      />
+                      <Pressable
+                        onPress={() => void sendChatMessage()}
+                        disabled={!canSendChat || !chatDraft.trim() || chatSending}
+                        accessibilityRole="button"
+                        accessibilityLabel="Send chat message"
+                        className={`w-11 h-11 rounded-xl items-center justify-center ${
+                          !canSendChat || !chatDraft.trim() || chatSending
+                            ? "bg-gray-200"
+                            : "bg-[#EA5410] active:bg-[#D04508]"
+                        }`}
+                      >
+                        <Ionicons
+                          name="paper-plane"
+                          size={16}
+                          color={!canSendChat || !chatDraft.trim() || chatSending ? "#6B7280" : "#FFFFFF"}
+                        />
+                      </Pressable>
+                    </View>
+                  </>
+                )}
+                {chatError ? <Text className="text-[11px] text-red-700">{chatError}</Text> : null}
+              </View>
+            ) : null}
+
+            {/* Delivery & Order Details (PIN hidden for Driver role and route previews) */}
             <View className="bg-white rounded-2xl border border-gray-200 p-4 gap-3">
               <Text className="text-xs font-black text-gray-900 uppercase tracking-wider">
                 Delivery Details
               </Text>
 
-              {role !== "rider" && order.handshakePin ? (
+              {!forceStoreToCustomer && role !== "rider" && order.handshakePin ? (
                 <View className="bg-orange-50 border border-orange-200 rounded-xl px-3.5 py-2.5 flex-row items-center justify-between">
                   <View>
                     <Text className="text-[10px] font-bold uppercase tracking-wider text-[#EA5410]">
@@ -580,12 +941,25 @@ export function DeliveryTrackerModal({
               ) : null}
 
               <View className="gap-1.5">
-                <Text className="text-[11px] text-gray-500">
-                  Courier:{" "}
-                  <Text className="font-bold text-gray-900">
-                    {order.riderName || (order.isStoreSelfDelivery ? "Store Staff" : "Awaiting Rider")}
+                <View className="flex-row items-center justify-between gap-3">
+                  <Text className="text-[11px] text-gray-500 flex-1 min-w-0" numberOfLines={1}>
+                    Customer:{" "}
+                    <Text className="font-bold text-gray-900">{customerDetailName}</Text>
                   </Text>
-                </Text>
+                  <Text className="text-[11px] font-semibold text-gray-800 shrink-0 text-right" numberOfLines={1}>
+                    {order.customerPhone || "No phone provided"}
+                  </Text>
+                </View>
+                <View className="flex-row items-center justify-between gap-3">
+                  <Text className="text-[11px] text-gray-500 flex-1 min-w-0" numberOfLines={1}>
+                    Courier:{" "}
+                    <Text className="font-bold text-gray-900">{riderDetailName}</Text>
+                  </Text>
+                  <Text className="text-[11px] font-semibold text-gray-800 shrink-0 text-right" numberOfLines={1}>
+                    {order.riderPhone ||
+                      (order.isStoreSelfDelivery ? order.storePhone || "No phone provided" : "No phone provided")}
+                  </Text>
+                </View>
                 <Text className="text-[11px] text-gray-500">
                   Drop-off:{" "}
                   <Text className="font-semibold text-gray-800">
@@ -596,8 +970,7 @@ export function DeliveryTrackerModal({
                 <Text className="text-[11px] text-gray-500">
                   Payment:{" "}
                   <Text className="font-bold text-gray-900">
-                    {order.paymentMethod === "gcash" ? "GCash" : "Cash on Delivery"} · ₱
-                    {order.total.toFixed(2)}
+                    {order.paymentMethod === "gcash" ? "GCash" : "Cash on Delivery"}
                   </Text>
                 </Text>
               </View>
@@ -613,6 +986,34 @@ export function DeliveryTrackerModal({
                     </Text>
                   </View>
                 ))}
+
+                <View className="mt-1.5 pt-2 border-t border-gray-200 gap-1">
+                  <View className="flex-row justify-between">
+                    <Text className="text-xs font-semibold text-gray-500">Subtotal</Text>
+                    <Text className="text-xs font-semibold text-gray-700 tabular-nums">
+                      ₱{order.subtotal.toFixed(2)}
+                    </Text>
+                  </View>
+                  <View className="flex-row justify-between">
+                    <Text className="text-xs font-semibold text-gray-500">Delivery Fee</Text>
+                    <Text className="text-xs font-semibold text-gray-700 tabular-nums">
+                      ₱{order.deliveryFee.toFixed(2)}
+                    </Text>
+                  </View>
+                  <View className="flex-row justify-between">
+                    <Text className="text-xs font-semibold text-gray-500">Discount</Text>
+                    <Text className="text-xs font-semibold text-emerald-700 tabular-nums">
+                      -₱{(order.discount ?? 0).toFixed(2)}
+                    </Text>
+                  </View>
+                </View>
+
+                <View className="mt-1.5 pt-2 border-t border-gray-200 flex-row justify-between">
+                  <Text className="text-xs font-black text-gray-900">Total</Text>
+                  <Text className="text-sm font-black text-gray-900 tabular-nums">
+                    ₱{order.total.toFixed(2)}
+                  </Text>
+                </View>
               </View>
             </View>
           </View>

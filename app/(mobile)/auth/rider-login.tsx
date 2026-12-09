@@ -17,6 +17,7 @@ import { usePrompt } from "../../../context/PromptContext";
 import { authMessage } from "../../../services/auth";
 import { getSupabaseClient } from "../../../lib/supabase/client";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+import { DriverPageIntro } from "../../../components/ui/DriverPageIntro";
 
 const riderBackdrop = require("../../../assets/rider-bg.jpg");
 const mffLogo = require("../../../assets/logo.jpg");
@@ -339,6 +340,7 @@ export default function RiderLoginScreen() {
             <View className="flex-1 justify-center items-center py-4">
               <View className="w-full max-w-[320px]">
                 <View className="mb-5 items-center">
+                  <DriverPageIntro className="mb-3 text-center" />
                   <Text className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight text-center">
                     Courier Portal
                   </Text>

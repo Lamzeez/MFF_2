@@ -15,6 +15,7 @@ import {
   fetchOwnRiderApplication,
   type OwnRiderApplicationDraft,
 } from "../../../services/rider-registration";
+import { DriverPageIntro } from "../../../components/ui/DriverPageIntro";
 
 const mffLogo = require("../../../assets/logo.jpg");
 
@@ -81,6 +82,7 @@ export default function RiderVerificationScreen() {
 
   const renderGuest = () => (
     <View className="flex-1 bg-[#F8FAFC] items-center justify-center px-5 py-8">
+      <DriverPageIntro className="mb-4 text-center" />
       <View className="w-full max-w-[460px] bg-white border border-gray-200/90 rounded-2xl p-6 shadow-sm items-center">
         <View className="w-12 h-12 rounded-xl items-center justify-center mb-3 border bg-orange-50 border-orange-200">
           <Ionicons name="person-circle-outline" size={24} color="#EA5410" />
@@ -243,6 +245,7 @@ export default function RiderVerificationScreen() {
         contentContainerStyle={{ flexGrow: 1 }}
       >
         <View className="w-full max-w-[520px] self-center px-5 py-6">
+          <DriverPageIntro className="mb-3 px-1 text-center" />
           <View className="bg-white border border-gray-200/90 rounded-2xl p-6 shadow-sm">
             <View className="items-center mb-4">
               <View
