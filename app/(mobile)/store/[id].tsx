@@ -4,6 +4,7 @@ import {
   Text,
   ScrollView,
   FlatList,
+  Linking,
   Pressable,
   Image,
   ActivityIndicator,
@@ -419,6 +420,39 @@ export default function StoreProfileScreen() {
     });
   };
 
+  const handleOpenInGoogleMaps = async () => {
+    if (!store) return;
+
+    const hasExactCoordinates =
+      typeof store.latitude === "number" &&
+      Number.isFinite(store.latitude) &&
+      typeof store.longitude === "number" &&
+      Number.isFinite(store.longitude);
+    const query = hasExactCoordinates
+      ? `${store.latitude},${store.longitude}`
+      : store.address || `${store.name} Mati City Davao Oriental`;
+    const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+
+    try {
+      if (Platform.OS === "web") {
+        if (typeof window !== "undefined" && typeof window.open === "function") {
+          window.open(googleMapsUrl, "_blank", "noopener,noreferrer");
+        } else {
+          await Linking.openURL(googleMapsUrl);
+        }
+      } else {
+        // Google Maps uses this universal link to open its phone app when installed,
+        // otherwise it falls back to the Google Maps website.
+        await Linking.openURL(googleMapsUrl);
+      }
+    } catch (err: unknown) {
+      showError(
+        "Could Not Open Google Maps",
+        err instanceof Error ? err.message : "Please try again."
+      );
+    }
+  };
+
   const handleGoBack = () => {
     if (router.canGoBack()) {
       router.back();
@@ -697,16 +731,29 @@ export default function StoreProfileScreen() {
                   <View className="w-6 h-6 rounded-md bg-orange-50 items-center justify-center shrink-0">
                     <Ionicons name="location" size={12} color="#EA5410" />
                   </View>
-                  <Text className="text-xs font-semibold text-gray-800" numberOfLines={1}>
+                  <Text className="text-xs font-semibold text-gray-800 flex-1" numberOfLines={1}>
                     {store.address || "Mati City, Davao Oriental"}
                   </Text>
                 </View>
-                <Pressable
-                  onPress={handleOpenInMap}
-                  className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 active:bg-orange-100"
-                >
-                  <Text className="text-[11px] font-bold text-[#EA5410]">View on Map</Text>
-                </Pressable>
+                <View className="flex-row items-center justify-end gap-1.5 shrink-0 flex-wrap">
+                  <Pressable
+                    onPress={handleOpenInMap}
+                    accessibilityRole="button"
+                    accessibilityLabel="View store on in-app map"
+                    className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 active:bg-orange-100"
+                  >
+                    <Text className="text-[11px] font-bold text-[#EA5410]">View on Map</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void handleOpenInGoogleMaps()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open store address in Google Maps"
+                    className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 active:bg-orange-100 flex-row items-center gap-1"
+                  >
+                    <Ionicons name="open-outline" size={11} color="#EA5410" />
+                    <Text className="text-[11px] font-bold text-[#EA5410]">Open in Google Maps</Text>
+                  </Pressable>
+                </View>
               </View>
 
               {/* Hours Row */}

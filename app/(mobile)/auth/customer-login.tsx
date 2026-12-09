@@ -15,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
 import { authMessage } from "../../../services/auth";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+import { FloatingErrorModal } from "../../../components/ui/FloatingErrorModal";
 
 const customerBackdrop = require("../../../assets/customer-bg.jpg");
 const mffLogo = require("../../../assets/logo.jpg");
@@ -260,18 +261,6 @@ export default function CustomerLoginScreen() {
                 </View>
 
                 <View className="bg-white border border-gray-200/90 rounded-2xl p-5 shadow-sm">
-                  {errorMessage ? (
-                    <View
-                      accessibilityRole="alert"
-                      className="bg-red-50 border border-red-200 rounded-lg p-3 mb-4 flex-row items-center gap-2"
-                    >
-                      <Ionicons name="alert-circle" size={15} color="#DC2626" />
-                      <Text className="text-red-700 text-[11px] font-semibold flex-1 leading-snug">
-                        {errorMessage}
-                      </Text>
-                    </View>
-                  ) : null}
-
                   {noticeMessage ? (
                     <View className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 mb-4 flex-row items-center gap-2">
                       <Ionicons name="checkmark-circle" size={15} color="#059669" />
@@ -505,6 +494,16 @@ export default function CustomerLoginScreen() {
           </View>
         </View>
       </ScrollView>
+
+      <FloatingErrorModal
+        visible={Boolean(errorMessage)}
+        title="Unable to Sign In"
+        message={errorMessage || ""}
+        tone="error"
+        showOkButton
+        centered
+        onClose={() => setErrorMessage(null)}
+      />
 
       <ActionSuccessModal
         visible={showSuccessModal}
