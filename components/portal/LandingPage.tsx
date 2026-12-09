@@ -4,6 +4,7 @@ import {
   Animated,
   Easing,
   Image,
+  Linking,
   Modal,
   PanResponder,
   Platform,
@@ -24,6 +25,10 @@ import {
   isDesktopDevice,
   isMobileDevice,
 } from "../../lib/platform-policy";
+
+const APP_DOWNLOAD_URL = "/Mati_FoodFinder.apk";
+const APP_DOWNLOAD_FILENAME = "Mati_FoodFinder.apk";
+const appDownloadQrCode = require("../../assets/qr-download-app.png");
 
 const colors = {
   primary: "#EA5410",
@@ -347,6 +352,29 @@ export default function LandingPage() {
     setAppModalVisible(true);
   };
 
+  const handleDownloadApp = async () => {
+    try {
+      if (Platform.OS === "web" && typeof document !== "undefined") {
+        const anchor = document.createElement("a");
+        anchor.href = APP_DOWNLOAD_URL;
+        anchor.download = APP_DOWNLOAD_FILENAME;
+        anchor.rel = "noopener noreferrer";
+        anchor.style.display = "none";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        return;
+      }
+
+      await Linking.openURL(APP_DOWNLOAD_URL);
+    } catch {
+      Alert.alert(
+        "Could Not Open Download",
+        "Please try again or scan the QR code to download the app."
+      );
+    }
+  };
+
   const openInNewTabOrPush = (webPath: string, routeHref: Href) => {
     if (Platform.OS === "web" && typeof window !== "undefined") {
       window.open(webPath, "_blank", "noopener,noreferrer");
@@ -661,52 +689,33 @@ export default function LandingPage() {
               </View>
 
               <Text style={s.modalDescription}>
-                Run the full Mati FoodFinder mobile app completely free with Expo Go or a local Android APK build — including GPS map routing, live status alerts, and QR table check-ins.
+                Download Mati FoodFinder for Android by scanning the QR code or pressing Download App.
               </Text>
 
               <View style={s.qrBox}>
                 <View style={s.qrFrame}>
-                  <View style={s.qrInner}>
-                    <View style={s.qrRow}>
-                      <View style={s.qrFinder} />
-                      <View style={s.qrDotsRow}>
-                        <View style={s.qrDot} />
-                        <View style={s.qrDot} />
-                      </View>
-                      <View style={s.qrFinder} />
-                    </View>
-                    <View style={s.qrCenter}>
-                      <Text style={s.qrCenterText}>MFF APP</Text>
-                    </View>
-                    <View style={s.qrRow}>
-                      <View style={s.qrFinder} />
-                      <View style={s.qrDotsRow}>
-                        <View style={s.qrDot} />
-                        <View style={s.qrDot} />
-                      </View>
-                      <View style={[s.qrFinder, { borderColor: colors.primary }]} />
-                    </View>
-                  </View>
+                  <Image
+                    source={appDownloadQrCode}
+                    style={s.qrImage}
+                    resizeMode="contain"
+                    accessibilityLabel="QR code for downloading Mati FoodFinder APK"
+                  />
                 </View>
-                <Text style={s.qrLabel}>Pair free with Expo Go</Text>
+                <Text style={s.qrLabel}>Scan QR Code or press Download App</Text>
                 <Text style={s.qrSublabel}>
-                  Start with `npm start` and scan the terminal QR using the free Expo Go Android/iOS app.
+                  Scan with your Android camera or phone QR scanner, or tap Download App below.
                 </Text>
               </View>
 
               <View style={s.modalActions}>
                 <TouchableOpacity
                   accessibilityRole="button"
-                  onPress={() => {
-                    Alert.alert(
-                      "Free Local Android Build",
-                      "Build and install on Android for free using Android Studio / USB debugging (`npm run android`) or test instantly via Expo Go (`npm start`)."
-                    );
-                  }}
+                  accessibilityLabel="Download Mati FoodFinder Android app"
+                  onPress={() => void handleDownloadApp()}
                   style={s.modalPrimaryBtn}
                 >
                   <Ionicons name="download-outline" size={18} color="white" />
-                  <Text style={s.modalPrimaryBtnText}>Free Android Install Steps</Text>
+                  <Text style={s.modalPrimaryBtnText}>Download App</Text>
                 </TouchableOpacity>
 
                 {!ENFORCE_STRICT_PLATFORM_GUARDS && (
@@ -1090,21 +1099,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     marginBottom: 10,
   },
-  qrInner: {
-    width: "100%",
-    height: "100%",
-    borderWidth: 2,
-    borderColor: colors.ink,
-    borderRadius: 10,
-    padding: 8,
-    justifyContent: "space-between",
-  },
-  qrRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  qrFinder: { width: 20, height: 20, borderWidth: 4, borderColor: colors.ink, borderRadius: 5 },
-  qrDotsRow: { flexDirection: "row", gap: 4 },
-  qrDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: colors.ink },
-  qrCenter: { alignItems: "center", justifyContent: "center" },
-  qrCenterText: { fontSize: 10, fontWeight: "900", color: colors.primary, letterSpacing: 1 },
+  qrImage: { width: "100%", height: "100%", borderRadius: 8 },
   qrLabel: { fontSize: 13, fontWeight: "800", color: colors.ink, textAlign: "center" },
   qrSublabel: { fontSize: 11, color: colors.muted, textAlign: "center", marginTop: 4 },
   modalActions: { width: "100%", gap: 10 },
