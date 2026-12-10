@@ -1,0 +1,600 @@
+MATI FOODFINDER (MFF) — NO-SHOW TREATMENT, COMPENSATION & DISPUTES PLAN
+================================================================================
+File: Reports_And_Suspensions.txt
+Status: IMPLEMENTATION PLAN ONLY — no code was changed to produce this file.
+Date: 2026-12-10
+Prerequisite state: Phase 120 complete (typecheck clean, 209/209 tests,
+saved addresses server-side, RPC hardening applied). Working tree clean.
+
+--------------------------------------------------------------------------------
+0. LOCKED POLICY DECISIONS (from the owner, this conversation)
+--------------------------------------------------------------------------------
+  P1. The store funds the rider on a verified customer no-show. There is NO
+      refund to the customer (COD is unpaid until handoff — nothing to
+      refund) and NO refund to the rider (the rider never paid the store
+      upfront). Correct term: STORE-FUNDED NO-SHOW TRIP COMPENSATION.
+  P2. Amount = the order's FULL delivery fee (already stored on the order).
+  P3. The food is returned to / dealt with at the store. Disposition is the
+      merchant's decision; by default the rider automatically DISPOSES of
+      the food safely after an in-app sealed-bag photo (store-closed case).
+      A merchant standing policy may instead authorize driver-keep.
+  P4. Driver-keep INSTEAD of the fee ("food election") is offered only when
+      food total <= delivery fee. For expensive orders that option does not
+      exist; the fee is cash and the food is disposed of / received.
+  P5. Next-day handling is about the merchant's CONFIRMATION decision, not
+      physically returning spoiled food. Evidence = GPS check-in at the
+      store (<=100 m) + in-app sealed-bag photo + timestamps.
+  P6. If the merchant does not act within 24h of the store's next opening,
+      the fee AUTO-CONFIRMS as payable to the rider.
+  P7. Cash payout requires the rider's physical presence: a fresh GPS
+      check-in at the store (<=100 m, recent) AND the merchant's "Paid"
+      tap. Neither side can mark paid alone (merchant cannot fake payment
+      remotely; rider cannot self-pay). This is the anti-cheat core.
+  P8. Disputes are ALL-OR-NOTHING (no partial awards): pay rider / deny /
+      inconclusive-pay-rider. Merchant may dispute (no/invalid disposal
+      proof, rider never arrived, food kept contrary to policy, fee wrong).
+      Rider may dispute (merchant refuses valid fee / refuses payout after
+      GPS check-in). Admin rules in System Admin Moderation.
+  P9. Proven accountability faults are recorded in a new fault ledger.
+      Minor fault => warning issued to the user. Major fault, or a pattern
+      of >=3 minor faults within 90 days, opens a SUSPENSION REVIEW.
+      The admin always decides; NOTHING auto-suspends. Minor faults stop
+      counting toward the pattern after 12 months (history retained).
+  P10. Customer COD strikes are a SEPARATE eligibility ledger and are NOT
+      changed by this plan (2 strikes -> 30-day COD pause -> auto-restore,
+      unchanged). The only bridge: if admin proves a no-show report was
+      fake, that customer's strike from that report is reversed (-1).
+  P11. Uncollected payables EXPIRE after 30 days ("expired_uncollected" —
+      rider-facing term: "Claim expired"). Rider is notified at creation
+      and warned 7 days before expiry (day 23). Records are NEVER deleted.
+      Expiry is evaluated lazily on data load (same pattern as the existing
+      get_my_cod_status auto-restore), no cron required.
+  P12. Admin gets complete vision: an Account 360 view in System Admin
+      combining identity/roles, COD standing (Ledger A), accountability
+      faults (Ledger B), all open reports/disputes, and per-role track
+      record — one admin-only RPC snapshot so rulings are made on accurate,
+      consistent data.
+  P13. BILATERAL DISPUTE REVIEW ("Support"): every dispute/report is a
+      two-party case (reporter + reported). The admin (Support Team on
+      user-facing surfaces) reviews BOTH accounts and may fault either or
+      both parties. Reporter findings distinguish: valid report /
+      unfounded-but-good-faith (NO fault, pattern-tracked only) /
+      proven false (fault eligible immediately). Nobody can game the
+      report/dispute buttons consequence-free in either direction.
+  P14. NO-SHOW REVIEW IS TIERED. Level 0: system-validated no-show stands
+      automatically (strike = auto-warning) and is fully drill-down-able in
+      Account 360, but is NOT queued for admin. Level 1 (mandatory Support
+      review queue): customer contests the strike, merchant disputes the
+      return/compensation, rider claim-pattern anomaly, repeat
+      rider<->customer pair, or high-value order. Level 2: admin finds
+      severe/critical violation (fake report, collusion, photo fraud) ->
+      major fault + suspension review + strike reversal where applicable.
+  P15. CUSTOMER ENTRY POINT: a dedicated "Dispute" button on the cancelled
+      no-show order in the customer's Orders screen, SEPARATE from the COD
+      reinstatement request channel. It opens a Support case linked to the
+      order, compensation record, and strike. One open case per order.
+  P16. NAMING: "Support" / "Support Team" is used on USER-FACING frontend
+      surfaces only (dispute buttons/screens, case receipts, notifications).
+      The internal admin console keeps its System Admin naming; the role
+      itself is unchanged (backend admin).
+
+--------------------------------------------------------------------------------
+1. CURRENT STATE (verified baseline this plan builds on)
+--------------------------------------------------------------------------------
+  - Verified no-show: reportCustomerNoShow requires out_for_delivery + COD
+    delivery + assigned rider + arrived + 5-min wait + contact attempt at/
+    after 5 min + live GPS <=100 m of the customer's saved pinpoint + reason
+    (no_response / no_one_at_drop_off / wrong_drop_off / customer_refused).
+    Effect today: order cancelled (canonical status), audit note appended,
+    record_customer_no_show_strike() called. No return, no compensation.
+  - Rider earnings + COD settlement count delivered orders only; a no-show
+    pays the rider ₱0 and creates no remittance. Food fate untracked.
+  - Reusable existing machinery: POD photo upload (storage + capture),
+    notifications table/service, Moderation page scopes (community /
+    remittance / COD reviews), COD reinstatement reviews, admin user tools
+    (suspend account, rider role removal via platform_roles, store archive,
+    membership deactivation, COD strike reset), lazy-expiry precedent
+    (get_my_cod_status), store toggles pattern (delivery/reservations),
+    audit-note conventions.
+  - Known limitation carried in: wait/contact/GPS checks are client-state,
+    not server-atomic (Phase 119). This plan compensates with merchant
+    confirmation + GPS-at-store gates for all money movement; a future
+    server-side no-show RPC can harden the report itself separately.
+
+--------------------------------------------------------------------------------
+2. TARGET FLOWS
+--------------------------------------------------------------------------------
+2.1 Genuine customer no-show (happy path)
+  Report verified -> order cancelled + customer strike (UNCHANGED)
+  -> compensation record created (amount = order delivery fee, funder=store,
+     status=pending_return)
+  -> Rider taps "Return to Store", app captures GPS check-in (<=100 m of
+     store location, server-verified against store PostGIS point) and
+     in-app sealed-bag photo (recorded, hashed, timestamped)
+  -> Disposition instruction applies:
+       * Merchant present (live): merchant taps Received-dispose+pay-fee,
+         OR Driver-keeps-food-instead-of-fee (only if total <= fee), OR
+         Refused/Dispute.
+       * Store closed / no staff response within ~10 min at counter:
+         merchant STANDING POLICY applies (default dispose_after_photo;
+         optional driver_keeps_small_orders, system-capped). Rider records
+         action taken; record awaits merchant review next opening.
+  -> Merchant confirms (live or next-day) -> status payable (or settled_food
+     on election) -> rider payout visit: fresh GPS check-in + merchant
+     "Paid" tap -> settled_cash. Merchant silence 24h after reopening ->
+     auto-confirm -> payable (same payout gate applies for collection).
+  -> Rider earnings screen shows separate "No-show trip fees" line.
+     Delivered-order earnings and COD remittance math are untouched.
+
+2.2 Merchant disputes the return/disposal
+  Merchant taps Dispute with reason category + details -> status=disputed,
+  fee held (not payable) -> Admin (Moderation > No-Show Disputes) sees the
+  evidence pack: report trail (GPS pinpoint distance, reason, wait/contact),
+  return check-in GPS/time, photo + duplicate-hash flag, order amounts,
+  both parties' fault/pattern history (Account 360).
+  Rulings (all-or-nothing, note required):
+    - Pay rider: fee payable; merchant fault recorded if bad-faith
+      (severity chosen by admin: none/minor/major).
+    - Deny: compensation denied; rider fault recorded (severity chosen);
+      if the underlying no-show was fake, customer's strike reversed (-1)
+      and customer notified.
+    - Inconclusive-pay: rider paid, no fault recorded, pattern flag only.
+  Every ruling notifies affected users (rider paid/denied, merchant
+  outcome, customer strike reversed where applicable).
+
+2.3 Rider disputes merchant refusal/non-payment
+  After a valid check-in + confirmation (or auto-confirm), merchant refuses
+  payout at the counter -> rider taps "Report non-payment" in the rider
+  app -> same dispute queue/evidence pack -> same ruling options; proven
+  bad-faith refusal records a merchant fault (severity by admin).
+
+2.4 Customer side
+  Genuine no-show: strike stands, COD eligibility policy unchanged, customer
+  notified by the existing strike notification. No fee is charged to the
+  customer (store-funded per P1); the compensation record is not visible to
+  the customer (no GPS/photo/PII exposure).
+  Fake report proven: strike reversed (-1), customer notified, rider faulted.
+  Customer who believes they were present files a dedicated Dispute on the
+  order (P15/2.7 Level 1) — separate from the COD reinstatement channel;
+  admin sees the linked compensation/dispute evidence in Account 360 and
+  can reverse the strike from the case ruling.
+
+2.5 Accountability faults & suspension reviews (Ledger B)
+  Faults are recorded ONLY from admin rulings (dispute resolutions and other
+  Moderation rulings where admin selects none/minor/major). Domains:
+  no_show_compensation, remittance, community, cod_account, rider_ops,
+  merchant_ops. Minor => warning notification to the user, no queue.
+  Major, or 3rd minor within 90 days => suspension review opens
+  (review_status=pending_review). Admin reviews in Account 360 and records
+  one of: warned / restricted (existing tools: remove rider platform role,
+  deactivate store membership, archive/suspend store) / suspended
+  (account_status) / no_action — with mandatory note. Nothing auto-suspends.
+  Faults remain in history permanently; minor faults age out of the 90-day
+  pattern count after 12 months. Admin may clear a fault with note (appeal).
+
+2.6 Payable expiry
+  Payable created -> rider notified. Day 23 (7 days left): warning
+  notification + earnings-screen banner with amount + expiry date.
+  Day 30 uncollected: lazy evaluation on rider/merchant/admin loads flips
+  payable -> expired_uncollected (notification sent, record retained,
+  merchant liability cleared). Admin may revive an expired payable manually
+  in exceptional proven cases (recorded action, not silent edits).
+
+2.7 Bilateral Support dispute review (owner addendum, decisions P13-P16)
+  Principle: any report/dispute is reviewed against BOTH accounts. The
+  ruling records a finding for the REPORTED party and a finding for the
+  REPORTER, each independently fault-eligible:
+
+    Reported party: no violation / minor fault / major fault (as today),
+      plus domain remedies (pay/deny compensation, strike stands/reversed,
+      content removed, remittance settled, etc.).
+    Reporter party: valid report / unfounded-but-good-faith (no fault;
+      counted in pattern flags only) / proven false (fault eligible;
+      severity chosen by admin). Fabrication evidence includes:
+      GPS/contact/photo trails contradicting the claim, duplicate photo
+      hashes, claims contradicted by the other party's verified check-ins.
+
+  Anti-gaming rules:
+    - No fault for an honest mistake on a first unfounded report; repeated
+      unfounded reports (pattern flag, e.g. >=3 in 90 days in Account 360)
+      become minor-fault eligible — same pattern machinery as Ledger B.
+    - One open case per order/compensation (partial unique index); reopening
+      the same facts is rejected, but new evidence can be added to the case.
+    - Every case submission requires a reason category + details (min
+      length, mirroring the COD reinstatement message rule) so cases arrive
+      reviewable instead of as bare taps.
+    - Outcomes are private: each party is notified only of their own
+      outcome and the case result — never the other party's fault history.
+
+  Tiered no-show review (P14):
+    Level 0 (auto): validated no-show -> strike stands, compensation flow
+      proceeds, case evidence stored (order notes, GPS trail, comp record).
+      Admin can open any Level 0 case from Account 360 / order drill-down
+      and reverse the strike or fault the rider with a note — capability
+      always exists, queueing does not.
+    Level 1 (mandatory Support queue; admin_get_no_show_review_queue):
+      customer files a Dispute (2.7 entry point below), merchant disputes
+      the compensation/return, rider disputes non-payment, rider claim-rate
+      anomaly flag (computed pattern, e.g. high no-show claim volume or
+      repeat same-customer pairs — flag only, never auto-action), or
+      high-value order threshold set by admin practice. Level 1 cases must
+      be ruled before related payables settle (disputed comps already hold;
+      customer-disputed strikes hold COD-strike reversal decision only,
+      the auto strike itself is not frozen pending review).
+    Level 2 (severe/critical findings from a Level 1 review — fake report,
+      collusion, photo fraud, serial patterns): major fault + suspension
+      review for the responsible account(s) per 2.5, strike reversal where
+      the customer was wronged, compensation denied where the rider was
+      the fabricator. Admin narrows and resolves; both parties notified.
+
+  Customer entry point (P15): Orders screen, on a cancelled no-show order,
+  "Dispute this report" -> reason category (I was present / wrong address /
+  contacted rider / other) + details -> creates support_dispute_cases row
+  (M5) linked to order + compensation + strike event. This is separate
+  from COD reinstatement (which asks for early COD restoration; a dispute
+  asks "was this no-show true?"). Admin ruling on a dispute can reverse
+  the strike (-1 via admin_decrement_cod_strike) even where reinstatement
+  was separately denied, and vice versa — the two channels stay independent.
+  Merchant/rider dispute entry points are the existing compensation flows
+  (2.2/2.3); those cases link the same support case record when opened so
+  Account 360 shows one unified case timeline per incident.
+
+  Naming (P16): user-facing buttons/screens/notifications/case receipts use
+  "Support" / "Support Team" ("Report to Support", "Support Case #…").
+  System Admin console navigation and internal role names are unchanged.
+
+--------------------------------------------------------------------------------
+3. DATA MODEL (additive migrations only; no order-status change)
+--------------------------------------------------------------------------------
+M1. supabase/migrations/<ts>_no_show_compensations.sql
+  public.rider_no_show_compensations
+    id uuid PK, order_id uuid UNIQUE FK orders, store_id FK stores,
+    rider_id FK profiles, customer_id FK profiles,
+    amount_centavos int (>0, = order delivery fee snapshot),
+    food_total_centavos int (snapshot for the election cap),
+    status text CHECK in (pending_return, pending_merchant_confirmation,
+      payable, disputed, settled_cash, settled_food, denied,
+      expired_uncollected),
+    return_checkin_at timestamptz, return_lat/lng double,
+    return_photo_url text, return_photo_sha256 text,
+    disposition_action text (received_disposed, disposed_after_photo,
+      driver_kept_settlement, driver_kept_gift, held_for_review),
+    disposition_source text (merchant_live, standing_policy, auto_settle),
+    store_policy_snapshot text,
+    settlement_method text (cash, food_election, payable),
+    merchant_confirmed_by uuid, merchant_confirmed_at timestamptz,
+    payout_checkin_at timestamptz, payout_lat/lng double,
+    rider_paid_at timestamptz, paid_confirmed_by uuid,
+    dispute_reason text, dispute_details text, disputed_by uuid,
+    disputed_at timestamptz,
+    admin_decision text (pay_rider, deny, inconclusive_pay),
+    reporter_finding text (valid, unfounded_good_faith, proven_false),
+    decided_by uuid, decided_at timestamptz, decision_note text,
+    payable_created_at timestamptz, expires_at timestamptz,
+    expiry_warned_at timestamptz,
+    created_at/updated_at (+ touch trigger).
+  UNIQUE(order_id) makes creation idempotent.
+  RLS: rider own rows; store members (via store_memberships exists) for
+  their store's rows; admin all. Customer: NO direct select (privacy).
+  Use (select auth.uid()) policy style. Grants: authenticated table CRUD
+  per RLS only (writes primarily via RPCs below).
+
+M2. supabase/migrations/<ts>_account_faults.sql
+  public.account_faults
+    id uuid PK, user_id FK profiles, domain text CHECK (...),
+    severity text CHECK (minor, major),
+    linked_type text, linked_id uuid (polymorphic: compensation/order/
+    report ids), ruling_summary text,
+    decided_by uuid FK profiles (admin), decided_at,
+    review_status text (no_review_required, pending_review, reviewed),
+    review_action text (warned, restricted, suspended, no_action),
+    reviewed_by uuid, reviewed_at, review_note text,
+    cleared_at timestamptz, cleared_by uuid, clear_note text,
+    created_at. Indexes: (user_id, created_at), partial pending_review.
+  RLS: admin all; user own SELECT only.
+
+M3. supabase/migrations/<ts>_store_no_show_food_policy.sql
+  stores.no_show_food_policy text NOT NULL DEFAULT 'dispose_after_photo'
+    CHECK in ('dispose_after_photo', 'driver_keeps_small_orders')
+  + column grant UPDATE(no_show_food_policy) to authenticated (catalog
+  updateStoreProfile allowlist extended to match).
+
+M3b. supabase/migrations/<ts>_support_dispute_cases.sql
+  public.support_dispute_cases
+    id uuid PK, case_type text CHECK (no_show_report, no_show_compensation,
+      remittance, community, cod_reinstatement, other),
+    order_id uuid FK orders (nullable), compensation_id uuid FK
+      rider_no_show_compensations (nullable),
+    opened_by uuid FK profiles (reporter), against_user_id uuid FK profiles
+      (reported party),
+    reason_category text, details text (min-length checked),
+    status text (open, under_review, resolved),
+    reported_finding text (no_violation, minor, major),
+    reporter_finding text (valid, unfounded_good_faith, proven_false),
+    resolution_summary text, resolved_by uuid, resolved_at timestamptz,
+    created_at/updated_at (+ touch trigger).
+  Partial unique index: one OPEN case per (order_id) for no_show_report.
+  RLS: opener reads own cases; reported party reads cases against them
+  (own outcome visibility); admin all. Customer NEVER sees compensation
+  GPS/photo fields — case rows carry only case metadata; evidence stays in
+  the compensation record under its own RLS.
+  Existing compensation disputes (merchant/rider) ALSO insert/link a case
+  row (case_type=no_show_compensation) so Account 360 shows one timeline.
+
+M4. RPCs (single hardening migration or split per function group):
+  - create_no_show_compensation(p_order_id): rider-only, assigned rider,
+    order cancelled via no-show audit marker; snapshots fee/food total from
+    the order; idempotent on order_id unique. (Called by the rider service
+    right after strike recording; retryable on rider-app load if it failed.)
+  - record_no_show_return(p_comp_id, p_lat, p_lng, p_photo_url): rider-only
+    assigned; status pending_return -> pending_merchant_confirmation;
+    SERVER verifies GPS within 100 m of the store's PostGIS location
+    (ST_DWithin with geography cast); stores photo hash computed client-side
+    from the captured file (or server-side if storage webhook exists —
+    implementation-time choice, duplicate-hash flag computed either way).
+  - merchant_confirm_no_show_return(p_comp_id, p_action): store member
+    (owner/manager) or admin; validates election cap (food_total <= amount
+    for driver_kept_settlement); -> payable (cash) or settled_food.
+  - merchant_dispute_no_show_return(p_comp_id, p_reason, p_details).
+  - rider_report_nonpayment(p_comp_id, p_details).
+  - record_payout_checkin(p_comp_id, p_lat, p_lng): rider-only, status
+    payable; server GPS-vs-store verification; stamps fresh check-in.
+  - merchant_mark_paid(p_comp_id): store member; requires payout_checkin
+    within 15 minutes and <=100 m; -> settled_cash + rider_paid_at.
+  - evaluate_payables(): security definer; callable by rider (own rows) and
+    admin (all): flips expired payables, stamps day-23 warnings. Lazy.
+  - create_customer_no_show_dispute(p_order_id, p_reason, p_details):
+    customer-only on own cancelled no-show order; one open case per order.
+  - admin_resolve_no_show_dispute(p_comp_id, p_decision, p_fault_severity,
+    p_reporter_finding, p_reporter_fault_severity, p_note): admin-only,
+    ATOMIC — status transition + 0..2 fault inserts (reported party and/or
+    reporter) + optional customer strike decrement + notifications +
+    linked support case resolution in one transaction.
+  - admin_resolve_support_case(p_case_id, p_reported_finding,
+    p_reporter_finding, p_reported_fault_severity, p_reporter_fault_severity,
+    p_reverse_strike, p_note): admin-only ATOMIC generic bilateral resolver
+    for no_show_report cases (and reusable shape for other case types).
+  - admin_get_no_show_review_queue(): Level 1 cases (customer-disputed,
+    compensation-disputed, pattern-flagged) joined to both accounts'
+    summary counts for the Moderation Support queue + badge.
+  - admin_decrement_cod_strike(p_customer_id): internal to the resolver
+    (admin-only if exposed); decrements by 1, never below 0, notified.
+  - admin_record_fault(...), admin_complete_suspension_review(...),
+    admin_clear_fault(...): admin-only, audited (note required).
+  - admin_get_account360(p_user_id): admin-only JSONB snapshot (profile,
+    roles, memberships, store/subscription, Ledger A COD standing, Ledger B
+    faults, open reports/disputes involving the user, rider stats incl.
+    no-show reports filed/outcomes & payable totals, merchant stats incl.
+    pending returns/payables, recent orders) — latest-N per section.
+  - admin_get_suspension_review_queue(): pending_review faults joined to
+    user + trigger summary.
+  All functions: security definer, set search_path='', revoke public/anon,
+  grant authenticated only where the internal role/store checks apply.
+
+Storage: verify at implementation time whether the existing POD bucket
+accepts rider uploads readable by that store's members + admins. If its
+policies don't fit, add bucket `no_show_returns` (rider write own folder,
+store-member/admin read) in the M1 migration. Photos captured in-app only
+(no gallery picker) for return/disposal evidence.
+
+--------------------------------------------------------------------------------
+4. CLIENT CHANGES BY FILE
+--------------------------------------------------------------------------------
+  services/orders.ts — reportCustomerNoShow additionally calls
+    create_no_show_compensation after the strike succeeds (partial-failure
+    messaging preserved: "no-show recorded, compensation setup failed —
+    retry" and the rider screen can retry from the returns list). No other
+    behavior change.
+  services/no-show-compensations.ts (NEW) — typed client for the RPCs:
+    fetchMine (rider, incl. lazy evaluate), fetchForStore (merchant),
+    recordReturn, merchantConfirm, merchantDispute, riderDisputeNonpayment,
+    payoutCheckin, merchantMarkPaid, adminResolveDispute wrappers are in
+    services/admin.ts next to existing remittance wrappers. All mutations
+    degrade gracefully if the migration is absent (return UI hidden,
+    today's behavior intact) — same fallback discipline as addresses.
+  app/(mobile)/rider/index.tsx — after successful no-show: success prompt
+    gains "Return to Store" path; Earnings tab gains "No-show returns &
+    payables" section (status chips + actions per status: Return check-in
+    with GPS+camera capture, Collect-at-store check-in, expiry countdown
+    at <=7 days). Journey-timeout resets include the new state resets.
+  app/(web)/dashboard/index.tsx — "Returned orders" card/list in the
+    operational area: pending confirmations with evidence summary, Confirm
+    (Received+pay fee / Driver-keeps-if-capped), Dispute, plus payable
+    collection assist when rider check-in is fresh (Paid tap enabled only
+    with a fresh rider GPS check-in flag from the server record fields).
+  app/(web)/dashboard/profile.tsx + services/catalog.ts — store setting
+    toggle for no_show_food_policy next to existing delivery/reservation
+    toggles (Spanish/English copy consistent with surrounding UI; default
+    dispose_after_photo).
+  app/(mobile)/merchant/index.tsx — parity check at implementation time:
+    if kitchen-mode merchants need confirmations on mobile, mirror the
+    same service calls; web dashboard remains the primary surface.
+  app/(mobile)/(tabs)/orders.tsx — "Dispute this report" button on
+    cancelled no-show orders (customer-facing "Support" copy): reason
+    category + details sheet -> create_customer_no_show_dispute; case
+    status shown on the order until resolved. Separate from the existing
+    COD reinstatement request UI in checkout/profile.
+  services/support-cases.ts (NEW, or inside no-show-compensations.ts) —
+    customer case creation + my-cases fetch; admin wrappers live in
+    services/admin.ts (resolve dispute/case, review queue, 360).
+  app/(web)/system-admin/moderation.tsx — 4th scope "No-Show Disputes"
+    (Support review queue): Level 1 queue list + bilateral evidence pack
+    (both accounts side by side) + ruling controls (pay/deny/
+    inconclusive-pay; reported-party fault none/minor/major; reporter
+    finding valid/unfounded/proven-false + its fault severity; note
+    required) through the existing AdminConfirmModal pattern. Queue and
+    case labels shown to end users elsewhere use "Support" (P16); this
+    internal scope keeps the operational name.
+  app/(web)/system-admin/users.tsx — Account 360 detail (drawer/page)
+    fed by admin_get_account360; fault history table; actions: record
+    fault (from rulings elsewhere mostly), clear fault, complete
+    suspension review (warned/restricted/suspended with note, executing
+    via existing admin tools), reverse a COD strike.
+  app/(web)/system-admin/_layout.tsx — Suspension Reviews badge count on
+    Users nav (pending_review faults), loaded with existing counts pattern.
+  lib/no-show-compensation-policy.ts (NEW) — shared constants with a
+    sync-to-migration comment (mirrors lib/cod-policy.ts): statuses,
+    100 m radius, 24h auto-confirm window, 30d expiry, 7d warning,
+    election cap rule, payout check-in freshness (15 min).
+  Notifications (services/notifications.ts copy): compensation created,
+  merchant confirmation needed, payable ready / expiring (day 23),
+  settled cash/food, dispute opened, ruling outcome, fault recorded +
+  warning issued, suspension review opened/outcome, strike reversed.
+
+--------------------------------------------------------------------------------
+5. EXPIRY, AUTO-CONFIRM & LAZY EVALUATION RULES
+--------------------------------------------------------------------------------
+  - Auto-confirm: pending_merchant_confirmation older than 24h past the
+    store's next opening flips to payable (settlement_method=payable) when
+    evaluated on rider/merchant/admin loads. Policy snapshot + return
+    evidence unchanged; merchant can still dispute before payout, which
+    freezes to disputed.
+  - Payable expiry: expires_at = payable_created_at + 30 days, evaluated
+    lazily (same pattern as get_my_cod_status): rider fetch, merchant
+    fetch, admin 360/queue loads call evaluate_payables() scoped
+    appropriately. Day-23 warning stamps expiry_warned_at once + notifies.
+    Expired rows are retained forever (audit), rider-facing label
+    "Claim expired".
+  - Payout check-in freshness: 15 minutes. Stale check-in requires a new
+    rider GPS tap at the store.
+
+--------------------------------------------------------------------------------
+6. TEST & VERIFICATION PLAN (per phase, all must pass to proceed)
+--------------------------------------------------------------------------------
+  New tests/foundation/no-show-compensation.test.ts (pure logic + source):
+    fee snapshot = order delivery fee; election cap rule (total<=fee);
+    allowed status transitions; calculateCodSettlement still excludes
+    cancelled orders even with settled compensations; rider earnings
+    helper adds only settled_cash/settled_food/payable per spec (payable
+    shown separately from earned-paid); expiry boundary (day 23 warn,
+    day 30 expire) via pure date helper if extracted; AUTO-confirm window.
+  Updated suites: responsive-layout (rider returns section, merchant
+  returns card, Moderation 4th scope, Account 360 markers, customer
+  Dispute button on no-show orders, Support naming on user surfaces),
+  orders-edge-cases (no-show flow unchanged when compensation creation is
+  simulated absent), roles/RLS source checks if added.
+  New bilateral logic tests (pure helpers where extracted): reporter
+  finding -> fault eligibility (unfounded first = none; proven_false =
+  eligible; pattern escalation at >=3 unfounded/90d); one-open-case-per-
+  order guard; tier classification (Level 0 vs Level 1 triggers);
+  strike reversal only on proven-fake rulings.
+  Gates after EVERY phase: npm run typecheck (must stay 0), npm test
+  (209 + new), npm run check:client-bundle; expo export for UI phases.
+  Live manual QA matrix (user-assisted, hosted project):
+    genuine no-show same-day return + cash payout; closed-store disposal
+    next-day confirm; expensive order (election hidden); small order
+    election; merchant dispute fake photo; rider fake report (strike
+    reversal + fault); merchant silence 24h auto-confirm; remote "Paid"
+    tap blocked without rider GPS check-in; day-23 warning + day-30
+    expiry; second-user/store isolation spot checks; COD settlement
+    totals unchanged on delivered orders; customer Dispute on a genuine
+    no-show (strike stands, no reporter fault) vs on a fake report
+    (strike reversed, rider faulted); proven-false merchant dispute
+    (merchant faulted, rider paid); duplicate dispute on same order
+    rejected while a case is open.
+
+--------------------------------------------------------------------------------
+7. ROLLOUT ORDER (each phase = own commit, stop at any red gate)
+--------------------------------------------------------------------------------
+  P0. DB migrations M1-M4 file(s) reviewed -> dry-run -> push -> regen
+      types -> advisors re-check. Client still on old behavior (fallback).
+  P1. lib constants + services/no-show-compensations.ts (read paths first:
+      rider/merchant lists render read-only states; mutations stubbed
+      behind existing screens without behavior change).
+  P2. Rider client: return check-in + photo + collect flow.
+  P3. Merchant client: confirmations, disputes, policy setting, payout tap.
+  P4. Admin + customer dispute client: Moderation Support queue (bilateral
+      rulings) + Account 360 + fault/review actions + badges; customer
+      "Dispute this report" entry point + Support-case status in Orders;
+      notification copy wiring (Support naming on user surfaces, P16).
+  P5. Lazy expiry/auto-confirm evaluation hooks in fetch paths + tests.
+  Rollback per phase = revert that phase's commit; migrations are additive
+  (forward-fix only; columns/tables left dormant are harmless).
+
+--------------------------------------------------------------------------------
+8. RISKS & MITIGATIONS
+--------------------------------------------------------------------------------
+  Fake no-show farming ....... fee capped at delivery fee; merchant confirm
+                               gates money; pattern faults + suspension
+                               reviews; strike reversal protects customers.
+  Photo reuse/fraud .......... in-app capture only, record-bound, time
+                               window, sha256 duplicate flag, admin review.
+  Merchant ghosting .......... 24h auto-confirm -> payable; expiry clock
+                               only runs after payable, rider notified.
+  Merchant false disputes .... fault ledger (minor->warning, pattern ->
+                               review); rider symmetric dispute path.
+  Reporter gaming ............ bilateral findings (P13): proven-false
+                               reports fault the reporter; good-faith
+                               mistakes are pattern-tracked, not punished;
+                               one open case per order blocks spam-recases.
+  Admin queue flooding ....... tiered review (P14): routine validated
+                               no-shows are Level 0 (auto, drill-down only);
+                               only contested/flagged cases are queued.
+  Rider never collects ....... day-23 warning, day-30 expiry (retained
+                               record), admin revive exceptional only.
+  Food safety ................ default dispose_after_photo; no overnight
+                               transport; driver-keep is merchant-elected
+                               and capped; merchant disposition recorded.
+  Settlement corruption ...... compensation ledger separate from
+                               calculateCodSettlement inputs; regression
+                               tests pin delivered-only settlement math.
+  State-machine damage ....... order vocabulary untouched (cancelled stays
+                               terminal); sub-lifecycle lives in the new
+                               ledger table only.
+  Privacy .................... customer has no access to compensation rows
+                               (GPS/photo); admin-only evidence views;
+                               store members scoped by membership RLS.
+  Partial-commit failures .... ruling+fault+strike-reversal atomic in one
+                               RPC; compensation creation idempotent and
+                               retryable from the rider returns list.
+
+--------------------------------------------------------------------------------
+9. EXPLICIT NON-GOALS
+--------------------------------------------------------------------------------
+  - No customer refund (nothing prepaid), no customer no-show fee, no
+    wallet/escrow/platform payout rails.
+  - No new order status, no COD-policy change, no partial dispute awards.
+  - No automatic suspensions or algorithm-assigned fault severities.
+  - No retroactive faults for reports handled before this ships.
+  - Leaked-password protection remains OFF (existing client checker).
+  - Merchant mobile parity beyond the existing kitchen screen is optional
+    follow-up, not required for launch of this feature.
+
+--------------------------------------------------------------------------------
+10. ACCEPTANCE CRITERIA
+--------------------------------------------------------------------------------
+  [ ] Verified no-show creates exactly one store-funded compensation equal
+      to the order's delivery fee; genuine path leaves COD strikes intact.
+  [ ] Rider can complete return check-in (GPS+photo) same-trip or closed-
+      store; merchant standing policy + live tap govern disposition; the
+      food election is impossible when food total > fee.
+  [ ] Merchant silence 24h post-reopening auto-confirms to payable; cash
+      payout is impossible without fresh rider GPS check-in + merchant tap.
+  [ ] Merchant and rider can both dispute; admin rules all-or-nothing in
+      Moderation with evidence; proven fake reports reverse the strike,
+      fault the rider, and notify all affected users.
+  [ ] Every ruling can record a fault (none/minor/major); minor = warning,
+      major or 3-in-90-days = suspension review opened (never auto-actioned);
+      Account 360 shows Ledgers A+B accurately in one snapshot.
+  [ ] Bilateral review: each dispute ruling records findings for BOTH
+      parties; proven-false reporters are fault-eligible; good-faith
+      unfounded reports are pattern-tracked without fault; notifications
+      disclose only the recipient's own outcome.
+  [ ] Tiered no-show review: Level 0 auto-validated strikes are visible/
+      drill-down-able but unqueued; Level 1 contested/flagged cases enter
+      the Support queue; Level 2 severe findings produce major faults,
+      suspension reviews, and strike reversals — with the customer's
+      dedicated Dispute button separate from COD reinstatement.
+  [ ] Payables warn at day 23 and expire at day 30 (retained record);
+      delivered COD settlement and rider delivered-earnings math unchanged
+      (regression tests green).
+  [ ] npm run check stays exit 0; bundle + export pass each phase.
+
+Implementation-time verifications (non-blocking, resolve during P0/P1):
+  storage bucket fit for return photos; count of approved stores with null
+  location (GPS check-in fallback = merchant-attested if any); merchant
+  mobile kitchen parity surface; notification deep-link targets existing
+  routes only.
+
+END OF PLAN — ready to implement on instruction. No code changes were made
+for this document.
