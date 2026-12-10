@@ -1084,8 +1084,9 @@ test("Phase 5 Shift History & Take-Home Analytics & Admin Courier Approvals Pipe
   assert.equal(riderSrc.includes("Past 30 Days"), true);
   assert.equal(riderSrc.includes("Take-Home Fees"), true);
   assert.equal(riderSrc.includes("Completed drops"), true);
-  assert.equal(riderSrc.includes("Gross cash"), true);
-  assert.equal(riderSrc.includes("Food Cash Remitted:"), true);
+  assert.equal(riderSrc.includes("Cash collected"), true);
+  assert.equal(riderSrc.includes("Food cash for stores"), true);
+  assert.equal(riderSrc.includes("Already remitted:"), true);
 
   // System Admin Approvals Dual Pipeline (Storefronts & Couriers)
   assert.equal(approvalsSrc.includes("approvalScope"), true);

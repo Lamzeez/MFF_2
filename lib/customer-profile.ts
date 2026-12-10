@@ -7,6 +7,7 @@
  */
 
 import { getSupabaseClient } from "./supabase/client";
+import type { AuthPortalScope } from "../types/auth";
 
 export interface CustomerProfileData {
   avatarUrl: string | null;
@@ -59,7 +60,10 @@ function getStorage(): Storage | null {
 /**
  * Loads customized customer profile attributes for the given user ID.
  */
-export async function getCustomerProfile(userId?: string | null): Promise<CustomerProfileData> {
+export async function getCustomerProfile(
+  userId?: string | null,
+  scope: AuthPortalScope = "customer"
+): Promise<CustomerProfileData> {
   const key = `${STORAGE_KEY_PREFIX}${userId || "guest"}`;
   const storage = getStorage();
 
@@ -84,7 +88,7 @@ export async function getCustomerProfile(userId?: string | null): Promise<Custom
   // If user is authenticated, query Supabase user metadata
   if (userId) {
     try {
-      const client = getSupabaseClient();
+      const client = getSupabaseClient(scope);
       const { data: { user } } = await client.auth.getUser();
       if (user && user.user_metadata) {
         const meta = user.user_metadata;
@@ -114,9 +118,10 @@ export async function getCustomerProfile(userId?: string | null): Promise<Custom
  */
 export async function saveCustomerProfile(
   userId: string | null | undefined,
-  updates: Partial<CustomerProfileData>
+  updates: Partial<CustomerProfileData>,
+  scope: AuthPortalScope = "customer"
 ): Promise<CustomerProfileData> {
-  const current = await getCustomerProfile(userId);
+  const current = await getCustomerProfile(userId, scope);
   const updated: CustomerProfileData = {
     ...current,
     ...updates,
@@ -136,10 +141,12 @@ export async function saveCustomerProfile(
     storage.setItem(key, JSON.stringify(updated));
   }
 
-  // Sync to remote Supabase Auth metadata if logged in
+  // Sync to remote Supabase Auth metadata if logged in (must use the caller's
+  // portal-scoped client — e.g. a rider session lives on the "rider" client,
+  // and updating via the default customer client would silently no-op).
   if (userId) {
     try {
-      const client = getSupabaseClient();
+      const client = getSupabaseClient(scope);
       await client.auth.updateUser({
         data: {
           avatar_url: updated.avatarUrl,

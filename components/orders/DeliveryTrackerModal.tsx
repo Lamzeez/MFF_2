@@ -645,6 +645,7 @@ export function DeliveryTrackerModal({
           </View>
 
           <View className="flex-row items-center gap-2 shrink-0">
+            {role !== "rider" ? (
             <View
               className={`px-2.5 py-1 rounded-full border ${
                 forceStoreToCustomer
@@ -670,6 +671,7 @@ export function DeliveryTrackerModal({
                   : "Awaiting GPS"}
               </Text>
             </View>
+            ) : null}
             <Pressable
               onPress={onClose}
               accessibilityRole="button"

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Image,
-  Linking,
   Modal,
   Platform,
   Pressable,
@@ -155,7 +154,7 @@ export default function MobileRiderMode() {
       return;
     }
     let active = true;
-    void getCustomerProfile(identity.id)
+    void getCustomerProfile(identity.id, "rider")
       .then((prof) => {
         if (active) setRiderAvatarUrl(prof.avatarUrl || null);
       })
@@ -198,7 +197,7 @@ export default function MobileRiderMode() {
         showError("Upload Failed", uploaded.error || "Could not upload profile photo.");
         return;
       }
-      await saveCustomerProfile(identity.id, { avatarUrl: uploaded.publicUrl });
+      await saveCustomerProfile(identity.id, { avatarUrl: uploaded.publicUrl }, "rider");
       setRiderAvatarUrl(uploaded.publicUrl);
       showSuccess("Photo Updated", "Your rider profile photo has been updated.");
     } catch (err: any) {
@@ -872,6 +871,7 @@ export default function MobileRiderMode() {
       message: "This returns the order to other riders as an urgent request.",
       tone: "error",
       actionLabel: "Release",
+      cancelLabel: "Cancel",
       onAction: async () => {
         try {
           await releaseDeliveryJob(currentJob.rawOrderId!, "Rider requested emergency release");
@@ -958,6 +958,7 @@ export default function MobileRiderMode() {
       message: `Confirm customer no-show for ${currentJob.customerName}. Reason: ${selectedReason.label}. You must be within 100m of verified drop-off; GPS will be checked.`,
       tone: "error",
       actionLabel: "Confirm",
+      cancelLabel: "Cancel",
       onAction: async () => {
         if (reportingNoShow) return;
         setReportingNoShow(true);
@@ -1212,19 +1213,20 @@ export default function MobileRiderMode() {
 
     if (jobStage === "arrived") {
       const noShowLocked = !canReportNoShow;
+      const reasonsLocked = waitRemainingSeconds > 0;
       return (
         <>
-          <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl">
-            <View className="flex-row justify-between items-center mb-1">
-              <View className="flex-row items-center gap-1.5">
-                <Ionicons name="time-outline" size={14} color="#EA5410" />
-                <Text className="text-xs font-bold text-gray-800">Wait Timer</Text>
-              </View>
-              <Text className={`text-xs font-bold ${waitRemainingSeconds > 0 ? "text-[#EA5410]" : "text-emerald-700"}`}>
-                {waitRemainingSeconds > 0 ? `${formatTimer(waitRemainingSeconds)} left` : "5 min complete"}
-              </Text>
+          <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl items-center">
+            <View className="flex-row justify-center items-center gap-1.5 mb-1">
+              <Ionicons name="time-outline" size={14} color="#EA5410" />
+              <Text className="text-xs font-bold text-gray-800">Wait Timer</Text>
+              {waitRemainingSeconds > 0 ? (
+                <Text className="text-xs font-bold text-[#EA5410]">
+                  · {formatTimer(waitRemainingSeconds)} left
+                </Text>
+              ) : null}
             </View>
-            <Text className="text-[11px] text-gray-500">
+            <Text className="text-[11px] text-gray-500 text-center">
               {!hasAttemptedContact
                 ? "Call or message the customer first."
                 : waitRemainingSeconds > 0
@@ -1244,10 +1246,10 @@ export default function MobileRiderMode() {
               if (opened) markContactAttempted();
             }}
             disabled={!activeJob.customerPhone}
-            className="w-full py-2.5 bg-white active:bg-gray-50 rounded-xl items-center flex-row justify-center gap-1.5 border border-gray-200 cursor-pointer"
+            className="w-full py-2.5 px-3 bg-white active:bg-gray-50 rounded-xl items-center flex-row justify-center gap-1.5 border border-gray-200 cursor-pointer"
           >
-            <Ionicons name="call-outline" size={15} color="#374151" />
-            <View className="flex-1 min-w-0 items-center">
+            <Ionicons name="call-outline" size={15} color="#374151" style={{ alignSelf: "center" }} />
+            <View className="min-w-0 shrink-0 items-center">
               <Text className="text-xs font-bold text-gray-800" numberOfLines={1}>Call Customer</Text>
               <Text className="text-[11px] font-semibold text-gray-500" numberOfLines={1}>
                 {activeJob.customerPhone || "No phone number"}
@@ -1273,14 +1275,19 @@ export default function MobileRiderMode() {
                 return (
                   <Pressable
                     key={reason.key}
+                    disabled={reasonsLocked}
                     onPress={() => setNoShowReason(reason.key)}
                     accessibilityRole="button"
-                    accessibilityState={{ selected }}
+                    accessibilityState={{ selected, disabled: reasonsLocked }}
                     className={`px-2.5 py-1.5 rounded-lg border ${
-                      selected ? "bg-red-50 border-red-300" : "bg-white border-gray-200 active:bg-gray-50"
-                    } cursor-pointer`}
+                      reasonsLocked
+                        ? "bg-gray-50 border-gray-200 opacity-50"
+                        : selected
+                        ? "bg-red-50 border-red-300 cursor-pointer"
+                        : "bg-white border-gray-200 active:bg-gray-50 cursor-pointer"
+                    }`}
                   >
-                    <Text className={`text-[11px] font-semibold ${selected ? "text-red-700" : "text-gray-700"}`}>
+                    <Text className={`text-[11px] font-semibold ${reasonsLocked ? "text-gray-400" : selected ? "text-red-700" : "text-gray-700"}`}>
                       {reason.label}
                     </Text>
                   </Pressable>
@@ -1563,53 +1570,30 @@ export default function MobileRiderMode() {
             </Pressable>
           </View>
 
-          {/* Active Order Panel (shown only when a rider has an active order) */}
+          {/* Active Order Panel (minimal summary; full details/actions in Delivery Tracker) */}
           {activeJob && (
-            <View className="bg-white rounded-2xl border border-emerald-500 p-4 mb-4">
-              <View className="flex-row justify-between items-center pb-3 border-b border-gray-100 mb-3">
-                <View>
-                  <Text className="text-[11px] font-bold text-emerald-700 uppercase">
-                    Active Order
+            <View className="bg-white rounded-2xl border border-gray-200 p-3.5 mb-4 gap-2.5">
+              <View className="flex-row items-start justify-between gap-2 border-b border-gray-100 pb-2.5">
+                <View className="flex-1 min-w-0">
+                  <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                    Order ID
                   </Text>
-                  <Text className="text-base font-black text-gray-900">#MFF-{activeJob.id}</Text>
-                </View>
-                <View className="bg-orange-50 border border-orange-200 px-2.5 py-1 rounded-lg">
-                  <Text className="text-xs font-bold text-[#EA5410]">
-                    Fee {activeJob.deliveryFee}
+                  <Text className="font-black text-gray-900 text-sm mt-0.5" numberOfLines={1}>
+                    #MFF-{activeJob.id}
                   </Text>
                 </View>
-              </View>
-
-              {/* 3-Step Progress Bar */}
-              <View className="flex-row gap-1.5 mb-2">
-                <View className="flex-1 h-1.5 rounded-full bg-[#EA5410]" />
                 <View
-                  className={`flex-1 h-1.5 rounded-full ${
-                    jobStage === "picked_up" || jobStage === "arrived"
-                      ? "bg-[#EA5410]"
-                      : "bg-gray-200"
-                  }`}
-                />
-                <View
-                  className={`flex-1 h-1.5 rounded-full ${
-                    jobStage === "arrived" ? "bg-emerald-600" : "bg-gray-200"
-                  }`}
-                />
-              </View>
-
-              <View className="flex-row items-center justify-between mb-3">
-                <Text className="text-[11px] font-semibold text-gray-500">Status</Text>
-                <View
-                  className={`px-2 py-0.5 rounded-md border ${
+                  className={`border px-2 py-0.5 rounded-md shrink-0 max-w-[52%] ${
                     jobStage === "arrived"
                       ? "bg-emerald-50 border-emerald-200"
                       : "bg-orange-50 border-orange-200"
                   }`}
                 >
                   <Text
-                    className={`text-[10px] font-bold uppercase tracking-wider ${
+                    className={`text-[10px] font-bold uppercase ${
                       jobStage === "arrived" ? "text-emerald-700" : "text-[#EA5410]"
                     }`}
+                    numberOfLines={1}
                   >
                     {jobStage === "heading_to_store"
                       ? "Go to Store"
@@ -1620,352 +1604,55 @@ export default function MobileRiderMode() {
                 </View>
               </View>
 
-              {/* Full-screen delivery tracker + external navigation */}
-              <View className="mb-3 flex-row items-center gap-2">
-                <Pressable
-                  onPress={() => setShowFullTracker(true)}
-                  disabled={!activeJob.rawOrder}
-                  accessibilityRole="button"
-                  accessibilityLabel="View order"
-                  accessibilityHint="Opens the order details, status timeline, and delivery tracker"
-                  className={`flex-1 py-3 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer ${
-                    !activeJob.rawOrder ? "opacity-50" : ""
-                  }`}
-                >
-                  <Ionicons name="receipt-outline" size={16} color="#FB923C" />
-                  <Text className="flex-1 text-xs font-bold text-white" numberOfLines={1}>
-                    View Order
-                  </Text>
-                  <Ionicons name="chevron-forward" size={14} color="#FB923C" />
-                </Pressable>
-
-                <Pressable
-                  onPress={() => {
-                    const dest =
-                      activeJob.customerLat && activeJob.customerLng
-                        ? `${activeJob.customerLat},${activeJob.customerLng}`
-                        : encodeURIComponent(`${activeJob.dropoffArea}, Mati City`);
-                    void Linking.openURL(
-                      `https://www.google.com/maps/dir/?api=1&destination=${dest}`
-                    );
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open drop-off in external maps"
-                  className="py-3 px-3 rounded-xl items-center justify-center gap-1 bg-gray-100 active:bg-gray-200 cursor-pointer"
-                >
-                  <Ionicons name="open-outline" size={12} color="#374151" />
-                  <Text className="text-[11px] font-semibold text-gray-700">Maps</Text>
-                </Pressable>
-              </View>
-
-              {/* Pickup & Drop-off Details */}
-              <View className="gap-2.5 mb-3">
-                <View className="flex-row items-start gap-2.5">
-                  <View className="w-6 h-6 rounded-full bg-orange-50 border border-orange-200 items-center justify-center mt-0.5 shrink-0">
-                    <Ionicons name="storefront-outline" size={12} color="#EA5410" />
-                  </View>
-                  <View className="flex-1 min-w-0">
-                    <Text className="text-[11px] font-semibold text-gray-500">Pickup</Text>
-                    <Text className="text-xs font-bold text-gray-900">{activeJob.restaurant}</Text>
-                    <Text className="text-[11px] text-gray-500">{activeJob.pickupArea}</Text>
-                  </View>
-                </View>
-
-                <View className="flex-row items-start gap-2.5">
-                  <View className="w-6 h-6 rounded-full bg-gray-100 border border-gray-200 items-center justify-center mt-0.5 shrink-0">
-                    <Ionicons name="location-outline" size={12} color="#374151" />
-                  </View>
-                  <View className="flex-1 min-w-0">
-                    <Text className="text-[11px] font-semibold text-gray-500">Drop-off</Text>
-                    <Text className="text-xs font-bold text-gray-900">
-                      {activeJob.customerName}
-                    </Text>
-                    <Text className="text-[11px] text-gray-500">{activeJob.dropoffArea}</Text>
-                  </View>
-                </View>
-              </View>
-
-              {/* COD Amount Row */}
-              <View className="bg-gray-50 p-3 rounded-xl border border-gray-200 mb-3 flex-row justify-between items-center">
-                <View>
-                  <Text className="text-xs font-bold text-gray-900">Collect COD Cash</Text>
-                  <Text className="text-[11px] text-gray-500">Collect full amount at handoff</Text>
-                </View>
-                <Text className="text-base font-black text-[#EA5410] tabular-nums">
-                  {activeJob.codAmount}
+              <View className="flex-row justify-between items-center gap-2">
+                <Text className="text-[11px] text-gray-500 font-medium">Store</Text>
+                <Text className="text-xs text-gray-800 font-semibold flex-1 text-right" numberOfLines={1}>
+                  {activeJob.restaurant}
                 </Text>
               </View>
-
-              {/* Stage Actions */}
-              <View className="gap-2">
-                {jobStage === "heading_to_store" && (
-                  <>
-                    {activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing" ? (
-                      <View className="bg-orange-50 border border-orange-200 p-3 rounded-xl flex-row items-center gap-2">
-                        <Ionicons name="restaurant-outline" size={15} color="#EA5410" />
-                        <Text className="text-xs font-semibold text-gray-800 flex-1">
-                          {activeJob.orderStatus === "preparing"
-                            ? "Kitchen is cooking. Wait for Ready before pickup."
-                            : "Order accepted. Head to store while kitchen prepares."}
-                        </Text>
-                      </View>
-                    ) : null}
-
-                    <Pressable
-                      disabled={
-                        activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing"
-                      }
-                      onPress={async () => {
-                        if (activeJob.rawOrderId && activeJob.orderStatus === "ready_for_pickup") {
-                          try {
-                            await riderConfirmPickup(activeJob.rawOrderId);
-                          } catch (err: any) {
-                            showError(
-                              "Not Ready Yet",
-                              err?.message || "Wait for the store to mark this order ready."
-                            );
-                            return;
-                          }
-                        }
-                        setJobStage("picked_up");
-                        showSuccess("Pickup Confirmed", `Deliver to ${activeJob.customerName}.`);
-                        void loadRiderJobs();
-                      }}
-                      className={`w-full py-3 rounded-xl items-center flex-row justify-center gap-1.5 ${
-                        activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing"
-                          ? "bg-gray-200"
-                          : "bg-[#EA5410] active:bg-[#D04508] cursor-pointer"
-                      }`}
-                    >
-                      <Ionicons
-                        name="bag-check-outline"
-                        size={15}
-                        color={
-                          activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing"
-                            ? "#6B7280"
-                            : "#FFFFFF"
-                        }
-                      />
-                      <Text
-                        className={`text-xs font-bold ${
-                          activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing"
-                            ? "text-gray-500"
-                            : "text-white"
-                        }`}
-                      >
-                        {activeJob.orderStatus === "accepted" || activeJob.orderStatus === "preparing"
-                          ? "Waiting for Store Ready"
-                          : "Confirm Pickup"}
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      onPress={handleReleaseJob}
-                      className="w-full py-2.5 bg-white active:bg-red-50 rounded-xl items-center flex-row justify-center gap-1.5 border border-red-200 cursor-pointer"
-                    >
-                      <Ionicons name="close-circle-outline" size={15} color="#DC2626" />
-                      <Text className="text-xs font-bold text-red-700">Release Order</Text>
-                    </Pressable>
-                  </>
-                )}
-
-                {jobStage === "picked_up" && (
-                  <Pressable
-                    onPress={() => {
-                      setJobStage("arrived");
-                      setArrivedAtTimestamp(Date.now());
-                      setWaitRemainingSeconds(300);
-                      setContactAttemptedAt(null);
-                      setNoShowReason("no_response");
-                      showSuccess("Arrived", "Collect cash and verify the 4-digit PIN.");
-                    }}
-                    className="w-full py-3 bg-[#EA5410] active:bg-[#D04508] rounded-xl items-center flex-row justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Ionicons name="location-outline" size={15} color="#FFFFFF" />
-                    <Text className="text-xs font-bold text-white">Mark Arrived</Text>
-                  </Pressable>
-                )}
-
-                {jobStage === "arrived" && (
-                  <>
-                    <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl">
-                      <View className="flex-row justify-between items-center mb-1">
-                        <View className="flex-row items-center gap-1.5">
-                          <Ionicons name="time-outline" size={14} color="#EA5410" />
-                          <Text className="text-xs font-bold text-gray-800">Wait Timer</Text>
-                        </View>
-                        <Text
-                          className={`text-xs font-bold ${
-                            waitRemainingSeconds > 0 ? "text-[#EA5410]" : "text-emerald-700"
-                          }`}
-                        >
-                          {waitRemainingSeconds > 0
-                            ? `${formatTimer(waitRemainingSeconds)} left`
-                            : "5 min complete"}
-                        </Text>
-                      </View>
-                      <Text className="text-[11px] text-gray-500">
-                        {!hasAttemptedContact
-                          ? "Call or message the customer first."
-                          : waitRemainingSeconds > 0
-                          ? "Wait 5 minutes before reporting a no-show."
-                          : !hasContactAttemptedAfterWait
-                          ? "Contact attempt must occur at or after 5 minutes. Try calling or messaging again."
-                          : "No-show report is now unlocked."}
-                      </Text>
-                    </View>
-
-                    <Pressable
-                      onPress={() => setShowHandshakeModal(true)}
-                      className="w-full py-3 bg-emerald-600 active:bg-emerald-700 rounded-xl items-center flex-row justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Ionicons name="lock-closed-outline" size={15} color="#FFFFFF" />
-                      <Text className="text-xs font-bold text-white">Verify PIN and Complete</Text>
-                    </Pressable>
-
-                    <View className="gap-1.5">
-                      <Text className="text-xs font-bold text-gray-800">No-show reason</Text>
-                      <View className="flex-row flex-wrap gap-1.5">
-                        {NO_SHOW_REASONS.map((reason) => {
-                          const selected = noShowReason === reason.key;
-                          return (
-                            <Pressable
-                              key={reason.key}
-                              onPress={() => setNoShowReason(reason.key)}
-                              accessibilityRole="button"
-                              accessibilityState={{ selected }}
-                              className={`px-2.5 py-1.5 rounded-lg border ${
-                                selected ? "bg-red-50 border-red-300" : "bg-white border-gray-200 active:bg-gray-50"
-                              } cursor-pointer`}
-                            >
-                              <Text className={`text-[11px] font-semibold ${selected ? "text-red-700" : "text-gray-700"}`}>
-                                {reason.label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-
-                    <Pressable
-                      onPress={handleReportCustomerNoShow}
-                      disabled={!canReportNoShow}
-                      className={`w-full py-2.5 rounded-xl items-center flex-row justify-center gap-1.5 border ${
-                        !canReportNoShow
-                          ? "bg-gray-50 border-gray-200"
-                          : "bg-red-50 border-red-200 active:bg-red-100 cursor-pointer"
-                      }`}
-                    >
-                      <Ionicons
-                        name="alert-circle-outline"
-                        size={15}
-                        color={!canReportNoShow ? "#9CA3AF" : "#DC2626"}
-                      />
-                      <Text className={`text-xs font-bold ${!canReportNoShow ? "text-gray-400" : "text-red-700"}`}>
-                        {reportingNoShow
-                          ? "Checking GPS..."
-                          : waitRemainingSeconds > 0
-                          ? `Report No-Show (${formatTimer(waitRemainingSeconds)})`
-                          : !hasContactAttemptedAfterWait
-                          ? "Contact Customer First"
-                          : "Report No-Show"}
-                      </Text>
-                    </Pressable>
-                  </>
-                )}
-
-                {/* Incoming Customer Quick Dispatch Message */}
-                {latestCustomerMessage ? (
-                  <View className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl flex-row items-start gap-2.5">
-                    <Ionicons name="chatbubble-ellipses-outline" size={15} color="#059669" />
-                    <View className="flex-1 min-w-0">
-                      <View className="flex-row justify-between items-center gap-2 mb-0.5">
-                        <Text className="text-[11px] font-bold text-emerald-800" numberOfLines={1}>
-                          {latestCustomerMessage.senderName}
-                        </Text>
-                        <Text className="text-[10px] text-emerald-700 shrink-0">
-                          {latestCustomerMessage.timestamp}
-                        </Text>
-                      </View>
-                      <Text className="text-xs font-medium text-emerald-950">
-                        "{latestCustomerMessage.message}"
-                      </Text>
-                    </View>
-                  </View>
-                ) : null}
-
-                {/* Quick Updates (1-Tap, Zero Emojis) */}
-                <View className="bg-gray-50 p-3 rounded-xl border border-gray-200">
-                  <Text className="text-xs font-bold text-gray-900 mb-2">Quick Updates</Text>
-                  <View className="flex-row flex-wrap gap-1.5">
-                    {BISAYA_RIDER_DISPATCH_CHIPS.map((chip) => (
-                      <Pressable
-                        key={chip}
-                        disabled={activeJob.orderStatus !== "out_for_delivery"}
-                        onPress={async () => {
-                          if (!activeJob?.rawOrderId || activeJob.orderStatus !== "out_for_delivery") return;
-                          try {
-                            await sendQuickDispatchMessage({
-                              orderId: activeJob.rawOrderId,
-                              orderNumber: activeJob.orderNumber,
-                              senderId: identity.id,
-                              senderName: identity.profile?.display_name || "Rider",
-                              senderRole: "rider",
-                              recipientId: activeJob.customerId,
-                              message: chip,
-                            });
-                            markContactAttempted();
-                            showSuccess("Update Sent", chip);
-                          } catch (e: any) {
-                            showError("Send Failed", e?.message || "Could not send update.");
-                          }
-                        }}
-                        className={`bg-white border border-gray-200 px-2.5 py-1.5 rounded-lg ${
-                          activeJob.orderStatus === "out_for_delivery"
-                            ? "active:bg-orange-50 cursor-pointer"
-                            : "opacity-50"
-                        }`}
-                      >
-                        <Text className="text-[11px] font-semibold text-gray-700">{chip}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-
-                {/* Call Customer / Call Store */}
-                <View className="flex-row gap-2">
-                  {activeJob.customerPhone ? (
-                    <Pressable
-                      onPress={async () => {
-                        const opened = await callPhoneNumber(activeJob.customerPhone, activeJob.customerName);
-                        if (opened) markContactAttempted();
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Call ${activeJob.customerName}`}
-                      className="flex-1 py-2.5 bg-white active:bg-gray-50 rounded-xl items-center flex-row justify-center gap-1.5 border border-gray-200 cursor-pointer"
-                    >
-                      <Ionicons name="call-outline" size={14} color="#374151" />
-                      <Text className="text-xs font-bold text-gray-800" numberOfLines={1}>
-                        Call Customer
-                      </Text>
-                    </Pressable>
-                  ) : null}
-
-                  {activeJob.storePhone ? (
-                    <Pressable
-                      onPress={() => callPhoneNumber(activeJob.storePhone!, activeJob.restaurant)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Call ${activeJob.restaurant}`}
-                      className="flex-1 py-2.5 bg-white active:bg-gray-50 rounded-xl items-center flex-row justify-center gap-1.5 border border-gray-200 cursor-pointer"
-                    >
-                      <Ionicons name="storefront-outline" size={14} color="#374151" />
-                      <Text className="text-xs font-bold text-gray-800" numberOfLines={1}>
-                        Call Store
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
+              <View className="flex-row justify-between items-center gap-2">
+                <Text className="text-[11px] text-gray-500 font-medium">Customer</Text>
+                <Text className="text-xs text-gray-800 font-semibold flex-1 text-right" numberOfLines={1}>
+                  {activeJob.customerName}
+                </Text>
               </View>
+              <View className="flex-row justify-between items-center gap-2">
+                <Text className="text-[11px] text-gray-500 font-medium">Fee</Text>
+                <Text className="text-xs text-gray-800 font-semibold">{activeJob.deliveryFee}</Text>
+              </View>
+              <View className="flex-row justify-between items-center gap-2">
+                <Text className="text-[11px] text-gray-500 font-medium">COD</Text>
+                <Text className="font-black text-[#EA5410] text-base">{activeJob.codAmount}</Text>
+              </View>
+
+              <Pressable
+                onPress={() => setShowFullTracker(true)}
+                disabled={!activeJob.rawOrder}
+                accessibilityRole="button"
+                accessibilityLabel="View order"
+                accessibilityHint="Opens the order details, status timeline, and delivery tracker"
+                className={`w-full py-3 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer mt-1 ${
+                  !activeJob.rawOrder ? "opacity-50" : ""
+                }`}
+              >
+                <Ionicons name="receipt-outline" size={16} color="#FB923C" />
+                <Text className="flex-1 text-xs font-bold text-white" numberOfLines={1}>
+                  View Order
+                </Text>
+                <Ionicons name="chevron-forward" size={14} color="#FB923C" />
+              </Pressable>
+
+              {activeJob.storePhone ? (
+                <Pressable
+                  onPress={() => callPhoneNumber(activeJob.storePhone!, activeJob.restaurant)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Call ${activeJob.restaurant}`}
+                  className="w-full py-2.5 px-3 bg-gray-100 active:bg-gray-200 rounded-xl flex-row items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Ionicons name="storefront-outline" size={12} color="#374151" />
+                  <Text className="text-[11px] font-semibold text-gray-700">Call Store</Text>
+                </Pressable>
+              ) : null}
             </View>
           )}
 
@@ -2022,10 +1709,10 @@ export default function MobileRiderMode() {
                   {displayedQueueJobs.map((job) => (
                     <View
                       key={String(job.id)}
-                      className="bg-gray-50/70 p-3.5 rounded-xl border border-gray-200"
+                      className="bg-white p-3.5 rounded-xl border border-gray-200 gap-2.5"
                     >
                       {job.isRebroadcast ? (
-                        <View className="mb-2 bg-orange-50 border border-orange-200 px-2.5 py-1 rounded-lg flex-row items-center gap-1.5 self-start">
+                        <View className="bg-orange-50 border border-orange-200 px-2.5 py-1 rounded-lg flex-row items-center gap-1.5 self-start">
                           <Ionicons name="flash-outline" size={12} color="#EA5410" />
                           <Text className="text-[10px] font-bold text-[#EA5410]">
                             Urgent Re-broadcast
@@ -2033,57 +1720,57 @@ export default function MobileRiderMode() {
                         </View>
                       ) : null}
 
-                      <View className="flex-row justify-between items-start gap-2 pb-2 border-b border-gray-200/70 mb-2">
+                      <View className="flex-row items-start justify-between gap-2 border-b border-gray-100 pb-2.5">
                         <View className="flex-1 min-w-0">
-                          <View className="flex-row items-center gap-1.5 flex-wrap">
-                            <Text className="text-sm font-black text-gray-900">#{job.id}</Text>
-                            <View className="bg-white border border-orange-200 px-2 py-0.5 rounded-md">
-                              <Text className="text-[11px] font-bold text-[#EA5410]">
-                                Fee {job.deliveryFee}
-                              </Text>
-                            </View>
-                            <View className="px-2 py-0.5 rounded-md border bg-orange-50 border-orange-200 shrink-0">
-                              <Text className="text-[10px] font-bold uppercase tracking-wider text-[#EA5410]">
-                                {job.orderStatus === "ready_for_pickup"
-                                  ? "Ready"
-                                  : job.orderStatus === "preparing"
-                                  ? "Preparing"
-                                  : "Accepted"}
-                              </Text>
-                            </View>
-                          </View>
-                          <Text className="text-xs font-semibold text-gray-600 mt-0.5" numberOfLines={1}>
-                            {job.restaurant}
+                          <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                            Order ID
+                          </Text>
+                          <Text className="font-black text-gray-900 text-sm mt-0.5" numberOfLines={1}>
+                            #{job.id}
                           </Text>
                         </View>
-
-                        <View className="items-end shrink-0">
-                          <Text className="text-xs font-bold text-gray-900">{job.distance}</Text>
-                          <Text className="text-[11px] text-gray-500">
-                            {job.estTime} · {job.ageLabel}
+                        <View className="border bg-orange-50 border-orange-200 px-2 py-0.5 rounded-md shrink-0 max-w-[52%]">
+                          <Text className="text-[10px] font-bold uppercase text-[#EA5410]" numberOfLines={1}>
+                            {job.orderStatus === "ready_for_pickup"
+                              ? "Ready"
+                              : job.orderStatus === "preparing"
+                              ? "Preparing"
+                              : "Accepted"}
                           </Text>
                         </View>
                       </View>
 
-                      <View className="gap-1.5 mb-3">
-                        <View className="flex-row items-start gap-1.5">
-                          <Ionicons name="storefront-outline" size={13} color="#6B7280" />
-                          <Text className="text-xs text-gray-700 flex-1" numberOfLines={1}>
-                            Pickup: {job.pickupArea}
-                          </Text>
-                        </View>
-                        <View className="flex-row items-start gap-1.5">
-                          <Ionicons name="location-outline" size={13} color="#6B7280" />
-                          <Text className="text-xs text-gray-700 flex-1" numberOfLines={1}>
-                            Drop-off: {job.dropoffArea}
-                          </Text>
-                        </View>
-                        <View className="flex-row items-center gap-1.5">
-                          <Ionicons name="cash-outline" size={13} color="#EA5410" />
-                          <Text className="text-xs font-semibold text-gray-900">
-                            COD: {job.codAmount}
-                          </Text>
-                        </View>
+                      <View className="flex-row justify-between items-center gap-2">
+                        <Text className="text-[11px] text-gray-500 font-medium">Store</Text>
+                        <Text className="text-xs text-gray-800 font-semibold flex-1 text-right" numberOfLines={1}>
+                          {job.restaurant}
+                        </Text>
+                      </View>
+                      <View className="flex-row justify-between items-center gap-2">
+                        <Text className="text-[11px] text-gray-500 font-medium">Pickup</Text>
+                        <Text className="text-xs text-gray-800 font-semibold flex-1 text-right" numberOfLines={1}>
+                          {job.pickupArea}
+                        </Text>
+                      </View>
+                      <View className="flex-row justify-between items-center gap-2">
+                        <Text className="text-[11px] text-gray-500 font-medium">Drop-off</Text>
+                        <Text className="text-xs text-gray-800 font-semibold flex-1 text-right" numberOfLines={1}>
+                          {job.dropoffArea}
+                        </Text>
+                      </View>
+                      <View className="flex-row justify-between items-center gap-2">
+                        <Text className="text-[11px] text-gray-500 font-medium">Fee</Text>
+                        <Text className="text-xs text-gray-800 font-semibold">{job.deliveryFee}</Text>
+                      </View>
+                      <View className="flex-row justify-between items-center gap-2">
+                        <Text className="text-[11px] text-gray-500 font-medium">COD</Text>
+                        <Text className="font-black text-[#EA5410] text-base">{job.codAmount}</Text>
+                      </View>
+                      <View className="flex-row justify-between items-center gap-2">
+                        <Text className="text-[11px] text-gray-500 font-medium">Route</Text>
+                        <Text className="text-xs text-gray-800 font-semibold flex-1 text-right" numberOfLines={1}>
+                          {job.distance} · {job.estTime} · {job.ageLabel}
+                        </Text>
                       </View>
 
                       <Pressable
@@ -2094,10 +1781,15 @@ export default function MobileRiderMode() {
                         accessibilityRole="button"
                         accessibilityLabel={`Check store to customer route for order ${job.id}`}
                         accessibilityHint="Shows road route, distance, and ETA before accepting"
-                        className="w-full py-2.5 mb-2 rounded-xl items-center flex-row justify-center gap-1.5 border border-gray-200 bg-gray-50 active:bg-gray-100 cursor-pointer"
+                        className={`w-full py-3 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer ${
+                          !job.rawOrder ? "opacity-50" : ""
+                        }`}
                       >
-                        <Ionicons name="navigate-outline" size={14} color="#EA5410" />
-                        <Text className="font-bold text-xs text-gray-800">Check Route</Text>
+                        <Ionicons name="navigate" size={16} color="#FB923C" />
+                        <Text className="flex-1 text-xs font-bold text-white" numberOfLines={1}>
+                          Check Route
+                        </Text>
+                        <Ionicons name="chevron-forward" size={14} color="#FB923C" />
                       </Pressable>
 
                       <Pressable
@@ -2302,7 +1994,7 @@ export default function MobileRiderMode() {
           }
         >
           {/* Today's Net Earnings Summary */}
-          <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-3">
+          <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-5">
             <View className="flex-row items-start justify-between gap-2 mb-3">
               <View>
                 <Text className="text-xs font-semibold text-gray-500">Today's Net Earnings</Text>
@@ -2350,7 +2042,7 @@ export default function MobileRiderMode() {
           </View>
 
           {/* Shift History & Take-Home Pay (Anchored Dropdown + Fixed Scrollable Container) */}
-          <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-3">
+          <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-5">
             <View className="flex-row items-center justify-between gap-2 pb-3 border-b border-gray-100 mb-3">
               <Text className="text-sm font-bold text-gray-900 flex-1" numberOfLines={1}>
                 Earnings History
@@ -2363,7 +2055,7 @@ export default function MobileRiderMode() {
               />
             </View>
 
-            <View className="flex-row gap-2 mb-3">
+            <View className="flex-row gap-2 mb-4">
               <View className="flex-1 bg-gray-50 border border-gray-200 p-2.5 rounded-xl">
                 <Text className="text-[10px] font-semibold text-gray-500">Take-Home Fees</Text>
                 <Text className="text-sm font-black text-emerald-700 mt-0.5 tabular-nums">
@@ -2379,25 +2071,37 @@ export default function MobileRiderMode() {
               </View>
 
               <View className="flex-1 bg-gray-50 border border-gray-200 p-2.5 rounded-xl">
-                <Text className="text-[10px] font-semibold text-gray-500">Gross cash</Text>
+                <Text className="text-[10px] font-semibold text-gray-500">Cash collected</Text>
                 <Text className="text-sm font-black text-gray-900 mt-0.5 tabular-nums">
                   ₱{shiftAnalytics.cashTurnover.toFixed(0)}
                 </Text>
               </View>
             </View>
 
-            <View className="px-3 py-2 bg-gray-50 rounded-xl border border-gray-200 flex-row justify-between items-center mb-3">
-              <Text className="text-[11px] text-gray-600">
-                Food Cash Remitted:{" "}
-                <Text className="font-bold text-emerald-700">
-                  ₱{shiftAnalytics.remittedFoodCash.toFixed(2)}
-                </Text>
+            <View className="px-3 py-2.5 bg-gray-50 rounded-xl border border-gray-200 mb-4 gap-1">
+              <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                Food cash for stores ·{" "}
+                {SHIFT_PERIOD_OPTIONS.find((o) => o.value === shiftTimeRange)?.label || "Today"}
               </Text>
-              {shiftAnalytics.pendingFoodCash > 0 ? (
-                <Text className="text-[11px] font-bold text-[#EA5410]">
-                  Due ₱{shiftAnalytics.pendingFoodCash.toFixed(2)}
+              <View className="flex-row justify-between items-center">
+                <Text className="text-[11px] text-gray-600">
+                  Already remitted:{" "}
+                  <Text className="font-bold text-emerald-700">
+                    ₱{shiftAnalytics.remittedFoodCash.toFixed(2)}
+                  </Text>
                 </Text>
-              ) : null}
+                {shiftAnalytics.pendingFoodCash > 0 ? (
+                  <Text className="text-[11px] font-bold text-[#EA5410]">
+                    Still due ₱{shiftAnalytics.pendingFoodCash.toFixed(2)}
+                  </Text>
+                ) : (
+                  <Text className="text-[11px] font-bold text-emerald-700">All settled</Text>
+                )}
+              </View>
+              <Text className="text-[10px] text-gray-500">
+                This is food money from customer orders. Give this money to the stores. Keep only
+                your delivery fees.
+              </Text>
             </View>
 
             <View style={{ height: 220 }}>

@@ -111,15 +111,11 @@ export function MerchantNotificationsModal({
                   Notifications
                 </Text>
                 {unreadCount > 0 ? (
-                  <View className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200/80 shrink-0">
-                    <Text className="text-[10px] font-bold text-[#EA5410]">
-                      {unreadCount} unread
-                    </Text>
-                  </View>
+                  <Text className="text-[11px] font-bold text-[#EA5410] shrink-0">
+                    {unreadCount} unread
+                  </Text>
                 ) : (
-                  <View className="px-2 py-0.5 rounded-full bg-gray-100 shrink-0">
-                    <Text className="text-[10px] font-semibold text-gray-500">All read</Text>
-                  </View>
+                  <Text className="text-[11px] font-semibold text-gray-500 shrink-0">All read</Text>
                 )}
               </View>
             </View>
@@ -170,7 +166,7 @@ export function MerchantNotificationsModal({
                   onPress={onMarkAllRead}
                   className="h-8 px-2.5 rounded-lg bg-orange-50 border border-orange-200 active:bg-orange-100 items-center justify-center cursor-pointer"
                 >
-                  <Text className="text-[11px] font-bold text-[#EA5410]">Mark all read</Text>
+                  <Text className="text-[11px] font-bold text-[#EA5410]">Mark all as read</Text>
                 </Pressable>
               ) : null}
             </View>
