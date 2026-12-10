@@ -2,11 +2,19 @@
 MATI FOODFINDER (MFF) - STRUCTURE AND ARCHITECTURE BRIEF
 Repository: https://github.com/Lamzeez/MFF_2
 Snapshot analyzed: 2026-12-08, commit 3f408de ("UI Improvements & Discounts
-Logic Improvements"). The repo is active; re-check source before relying on
-details.
+Logic Improvements"), UPDATED 2026-12-10 through commit 649303b
+("Last full smooth operation"). The repo is active; re-check source before
+relying on details. Local main is 19 commits ahead of origin/main at this
+writing — push before treating origin as a backup.
 Purpose of this document: give another model or engineer enough context to
 understand the product, code layout, data model, business rules, and end-to-end
 flows before making changes. It is a map, not a full specification.
+Revision note (2026-12-10): sections covering COD/no-show policy, saved
+addresses, Moderation scopes, RPC hardening, reservations capacity, reviews,
+and quality gates were updated after a full system health audit + remediation
+(Phase 120; see Errors_And_Fix_Plan.txt and progress.md Phase 120). The
+no-show compensation/dispute system in Reports_And_Suspensions.txt is
+PLANNED, not implemented — see sections 7.4/7.11/8.10 and caveat 14.
 
 ================================================================================
 1. WHAT THE PROJECT IS
@@ -61,7 +69,10 @@ Terminology used in the codebase:
                             online via heartbeat, claims delivery jobs, handles
                             COD/PIN/POD, remittances.
   5. System administrator - platform role "admin"; web-only in strict mode;
-                            approvals, moderation, users, metrics, remittances.
+                            approvals, moderation (see 7.11: community
+                            reports, rider cash/remittance reports, and
+                            COD/No-Show reviews in one Moderation page),
+                            users, metrics, remittances.
 
 2.2 How roles are actually derived (important)
   There is no single "role" column on profiles. Authorization inputs are:
@@ -92,6 +103,14 @@ Terminology used in the codebase:
   unconfirmed, suspended, or wrong-scope (ScopeMismatchError).
   AuthContext.tsx is a thin wrapper adding CartProvider and a customer-scoped
   useAuth hook.
+  Since 2026-12-08: app/login.tsx is the CENTRAL role-aware sign-in (one
+  email/password entry; credentials are verified on a non-persisted probe
+  client, portal resolved from get_my_application_roles() with precedence
+  admin > merchant > rider > exclusive customer, then the scoped sign-in
+  runs). Legacy per-role login routes remain routable for compatibility but
+  are no longer the primary entry points; welcome/landing exposes a single
+  Sign In. Rider-scope sessions for applicants without the rider role land
+  on the application status timeline (rider-verification) instead of dispatch.
 
 2.4 Platform guards (UX/device policy, not authorization)
   lib/platform-policy.ts defines optional strict device boundaries, enabled by:
@@ -146,14 +165,21 @@ Payments / messaging / infra
   - Android package: com.matifoodfinder.app
   - Env: only public Supabase URL + publishable key in the client bundle
     (.env.example). Service-role/PayMongo secrets belong to server-side
-    functions.
+    functions. Locally the working file is .env.local (there is no .env);
+    `npm run db:types:check` additionally needs SUPABASE_PROJECT_ID set
+    (project ref parsed from the .env.local URL) — without it the script
+    fails on environment grounds, not code grounds.
+  - @types/react ~19.2.2 and @types/react-dom ~19.2 (dev-only; the 19.3
+    types line peer-conflicts with @types/react 19.2 — stay on 19.2).
 
-Quality tooling
-  - npm run typecheck (tsc --noEmit)
-  - npm test (node:test via tsx; tests/foundation/*.test.ts)
-  - npm run check (typecheck + tests)
+Quality tooling (verified 2026-12-10, see section 10 for full results)
+  - npm run typecheck (tsc --noEmit) — currently CLEAN (exit 0)
+  - npm test (node:test via tsx; tests/foundation/*.test.ts, 36 files)
+  - npm run check (typecheck + tests) — currently EXIT 0 (209/209 tests)
   - npm run check:client-bundle (client bundle resolution probe)
-  - npx expo export --platform all (production bundle sanity check)
+  - npx expo export --platform all --max-workers 2 (production bundle check)
+  - npm run db:types:check (generated types vs APPLIED remote schema)
+  - npx supabase migration list --linked / db advisors --linked (read-only)
   - scripts/ for DB type generation and bundle verification
   - Docker-dependent db:start/db:lint/db:test scripts exist but are deprecated
     by AGENTS.md and skipped.
@@ -162,12 +188,14 @@ Quality tooling
 4. REPOSITORY MAP
 ================================================================================
 
-app/                     Expo Router routes and layouts (38 files)
+app/                     Expo Router routes and layouts
   _layout.tsx            Root providers: AuthProvider (Session + Cart),
                          PromptProvider, OfflineBanner, SessionGuardAndTimer,
                          global CSS, crypto polyfill, error boundary
   index.tsx              Web landing + native welcome/auto-resume router
   welcome.tsx            Welcome/onboarding route
+  login.tsx              Central role-aware sign-in (probe client + portal
+                         resolution; forgot-password/OTP flows)
   (mobile)/              Native-oriented experiences
     _layout.tsx
     index.tsx
@@ -184,8 +212,13 @@ app/                     Expo Router routes and layouts (38 files)
     auth/                store-login, store-register, verification
     dashboard/           Merchant dashboard: overview, menu, revenue, billing,
                          profile, community (+ guarded layout)
-    system-admin/        Admin dashboard: overview, approvals (list + detail),
-                         users, moderation, metrics (+ gated layout)
+    system-admin/        Admin dashboard: overview, approvals (list + detail
+                         for stores and riders), users,
+                         moderation (ONE page, 3 scopes: community reports,
+                         rider cash/remittance reports, COD/No-Show reviews
+                         incl. reinstatement requests; deep-link
+                         ?scope=remittance|cod), metrics (+ gated layout).
+                         There is no standalone cod-reviews route anymore.
 components/              Reusable presentational/feature UI (47 files)
   admin/, auth/, cart/, checkout/, community/, map/, merchant/,
   notifications/, orders/, portal/, qr/, reservation/, restaurant/,
@@ -193,22 +226,30 @@ components/              Reusable presentational/feature UI (47 files)
 context/                 AuthContext, SessionContext, CartContext,
                          PromptContext, PrototypeDataContext
 hooks/                   useNetworkStatus
-lib/                     Cross-cutting utilities and clients (40 files)
-services/                Backend/API domain services (18 files)
+lib/                     Cross-cutting utilities and clients (incl.
+                         cod-policy.ts, saved-addresses.ts device cache)
+services/                Backend/API domain services (20 files, incl.
+                         addresses.ts for server-side saved addresses)
 types/                   Domain and DB types (database.ts, auth.ts, order.ts,
                          restaurant.ts, ...)
 supabase/
-  migrations/            78 SQL migrations (schema, RLS, RPCs, seeds)
+  migrations/            77 SQL migrations (schema, RLS, RPCs, seeds);
+                         ALL applied on the hosted project (verified
+                         2026-12-10, latest 20261210000300 RPC hardening)
   functions/             paymongo-checkout, send-application-status-email
   config/                Supabase config
 mock/                    Prototype fixtures only (not production persistence)
 scripts/                 DB type generation, bundle checks, asset helpers
-tests/                   Foundation unit tests + one local auth integration test
+tests/                   Foundation unit tests (36 files, 209 tests) + one
+                         local auth integration test (Docker/local, skipped)
 docs/                    supabase-foundation.md, Terms, DFD/ERD artifacts
 assets/                  Brand/logo and images
 AGENTS.md                Mission, roles, state machine, security/quality rules
 goal.md                  Product north star, milestones, acceptance criteria
 progress.md              Durable project memory / phase history
+Errors_And_Fix_Plan.txt  2026-12-10 health audit results + executed fix plan
+Reports_And_Suspensions.txt  PLANNED (not implemented) no-show compensation,
+                         return-to-store, bilateral dispute & fault plan
 pages.txt                Route inventory + deployed base URL
 render.yaml              Render web deployment
 
@@ -238,6 +279,12 @@ thin; services own data access; RLS/RPCs are the security boundary.
   - PrototypeDataContext: transitional bridge for not-yet-migrated mock data;
     must not own auth. Most core domains now use Supabase services.
   - PromptContext: app-wide prompt/dialog plumbing.
+  - Saved addresses: server-side (services/addresses.ts over
+    public.user_addresses, per-user RLS rows). lib/saved-addresses.ts is now
+    only a device cache/fallback; profile and checkout are backend-first
+    with legacy-local fallback and a one-time upload of pre-existing local
+    addresses. (Before 2026-12-10 the list lived only in localStorage /
+    in-memory, which is why addresses vanished on native after restart.)
   - No global server-state library; services fetch and screens hold state.
   - Realtime channels (Supabase) are used for orders, reservations, community,
     stores/menu, admin dashboards; subscriptions are cleaned up on unmount.
@@ -247,12 +294,19 @@ thin; services own data access; RLS/RPCs are the security boundary.
     lifecycle, notifications, order tracking hooks.
   - app/(web)/dashboard/_layout.tsx: merchant gate, sidebar/nav, subscription
     summary, order/reservation badges, notifications, tab persistence.
-  - app/(web)/system-admin/_layout.tsx: SystemAdminGate + admin nav and pending
-    approvals badges.
+  - app/(web)/system-admin/_layout.tsx: SystemAdminGate + admin nav, pending
+    application badges, Moderation badge = pending COD reinstatement count
+    (planned to include no-show disputes), and a header bell whose items are
+    per-version application-history events plus pending COD reinstatement
+    requests (deep-linking to moderation?scope=cod).
   - Gating is convenience. A user who bypasses the UI still hits RLS.
 
 5.4 Realtime + notifications
-  - Supabase Realtime publications are extended by migrations.
+  - Supabase Realtime publications are extended by migrations. As of
+    2026-12-09 the publication also includes public.profiles,
+    public.store_application_history, and public.rider_application_history
+    (previously only stores was published, so admin bell updates required a
+    page reload — fixed by migration 20261208000800).
   - notifications table is the in-app inbox; services/notifications.ts inserts
     and reads, device-notifications.ts handles local scheduling/deep links.
   - remote_push_queue + expo push token columns exist. The repository contains
@@ -296,8 +350,13 @@ thin; services own data access; RLS/RPCs are the security boundary.
 6.2 Identity and access
   profiles
     id -> auth.users, display_name, contact_phone, account_status,
-    cod_strikes, cod_eligible, personalization/profile fields added by later
-    migrations (e.g., city/address/favorite dish/consent), timestamps.
+    cod_strikes, cod_eligible, cod_suspended_until (30-day COD-delivery
+    pause end; see 7.4), default_barangay + delivery_address (the single
+    default address mirrored from user_addresses), personalization/profile
+    fields added by later migrations (e.g., city/address/favorite dish/
+    consent), timestamps. Cod-standing columns are write-protected from
+    direct client updates by trigger (private.protect_cod_standing_columns);
+    only security-definer RPCs/admin may change them.
   private.platform_roles
     user_id + role ('admin' | 'rider'); private schema, accessed through
     security-definer helpers.
@@ -358,6 +417,14 @@ thin; services own data access; RLS/RPCs are the security boundary.
     QR/dine-in check-in records, status (active/completed), timestamps,
     coordinates/verification data, used for visit-based personalization and
     post-dine-in rating prompts.
+  user_addresses (added 2026-12-10, migration 20261210000200)
+    Per-user saved delivery addresses: user_id FK profiles, label, barangay,
+    landmark_description, icon (home|briefcase|water|location), is_default,
+    timestamps (private.touch_updated_at trigger). Partial unique index =
+    at most one default per user. Owner-only RLS (+ admin-all). Backfilled
+    one "Home" row per user from profiles.default_barangay/delivery_address.
+    This table REPLACED device-local storage as the address-book source of
+    truth; lib/saved-addresses.ts remains a device cache/fallback only.
 
 6.6 Community, promos, and platform ops
   community_posts
@@ -377,6 +444,17 @@ thin; services own data access; RLS/RPCs are the security boundary.
     service logic.
   store_application_history
     Snapshot/audit of merchant applications and admin decisions/revisions.
+  rider_application_history
+    Same versioned snapshot/audit pattern for courier applications
+    (submitted / revision_requested / resubmitted / approved / rejected /
+    suspended / reinstated); drives the System Admin bell's per-version
+    notifications and the rider status timeline.
+  cod_reinstatement_requests (added 2026-12-10)
+    Customer COD-restoration requests: customer_id, message (10-500 chars),
+    status (pending|approved|rejected), admin_note, resolved_by/at.
+    Partial unique index = one open request per customer; 7-day cooldown
+    after rejection enforced in request_cod_reinstatement RPC. Reviewed in
+    System Admin Moderation's COD scope (see 7.11); realtime-published.
   notifications
     user inbox rows (title, message, type, read state).
   remote_push_queue
@@ -389,9 +467,16 @@ thin; services own data access; RLS/RPCs are the security boundary.
   Orders/delivery:
     accept_delivery_job, claim_delivery_job, rider_confirm_pickup,
     switch_order_to_pickup, start_store_self_delivery,
-    complete_delivery_with_pin, merchant_rebroadcast_order,
-    report_customer_no_show / record_customer_no_show_strike,
-    upsert_rider_heartbeat, get_online_riders_summary,
+    complete_delivery_with_pin, merchant_rebroadcast_order (recreated
+    2026-12-10 WITH store-role/admin authorization — the original had none
+    and was anon-executable; the web client rebroadcasts via direct RLS
+    update), record_customer_no_show_strike (1st = warning only; 2nd+ sets
+    cod_eligible=false + cod_suspended_until=now()+30d and notifies),
+    get_my_cod_status (self-scoped; lazily auto-restores COD after pause
+    end with strikes reset to 1 = probation, notifies, and auto-approves
+    any pending reinstatement request), request_cod_reinstatement,
+    upsert_rider_heartbeat, get_online_riders_summary (intentional anon
+    grant: aggregate counts only),
     expire_stale_orders_and_reservations
   Catalog/merchant:
     set_store_open_status, merchant_submit_store_application,
@@ -412,9 +497,24 @@ thin; services own data access; RLS/RPCs are the security boundary.
     admin_set_store_archived, admin_set_store_membership,
     admin_request_store_revision, admin_list_store_applications,
     admin_list_rider_applications, admin_review_rider_application,
+    admin_request_rider_revision,
     admin_get_platform_metrics, admin_get_monthly_gmv,
     admin_get_discovery_channels, admin_list_remittance_reports,
     admin_resolve_remittance_report, admin_reset_customer_cod_strikes
+    (also clears cod_suspended_until and approves any pending request),
+    admin_list_cod_reinstatement_requests (latest 100, pending first),
+    admin_resolve_cod_reinstatement_request (approve clears strikes/pause;
+    both paths notify the customer)
+  Hardening (2026-12-10, migration 20261210000300): anon/PUBLIC EXECUTE
+  revoked on build_store_application_snapshot (exposed
+  verification_document_url), trigger-only log_store_decision_history /
+  log_rider_submission_history / enforce_store_gallery_limit,
+  rls_auto_enable, set_store_open_status (PUBLIC default removed; body
+  already checks membership), merchant_rebroadcast_order (see above).
+  get_store_rating_summary / get_rider_rating_summary now coalesce empty
+  averages to 0 (were 5.0) with search_path=''. Remaining intentional anon
+  RPCs: get_online_riders_summary, both rating summaries, and
+  get_store_reviews_with_authors / get_menu_item_reviews_with_authors.
 
 ================================================================================
 7. BUSINESS LOGIC, STATE MACHINES, AND INVARIANTS
@@ -460,9 +560,11 @@ thin; services own data access; RLS/RPCs are the security boundary.
       * delivery: at least one rider heartbeat online in last 15 minutes
         (if the heartbeat RPC is reachable)
   - Dine-in/pickup bypass delivery-only checks.
-  - If newer columns are missing on the remote schema, insert retries with a
-    compact fallback (promo/dropoff metadata folded into notes). This exists
-    because migrations and deployed DB can drift.
+  - Insert carries a defensive fallback (promo/dropoff metadata folded
+    into notes if newer columns are absent). As of 2026-12-10 there is NO
+    actual schema drift: all 77 local migrations are applied remotely and
+    generated types match the applied schema — the fallback is vestigial
+    defense, not a live workaround. Keep it harmless, don't extend it.
 
 7.3 Delivery pricing and timing
   - Base fee: PHP 35 for the first 2 km.
@@ -505,9 +607,34 @@ thin; services own data access; RLS/RPCs are the security boundary.
     - POD photo can be uploaded to Storage.
     - COD settlement groups orders by store; store confirms remittance;
       rider can submit remittance/discrepancy reports; admin resolves.
-    - Customer COD strikes: report_customer_no_show / record strike; at 2
-      strikes cod_eligible=false; checkout disables COD delivery and requires
-      self-pickup; admin can reset strikes.
+    - Customer COD strikes (REVISED 2026-12-10): the rider's verified
+      no-show report records a strike via record_customer_no_show_strike.
+      Strike 1 = warning only, COD stays active. Strike 2+ =
+      cod_eligible=false with cod_suspended_until = now()+30 days; checkout
+      blocks COD delivery (single clear error card) and forces Self-Pickup
+      (Dine-In/pickup unaffected). After the pause ends COD auto-restores
+      with strikes reset to 1 (probation — the next no-show pauses again).
+      Recovery: customer may submit ONE pending reinstatement request from
+      checkout (7-day cooldown after rejection); admin approves (strikes
+      cleared, COD back immediately) or rejects (pause continues) in
+      Moderation's COD scope — both outcomes notify the customer. Admin
+      manual reset clears strikes+pause and approves any pending request.
+      No-show reporting itself is hardened (Phase 119): real GPS only, must
+      be within 100 m of the order's verified customer lat/lng pinpoint
+      (no city-hall fallback; missing pinpoint blocks the report), a
+      successful call/chat contact attempt at/after the 5-minute wait,
+      assigned COD delivery rider only, order still out_for_delivery;
+      reason is one of no_response / no_one_at_drop_off / wrong_drop_off /
+      customer_refused; the order ends CANCELLED (no no_show status) with
+      an audit note appended (original notes preserved, 1000-char cap).
+      SERVER-Authoritative caveat stands: wait/contact/GPS are client-side
+      state, not yet server-atomic (see Reports_And_Suspensions.txt).
+    - No-show compensation / return-to-store / bilateral disputes are
+      PLANNED ONLY (Reports_And_Suspensions.txt; decisions locked
+      2026-12-10, not implemented): store-funded full delivery fee on
+      merchant-confirmed return, GPS+photo disposal proof, payable expiry
+      30d, account_faults ledger, tiered Support review. Today a no-show
+      pays the rider ₱0 and food disposition is untracked.
 
 7.5 Reservation rules
   - Default status pending; explicit merchant confirmation before "confirmed".
@@ -518,9 +645,14 @@ thin; services own data access; RLS/RPCs are the security boundary.
   - Customer may cancel pending anytime; confirmed only within 5 minutes of
     merchant confirmation (RLS).
   - Merchant can confirm, decline, complete, or mark no_show.
-  - table_capacity/reservations_enabled exist on stores; capacity is not
-    clearly enforced by a database constraint in the migrations reviewed, so
-    treat it as a UI/product guard unless verified.
+  - table_capacity/reservations_enabled exist on stores. Capacity IS now
+    enforced at creation: createReservation (services/reservations.ts)
+    counts confirmed reservations for the requested date and throws a
+    booking-guard error at/over capacity (fail-open if the count query
+    errors, like the neighboring guards); the sheet additionally blocks on
+    availableTables (capacity - today's confirmed, from catalog mapping).
+    Approval-side overbooking (merchant confirming pending requests past
+    capacity) remains a known limitation — no DB constraint enforces it.
   - Dates use ISO YYYY-MM-DD; display/timing logic uses Asia/Manila.
 
 7.6 Merchant subscription and billing
@@ -556,6 +688,12 @@ thin; services own data access; RLS/RPCs are the security boundary.
   - Store/rider summaries come from RPCs (get_store_rating_summary,
     get_rider_rating_summary, get_store_reviews_with_authors,
     get_menu_item_reviews_with_authors).
+  - Empty-rating semantics (decided 2026-12-10): ZERO reviews means average
+    0 and UIs show "No ratings yet" — never a fabricated 5.0. This applies
+    in computeRatingSummary/computeStoreDetailedRatingSummary, the catalog
+    mapper, and the DB rating-summary RPCs (coalesce changed 5.0 -> 0 in
+    migration 20261210000300). UIs guard on totalReviews > 0 before
+    rendering any average.
   - Post-delivery rating modal and dish rating modal drive the UX.
 
 7.8 Vouchers/discounts
@@ -601,10 +739,31 @@ thin; services own data access; RLS/RPCs are the security boundary.
     tracked in store_application_history.
   - Rider applications: admin reviews documents and approves/rejects/
     suspends; only verified/approved riders appear in active lists.
+    Courier review has parity with stores: Request Revision (quick
+    phrases), revision banner, versioned Application History timeline
+    (rider_application_history), rider self-service resubmission, and a
+    status stepper on the rider side. Requesting a courier revision
+    revokes the rider platform role until re-approval. Admin bell items are
+    per-history-version (never overwritten; resubmits re-flag unread) fed
+    by realtime on profiles + both history tables.
   - Users: list, suspend/activate, set platform role, delete.
   - Metrics: platform metrics, monthly GMV (last 9 months in Manila time),
     discovery channels, store metrics, remittance reports.
-  - Moderation: reported community posts -> hide/dismiss/resolve.
+  - Moderation (single page, app/(web)/system-admin/moderation.tsx, three
+    scopes with pending counts + resolved totals + AdminConfirmModal +
+    realtime for COD requests):
+      * Community Reports: post_reports -> hide/delete/dismiss.
+      * Rider Cash Reports: rider_remittance_reports -> suspend rider /
+        mark settled / dismiss (admin_notes supported).
+      * COD Reviews: cod_reinstatement_requests -> approve (restore COD,
+        clear strikes) / decline (pause continues), with Pending/History
+        sub-filter; the header bell's COD items deep-link to ?scope=cod.
+    NOTE: a planned rename merges No-Show compensation disputes into this
+    third scope ("No-Show & COD Reviews") with per-report detail pages and
+    bilateral findings — see Reports_And_Suspensions.txt. Not yet built:
+    today there are no per-report detail routes in Moderation; rulings
+    happen from list cards, and community/remittance resolutions send no
+    in-app notifications (COD reinstatement does).
 
 ================================================================================
 8. END-TO-END FLOWS
@@ -647,7 +806,9 @@ thin; services own data access; RLS/RPCs are the security boundary.
 8.4 Table reservation
   1. Customer opens reservation sheet on a store: date, time, party size,
      seating preference, notes.
-  2. createReservation applies store guards and inserts status=pending.
+  2. createReservation applies store guards (subscription offline,
+     reservations_enabled, closed-today, and confirmed-count capacity for
+     the date) and inserts status=pending.
   3. Merchant sees it in web/mobile reservations, confirms or declines.
   4. Customer sees confirmed/declined via realtime/notifications.
   5. Cancellation follows the 5-minute post-confirmation grace; pending rows
@@ -702,6 +863,31 @@ thin; services own data access; RLS/RPCs are the security boundary.
   4. Rider can submit a remittance report; merchant can view reports; admin
      lists and resolves (mark settled, suspend rider, dismiss).
 
+8.10 Customer no-show + COD recovery (current, implemented)
+  1. Rider arrives at the saved dropoff pinpoint, taps Mark Arrived
+     (5-minute countdown), then must successfully call or chat the customer
+     at/after minute 5.
+  2. Rider picks a reason, confirms; app re-checks live GPS <=100 m of the
+     order's customer lat/lng (blocks rather than guesses without a
+     pinpoint) and reports via reportCustomerNoShow: order -> cancelled
+     with audit note, strike RPC records the strike (1st = warning;
+     2nd+ = 30-day COD-delivery pause, self-pickup/dine-in unaffected).
+  3. Customer sees exactly one COD-paused card at checkout (pause date,
+     strike count, review form) — no duplicate errors; delivery tile shows
+     "COD paused" and routes to the review form.
+  4. Customer may send ONE pending reinstatement request (message
+     10-500 chars; 7-day cooldown after rejection). Admin rules in
+     Moderation > COD Reviews; approve restores COD immediately (strikes
+     cleared), reject keeps the pause — both notify the customer.
+  5. If the pause lapses first, COD auto-restores on next status read with
+     strikes reset to 1 (probation) and any pending request auto-approved.
+  PLANNED NEXT (Reports_And_Suspensions.txt, NOT implemented): store-funded
+  full-delivery-fee compensation on merchant-confirmed food return,
+  GPS+photo disposal proof, payable expiry (30d), bilateral Support
+  disputes in the renamed "No-Show & COD Reviews" scope, account_faults
+  ledger + suspension reviews, customer Dispute button. Today a no-show
+  still pays the rider ₱0 and food disposition is untracked.
+
 ================================================================================
 9. SECURITY AND AUTHORIZATION MODEL
 ================================================================================
@@ -742,22 +928,65 @@ online riders, voucher validation, order totals) are UX/business checks, not
 tamper-proof server validation. The direct order insert trusts client-computed
 prices/totals. See limitations.
 
+2026-12-10 hardening audit (supabase db advisors --linked, read-only):
+  97 WARN / 0 ERROR before, 86 WARN / 0 ERROR after migration
+  20261210000300. Broken down after hardening: 53 authenticated
+  security-definer RPCs (by design — bodies re-check role/store; do NOT
+  blanket-revoke EXECUTE or every RPC flow breaks), 15
+  multiple_permissive_policies + 12 auth_rls_initplan (performance only;
+  deferred — policy rewrites on the live project without staging), 5
+  intentional anon public reads (online-rider aggregate, rating summaries,
+  review-with-author lists), 1 leaked-password-protection=OFF (deliberate
+  owner decision; client-side password health checker remains). The one
+  real exposure found and fixed: merchant_rebroadcast_order was SECURITY
+  DEFINER with NO internal auth check and anon-executable; it now requires
+  store role/admin inside the function. build_store_application_snapshot
+  (leaks verification_document_url) and trigger-only helpers are revoked
+  from public/anon/authenticated (internal SECURITY DEFINER callers run in
+  owner context and are unaffected).
+
 ================================================================================
 10. QUALITY, TESTS, AND OPERATIONS
 ================================================================================
 
+  Verified state after the 2026-12-10 health audit + remediation
+  (Errors_And_Fix_Plan.txt; commits 97f51a0..d5a52b1, HEAD 649303b):
+  - `npm run check` (typecheck + tests): EXIT 0 — TypeScript clean,
+    tests 209/209 pass (36 files). BEFORE remediation it was tsc 10 errors
+    + 189/209 tests, failing at the typecheck step.
+  - `npm run check:client-bundle`: PASS (Android + iOS bundles).
+  - `npx expo export --platform all --max-workers 2`: PASS all platforms.
+  - `npm run db:types:check`: PASS — "Database types match the applied
+    schema" (requires SUPABASE_PROJECT_ID from the .env.local URL; without
+    it the script fails on environment grounds only).
+  - `supabase migration list --linked`: all 77 local = remote, latest
+    20261210000300. Zero version drift.
+  - `supabase db advisors --linked`: 86 WARN / 0 ERROR (see section 9).
   - Foundation tests cover: cart, geo/serviceability, lifecycle, COD
-    settlement, rider dispatch, role/session isolation, subscriptions/PayMongo,
-    vouchers, reviews, community ranking, responsive layout, platform policy,
-    storage, env/config, merchant ops, and remediation phases.
-  - `npm run check` is the normal pre-completion gate. `npm run
-    check:client-bundle` catches native/browser resolution issues.
-  - Migrations are the schema source of truth; types/database.ts is generated
-    but in this snapshot only contains a subset of tables, so treat migrations
-    as authoritative when in doubt.
-  - No local Docker; all DB work targets hosted Supabase. Apply migrations with
-    Supabase CLI or SQL editor.
+    settlement + recovery, rider dispatch, role/session isolation,
+    subscriptions/PayMongo, vouchers, reviews, community ranking,
+    responsive layout (SOURCE-STRING UI spec tests — they encode intended
+    design; updating them to match screens requires an owner ruling per
+    screen, see progress Phase 120), platform policy, storage, env/config,
+    merchant ops, and remediation phases.
+  - Migrations are the schema source of truth; types/database.ts is fully
+    regenerated from the applied remote schema (2026-12-10) — the old
+    "subset of tables" caveat no longer applies. Regenerate after every
+    migration push (npm run db:types with SUPABASE_PROJECT_ID set) and
+    confirm with db:types:check.
+  - No local Docker; all DB work targets hosted Supabase. Apply migrations
+    with Supabase CLI (`supabase db push --linked`, dry-run first).
+    Migrations are FORWARD-ONLY (no down/rollback command; never edit an
+    applied migration file). Revert paths: git-revert the client commit,
+    then a NEW forward drop-migration for additive schema; logical dumps
+    via `supabase db dump --linked` before each migration phase; PITR if
+    the project plan enables it. A repo clone alone does NOT back up DB
+    data, Auth, storage objects, or dashboard config/secrets.
   - Deployed web URL: https://mati-foodfinder.onrender.com (Render).
+  - Backups as of this writing: git history is the checkpoint system
+    (per-phase commits), but local main was 19 commits AHEAD of origin —
+    push regularly; off-repo DB dumps (outside git, they contain PII) are
+    the pre-migration ritual.
   - `progress.md` is project memory; read it plus `goal.md` and `AGENTS.md`
     before substantial work, and update progress after changes.
 
@@ -785,15 +1014,18 @@ prices/totals. See limitations.
      guards, but there is no exhaustive transition matrix in one place. Tests
      and services encode expected behavior; check them before adding states.
 
-  5. Migration/schema drift exists: createOrder has fallback inserts for
-     missing discount/voucher/dropoff columns, and confirm_subscription_payment
-     had multiple fix migrations. Ensure the remote DB has all migrations
-     before debugging "missing column" errors.
+  5. [RESOLVED 2026-12-10] Migration/schema drift: NONE currently — all 77
+     local migrations are applied remotely and generated types match the
+     applied schema (db:types:check passes with SUPABASE_PROJECT_ID set).
+     createOrder still carries a defensive fallback insert for missing
+     columns; treat it as vestigial, not as evidence of live drift. Keep the
+     ritual: dry-run -> push -> regen types -> advisors, per migration.
 
-  6. types/database.ts is incomplete relative to the migration set (only a
-     subset of tables in this snapshot). Services sometimes use `any` or
-     defensive fallbacks. Regenerate/align types when touching schema-bound
-     code.
+  6. [RESOLVED 2026-12-10] types/database.ts is COMPLETE and regenerated
+     from the applied remote schema (including user_addresses and the COD
+     recovery RPCs). Services still use occasional `any`/fallbacks around
+     RPC payloads; regenerate after every migration push and keep
+     db:types:check green.
 
   7. Canonical fallback vouchers in services/vouchers.ts can validate codes
      even if the DB is unavailable. This is useful for demos but is not a
@@ -806,8 +1038,11 @@ prices/totals. See limitations.
      the expire RPC.
 
   9. Some limits/policies are split between DB triggers/RPCs and client checks
-     (subscription menu/gallery limits, reservation table capacity). Verify
-     server enforcement before assuming it exists.
+     (subscription menu/gallery limits). Reservation capacity IS enforced
+     server-side at creation (confirmed-count guard in createReservation)
+     but NOT at merchant approval — a merchant can still confirm pending
+     requests past capacity. Verify enforcement per feature before assuming
+     it exists.
 
  10. Device/platform guards are optional and disabled by default. Do not rely
      on them for security; use RLS.
@@ -819,8 +1054,35 @@ prices/totals. See limitations.
  12. The map/ETA is an estimate (Haversine + multipliers), not real road
      routing. Do not present it as live traffic/navigation.
 
- 13. Repository snapshot was cloned shallow (depth 50) for analysis; check
-     `git log`/GitHub for newer commits before editing.
+ 13. Backup posture: git checkpoints per phase exist locally, but main was
+     19 commits ahead of origin/main at this writing — PUSH regularly. A
+     repo clone does not back up Supabase data/Auth/storage/config; take a
+     `supabase db dump --linked` (stored outside git) before migration
+     phases. Migrations are forward-only: revert client commits first,
+     then a new drop-migration for additive schema; never edit an applied
+     migration file.
+
+ 14. PLANNED, NOT IMPLEMENTED (Reports_And_Suspensions.txt, decisions
+     locked 2026-12-10): store-funded no-show trip compensation (full
+     delivery fee), return-to-store GPS check-in + sealed-photo disposal,
+     merchant standing food policy, payable expiry (30d), minimal
+     account_faults ledger + suspension reviews, bilateral findings on the
+     four Moderation report kinds with per-report detail pages, renamed
+     "No-Show & COD Reviews" scope, customer Dispute button. Until built:
+     a verified no-show pays the rider ₱0, food disposition is untracked,
+     and Moderation rulings happen from list cards (community/remittance
+     rulings notify nobody; COD reinstatement rulings do).
+
+ 15. UI consistency debt: ~1,680 hardcoded hex-color occurrences / 69
+     distinct colors across app+components .tsx (brand #EA5410 alone is
+     44%). No enforced token layer in practice — expect per-screen drift
+     until a screen-by-screen token migration (deferred, Phase 6 of
+     Errors_And_Fix_Plan.txt). Also avoid conflating the two same-named
+     helpers: lib/geo-serviceability isStoreCurrentlyOpen(hours) returns an
+     evaluation OBJECT; lib/map-filters isStoreCurrentlyOpen(bool, hours?,
+     date?) returns a BOOLEAN. Check imports before calling.
+     Leaked-password protection remains DISABLED by owner decision (the
+     client-side password health checker at registration is the control).
 
 ================================================================================
 12. ORIENTATION CHECKLIST FOR A NEW MODEL/ENGINEER

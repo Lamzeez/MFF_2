@@ -69,6 +69,7 @@ import {
   deleteUserAddress,
   fetchUserAddresses,
   setDefaultUserAddress,
+  updateUserAddress,
 } from "../../../services/addresses";
 import {
   evaluateReservationLifecycle,
@@ -80,6 +81,11 @@ import {
 } from "../../../lib/personalization";
 import { fetchCustomerMenuItemRatings } from "../../../services/reviews";
 import { BarangayAutofillInput } from "../../../components/ui/BarangayAutofillInput";
+import StoreMapPicker from "../../../components/auth/StoreMapPicker";
+import {
+  findClosestMatiBarangay,
+  getBarangayDefaultCoordinates,
+} from "../../../services/merchant-registration";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 import { LogoutConfirmModal } from "../../../components/ui/LogoutConfirmModal";
 import { TermsModal } from "../../../components/ui/TermsModal";
@@ -513,9 +519,73 @@ export default function MobileCustomerProfileScreen() {
   // Saved Delivery Addresses
   const [addressList, setAddressList] = useState<SavedAddress[]>([]);
   const [showAddCustomAddress, setShowAddCustomAddress] = useState(false);
+  const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [newAddressLabel, setNewAddressLabel] = useState("");
   const [newAddressBarangay, setNewAddressBarangay] = useState("Central (City Proper/Poblacion)");
+  const [newAddressLatitude, setNewAddressLatitude] = useState<number>(() =>
+    getBarangayDefaultCoordinates("Central (City Proper/Poblacion)").latitude
+  );
+  const [newAddressLongitude, setNewAddressLongitude] = useState<number>(() =>
+    getBarangayDefaultCoordinates("Central (City Proper/Poblacion)").longitude
+  );
+  const [newAddressMapError, setNewAddressMapError] = useState<string | null>(null);
+  const [newAddressMapNotice, setNewAddressMapNotice] = useState<string | null>(null);
+  const [showFullscreenMap, setShowFullscreenMap] = useState(false);
+  const [fullscreenMapHeight, setFullscreenMapHeight] = useState(320);
   const [newAddressLandmark, setNewAddressLandmark] = useState("");
+
+  // Mirrors Store Admin (dashboard/profile.tsx): opening the address form
+  // pins the map to the selected barangay's centroid, choosing a barangay
+  // re-pins + notices, and moving the pin/GPS re-derives the barangay.
+  const handleOpenAddAddress = () => {
+    setEditingAddressId(null);
+    const coords = getBarangayDefaultCoordinates(newAddressBarangay);
+    setNewAddressLatitude(coords.latitude);
+    setNewAddressLongitude(coords.longitude);
+    setNewAddressMapError(null);
+    setNewAddressMapNotice(null);
+    setShowFullscreenMap(false);
+    setShowAddCustomAddress(true);
+  };
+
+  const handleOpenEditAddress = (addr: SavedAddress) => {
+    setEditingAddressId(addr.id);
+    setNewAddressLabel(addr.label);
+    setNewAddressBarangay(addr.barangay);
+    setNewAddressLandmark(addr.landmarkDescription);
+    const coords =
+      typeof addr.latitude === "number" &&
+      Number.isFinite(addr.latitude) &&
+      typeof addr.longitude === "number" &&
+      Number.isFinite(addr.longitude)
+        ? { latitude: addr.latitude, longitude: addr.longitude }
+        : getBarangayDefaultCoordinates(addr.barangay);
+    setNewAddressLatitude(coords.latitude);
+    setNewAddressLongitude(coords.longitude);
+    setNewAddressMapError(null);
+    setNewAddressMapNotice(null);
+    setShowFullscreenMap(false);
+    setShowAddCustomAddress(true);
+  };
+
+  const handleCloseAddAddress = () => {
+    Keyboard.dismiss();
+    setNewAddressMapError(null);
+    setNewAddressMapNotice(null);
+    setEditingAddressId(null);
+    setShowFullscreenMap(false);
+    setShowAddCustomAddress(false);
+  };
+
+  // Shared by the inline picker and the fullscreen picker: moving the pin
+  // (tap, drag, or GPS) re-derives the barangay, exactly like Store Admin.
+  const handleNewAddressPinChange = (lat: number, lng: number) => {
+    setNewAddressLatitude(lat);
+    setNewAddressLongitude(lng);
+    setNewAddressBarangay(findClosestMatiBarangay(lat, lng));
+    setNewAddressMapError(null);
+    setNewAddressMapNotice(null);
+  };
 
   const isServerAddressId = (id: string) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -542,6 +612,8 @@ export default function MobileCustomerProfileScreen() {
                   label: legacyAddr.label,
                   barangay: legacyAddr.barangay,
                   landmarkDescription: legacyAddr.landmarkDescription,
+                  latitude: legacyAddr.latitude,
+                  longitude: legacyAddr.longitude,
                   icon: legacyAddr.icon,
                   isDefault: legacyAddr.isDefault,
                 });
@@ -604,24 +676,51 @@ export default function MobileCustomerProfileScreen() {
       return;
     }
 
+    if (!Number.isFinite(newAddressLatitude) || !Number.isFinite(newAddressLongitude)) {
+      setNewAddressMapError("Please pin the address on the map before saving.");
+      showError("Pin Required", "Please pin the address on the map before saving.");
+      return;
+    }
+
+    const isEditingAddress = editingAddressId !== null;
+    const existingAddr = isEditingAddress
+      ? addressList.find((a) => a.id === editingAddressId)
+      : undefined;
+
     const newAddr: SavedAddress = {
-      id: `addr-${Date.now()}`,
+      id: editingAddressId ?? `addr-${Date.now()}`,
       label: newAddressLabel.trim(),
-      icon: "location",
+      icon: existingAddr?.icon ?? "location",
       barangay: newAddressBarangay,
       landmarkDescription: newAddressLandmark.trim(),
-      isDefault: addressList.length === 0,
+      latitude: newAddressLatitude,
+      longitude: newAddressLongitude,
+      isDefault: isEditingAddress
+        ? (existingAddr?.isDefault ?? false)
+        : addressList.length === 0,
     };
 
     let updated: SavedAddress[] | null = null;
     if (identity?.id) {
-      const res = await createUserAddress(identity.id, {
-        label: newAddr.label,
-        barangay: newAddr.barangay,
-        landmarkDescription: newAddr.landmarkDescription,
-        icon: newAddr.icon,
-        isDefault: newAddr.isDefault,
-      });
+      const res =
+        isEditingAddress && isServerAddressId(newAddr.id)
+          ? await updateUserAddress(identity.id, newAddr.id, {
+              label: newAddr.label,
+              barangay: newAddr.barangay,
+              landmarkDescription: newAddr.landmarkDescription,
+              latitude: newAddr.latitude,
+              longitude: newAddr.longitude,
+              icon: newAddr.icon,
+            })
+          : await createUserAddress(identity.id, {
+              label: newAddr.label,
+              barangay: newAddr.barangay,
+              landmarkDescription: newAddr.landmarkDescription,
+              latitude: newAddr.latitude,
+              longitude: newAddr.longitude,
+              icon: newAddr.icon,
+              isDefault: newAddr.isDefault,
+            });
       if (res.success) {
         const refreshed = await fetchUserAddresses(identity.id);
         if (!refreshed.error && refreshed.data.length > 0) updated = refreshed.data;
@@ -634,6 +733,9 @@ export default function MobileCustomerProfileScreen() {
     persistAddresses(updated);
     setNewAddressLabel("");
     setNewAddressLandmark("");
+    setNewAddressMapError(null);
+    setNewAddressMapNotice(null);
+    setEditingAddressId(null);
     setShowAddCustomAddress(false);
 
     if (newAddr.isDefault) {
@@ -645,8 +747,10 @@ export default function MobileCustomerProfileScreen() {
 
     setTimeout(() => {
       showSuccess(
-        "Address Saved",
-        `"${newAddr.label}" has been added to your saved delivery addresses.`
+        isEditingAddress ? "Address Updated" : "Address Saved",
+        isEditingAddress
+          ? `"${newAddr.label}" has been updated in your saved delivery addresses.`
+          : `"${newAddr.label}" has been added to your saved delivery addresses.`
       );
     }, 150);
   };
@@ -657,6 +761,7 @@ export default function MobileCustomerProfileScreen() {
       message: `Remove "${addr.label}" from your saved delivery addresses?`,
       tone: "error",
       actionLabel: "Remove",
+      cancelLabel: "Cancel",
       onAction: async () => {
         let updated: SavedAddress[] | null = null;
         if (identity?.id && isServerAddressId(addr.id)) {
@@ -957,14 +1062,42 @@ export default function MobileCustomerProfileScreen() {
                 </View>
 
                 <View className="flex-row items-center gap-1.5 mb-1">
-                  {isLoggedIn ? (
+                  {isLoggedIn && !editingProfile ? (
                     <Pressable
-                      onPress={() => setEditingProfile((prev) => !prev)}
+                      onPress={() => setEditingProfile(true)}
                       className="bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-full flex-row items-center gap-1 active:bg-gray-100 cursor-pointer"
                     >
                       <Ionicons name="create-outline" size={13} color="#4B5563" />
                       <Text className="text-[11px] font-semibold text-gray-700">Edit Profile</Text>
                     </Pressable>
+                  ) : isLoggedIn && editingProfile ? (
+                    <>
+                      <Pressable
+                        onPress={() => setEditingProfile(false)}
+                        disabled={savingProfile}
+                        accessibilityRole="button"
+                        accessibilityLabel="Cancel editing profile"
+                        className="bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-full flex-row items-center gap-1 active:bg-gray-100 cursor-pointer"
+                      >
+                        <Text className="text-[11px] font-semibold text-gray-700">Cancel</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={handleSaveProfile}
+                        disabled={savingProfile}
+                        accessibilityRole="button"
+                        accessibilityLabel="Save profile changes"
+                        className="bg-[#EA5410] px-3 py-1.5 rounded-full flex-row items-center gap-1 active:opacity-90 cursor-pointer"
+                      >
+                        {savingProfile ? (
+                          <ActivityIndicator size="small" color="white" />
+                        ) : (
+                          <Ionicons name="checkmark-outline" size={13} color="white" />
+                        )}
+                        <Text className="text-[11px] font-semibold text-white">
+                          {savingProfile ? "Saving..." : "Save Profile"}
+                        </Text>
+                      </Pressable>
+                    </>
                   ) : null}
                 </View>
               </View>
@@ -1042,24 +1175,6 @@ export default function MobileCustomerProfileScreen() {
                     className="bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-900 mb-3"
                     placeholder="e.g. Pork Humba, Kinilaw, Chicken Inasal"
                   />
-
-                  <View className="flex-row gap-2">
-                    <Pressable
-                      onPress={handleSaveProfile}
-                      disabled={savingProfile}
-                      className="flex-1 py-2.5 bg-[#EA5410] rounded-xl items-center cursor-pointer"
-                    >
-                      <Text className="text-white text-xs font-extrabold">
-                        {savingProfile ? "Saving..." : "Save Profile"}
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => setEditingProfile(false)}
-                      className="px-3.5 py-2.5 bg-gray-200 rounded-xl items-center cursor-pointer"
-                    >
-                      <Text className="text-gray-700 text-xs font-bold">Cancel</Text>
-                    </Pressable>
-                  </View>
                 </View>
               )}
 
@@ -1196,7 +1311,7 @@ export default function MobileCustomerProfileScreen() {
                 </View>
 
                 <Pressable
-                  onPress={() => setShowAddCustomAddress(true)}
+                  onPress={handleOpenAddAddress}
                   className="px-2.5 py-1 bg-gray-50 border border-gray-200 rounded-lg flex-row items-center gap-1 active:bg-gray-100 cursor-pointer"
                 >
                   <Ionicons name="add" size={13} color="#4B5563" />
@@ -1267,6 +1382,12 @@ export default function MobileCustomerProfileScreen() {
                           <Text className="text-[10px] text-gray-600" numberOfLines={1}>
                             {addr.landmarkDescription}
                           </Text>
+                          {typeof addr.latitude === "number" &&
+                          typeof addr.longitude === "number" ? (
+                            <Text className="text-[9px] text-gray-400 font-mono" numberOfLines={1}>
+                              {addr.latitude.toFixed(5)}, {addr.longitude.toFixed(5)}
+                            </Text>
+                          ) : null}
                         </View>
                       </View>
 
@@ -1281,6 +1402,14 @@ export default function MobileCustomerProfileScreen() {
                             </Text>
                           </Pressable>
                         )}
+                        <Pressable
+                          onPress={() => handleOpenEditAddress(addr)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Edit ${addr.label}`}
+                          className="w-6 h-6 rounded-md items-center justify-center bg-gray-100 active:bg-gray-200 cursor-pointer"
+                        >
+                          <Ionicons name="create-outline" size={12} color="#9CA3AF" />
+                        </Pressable>
                         <Pressable
                           onPress={() => handleRemoveAddress(addr)}
                           accessibilityRole="button"
@@ -1446,33 +1575,121 @@ export default function MobileCustomerProfileScreen() {
         visible={showAddCustomAddress}
         transparent
         animationType="fade"
-        onRequestClose={() => {
-          Keyboard.dismiss();
-          setShowAddCustomAddress(false);
-        }}
+        onRequestClose={handleCloseAddAddress}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : "height"}
           className="flex-1"
         >
+          {showFullscreenMap ? (
+            <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-white">
+              <View className="flex-row items-center gap-2 px-4 py-3 border-b border-gray-100">
+                <Pressable
+                  onPress={() => setShowFullscreenMap(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to address form"
+                  className="w-9 h-9 items-center justify-center rounded-full bg-gray-100 active:bg-gray-200 cursor-pointer"
+                >
+                  <Ionicons name="arrow-back" size={17} color="#374151" />
+                </Pressable>
+                <View className="flex-1 min-w-0">
+                  <Text className="text-sm font-black text-gray-900">Pin Your Address</Text>
+                  <Text className="text-[11px] text-gray-500" numberOfLines={1}>
+                    Brgy. {newAddressBarangay} · {newAddressLatitude.toFixed(5)},{" "}
+                    {newAddressLongitude.toFixed(5)}
+                  </Text>
+                </View>
+                <Ionicons name="location" size={18} color="#EA5410" />
+              </View>
+
+              <View className="px-4 pt-3">
+                <Text className="text-[11px] text-gray-500 leading-snug">
+                  Tap the map or drag the pin to pinpoint your exact dropoff spot, or use your
+                  current location. Zoom in for street-level precision.
+                </Text>
+              </View>
+
+              {/* Map takes the measured leftover space so the footer button
+                  below always stays on-screen (fixed-height math overflowed
+                  short viewports and pushed it past the bottom edge). */}
+              <View
+                className="px-4 pt-3 flex-1"
+                style={{ minHeight: 0, overflow: "hidden" }}
+                onLayout={(e) => {
+                  // Subtract the wrapper's pt-3 (12px) padding: layout.height
+                  // includes it, and the picker must end at the container's
+                  // content-box bottom — never spilling under the footer
+                  // button, where stray taps would hit the map instead.
+                  const measured = Math.floor(e.nativeEvent.layout.height) - 12;
+                  if (measured > 0 && Math.abs(measured - fullscreenMapHeight) > 4) {
+                    setFullscreenMapHeight(measured);
+                  }
+                }}
+              >
+                <StoreMapPicker
+                  latitude={newAddressLatitude}
+                  longitude={newAddressLongitude}
+                  onChange={handleNewAddressPinChange}
+                  onError={(msg) => setNewAddressMapError(msg)}
+                  onClearError={() => setNewAddressMapError(null)}
+                  height={fullscreenMapHeight}
+                  editable
+                />
+              </View>
+
+              <View className="px-4">
+                {newAddressMapNotice ? (
+                  <View className="mt-2 px-3 py-2 rounded-lg bg-orange-50 border border-orange-200 flex-row items-center gap-1.5">
+                    <Ionicons name="information-circle-outline" size={14} color="#EA5410" />
+                    <Text className="text-[11px] text-[#B43C06] font-medium flex-1">
+                      {newAddressMapNotice}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {newAddressMapError ? (
+                  <View className="mt-2 px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 flex-row items-center gap-1.5">
+                    <Ionicons name="alert-circle-outline" size={14} color="#e11d48" />
+                    <Text className="text-[11px] text-rose-700 font-medium flex-1">
+                      {newAddressMapError}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View className="px-4 py-3.5 border-t border-gray-100 mt-auto bg-white">
+                <Pressable
+                  onPress={() => setShowFullscreenMap(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Use this pin"
+                  className="w-full py-3 bg-[#EA5410] rounded-xl flex-row items-center justify-center gap-1.5 active:opacity-90 cursor-pointer"
+                >
+                  <Ionicons name="location-sharp" size={15} color="white" />
+                  <Text className="text-white text-xs font-black">
+                    Use This Pin · Brgy. {newAddressBarangay}
+                  </Text>
+                </Pressable>
+              </View>
+            </SafeAreaView>
+          ) : (
           <View className="flex-1 bg-black/50 justify-center items-center p-4">
             <Pressable
               style={StyleSheet.absoluteFill}
-              onPress={() => {
-                Keyboard.dismiss();
-                setShowAddCustomAddress(false);
-              }}
+              onPress={handleCloseAddAddress}
               accessibilityRole="button"
               accessibilityLabel="Close add address modal"
             />
-            <View className="bg-white rounded-2xl p-4 w-full max-w-sm border border-gray-100">
+            <View className="bg-white rounded-2xl p-3.5 w-full max-w-sm border border-gray-100" style={{ maxHeight: "90%" }}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View className="flex-row items-center justify-between mb-3">
               <View className="flex-row items-center gap-1.5">
                 <Ionicons name="location" size={16} color="#EA5410" />
-                <Text className="text-sm font-black text-gray-900">New Delivery Address</Text>
+                <Text className="text-sm font-black text-gray-900">
+                  {editingAddressId ? "Edit Delivery Address" : "New Delivery Address"}
+                </Text>
               </View>
               <Pressable
-                onPress={() => setShowAddCustomAddress(false)}
+                onPress={handleCloseAddAddress}
                 className="w-7 h-7 items-center justify-center rounded-full bg-gray-100 active:bg-gray-200 cursor-pointer"
               >
                 <Ionicons name="close" size={16} color="#4B5563" />
@@ -1491,13 +1708,24 @@ export default function MobileCustomerProfileScreen() {
               placeholderTextColor="#9ca3af"
             />
 
-            <BarangayAutofillInput
-              value={newAddressBarangay}
-              onSelectBarangay={setNewAddressBarangay}
-              label="BARANGAY"
-              placeholder="Type to search official Mati barangay..."
-              containerClassName="mb-2.5"
-            />
+            <View style={{ zIndex: 100 }}>
+              <BarangayAutofillInput
+                value={newAddressBarangay}
+                onSelectBarangay={(b) => {
+                  setNewAddressBarangay(b);
+                  const coords = getBarangayDefaultCoordinates(b);
+                  setNewAddressLatitude(coords.latitude);
+                  setNewAddressLongitude(coords.longitude);
+                  setNewAddressMapError(null);
+                  setNewAddressMapNotice(
+                    `Pinned to center of Barangay ${b}. Click or drag pin to adjust.`
+                  );
+                }}
+                label="BARANGAY"
+                placeholder="Type to search official Mati barangay..."
+                containerClassName="mb-2.5"
+              />
+            </View>
 
             <Text className="text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
               Street / Landmark
@@ -1510,9 +1738,60 @@ export default function MobileCustomerProfileScreen() {
               placeholderTextColor="#9ca3af"
             />
 
+            {/* Pinned Location (same StoreMapPicker behavior as Store Admin profile) */}
+            <View className="mb-3">
+              <View className="flex-row items-center justify-between mb-1.5">
+                <View className="flex-1 pr-2">
+                  <Text className="text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                    Pinned Location *
+                  </Text>
+                  <Text className="text-[10px] text-gray-500 mt-0.5">
+                    Click or drag the pin, or use current location to pinpoint your address.
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setShowFullscreenMap(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Expand map to pinpoint address"
+                  className="px-2.5 py-1.5 rounded-lg bg-orange-50 border border-orange-200 active:bg-orange-100 flex-row items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Ionicons name="expand-outline" size={13} color="#EA5410" />
+                  <Text className="text-[10px] font-bold text-[#EA5410]">Expand</Text>
+                </Pressable>
+              </View>
+
+              <StoreMapPicker
+                latitude={newAddressLatitude}
+                longitude={newAddressLongitude}
+                onChange={handleNewAddressPinChange}
+                onError={(msg) => setNewAddressMapError(msg)}
+                onClearError={() => setNewAddressMapError(null)}
+                height={205}
+                editable
+              />
+
+              {newAddressMapNotice ? (
+                <View className="mt-2 px-3 py-2 rounded-lg bg-orange-50 border border-orange-200 flex-row items-center gap-1.5">
+                  <Ionicons name="information-circle-outline" size={14} color="#EA5410" />
+                  <Text className="text-[11px] text-[#B43C06] font-medium flex-1">
+                    {newAddressMapNotice}
+                  </Text>
+                </View>
+              ) : null}
+
+              {newAddressMapError ? (
+                <View className="mt-2 px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 flex-row items-center gap-1.5">
+                  <Ionicons name="alert-circle-outline" size={14} color="#e11d48" />
+                  <Text className="text-[11px] text-rose-700 font-medium flex-1">
+                    {newAddressMapError}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
             <View className="flex-row items-center gap-2">
               <Pressable
-                onPress={() => setShowAddCustomAddress(false)}
+                onPress={handleCloseAddAddress}
                 className="flex-1 py-2.5 bg-gray-100 border border-gray-200 rounded-xl items-center active:bg-gray-200 cursor-pointer"
               >
                 <Text className="text-gray-700 text-xs font-bold">Cancel</Text>
@@ -1521,11 +1800,15 @@ export default function MobileCustomerProfileScreen() {
                 onPress={handleAddCustomAddress}
                 className="flex-1 py-2.5 bg-[#EA5410] rounded-xl items-center active:opacity-90 cursor-pointer"
               >
-                <Text className="text-white text-xs font-black">Save Address</Text>
+                <Text className="text-white text-xs font-black">
+                  {editingAddressId ? "Save Changes" : "Save Address"}
+                </Text>
               </Pressable>
             </View>
+            </ScrollView>
             </View>
           </View>
+          )}
         </KeyboardAvoidingView>
       </Modal>
 
@@ -1541,6 +1824,7 @@ export default function MobileCustomerProfileScreen() {
       {/* Logout Confirmation Modal */}
       <LogoutConfirmModal
         visible={showLogoutConfirm}
+        iconName="help-circle"
         isSigningOut={signingOut}
         onCancel={() => setShowLogoutConfirm(false)}
         onConfirm={handleConfirmSignOut}

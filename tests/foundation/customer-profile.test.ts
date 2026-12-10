@@ -135,6 +135,109 @@ test("Customer Profile screen layout structure matches user specifications", () 
     "Quick shortcuts must not show 'Dine-in table reservations'"
   );
 
+  // 6b. Pinned saved addresses mirror the Store Admin profile map behavior:
+  // barangay selection re-pins to its centroid, pin/GPS moves re-derive the
+  // barangay, and coordinates persist to the server.
+  assert.ok(
+    content.includes("StoreMapPicker"),
+    "Customer add-address form must pinpoint via StoreMapPicker (same as Store Admin)"
+  );
+  assert.ok(
+    content.includes("getBarangayDefaultCoordinates(b)"),
+    "Selecting a barangay must pin the map to that barangay's centroid coordinates"
+  );
+  assert.ok(
+    content.includes("setNewAddressBarangay(findClosestMatiBarangay(lat, lng))"),
+    "Moving the pin must re-derive the barangay from the new coordinates"
+  );
+  assert.ok(
+    content.includes("latitude: newAddr.latitude"),
+    "Saved address must persist its pinned latitude/longitude"
+  );
+  assert.ok(
+    content.includes("showFullscreenMap") && content.includes("Use This Pin"),
+    "Add-address form must offer a fullscreen pinpoint map view"
+  );
+  assert.ok(
+    content.includes("handleNewAddressPinChange"),
+    "Inline and fullscreen pickers must share the Store Admin pin-sync handler"
+  );
+
+  // 6c. Customer error prompts use the Login-page pattern (centered modal
+  // with an OK button that must be tapped) instead of the 3s auto-dismiss.
+  const promptContextSrc = fs.readFileSync(
+    path.resolve(process.cwd(), "context/PromptContext.tsx"),
+    "utf-8"
+  );
+  assert.ok(
+    promptContextSrc.includes("isCustomerRoute"),
+    "PromptContext must detect customer routes for Login-style error modals"
+  );
+  assert.ok(
+    promptContextSrc.includes("(isCustomerRoute && prompt?.tone !== \"success\")"),
+    "Customer errors must be centered like Login; success prompts stay floating"
+  );
+  assert.ok(
+    promptContextSrc.includes("showOkButton={Boolean(isRiderRoute || isMerchantRoute || isCustomerRoute)}"),
+    "Customer error prompts must show the OK button (no auto-dismiss)"
+  );
+
+  // 6d. Icon contract: warning/error modals keep "!" (alert-circle),
+  // two-option confirmation modals use "?" (help-circle).
+  const floatingModalSrc = fs.readFileSync(
+    path.resolve(process.cwd(), "components/ui/FloatingErrorModal.tsx"),
+    "utf-8"
+  );
+  assert.ok(
+    floatingModalSrc.includes("const isConfirmation = Boolean(cancelLabel && hasAction);"),
+    "Confirmation dialogs (Cancel + action) must be detected for the ? icon"
+  );
+  assert.ok(
+    floatingModalSrc.includes('"help-circle"') && floatingModalSrc.includes('"alert-circle"'),
+    "FloatingErrorModal must render ? for confirmations and ! for warnings/errors"
+  );
+  const ordersSrc = fs.readFileSync(
+    path.resolve(process.cwd(), "app/(mobile)/(tabs)/orders.tsx"),
+    "utf-8"
+  );
+  for (const cancelLabel of ['"Not Now"', '"Keep Order"', '"Keep Delivery"', '"Keep Booking"']) {
+    assert.ok(
+      ordersSrc.includes(`cancelLabel: ${cancelLabel}`),
+      `Orders confirmation dialogs must offer a decline option (${cancelLabel})`
+    );
+  }
+  assert.ok(
+    content.includes('cancelLabel: "Cancel"') && content.includes('iconName="help-circle"'),
+    "Profile Remove Address + logout confirmations must be two-option ? dialogs"
+  );
+
+  // 6e. Feed shows a single loading spinner (initial load must not also
+  // trigger the load-more footer), and closed stores block add-to-basket
+  // from Home (discover) and Explore (map) with a Store Closed error.
+  const communitySrc = fs.readFileSync(
+    path.resolve(process.cwd(), "app/(mobile)/(tabs)/community.tsx"),
+    "utf-8"
+  );
+  assert.ok(
+    communitySrc.includes("isLoadingMore && !isLoadingInitial"),
+    "Feed footer spinner must not render alongside the initial-loading spinner"
+  );
+  const discoverSrc = fs.readFileSync(
+    path.resolve(process.cwd(), "app/(mobile)/(tabs)/discover.tsx"),
+    "utf-8"
+  );
+  assert.ok(
+    discoverSrc.includes('showError(\n                            "Store Closed"') ||
+      discoverSrc.includes('"Store Closed"'),
+    "Home add-to-basket must prompt a Store Closed error for closed stores"
+  );
+  const mapSrc = fs.readFileSync(path.resolve(process.cwd(), "app/(mobile)/(tabs)/map.tsx"), "utf-8");
+  assert.ok(
+    mapSrc.includes('showError(\n                                    "Store Closed"') ||
+      mapSrc.includes('"Store Closed"'),
+    "Explore add must prompt a Store Closed error for closed stores"
+  );
+
   // 7. Terms & Conditions '?' icon and modal review
   assert.ok(
     content.includes("help-circle-outline"),

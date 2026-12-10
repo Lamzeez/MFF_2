@@ -4,6 +4,17 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-06.
 
+## Phase 121: Customer Saved Addresses Gain Store-Admin-Style Pinpointing (2026-12-10)
+
+### Completed Work
+- **Pinned customer addresses**: customer profile add-address modal now embeds the same `StoreMapPicker` + sync behavior as Store Admin (`app/(web)/dashboard/profile.tsx`) — opening pins to the selected barangay centroid, choosing a barangay re-pins to its centroid with the "Pinned to center of Barangay…" notice, pin click/drag/GPS re-derives the barangay via `findClosestMatiBarangay`, and map error/notice banners match. Saved rows show their pinned coordinates; legacy-upload path carries coordinates too.
+- **Persistence**: additive migration `20261210000400_user_address_coordinates.sql` (nullable paired `latitude`/`longitude` on `public.user_addresses` with range checks; legacy rows stay null) — **written, NOT yet pushed to hosted Supabase**; `lib/saved-addresses.ts` (`SavedAddress.latitude/longitude`), `services/addresses.ts` (row mapping + insert), and `types/database.ts` updated to match. Local-storage fallback keeps checkout/profile working pre-push. Multiple addresses / set-default / delete behavior unchanged; editing an existing saved address's pin is not part of this slice.
+
+### Verification
+- `npm run check` — exit 0 (tsc clean, 209/209 tests; new source-contract assertions in `tests/foundation/customer-profile.test.ts`).
+- `npm run check:client-bundle` — PASS (Android + iOS).
+- Pending owner go-ahead: `supabase db push --linked` for `20261210000400`, then `npm run db:types` + `db:types:check` (with `SUPABASE_PROJECT_ID`) to confirm generated types match the applied schema; live QA of map pin/GPS on device.
+
 ## Phase 120: System Health Remediation — Tests/Typecheck Green, Saved Addresses Server-Side, RPC Hardening (2026-12-10)
 
 ### Completed Work

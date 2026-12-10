@@ -219,7 +219,7 @@ export default function MobileCommunityScreen() {
   );
 
   const loadMorePosts = async () => {
-    if (isLoadingMore || !hasMore) return;
+    if (isLoadingMore || isLoadingInitial || !hasMore) return;
     setIsLoadingMore(true);
     try {
       const nextPage = page + 1;
@@ -1123,7 +1123,7 @@ export default function MobileCommunityScreen() {
         renderItem={renderPostCard}
         ListHeaderComponent={renderListHeader}
         ListFooterComponent={
-          isLoadingMore ? (
+          isLoadingMore && !isLoadingInitial ? (
             <View className="py-4 items-center justify-center">
               <ActivityIndicator size="small" color="#EA5410" />
               <Text className="text-xs font-medium text-gray-500 mt-1">

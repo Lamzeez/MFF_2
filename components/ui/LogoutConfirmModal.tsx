@@ -8,6 +8,7 @@ export interface LogoutConfirmModalProps {
   message?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  iconName?: keyof typeof Ionicons.glyphMap;
   isSigningOut?: boolean;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
@@ -19,6 +20,7 @@ export function LogoutConfirmModal({
   message = "Are you sure you want to sign out of your account?",
   confirmLabel = "Log Out",
   cancelLabel = "Cancel",
+  iconName = "log-out-outline",
   isSigningOut = false,
   onConfirm,
   onCancel,
@@ -46,7 +48,7 @@ export function LogoutConfirmModal({
         {/* Centered floating card */}
         <View style={styles.card}>
           <View style={styles.iconWrapper}>
-            <Ionicons name="log-out-outline" size={28} color="#EA5410" />
+            <Ionicons name={iconName} size={28} color="#EA5410" />
           </View>
 
           <Text style={styles.title}>{title}</Text>

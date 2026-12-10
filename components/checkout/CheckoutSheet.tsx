@@ -604,7 +604,8 @@ export function CheckoutSheet({
     showPrompt({
       title: "Clear Basket?",
       message: "This removes all items from your basket. This cannot be undone.",
-      actionLabel: "Clear Basket",
+      actionLabel: "Clear",
+      cancelLabel: "Cancel",
       onAction: () => {
         clearCart();
         setSingleDishQty(1);
@@ -822,7 +823,7 @@ export function CheckoutSheet({
                 className="flex-row items-center gap-1 px-2.5 py-1 rounded-lg bg-red-50 border border-red-200 active:bg-red-100"
               >
                 <Ionicons name="trash-outline" size={12} color="#DC2626" />
-                <Text className="text-[10px] font-black text-red-700">Clear Basket</Text>
+                <Text className="text-[10px] font-black text-red-700">Clear</Text>
               </Pressable>
             </View>
           ) : null}
@@ -1320,27 +1321,6 @@ export function CheckoutSheet({
                   </View>
                 )}
 
-                {/* Next Button */}
-                <Pressable
-                  onPress={handleNextStep}
-                  disabled={effectiveItems.length === 0 || Boolean(storeClosedNotice)}
-                  className={`py-3 rounded-xl flex-row items-center justify-center gap-2 shadow-xs mb-5 ${
-                    effectiveItems.length === 0 || storeClosedNotice
-                      ? "bg-gray-300"
-                      : "bg-[#EA5410] active:opacity-95"
-                  }`}
-                >
-                  <Text className="text-white font-black text-xs">
-                    {storeClosedNotice
-                      ? "Store Currently Closed"
-                      : fulfillment === "delivery"
-                      ? "Continue to Delivery Address"
-                      : fulfillment === "pickup"
-                      ? "Continue to Pickup Summary"
-                      : "Continue to Dine-In Summary"}
-                  </Text>
-                  {!storeClosedNotice && <Ionicons name="arrow-forward" size={14} color="white" />}
-                </Pressable>
               </View>
             ) : (
               /* STEP 2: ADDRESS/SUMMARY & PAYMENT CONFIRMATION */
@@ -1417,41 +1397,6 @@ export function CheckoutSheet({
                       placeholderTextColor="#9CA3AF"
                     />
 
-                    {/* Doorstep GPS Pin for Exact Rider Navigation & <500m Proximity Alerts */}
-                    <View className="flex-row items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 mb-2.5">
-                      <View className="flex-row items-center gap-2 flex-1 min-w-0">
-                        <Ionicons
-                          name={dropoffCoords ? "locate" : "location-outline"}
-                          size={15}
-                          color={dropoffCoords ? "#2563EB" : "#6B7280"}
-                        />
-                        <View className="flex-1 min-w-0">
-                          <Text className="text-[11px] font-bold text-gray-800" numberOfLines={1}>
-                            {dropoffCoords ? "Exact Doorstep GPS Pin Attached" : "Pin Exact Doorstep GPS"}
-                          </Text>
-                          <Text className="text-[10px] text-gray-500" numberOfLines={1}>
-                            {dropoffCoords
-                              ? `${dropoffCoords.latitude.toFixed(5)}, ${dropoffCoords.longitude.toFixed(5)}`
-                              : "Improves courier ETA & nearby arrival alerts"}
-                          </Text>
-                        </View>
-                      </View>
-                      <Pressable
-                        onPress={() => void captureDropoffGps(true)}
-                        disabled={isLocatingDropoff}
-                        accessibilityRole="button"
-                        accessibilityLabel="Capture doorstep GPS pin"
-                        className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg active:bg-gray-100 cursor-pointer shrink-0"
-                      >
-                        {isLocatingDropoff ? (
-                          <ActivityIndicator size="small" color="#2563EB" />
-                        ) : (
-                          <Text className="text-[11px] font-bold text-[#2563EB]">
-                            {dropoffCoords ? "Refresh" : "Use GPS"}
-                          </Text>
-                        )}
-                      </Pressable>
-                    </View>
                   </>
                 ) : (
                   <View className="bg-gray-50 border border-gray-200 rounded-xl p-3 mb-3 flex-row items-center gap-2.5">
@@ -1524,43 +1469,76 @@ export function CheckoutSheet({
                   </View>
                 )}
 
-                {/* Action Buttons */}
-                <View className="flex-row gap-2 mb-5">
-                  <Pressable
-                    onPress={handlePrevStep}
-                    className="flex-1 py-3 bg-gray-100 rounded-xl items-center justify-center active:bg-gray-200"
-                  >
-                    <Text className="text-xs font-bold text-gray-700">Back</Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => void handleSubmit(handleDismiss)}
-                    disabled={isSubmitting || (!codEligibility.eligible && fulfillment === "delivery")}
-                    className={`flex-[2] py-3 rounded-xl flex-row items-center justify-center gap-1.5 shadow-xs ${
-                      isSubmitting || (!codEligibility.eligible && fulfillment === "delivery")
-                        ? "bg-gray-300 opacity-60"
-                        : "bg-[#EA5410] active:opacity-95"
-                    }`}
-                  >
-                    {isSubmitting ? (
-                      <ActivityIndicator size="small" color="white" />
-                    ) : (
-                      <Ionicons name="checkmark-circle" size={15} color="white" />
-                    )}
-                    <Text className="text-white font-black text-xs">
-                      {isSubmitting
-                        ? "Placing Order..."
-                        : fulfillment === "dine_in"
-                          ? `Place Dine-In Order (₱${total})`
-                          : fulfillment === "pickup"
-                            ? `Place Pickup Order (₱${total})`
-                            : `Place COD Order (₱${total})`}
-                    </Text>
-                  </Pressable>
-                </View>
               </View>
             )}
           </ScrollView>
+
+          {/* Sticky Footer Actions (outside the ScrollView so they stay
+              pinned at the bottom while the basket/content scrolls) */}
+          <View className="pt-3 mt-2.5 border-t border-gray-100 bg-white">
+            {step === 1 ? (
+              <Pressable
+                onPress={handleNextStep}
+                disabled={effectiveItems.length === 0 || Boolean(storeClosedNotice)}
+                accessibilityRole="button"
+                accessibilityLabel="Continue checkout"
+                className={`py-3 rounded-xl flex-row items-center justify-center gap-2 shadow-xs ${
+                  effectiveItems.length === 0 || storeClosedNotice
+                    ? "bg-gray-300"
+                    : "bg-[#EA5410] active:opacity-95"
+                }`}
+              >
+                <Text className="text-white font-black text-xs">
+                  {storeClosedNotice
+                    ? "Store Currently Closed"
+                    : fulfillment === "delivery"
+                    ? "Continue to Delivery Address"
+                    : fulfillment === "pickup"
+                    ? "Continue to Pickup Summary"
+                    : "Continue to Dine-In Summary"}
+                </Text>
+                {!storeClosedNotice && <Ionicons name="arrow-forward" size={14} color="white" />}
+              </Pressable>
+            ) : (
+              <View className="flex-row gap-2">
+                <Pressable
+                  onPress={handlePrevStep}
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to basket"
+                  className="flex-1 py-3 bg-gray-100 rounded-xl items-center justify-center active:bg-gray-200"
+                >
+                  <Text className="text-xs font-bold text-gray-700">Back</Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => void handleSubmit(handleDismiss)}
+                  disabled={isSubmitting || (!codEligibility.eligible && fulfillment === "delivery")}
+                  accessibilityRole="button"
+                  accessibilityLabel="Place order"
+                  className={`flex-[2] py-3 rounded-xl flex-row items-center justify-center gap-1.5 shadow-xs ${
+                    isSubmitting || (!codEligibility.eligible && fulfillment === "delivery")
+                      ? "bg-gray-300 opacity-60"
+                      : "bg-[#EA5410] active:opacity-95"
+                  }`}
+                >
+                  {isSubmitting ? (
+                    <ActivityIndicator size="small" color="white" />
+                  ) : (
+                    <Ionicons name="checkmark-circle" size={15} color="white" />
+                  )}
+                  <Text className="text-white font-black text-xs">
+                    {isSubmitting
+                      ? "Placing Order..."
+                      : fulfillment === "dine_in"
+                        ? `Place Dine-In Order (₱${total})`
+                        : fulfillment === "pickup"
+                          ? `Place Pickup Order (₱${total})`
+                          : `Place COD Order (₱${total})`}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
         </KeyboardAvoidingView>
       )}
     </BottomSheetModal>

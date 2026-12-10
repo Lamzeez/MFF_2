@@ -15,6 +15,14 @@ function mapRowToSavedAddress(row: UserAddressRow): SavedAddress {
     icon,
     barangay: row.barangay,
     landmarkDescription: row.landmark_description,
+    latitude:
+      typeof row.latitude === "number" && Number.isFinite(row.latitude)
+        ? row.latitude
+        : undefined,
+    longitude:
+      typeof row.longitude === "number" && Number.isFinite(row.longitude)
+        ? row.longitude
+        : undefined,
     isDefault: row.is_default,
   };
 }
@@ -57,6 +65,8 @@ export async function createUserAddress(
     barangay: string;
     landmarkDescription: string;
     icon: SavedAddress["icon"];
+    latitude?: number;
+    longitude?: number;
     isDefault?: boolean;
   }
 ): Promise<{ success: boolean; error?: string }> {
@@ -71,6 +81,14 @@ export async function createUserAddress(
       label: input.label,
       barangay: input.barangay,
       landmark_description: input.landmarkDescription,
+      latitude:
+        typeof input.latitude === "number" && Number.isFinite(input.latitude)
+          ? input.latitude
+          : null,
+      longitude:
+        typeof input.longitude === "number" && Number.isFinite(input.longitude)
+          ? input.longitude
+          : null,
       icon: input.icon,
       is_default: input.isDefault ?? false,
     });
@@ -80,6 +98,48 @@ export async function createUserAddress(
     return {
       success: false,
       error: err instanceof Error ? err.message : "Could not save the address.",
+    };
+  }
+}
+
+export async function updateUserAddress(
+  userId: string,
+  addressId: string,
+  input: {
+    label: string;
+    barangay: string;
+    landmarkDescription: string;
+    latitude?: number;
+    longitude?: number;
+    icon: SavedAddress["icon"];
+  }
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const client = getSupabaseClient("customer");
+    const { error } = await client
+      .from("user_addresses")
+      .update({
+        label: input.label,
+        barangay: input.barangay,
+        landmark_description: input.landmarkDescription,
+        latitude:
+          typeof input.latitude === "number" && Number.isFinite(input.latitude)
+            ? input.latitude
+            : null,
+        longitude:
+          typeof input.longitude === "number" && Number.isFinite(input.longitude)
+            ? input.longitude
+            : null,
+        icon: input.icon,
+      })
+      .eq("id", addressId)
+      .eq("user_id", userId);
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Could not update the address.",
     };
   }
 }

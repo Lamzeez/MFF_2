@@ -1609,6 +1609,21 @@ export default function MobileHomeScreen() {
                     <Pressable
                       onPress={() => {
                         const target = viewingGalleryDish;
+                        const targetStore = allLiveStores.find(
+                          (s) =>
+                            (target.storeId && s.id === target.storeId) || s.name === target.store
+                        );
+                        if (
+                          targetStore &&
+                          !isStoreCurrentlyOpen(targetStore.isOpen !== false, targetStore.hours)
+                        ) {
+                          setViewingGalleryDish(null);
+                          showError(
+                            "Store Closed",
+                            `${target.store} is currently closed and cannot accept new orders right now. Please try again during its opening hours.`
+                          );
+                          return;
+                        }
                         if (!verifyRegisteredUser("add food to your basket")) {
                           setViewingGalleryDish(null);
                           return;
@@ -1623,6 +1638,7 @@ export default function MobileHomeScreen() {
                             title: "Replace Basket?",
                             message: `Your basket has items from ${result.conflictStore}. Replace it with ${target.name} from ${target.store}?`,
                             actionLabel: "Replace Basket",
+      cancelLabel: "Keep Basket",
                             onAction: () => {
                               addItem(target, 1, true);
                               showSuccess(

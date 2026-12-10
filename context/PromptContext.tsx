@@ -9,6 +9,8 @@ export interface PromptOptions {
   tone?: "error" | "success";
   actionLabel?: string;
   onAction?: () => void;
+  /** Optional second option (e.g. "Cancel") beside the action button. */
+  cancelLabel?: string;
 }
 
 interface PromptContextValue {
@@ -94,6 +96,17 @@ export function PromptProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isRiderRoute = pathname?.startsWith("/rider") || pathname?.startsWith("/auth/rider-");
   const isMerchantRoute = pathname?.startsWith("/dashboard") || pathname?.startsWith("/auth/merchant-");
+  // Customer surfaces (tabs, store page, customer auth) get the same
+  // centered OK-button error modal as the central Login page
+  // (app/login.tsx): errors stay open until the user taps OK instead of
+  // auto-dismissing after 3 seconds. Success prompts keep the floating
+  // buttonless behavior.
+  const isCustomerRoute = Boolean(
+    pathname &&
+      (/^\/(discover|map|orders|community|profile)(\/|$)/.test(pathname) ||
+        pathname.startsWith("/store/") ||
+        pathname.startsWith("/auth/customer-"))
+  );
 
   return (
     <PromptContext.Provider value={{ showPrompt, showError, showSuccess, hidePrompt }}>
@@ -104,6 +117,7 @@ export function PromptProvider({ children }: { children: React.ReactNode }) {
         message={prompt?.message || ""}
         tone={prompt?.tone || "error"}
         actionLabel={prompt?.actionLabel}
+        cancelLabel={prompt?.cancelLabel}
         onAction={
           prompt?.onAction
             ? () => {
@@ -114,8 +128,10 @@ export function PromptProvider({ children }: { children: React.ReactNode }) {
             : undefined
         }
         onClose={hidePrompt}
-        centered={Boolean(isRiderRoute || isMerchantRoute)}
-        showOkButton={Boolean(isRiderRoute || isMerchantRoute)}
+        centered={Boolean(
+          isRiderRoute || isMerchantRoute || (isCustomerRoute && prompt?.tone !== "success")
+        )}
+        showOkButton={Boolean(isRiderRoute || isMerchantRoute || isCustomerRoute)}
       />
     </PromptContext.Provider>
   );

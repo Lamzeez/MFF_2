@@ -361,6 +361,7 @@ export default function MobileOrdersScreen() {
       message: `${itemsSummary} · Total ₱${order.total.toFixed(2)} (COD) to ${order.deliveryAddress}, Brgy. ${order.barangay}.`,
       tone: "success",
       actionLabel: "Place Order",
+      cancelLabel: "Not Now",
       onAction: async () => {
         setReorderingOrderId(order.id);
         try {
@@ -446,6 +447,7 @@ export default function MobileOrdersScreen() {
         : `Your pending order at ${order.storeName} will be cancelled immediately.`,
       tone: "error",
       actionLabel: "Cancel Order",
+      cancelLabel: "Keep Order",
       onAction: async () => {
         const recheck = getCustomerCancelPolicy(order.status, order.updatedAt, Date.now());
         if (!recheck.canDirectCancel) {
@@ -513,6 +515,7 @@ export default function MobileOrdersScreen() {
       message: `Pick up order #${order.orderNumber} directly at ${order.storeName}. The ₱${order.deliveryFee.toFixed(0)} delivery fee will be waived.`,
       tone: "success",
       actionLabel: "Switch to Self-Pickup",
+      cancelLabel: "Keep Delivery",
       onAction: async () => {
         setSwitchingPickupOrderId(order.id);
         try {
@@ -578,6 +581,7 @@ export default function MobileOrdersScreen() {
         : `Cancel your pending table reservation request at ${restoName}?`,
       tone: "error",
       actionLabel: "Cancel Booking",
+      cancelLabel: "Keep Booking",
       onAction: async () => {
         const recheck = getReservationCancelPolicy(res, Date.now());
         if (!recheck.canDirectCancel) {

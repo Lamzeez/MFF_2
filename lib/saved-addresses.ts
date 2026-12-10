@@ -11,6 +11,8 @@ export interface SavedAddress {
   icon: "home" | "briefcase" | "water" | "location";
   barangay: string; // Valid Mati City barangay
   landmarkDescription: string; // Street, landmark notes (e.g. "Near Baywalk Pavilion, blue gate, Purok 3")
+  latitude?: number; // Pinned dropoff pinpoint (StoreMapPicker), mirrors Store Admin store pin
+  longitude?: number;
   isDefault?: boolean;
 }
 

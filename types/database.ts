@@ -1397,6 +1397,8 @@ export type Database = {
           is_default: boolean
           label: string
           landmark_description: string
+          latitude: number | null
+          longitude: number | null
           updated_at: string
           user_id: string
         }
@@ -1409,6 +1411,8 @@ export type Database = {
           is_default?: boolean
           label: string
           landmark_description: string
+          latitude?: number | null
+          longitude?: number | null
           updated_at?: string
           user_id: string
         }
@@ -1420,6 +1424,8 @@ export type Database = {
           is_default?: boolean
           label?: string
           landmark_description?: string
+          latitude?: number | null
+          longitude?: number | null
           updated_at?: string
           user_id?: string
         }

@@ -1172,6 +1172,13 @@ export default function MobileMapScreen() {
                             </View>
                             <Pressable
                               onPress={() => {
+                                if (!isStoreCurrentlyOpen(selectedSpot.open, selectedSpot.hours)) {
+                                  showError(
+                                    "Store Closed",
+                                    `${selectedSpot.name} is currently closed and cannot accept new orders right now. Please try again during its opening hours.`
+                                  );
+                                  return;
+                                }
                                 if (!verifyRegisteredUser("add dishes to your basket")) return;
                                 addItem(dish, 1);
                                 showSuccess(

@@ -9,6 +9,8 @@ interface FloatingErrorModalProps {
   tone?: "error" | "success";
   actionLabel?: string;
   onAction?: () => void;
+  /** Optional second button (e.g. "Cancel") shown beside the action button. */
+  cancelLabel?: string;
   onClose: () => void;
   centered?: boolean;
   showOkButton?: boolean;
@@ -25,12 +27,17 @@ export function FloatingErrorModal({
   tone = "error",
   actionLabel,
   onAction,
+  cancelLabel,
   onClose,
   centered = false,
   showOkButton = false,
 }: FloatingErrorModalProps) {
   const isSuccess = tone === "success";
   const hasAction = Boolean(actionLabel && onAction);
+  // Two-option confirmation dialogs (Cancel + action button) show a "?"
+  // icon; plain warning/error prompts keep the "!" alert icon, and
+  // success prompts keep the check.
+  const isConfirmation = Boolean(cancelLabel && hasAction);
   const shouldShowOkButton = Boolean(showOkButton && !isSuccess && !hasAction);
   const hasButton = hasAction || shouldShowOkButton;
   // Pure buttonless success prompts float cleanly near the upper-center unless explicitly centered;
@@ -70,13 +77,13 @@ export function FloatingErrorModal({
           <View className="items-center">
             <View
               className={`w-10 h-10 rounded-full items-center justify-center mb-2.5 ${
-                isSuccess ? "bg-emerald-50" : "bg-red-50"
+                isConfirmation ? "bg-orange-50" : isSuccess ? "bg-emerald-50" : "bg-red-50"
               }`}
             >
               <Ionicons
-                name={isSuccess ? "checkmark-circle" : "alert-circle"}
+                name={isConfirmation ? "help-circle" : isSuccess ? "checkmark-circle" : "alert-circle"}
                 size={22}
-                color={isSuccess ? "#059669" : "#DC2626"}
+                color={isConfirmation ? "#EA5410" : isSuccess ? "#059669" : "#DC2626"}
               />
             </View>
 
@@ -88,15 +95,36 @@ export function FloatingErrorModal({
             </Text>
 
             {hasButton ? (
-              <Pressable
-                onPress={hasAction ? onAction : onClose}
-                accessibilityRole="button"
-                className="w-full mt-3.5 py-2.5 px-4 rounded-xl bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
-              >
-                <Text className="text-xs font-bold text-white">
-                  {hasAction ? actionLabel : "OK"}
-                </Text>
-              </Pressable>
+              cancelLabel && hasAction ? (
+                <View className="flex-row items-center gap-2 w-full mt-3.5">
+                  <Pressable
+                    onPress={onClose}
+                    accessibilityRole="button"
+                    accessibilityLabel={cancelLabel}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-gray-100 border border-gray-200 active:bg-gray-200 items-center justify-center cursor-pointer"
+                  >
+                    <Text className="text-xs font-bold text-gray-700">{cancelLabel}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={onAction}
+                    accessibilityRole="button"
+                    accessibilityLabel={actionLabel}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
+                  >
+                    <Text className="text-xs font-bold text-white">{actionLabel}</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={hasAction ? onAction : onClose}
+                  accessibilityRole="button"
+                  className="w-full mt-3.5 py-2.5 px-4 rounded-xl bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
+                >
+                  <Text className="text-xs font-bold text-white">
+                    {hasAction ? actionLabel : "OK"}
+                  </Text>
+                </Pressable>
+              )
             ) : null}
           </View>
         </View>

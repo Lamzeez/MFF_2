@@ -361,6 +361,7 @@ export default function StoreProfileScreen() {
         title: "Replace Basket?",
         message: `Your basket has items from ${result.conflictStore}. Replace it with ${target.name} from ${target.store}?`,
         actionLabel: "Replace Basket",
+        cancelLabel: "Keep Basket",
         onAction: () => {
           addItem(target, 1, true);
           showSuccess("Basket Updated", `${target.name} replaced your previous basket.`);
