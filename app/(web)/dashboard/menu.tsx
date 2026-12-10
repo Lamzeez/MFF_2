@@ -44,6 +44,7 @@ import {
   filterMenuItemPriceInput,
   filterMenuSearchInput,
   filterServingSizeInput,
+  formatServingSizeLabel,
   parseAndValidateMenuItemPrice,
   parseAndValidateServingSize,
   validateMenuItemForm,
@@ -1439,7 +1440,7 @@ type DishGalleryPhoto = {
                       Serving Size
                     </Text>
                     <Text className="text-xs font-semibold text-gray-800">
-                      {viewingItem.servingSize || "Standard single serving"}
+                      {formatServingSizeLabel(viewingItem.servingSize)}
                     </Text>
                   </View>
                   <View className="pt-2 border-t border-gray-200/70">

@@ -86,6 +86,11 @@ export function CheckoutSheet({
   const router = useRouter();
   const { identity } = useSession();
   const { showError, showPrompt, showSuccess } = usePrompt();
+  // Dine-In ordering is a Personalization feature: only customers who
+  // opted in may use it (their dish ratings feed their own profile).
+  const personalizationEnabled =
+    (identity?.profile as { personalization_consent?: boolean } | undefined)
+      ?.personalization_consent !== false;
   const {
     items: cartItems,
     storeName: cartStoreName,
@@ -651,6 +656,13 @@ export function CheckoutSheet({
       showError("Store Closed", storeClosedNotice);
       return;
     }
+    if (fulfillment === "dine_in" && !personalizationEnabled) {
+      showError(
+        "Personalization Required",
+        "Dine-In ordering is part of Personalization so your dish ratings can improve your recommendations. Enable Personalization in your Profile, then choose Dine-In again."
+      );
+      return;
+    }
     if (fulfillment === "delivery" && !hasSavedDeliveryAddress) {
       onClose();
       router.push("/(mobile)/(tabs)/profile");
@@ -667,6 +679,13 @@ export function CheckoutSheet({
     if (isSubmitting) return;
     if (storeClosedNotice) {
       showError("Store Closed", storeClosedNotice);
+      return;
+    }
+    if (fulfillment === "dine_in" && !personalizationEnabled) {
+      showError(
+        "Personalization Required",
+        "Dine-In ordering is part of Personalization so your dish ratings can improve your recommendations. Enable Personalization in your Profile, then choose Dine-In again."
+      );
       return;
     }
     if (fulfillment === "delivery" && !codEligibility.eligible) {
@@ -1071,12 +1090,16 @@ export function CheckoutSheet({
                   </Pressable>
 
                   <Pressable
-                    disabled={isStoreClosed}
+                    disabled={isStoreClosed || !personalizationEnabled}
                     onPress={() => {
-                      if (!isStoreClosed) setFulfillment("dine_in");
+                      if (!isStoreClosed && personalizationEnabled) setFulfillment("dine_in");
                     }}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      personalizationEnabled ? "Dine-In" : "Dine-In requires Personalization"
+                    }
                     className={`flex-1 p-2 rounded-xl border flex-row items-center gap-2 ${
-                      isStoreClosed
+                      isStoreClosed || !personalizationEnabled
                         ? "bg-gray-100 border-gray-200 opacity-50"
                         : fulfillment === "dine_in"
                         ? "bg-orange-50/80 border-[#EA5410]"
@@ -1085,25 +1108,29 @@ export function CheckoutSheet({
                   >
                     <View
                       className={`w-7 h-7 rounded-lg items-center justify-center ${
-                        !isStoreClosed && fulfillment === "dine_in" ? "bg-orange-100" : "bg-gray-100"
+                        !isStoreClosed && personalizationEnabled && fulfillment === "dine_in" ? "bg-orange-100" : "bg-gray-100"
                       }`}
                     >
                       <Ionicons
                         name="restaurant"
                         size={15}
-                        color={!isStoreClosed && fulfillment === "dine_in" ? "#EA5410" : "#6B7280"}
+                        color={!isStoreClosed && personalizationEnabled && fulfillment === "dine_in" ? "#EA5410" : "#6B7280"}
                       />
                     </View>
                     <View className="flex-1">
                       <Text
                         className={`text-xs font-black ${
-                          !isStoreClosed && fulfillment === "dine_in" ? "text-gray-900" : "text-gray-700"
+                          !isStoreClosed && personalizationEnabled && fulfillment === "dine_in" ? "text-gray-900" : "text-gray-700"
                         }`}
                       >
                         Dine-In
                       </Text>
                       <Text className="text-[9px] text-gray-500" numberOfLines={1}>
-                        {isStoreClosed ? "Unavailable" : "Eat at store"}
+                        {isStoreClosed
+                          ? "Unavailable"
+                          : !personalizationEnabled
+                          ? "Enable Personalization"
+                          : "Eat at store"}
                       </Text>
                     </View>
                   </Pressable>

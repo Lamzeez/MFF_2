@@ -19,6 +19,8 @@ export interface PersonalizationSignals {
   favoriteDish?: string | null;
   dishRatingsByMenuItemId?: Record<string, number>;
   dishRatingScoreByStoreId?: Record<string, number>;
+  /** The customer's highest-rated dish per store (from own dish ratings). */
+  topRatedDishByStoreId?: Record<string, { dishName: string; menuItemId?: string | null; rating: number }>;
 }
 
 export interface StorePersonalizationInput {
@@ -48,9 +50,19 @@ export interface PersonalizationInsights {
   totalCheckIns: number;
   totalOrdersTracked: number;
   totalSignals: number;
+  /** Most QR-checked-in store (check-ins only — orders never populate this). */
+  topStoreId: string | null;
   topStoreName: string | null;
   topStoreInteractions: number;
   topCategories: string[];
+  /** Customer's highest-rated dish and the store it came from, if any. */
+  favoriteDishDetail: {
+    dishName: string;
+    menuItemId: string | null;
+    storeId: string;
+    storeName: string | null;
+    rating: number;
+  } | null;
 }
 
 export const EMPTY_PERSONALIZATION_SIGNALS: PersonalizationSignals = {
@@ -61,6 +73,7 @@ export const EMPTY_PERSONALIZATION_SIGNALS: PersonalizationSignals = {
   favoriteDish: null,
   dishRatingsByMenuItemId: {},
   dishRatingScoreByStoreId: {},
+  topRatedDishByStoreId: {},
 };
 
 /**
@@ -77,6 +90,8 @@ export function buildPersonalizationSignals(params: {
     storeId?: string | null;
     rating: number;
     category?: string | null;
+    dishName?: string | null;
+    ratedAt?: string | null;
   }>;
 }): PersonalizationSignals {
   if (!params.enabled) {
@@ -91,6 +106,7 @@ export function buildPersonalizationSignals(params: {
   const categoryAffinity: Record<string, number> = {};
   const dishRatingsByMenuItemId: Record<string, number> = {};
   const dishRatingScoreByStoreId: Record<string, number> = {};
+  const topRatedDishByStoreId: Record<string, { dishName: string; menuItemId: string | null; rating: number; ratedAt: string }> = {};
 
   const bumpCategoriesForStore = (storeId: string, weight: number) => {
     const store = params.storesById[storeId];
@@ -134,6 +150,22 @@ export function buildPersonalizationSignals(params: {
         categoryAffinity[clean] = (categoryAffinity[clean] || 0) + (dr.rating === 5 ? 4 : 2);
       }
     }
+    if (dr.storeId && dr.dishName?.trim()) {
+      const candidate = {
+        dishName: dr.dishName.trim(),
+        menuItemId: dr.menuItemId,
+        rating: dr.rating,
+        ratedAt: dr.ratedAt || "",
+      };
+      const current = topRatedDishByStoreId[dr.storeId];
+      if (
+        !current ||
+        candidate.rating > current.rating ||
+        (candidate.rating === current.rating && candidate.ratedAt > current.ratedAt)
+      ) {
+        topRatedDishByStoreId[dr.storeId] = candidate;
+      }
+    }
   }
 
   return {
@@ -144,6 +176,12 @@ export function buildPersonalizationSignals(params: {
     favoriteDish: params.favoriteDish?.trim() || null,
     dishRatingsByMenuItemId,
     dishRatingScoreByStoreId,
+    topRatedDishByStoreId: Object.fromEntries(
+      Object.entries(topRatedDishByStoreId).map(([storeId, top]) => [
+        storeId,
+        { dishName: top.dishName, menuItemId: top.menuItemId, rating: top.rating },
+      ])
+    ),
   };
 }
 
@@ -186,7 +224,10 @@ export function scoreStorePersonalization(
   }
 
   let reason: string | null = null;
-  if (visits > 0 && orders > 0) {
+  const topDishHere = storeId ? signals.topRatedDishByStoreId?.[storeId] : undefined;
+  if (topDishHere && topDishHere.rating >= 4) {
+    reason = `You loved ${topDishHere.dishName} here`;
+  } else if (visits > 0 && orders > 0) {
     reason = "Frequent favorite";
   } else if (visits >= 2) {
     reason = `Checked in ${visits}x`;
@@ -208,7 +249,11 @@ export function scoreStorePersonalization(
 }
 
 /**
- * Re-ranks stores when Personalization is ON, preserving relative order for ties or when OFF.
+ * Re-ranks stores when Personalization is ON. Canonical order:
+ * 1) most orders by this customer, 2) most verified QR check-ins,
+ * 3) nearest first (callers pre-sort by distance; original index breaks ties).
+ * The weighted score only breaks ties within equal orders+check-ins.
+ * When OFF, the caller's original order is preserved untouched.
  */
 export function rankStoresForPersonalization<T extends StorePersonalizationInput>(
   stores: T[],
@@ -231,8 +276,17 @@ export function rankStoresForPersonalization<T extends StorePersonalizationInput
     });
   }
 
+  const countFor = (storeId: string | null | undefined, counts: Record<string, number>) =>
+    storeId ? counts[storeId] || 0 : 0;
+
   return enriched
     .sort((a, b) => {
+      const orderDiff =
+        countFor(b.id, signals.orderCountsByStoreId) - countFor(a.id, signals.orderCountsByStoreId);
+      if (orderDiff !== 0) return orderDiff;
+      const visitDiff =
+        countFor(b.id, signals.visitCountsByStoreId) - countFor(a.id, signals.visitCountsByStoreId);
+      if (visitDiff !== 0) return visitDiff;
       if (b.personalizationScore !== a.personalizationScore) {
         return b.personalizationScore - a.personalizationScore;
       }
@@ -269,15 +323,30 @@ export function rankDishesForPersonalization<T extends DishPersonalizationInput>
       if (favQuery.length >= 3 && dish.name.toLowerCase().includes(favQuery)) {
         score += 50;
       }
+      let personalizationReason: string | null = null;
       if (dish.menuItemId && signals.dishRatingsByMenuItemId) {
         const myDishRating = signals.dishRatingsByMenuItemId[dish.menuItemId];
         if (typeof myDishRating === "number") {
           if (myDishRating === 5) score += 60;
           else if (myDishRating === 4) score += 35;
           else if (myDishRating <= 2) score -= 45;
+          if (myDishRating >= 4) {
+            personalizationReason = `Your ${myDishRating}-star favorite`;
+          }
         }
       }
-      return { dish, score, index };
+      if (
+        !personalizationReason &&
+        favQuery.length >= 3 &&
+        dish.name.toLowerCase().includes(favQuery)
+      ) {
+        personalizationReason = "Matches your favorite dish";
+      }
+      return {
+        dish: { ...dish, personalizationReason } as T & { personalizationReason: string | null },
+        score,
+        index,
+      };
     })
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
@@ -297,23 +366,19 @@ export function buildPersonalizationInsights(
   const totalOrdersTracked = Object.values(signals.orderCountsByStoreId).reduce((a, b) => a + b, 0);
   const totalDishRatings = Object.keys(signals.dishRatingsByMenuItemId || {}).length;
 
-  const combinedStoreIds = new Set([
-    ...Object.keys(signals.visitCountsByStoreId),
-    ...Object.keys(signals.orderCountsByStoreId),
-  ]);
-
+  // Favorite Spot is check-in based only: it stays empty until the customer
+  // has at least one QR check-in, regardless of order history.
+  let topStoreId: string | null = null;
   let topStoreName: string | null = null;
-  let topScore = 0;
+  let topCheckIns = 0;
   let topStoreInteractions = 0;
 
-  for (const storeId of combinedStoreIds) {
-    const visits = signals.visitCountsByStoreId[storeId] || 0;
-    const orders = signals.orderCountsByStoreId[storeId] || 0;
-    const weighted = visits * 40 + orders * 28;
-    if (weighted > topScore && storeNameById[storeId]) {
-      topScore = weighted;
+  for (const [storeId, visits] of Object.entries(signals.visitCountsByStoreId)) {
+    if (visits > topCheckIns && storeNameById[storeId]) {
+      topCheckIns = visits;
+      topStoreId = storeId;
       topStoreName = storeNameById[storeId];
-      topStoreInteractions = visits + orders;
+      topStoreInteractions = visits;
     }
   }
 
@@ -322,13 +387,32 @@ export function buildPersonalizationInsights(
     .slice(0, 3)
     .map(([cat]) => cat);
 
+  // Global favorite = the best per-store top dish (highest rating wins).
+  let favoriteDishDetail: PersonalizationInsights["favoriteDishDetail"] = null;
+  for (const [storeId, top] of Object.entries(signals.topRatedDishByStoreId || {})) {
+    if (
+      !favoriteDishDetail ||
+      top.rating >= favoriteDishDetail.rating
+    ) {
+      favoriteDishDetail = {
+        dishName: top.dishName,
+        menuItemId: top.menuItemId || null,
+        storeId,
+        storeName: storeNameById[storeId] || null,
+        rating: top.rating,
+      };
+    }
+  }
+
   return {
     enabled: signals.enabled,
     totalCheckIns,
     totalOrdersTracked,
     totalSignals: totalCheckIns + totalOrdersTracked + totalDishRatings,
+    topStoreId,
     topStoreName,
     topStoreInteractions,
     topCategories,
+    favoriteDishDetail,
   };
 }

@@ -35,6 +35,7 @@ import {
   hasValidImageSignature,
   resolveSafeImageMimeType,
 } from "../../services/storage";
+import { formatServingSizeLabel } from "../../lib/merchant-validation";
 import type { LiveOrder } from "../../services/orders";
 import type { StoreSubscriptionInvoice } from "../../services/paymongo";
 
@@ -523,6 +524,12 @@ test("Phase 100: Menu Manager uses right-aligned Add New Item, aligned filters, 
   assert.equal(catalogSrc.includes("serving_size"), true);
   assert.equal(menuSrc.includes("Allergy / Dietary Caution"), true);
   assert.equal(menuSrc.includes("Serving Size"), true);
+  // Serving label is uniform everywhere: always "Good for N pax"
+  assert.equal(formatServingSizeLabel("Good for 3 pax"), "Good for 3 pax");
+  assert.equal(formatServingSizeLabel("2 pax"), "Good for 2 pax");
+  assert.equal(formatServingSizeLabel("Standard single serving"), "Good for 1 pax");
+  assert.equal(formatServingSizeLabel(undefined), "Good for 1 pax");
+  assert.equal(formatServingSizeLabel("Good for 45 pax"), "Good for 1 pax");
   assert.equal(menuSrc.includes("0.0 (0)"), true);
   assert.equal(menuSrc.includes("MAX_DISH_GALLERY_PHOTOS = 6"), true);
   assert.equal(menuSrc.includes("Add More Photos"), true);

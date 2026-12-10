@@ -109,6 +109,22 @@ export function parseAndValidateServingSize(raw: string): {
 }
 
 /**
+ * Canonical customer-facing serving label — always "Good for N pax".
+ * Extracts the pax count from legacy/free-text values ("Good for 2 pax",
+ * "2 pax", "Serves 3"); missing or unparseable values default to 1 pax
+ * instead of the old mixed "Standard single serving" wording.
+ */
+export function formatServingSizeLabel(raw?: string | null): string {
+  const match = (raw ?? "").match(/\d+/);
+  const num = match ? Number(match[0]) : NaN;
+  const pax =
+    Number.isInteger(num) && num >= MIN_DISH_SERVING_SIZE && num <= MAX_DISH_SERVING_SIZE
+      ? num
+      : MIN_DISH_SERVING_SIZE;
+  return `Good for ${pax} pax`;
+}
+
+/**
  * Constrains peso price text to positive decimal syntax (`999999.99` max digits, 2 decimal places).
  */
 export function filterMenuItemPriceInput(raw: string): string {

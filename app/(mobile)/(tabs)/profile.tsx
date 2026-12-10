@@ -19,6 +19,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useScrollToTopOnFocus } from "../../../hooks/useScrollToTopOnFocus";
 import { useAuth } from "../../../context/AuthContext";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
@@ -175,7 +176,14 @@ export default function MobileCustomerProfileScreen() {
   const [liveReservations, setLiveReservations] = useState<CustomerReservation[]>([]);
   const [liveVisits, setLiveVisits] = useState<StoreVisitWithStore[]>([]);
   const [liveDishRatings, setLiveDishRatings] = useState<
-    Array<{ menuItemId: string; storeId: string; rating: number; category?: string | null }>
+    Array<{
+      menuItemId: string;
+      storeId: string;
+      rating: number;
+      category?: string | null;
+      dishName?: string | null;
+      ratedAt?: string | null;
+    }>
   >([]);
   const [liveStores, setLiveStores] = useState<LiveStoreProfile[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -234,6 +242,7 @@ export default function MobileCustomerProfileScreen() {
       void loadLiveActivity();
     }, [loadProfileNotifications, loadLiveActivity])
   );
+  const mainScrollRef = useScrollToTopOnFocus<ScrollView>();
 
   // Real-time subscriptions for notifications, orders, and reservations
   useEffect(() => {
@@ -903,6 +912,7 @@ export default function MobileCustomerProfileScreen() {
       </View>
 
       <ScrollView
+        ref={mainScrollRef}
         className="flex-1 px-3.5 sm:px-4 pt-3.5"
         contentContainerStyle={{ paddingBottom: 20 }}
         showsVerticalScrollIndicator={false}
@@ -1190,16 +1200,31 @@ export default function MobileCustomerProfileScreen() {
 
           {/* 2. HIGH-IMPACT PERSONALIZATION MODE SETTINGS */}
           {isLoggedIn && (
-            <View className="bg-white rounded-2xl border border-gray-200/80 p-3.5 mb-3.5">
-              <View className="flex-row items-center justify-between mb-2">
-                <Text className="text-xs font-bold text-gray-900 flex-1 pr-2">
-                  Personalization Mode
-                </Text>
+            <View className="bg-white rounded-2xl border border-gray-200/80 p-4 mb-3.5">
+              <View className="flex-row items-center gap-3">
+                <View className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-100 items-center justify-center shrink-0">
+                  <Ionicons name="sparkles-outline" size={17} color="#EA5410" />
+                </View>
+                <View className="flex-1 min-w-0">
+                  <Text className="text-sm font-extrabold text-gray-900" numberOfLines={1}>
+                    Personalization Mode
+                  </Text>
+                  <Text
+                    className={`text-[10px] font-bold mt-0.5 ${
+                      personalizationEnabled ? "text-emerald-600" : "text-gray-400"
+                    }`}
+                  >
+                    {personalizationEnabled ? "Active — shaping your feed & rankings" : "Paused"}
+                  </Text>
+                </View>
 
                 <Pressable
                   onPress={() => handleTogglePersonalizationAttempt()}
                   disabled={isTogglingPersonalization}
                   hitSlop={8}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: personalizationEnabled, disabled: isTogglingPersonalization }}
+                  accessibilityLabel="Personalization Mode"
                 >
                   <Switch
                     trackColor={{ false: "#E5E7EB", true: "#EA5410" }}
@@ -1212,86 +1237,193 @@ export default function MobileCustomerProfileScreen() {
                 </Pressable>
               </View>
 
-              <View className="mt-2 pt-2.5 border-t border-gray-100">
+              <View className="mt-3 pt-3 border-t border-gray-100">
                 {personalizationEnabled ? (
-                  <View className="gap-2.5">
-                    <Text className="text-xs text-gray-600 leading-snug">
+                  <View className="gap-3.5">
+                    <Text className="text-[11px] text-gray-500 leading-relaxed">
                       Actively personalizes your Home restaurant & dish rankings, For You Community
                       Feed order, and Explore Map favorites using your real check-ins, orders, and
                       preferred dish.
                     </Text>
 
-                    {/* Live Activity Metrics Grid */}
-                    <View className="bg-gray-50/80 rounded-xl p-3 border border-gray-100 flex-row flex-wrap justify-between gap-3">
-                      <View>
-                        <Text className="text-[9px] uppercase font-bold text-gray-400">
-                          QR Check-Ins
-                        </Text>
-                        <Text className="text-sm font-extrabold text-gray-900 mt-0.5">
-                          {personalizationInsights.totalCheckIns}
-                        </Text>
+                    {/* Live Activity Metrics Grid — fixed 2×2 equal cells */}
+                    <View className="gap-2">
+                      <View className="flex-row gap-2">
+                        <View className="flex-1 min-w-0 bg-gray-50/80 rounded-xl px-3 py-2.5 border border-gray-100">
+                          <View className="flex-row items-center gap-1">
+                            <Ionicons name="qr-code-outline" size={11} color="#9CA3AF" />
+                            <Text className="text-[9px] uppercase font-bold text-gray-400 tracking-wide" numberOfLines={1}>
+                              QR Check-Ins
+                            </Text>
+                          </View>
+                          <Text className="text-base font-extrabold text-gray-900 mt-1">
+                            {personalizationInsights.totalCheckIns}
+                          </Text>
+                        </View>
+                        <View className="flex-1 min-w-0 bg-gray-50/80 rounded-xl px-3 py-2.5 border border-gray-100">
+                          <View className="flex-row items-center gap-1">
+                            <Ionicons name="receipt-outline" size={11} color="#9CA3AF" />
+                            <Text className="text-[9px] uppercase font-bold text-gray-400 tracking-wide" numberOfLines={1}>
+                              Successful Orders
+                            </Text>
+                          </View>
+                          <Text className="text-base font-extrabold text-gray-900 mt-1">
+                            {personalizationInsights.totalOrdersTracked}
+                          </Text>
+                        </View>
                       </View>
-                      <View>
-                        <Text className="text-[9px] uppercase font-bold text-gray-400">
-                          Orders Tracked
-                        </Text>
-                        <Text className="text-sm font-extrabold text-gray-900 mt-0.5">
-                          {personalizationInsights.totalOrdersTracked}
-                        </Text>
-                      </View>
-                      <View className="sm:items-end">
-                        <Text className="text-[9px] uppercase font-bold text-gray-400">
-                          #1 Favorite Spot
-                        </Text>
-                        <Text
-                          className="text-xs font-bold text-[#EA5410] mt-0.5"
-                          numberOfLines={1}
+                      <View className="flex-row gap-2 items-stretch">
+                        <Pressable
+                          onPress={() => {
+                            const topId = personalizationInsights.topStoreId;
+                            if (topId) {
+                              router.push({
+                                pathname: "/(mobile)/store/[id]",
+                                params: {
+                                  id: topId,
+                                  name: personalizationInsights.topStoreName || undefined,
+                                },
+                              });
+                            }
+                          }}
+                          disabled={!personalizationInsights.topStoreId}
+                          accessibilityRole="button"
+                          accessibilityLabel={
+                            personalizationInsights.topStoreName
+                              ? `Open ${personalizationInsights.topStoreName}`
+                              : "No favorite spot yet — check in with QR at a store"
+                          }
+                          className={`flex-1 min-w-0 bg-orange-50/60 rounded-xl px-3 py-2.5 border border-orange-100 active:opacity-80 cursor-pointer ${
+                            personalizationInsights.topStoreId ? "" : "opacity-60"
+                          }`}
                         >
-                          {personalizationInsights.topStoreName || "None yet"}
-                        </Text>
+                          <View className="flex-row items-center gap-1">
+                            <Ionicons name="storefront-outline" size={11} color="#EA5410" />
+                            <Text className="text-[9px] uppercase font-bold text-gray-400 tracking-wide flex-1" numberOfLines={1}>
+                              #1 Favorite Spot
+                            </Text>
+                            {!!personalizationInsights.topStoreId && (
+                              <Ionicons name="chevron-forward" size={12} color="#EA5410" />
+                            )}
+                          </View>
+                          <Text
+                            className="text-xs font-bold text-[#EA5410] mt-1"
+                            numberOfLines={1}
+                          >
+                            {personalizationInsights.topStoreName || "None yet"}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            const fav = personalizationInsights.favoriteDishDetail;
+                            if (fav?.storeId) {
+                              router.push({
+                                pathname: "/(mobile)/store/[id]",
+                                params: {
+                                  id: fav.storeId,
+                                  name: fav.storeName || undefined,
+                                  // Opens the food's own view on the store page.
+                                  ...(fav.menuItemId ? { dishId: fav.menuItemId } : {}),
+                                },
+                              });
+                            }
+                          }}
+                          disabled={!personalizationInsights.favoriteDishDetail?.storeId}
+                          accessibilityRole="button"
+                          accessibilityLabel="Open your favorite food"
+                          className={`flex-1 min-w-0 bg-orange-50/60 rounded-xl px-3 py-2.5 border border-orange-100 active:opacity-80 cursor-pointer ${
+                            personalizationInsights.favoriteDishDetail?.storeId ? "" : "opacity-60"
+                          }`}
+                        >
+                          <View className="flex-row items-center gap-1">
+                            <Ionicons name="restaurant-outline" size={11} color="#EA5410" />
+                            <Text className="text-[9px] uppercase font-bold text-gray-400 tracking-wide flex-1" numberOfLines={1}>
+                              Favorite Food
+                            </Text>
+                            {!!personalizationInsights.favoriteDishDetail?.storeId && (
+                              <Ionicons name="chevron-forward" size={12} color="#EA5410" />
+                            )}
+                          </View>
+                          {personalizationInsights.favoriteDishDetail ? (
+                            <>
+                              <Text
+                                className="text-xs font-bold text-gray-900 mt-1"
+                                numberOfLines={1}
+                              >
+                                {personalizationInsights.favoriteDishDetail.dishName} · ★
+                                {personalizationInsights.favoriteDishDetail.rating}
+                              </Text>
+                              <Text
+                                className="text-[10px] font-semibold text-[#EA5410]"
+                                numberOfLines={1}
+                              >
+                                {personalizationInsights.favoriteDishDetail.storeName ||
+                                  "Tap to view food"}
+                              </Text>
+                            </>
+                          ) : (
+                            <Text className="text-xs font-bold text-gray-900 mt-1">
+                              None yet
+                            </Text>
+                          )}
+                        </Pressable>
                       </View>
                     </View>
 
                     {/* Top Taste Categories Derived from Real Activity */}
                     {personalizationInsights.topCategories.length > 0 && (
-                      <View className="flex-row items-center gap-1.5 flex-wrap">
-                        <Text className="text-[10px] font-bold text-gray-500">Top Tastes:</Text>
-                        {personalizationInsights.topCategories.map((cat) => (
-                          <View
-                            key={cat}
-                            className="bg-orange-50 border border-orange-200/80 px-2 py-0.5 rounded-full"
-                          >
-                            <Text className="text-[10px] font-bold text-[#EA5410]">{cat}</Text>
-                          </View>
-                        ))}
+                      <View>
+                        <View className="flex-row items-center gap-1 mb-1.5">
+                          <Ionicons name="flame-outline" size={12} color="#EA5410" />
+                          <Text className="text-[9px] uppercase font-bold text-gray-400 tracking-wide">
+                            Top Tastes
+                          </Text>
+                        </View>
+                        <View className="flex-row items-center gap-1.5 flex-wrap">
+                          {personalizationInsights.topCategories.map((cat) => (
+                            <View
+                              key={cat}
+                              className="bg-orange-50 border border-orange-200/80 px-2.5 py-1 rounded-full"
+                            >
+                              <Text className="text-[11px] font-bold text-[#EA5410]">{cat}</Text>
+                            </View>
+                          ))}
+                        </View>
                       </View>
                     )}
 
                     {/* System Impact Indicators */}
-                    <View className="flex-row flex-wrap gap-1.5">
-                      {["Home Rankings", "For You Feed", "Explore Favorites"].map((surface) => (
-                        <View
-                          key={surface}
-                          className="flex-row items-center gap-1 bg-white border border-gray-200 px-2 py-1 rounded-lg"
-                        >
-                          <Ionicons name="checkmark-circle" size={11} color="#059669" />
-                          <Text className="text-[10px] font-semibold text-gray-700">{surface}</Text>
-                        </View>
-                      ))}
+                    <View>
+                      <Text className="text-[9px] uppercase font-bold text-gray-400 tracking-wide mb-1.5">
+                        Applied To
+                      </Text>
+                      <View className="flex-row flex-wrap gap-1.5">
+                        {["Home Rankings", "For You Feed", "Explore Favorites"].map((surface) => (
+                          <View
+                            key={surface}
+                            className="flex-row items-center gap-1 bg-emerald-50/70 border border-emerald-100 px-2.5 py-1.5 rounded-full"
+                          >
+                            <Ionicons name="checkmark-circle" size={12} color="#059669" />
+                            <Text className="text-[10px] font-semibold text-gray-700">{surface}</Text>
+                          </View>
+                        ))}
+                      </View>
                     </View>
                   </View>
                 ) : (
-                  <View className="flex-row items-center justify-between gap-3">
-                    <Text className="text-xs text-gray-500 leading-snug flex-1">
+                  <View className="flex-row items-center justify-between gap-3 bg-gray-50/80 border border-gray-100 rounded-xl px-3 py-3">
+                    <Text className="text-[11px] text-gray-500 leading-relaxed flex-1">
                       Personalization is paused. Home, Community Feed, and Explore are using
                       standard non-personalized ordering.
                     </Text>
                     <Pressable
                       onPress={() => handleTogglePersonalizationAttempt(true)}
                       disabled={isTogglingPersonalization}
-                      className="px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-lg items-center active:bg-gray-100 shrink-0 cursor-pointer"
+                      accessibilityRole="button"
+                      accessibilityLabel="Enable Personalization Mode"
+                      className="px-3.5 py-2 bg-[#EA5410] rounded-full items-center active:opacity-80 shrink-0 cursor-pointer"
                     >
-                      <Text className="text-gray-700 font-semibold text-[11px]">Enable</Text>
+                      <Text className="text-white font-bold text-[11px]">Enable</Text>
                     </Pressable>
                   </View>
                 )}

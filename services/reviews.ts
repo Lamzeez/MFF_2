@@ -624,7 +624,14 @@ export async function hasCustomerPurchasedMenuItem(
  * Fetches the signed-in customer's own dish ratings for Opt-In Personalization.
  */
 export async function fetchCustomerMenuItemRatings(): Promise<
-  Array<{ menuItemId: string; storeId: string; rating: number; category?: string | null }>
+  Array<{
+    menuItemId: string;
+    storeId: string;
+    rating: number;
+    category?: string | null;
+    dishName?: string | null;
+    ratedAt?: string | null;
+  }>
 > {
   try {
     const supabase = getSupabaseClient();
@@ -635,7 +642,7 @@ export async function fetchCustomerMenuItemRatings(): Promise<
 
     const { data, error } = await supabase
       .from("menu_item_reviews")
-      .select("menu_item_id, store_id, rating, menu_items(category)")
+      .select("menu_item_id, store_id, rating, created_at, menu_items(name, category)")
       .eq("customer_id", session.user.id);
 
     if (error || !data) return [];
@@ -646,6 +653,10 @@ export async function fetchCustomerMenuItemRatings(): Promise<
       category: Array.isArray(row.menu_items)
         ? row.menu_items[0]?.category || null
         : row.menu_items?.category || null,
+      dishName: Array.isArray(row.menu_items)
+        ? row.menu_items[0]?.name || null
+        : row.menu_items?.name || null,
+      ratedAt: row.created_at || null,
     }));
   } catch {
     return [];

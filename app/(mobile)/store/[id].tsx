@@ -38,8 +38,11 @@ import {
 } from "../../../services/catalog";
 import {
   fetchCustomerPurchasedMenuItemIds,
+  fetchCustomerMenuItemRatings,
   fetchStoreReviews,
   fetchStoreDetailedRatingSummary,
+  fetchMenuItemReviews,
+  type MenuItemReviewItem,
   StoreReviewItem,
   StoreDetailedRatingSummary,
 } from "../../../services/reviews";
@@ -51,8 +54,10 @@ import { ReservationSheet } from "../../../components/reservation/ReservationShe
 import { CheckoutSheet, CheckoutConfirmedPayload } from "../../../components/checkout/CheckoutSheet";
 import { GuestGateModal } from "../../../components/auth/GuestGateModal";
 import { DishRatingModal } from "../../../components/reviews/DishRatingModal";
+import { DishDetailsSheet } from "../../../components/restaurant/DishDetailsSheet";
 import MatiInteractiveMap from "../../../components/map/MatiInteractiveMap";
 import { isStoreCurrentlyOpen, MATI_CITY_HALL_COORDS } from "../../../lib/geo-serviceability";
+import { formatServingSizeLabel } from "../../../lib/merchant-validation";
 
 export default function StoreProfileScreen() {
   const params = useLocalSearchParams<{ id?: string; name?: string; dishId?: string }>();
@@ -69,6 +74,9 @@ export default function StoreProfileScreen() {
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const insets = useSafeAreaInsets();
+  // Some Android devices report 0 bottom inset despite a visible system nav
+  // bar — floor it so floating bars/scroll content never sit under it.
+  const bottomInset = insets.bottom > 0 ? insets.bottom : Platform.OS === "android" ? 24 : 12;
 
   // Reviews & Ratings State
   const [reviews, setReviews] = useState<StoreReviewItem[]>([]);
@@ -82,10 +90,13 @@ export default function StoreProfileScreen() {
   const [guestGateAction, setGuestGateAction] = useState<string>("order food or reserve tables");
   const [ratingDish, setRatingDish] = useState<FoodItem | null>(null);
   const [viewingGalleryDish, setViewingGalleryDish] = useState<FoodItem | null>(null);
+  const [dishReviews, setDishReviews] = useState<MenuItemReviewItem[]>([]);
+  const [loadingDishReviews, setLoadingDishReviews] = useState(false);
   const handledInitialDishRef = useRef<string | null>(null);
   const [viewingStorePhotoIndex, setViewingStorePhotoIndex] = useState<number | null>(null);
   const galleryFlatListRef = useRef<FlatList<string> | null>(null);
   const [purchasedMenuItemIds, setPurchasedMenuItemIds] = useState<Set<string>>(new Set());
+  const [myDishRatings, setMyDishRatings] = useState<Record<string, number>>({});
 
   // Customization Modal State for Dishes
   const [customizingDish, setCustomizingDish] = useState<FoodItem | null>(null);
@@ -142,17 +153,23 @@ export default function StoreProfileScreen() {
           // Resolve reviews & ratings
           if (matched.id) {
             try {
-              const [revList, detailed, purchasedIds] = await Promise.all([
+              const [revList, detailed, purchasedIds, myRatings] = await Promise.all([
                 fetchStoreReviews(matched.id),
                 fetchStoreDetailedRatingSummary(matched.id),
                 isLoggedIn
                   ? fetchCustomerPurchasedMenuItemIds(matched.id)
+                  : Promise.resolve([]),
+                isLoggedIn
+                  ? fetchCustomerMenuItemRatings().catch(() => [])
                   : Promise.resolve([]),
               ]);
               if (isMounted) {
                 setReviews(revList);
                 setDetailedRatings(detailed);
                 setPurchasedMenuItemIds(new Set(purchasedIds));
+                setMyDishRatings(
+                  Object.fromEntries(myRatings.map((r) => [r.menuItemId, r.rating]))
+                );
               }
             } catch (revErr) {
               console.warn("Reviews load notice:", revErr);
@@ -193,6 +210,31 @@ export default function StoreProfileScreen() {
       setViewingGalleryDish(found);
     }
   }, [params.dishId, menuItems]);
+
+  // Reviews for the dish details sheet (same fetch Discover uses)
+  useEffect(() => {
+    let active = true;
+    const rawTargetId = viewingGalleryDish?.menuItemId || viewingGalleryDish?.id;
+    const targetId = rawTargetId ? String(rawTargetId) : undefined;
+    if (!targetId) {
+      setDishReviews([]);
+      return;
+    }
+    setLoadingDishReviews(true);
+    fetchMenuItemReviews(targetId)
+      .then((rows) => {
+        if (active) setDishReviews(rows);
+      })
+      .catch(() => {
+        if (active) setDishReviews([]);
+      })
+      .finally(() => {
+        if (active) setLoadingDishReviews(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [viewingGalleryDish]);
 
   // Categories extracted from store's registered categories and added menu items
   const menuCategories = useMemo(() => {
@@ -354,7 +396,23 @@ export default function StoreProfileScreen() {
     }
   };
 
+  // Fail-closed: a closed (or unresolved) store must never reach the basket.
+  const ensureStoreOpenForBasket = (): boolean => {
+    const open = store
+      ? (store as any).isOpen !== false && isStoreCurrentlyOpen(store.hours).isOpen
+      : false;
+    if (!open) {
+      showError(
+        "Store Closed",
+        `${store?.name || "This store"} is currently closed and cannot accept new orders right now. Please try again during its opening hours.`
+      );
+      return false;
+    }
+    return true;
+  };
+
   const addToCartWithConflictPrompt = (target: FoodItem) => {
+    if (!ensureStoreOpenForBasket()) return;
     const result = addItem(target, 1);
     if (!result.success && result.conflictStore) {
       showPrompt({
@@ -363,6 +421,7 @@ export default function StoreProfileScreen() {
         actionLabel: "Replace Basket",
         cancelLabel: "Keep Basket",
         onAction: () => {
+          if (!ensureStoreOpenForBasket()) return;
           addItem(target, 1, true);
           showSuccess("Basket Updated", `${target.name} replaced your previous basket.`);
         },
@@ -371,6 +430,7 @@ export default function StoreProfileScreen() {
   };
 
   const handleQuickAddDish = (dish: FoodItem) => {
+    if (!ensureStoreOpenForBasket()) return;
     if (dish.modifiers && dish.modifiers.length > 0) {
       setCustomizingDish(dish);
       setSelectedSpice("Regular");
@@ -382,6 +442,10 @@ export default function StoreProfileScreen() {
 
   const handleConfirmCustomize = (directCheckout: boolean) => {
     if (!customizingDish) return;
+    if (!ensureStoreOpenForBasket()) {
+      setCustomizingDish(null);
+      return;
+    }
     let customPrice = customizingDish.price;
     const notesParts: string[] = [];
 
@@ -512,7 +576,8 @@ export default function StoreProfileScreen() {
     <SafeAreaView edges={["top"]} className="flex-1 bg-[#F8FAFC]">
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ paddingBottom: 110 + insets.bottom }}
+        style={{ marginBottom: bottomInset }}
+        contentContainerStyle={{ paddingBottom: 110 }}
         showsVerticalScrollIndicator={false}
       >
         <View className="w-full max-w-4xl self-center">
@@ -977,11 +1042,18 @@ export default function StoreProfileScreen() {
                                 </Text>
                               </Pressable>
                             ) : null}
+                            {dish.menuItemId && myDishRatings[dish.menuItemId] ? (
+                              <View className="self-start bg-orange-100 px-1.5 py-0.5 rounded mt-1">
+                                <Text className="text-[10px] font-bold text-[#EA5410]">
+                                  Your ★{myDishRatings[dish.menuItemId]} favorite
+                                </Text>
+                              </View>
+                            ) : null}
                             {dish.servingSize || dish.allergyCaution ? (
                               <View className="mt-1 gap-0.5">
                                 {dish.servingSize ? (
                                   <Text className="text-[11px] font-semibold text-gray-600" numberOfLines={1}>
-                                    Serving: {dish.servingSize}
+                                    Serving: {formatServingSizeLabel(dish.servingSize)}
                                   </Text>
                                 ) : null}
                                 {dish.allergyCaution ? (
@@ -1026,7 +1098,10 @@ export default function StoreProfileScreen() {
                                   </Pressable>
                                   <Text className="px-2.5 text-xs font-black text-[#EA5410]">{qty}</Text>
                                   <Pressable
-                                    onPress={() => addItem(dish, 1)}
+                                    onPress={() => {
+                                      if (!ensureStoreOpenForBasket()) return;
+                                      addItem(dish, 1);
+                                    }}
                                     accessibilityRole="button"
                                     accessibilityLabel={`Add another ${dish.name}`}
                                     className="w-7 h-7 items-center justify-center rounded-lg bg-[#EA5410] active:opacity-90"
@@ -1230,7 +1305,7 @@ export default function StoreProfileScreen() {
       {/* 8. STICKY FLOATING CART BAR */}
       <FloatingCartBar
         onPress={() => setShowCheckoutSheet(true)}
-        bottomOffset={Math.max(insets.bottom, 12) + 12}
+        bottomOffset={Math.max(bottomInset, 12) + 12}
       />
 
       {/* 9. TABLE RESERVATION SHEET */}
@@ -1288,109 +1363,20 @@ export default function StoreProfileScreen() {
         }}
       />
 
-      {/* 11b. DISH MULTI-ANGLE GALLERY & DETAILS MODAL */}
-      <Modal
+      {/* 11b. DISH MULTI-ANGLE GALLERY & DETAILS MODAL (shared sheet) */}
+      <DishDetailsSheet
+        dish={viewingGalleryDish}
         visible={Boolean(viewingGalleryDish)}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setViewingGalleryDish(null)}
-      >
-        <View className="flex-1 justify-end bg-black/60">
-          <View className="w-full max-w-xl self-center bg-white rounded-t-3xl max-h-[88%] overflow-hidden shadow-2xl">
-            {viewingGalleryDish ? (
-              <>
-                <View className="px-5 pt-5 pb-3 border-b border-gray-100 flex-row items-center justify-between gap-2">
-                  <View className="flex-1 min-w-0">
-                    <Text className="text-base font-black text-gray-900" numberOfLines={1}>
-                      {viewingGalleryDish.name}
-                    </Text>
-                    <Text className="text-xs font-bold text-[#EA5410] mt-0.5">
-                      ₱{viewingGalleryDish.price.toFixed(2)} · {viewingGalleryDish.category || "Meals"}
-                    </Text>
-                  </View>
-                  <Pressable
-                    onPress={() => setViewingGalleryDish(null)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Close dish gallery"
-                    className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200"
-                  >
-                    <Ionicons name="close" size={18} color="#4B5563" />
-                  </Pressable>
-                </View>
-
-                <ScrollView
-                  className="px-5 py-4"
-                  showsVerticalScrollIndicator={false}
-                  contentContainerStyle={{ paddingBottom: 24, gap: 14 }}
-                >
-                  <ScrollView
-                    horizontal
-                    pagingEnabled
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ gap: 10 }}
-                  >
-                    {(viewingGalleryDish.imageUrls && viewingGalleryDish.imageUrls.length > 0
-                      ? viewingGalleryDish.imageUrls
-                      : [
-                          viewingGalleryDish.imageUrl ||
-                            "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&auto=format&fit=crop&q=80",
-                        ]
-                    ).map((uri, idx, arr) => (
-                      <View key={`${uri}-${idx}`} className="relative">
-                        <Image
-                          source={{ uri }}
-                          style={{ width: 280, height: 210, borderRadius: 16 }}
-                          className="bg-gray-100"
-                          resizeMode="cover"
-                        />
-                        {arr.length > 1 ? (
-                          <View className="absolute bottom-2 right-2 bg-black/65 px-2 py-0.5 rounded-full">
-                            <Text className="text-[10px] font-bold text-white">
-                              {idx + 1} / {arr.length}
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-                    ))}
-                  </ScrollView>
-
-                  <View className="bg-gray-50 border border-gray-200/80 rounded-2xl p-3.5 gap-2.5">
-                    <View>
-                      <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                        Serving Size
-                      </Text>
-                      <Text className="text-xs font-semibold text-gray-900 mt-0.5">
-                        {viewingGalleryDish.servingSize || "Standard single serving"}
-                      </Text>
-                    </View>
-                    <View className="pt-2 border-t border-gray-200/70">
-                      <Text className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
-                        Allergy / Dietary Caution
-                      </Text>
-                      <Text className="text-xs text-gray-700 leading-5 mt-0.5">
-                        {viewingGalleryDish.allergyCaution || "No specific allergy caution listed."}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Pressable
-                    onPress={() => {
-                      const target = viewingGalleryDish;
-                      setViewingGalleryDish(null);
-                      handleQuickAddDish(target);
-                    }}
-                    className="h-11 rounded-xl bg-[#EA5410] items-center justify-center active:opacity-90"
-                  >
-                    <Text className="text-xs font-black text-white">
-                      Add to Basket (₱{viewingGalleryDish.price.toFixed(2)})
-                    </Text>
-                  </Pressable>
-                </ScrollView>
-              </>
-            ) : null}
-          </View>
-        </View>
-      </Modal>
+        onClose={() => setViewingGalleryDish(null)}
+        reviews={dishReviews}
+        loadingReviews={loadingDishReviews}
+        onAddToBasket={() => {
+          if (!viewingGalleryDish) return;
+          const target = viewingGalleryDish;
+          setViewingGalleryDish(null);
+          handleQuickAddDish(target);
+        }}
+      />
 
       {/* 12. GUEST GATE MODAL */}
       <GuestGateModal

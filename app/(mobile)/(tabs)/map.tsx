@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter, useLocalSearchParams } from "expo-router";
+import { useScrollToTopOnFocus } from "../../../hooks/useScrollToTopOnFocus";
 import * as Location from "expo-location";
 import { useAuth } from "../../../context/AuthContext";
 import { useSession } from "../../../context/SessionContext";
@@ -98,31 +99,45 @@ export default function MobileMapScreen() {
   const personalizationEnabled = Boolean(
     isLoggedIn && (identity?.profile?.personalization_consent ?? true)
   );
-  const [favoriteStoreIds, setFavoriteStoreIds] = useState<Set<string>>(() => new Set());
+  const [storeOrderCountsById, setStoreOrderCountsById] = useState<Record<string, number>>({});
+  const [storeVisitCountsById, setStoreVisitCountsById] = useState<Record<string, number>>({});
 
   useEffect(() => {
     let active = true;
     if (!isLoggedIn || !personalizationEnabled) {
-      setFavoriteStoreIds(new Set());
+      setStoreOrderCountsById({});
+      setStoreVisitCountsById({});
       return;
     }
     Promise.all([fetchUserVisits(), fetchCustomerOrders()])
       .then(([visits, orders]) => {
         if (!active) return;
-        const favs = new Set<string>();
-        for (const v of visits) {
-          if (v.store_id) favs.add(v.store_id);
-        }
+        const orderCounts: Record<string, number> = {};
         for (const o of orders) {
-          if (o.status !== "cancelled" && o.storeId) favs.add(o.storeId);
+          if (o.status !== "cancelled" && o.storeId) {
+            orderCounts[o.storeId] = (orderCounts[o.storeId] || 0) + 1;
+          }
         }
-        setFavoriteStoreIds(favs);
+        const visitCounts: Record<string, number> = {};
+        for (const v of visits) {
+          if (v.store_id) {
+            visitCounts[v.store_id] = (visitCounts[v.store_id] || 0) + 1;
+          }
+        }
+        setStoreOrderCountsById(orderCounts);
+        setStoreVisitCountsById(visitCounts);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
   }, [isLoggedIn, personalizationEnabled]);
+
+  const favoriteStoreIds = useMemo(
+    () => new Set([...Object.keys(storeOrderCountsById), ...Object.keys(storeVisitCountsById)]),
+    [storeOrderCountsById, storeVisitCountsById]
+  );
+  const mainScrollRef = useScrollToTopOnFocus<ScrollView>();
   const router = useRouter();
   const params = useLocalSearchParams<{ storeId?: string; storeName?: string }>();
   const { width: windowWidth } = useWindowDimensions();
@@ -428,10 +443,19 @@ export default function MobileMapScreen() {
     if (!personalizationEnabled || favoriteStoreIds.size === 0 || activeFilter === "closest") {
       return base;
     }
+    // Canonical order: most orders by this customer, then most verified
+    // check-ins, then nearest (base is already distance-sorted).
+    const baseIndexById = new Map(base.map((spot, idx) => [spot.storeId || spot.id, idx]));
     return [...base].sort((a, b) => {
-      const aFav = favoriteStoreIds.has(a.storeId) ? 1 : 0;
-      const bFav = favoriteStoreIds.has(b.storeId) ? 1 : 0;
-      return bFav - aFav;
+      const orderDiff =
+        (storeOrderCountsById[b.storeId] || 0) - (storeOrderCountsById[a.storeId] || 0);
+      if (orderDiff !== 0) return orderDiff;
+      const visitDiff =
+        (storeVisitCountsById[b.storeId] || 0) - (storeVisitCountsById[a.storeId] || 0);
+      if (visitDiff !== 0) return visitDiff;
+      return (
+        (baseIndexById.get(a.storeId || a.id) ?? 0) - (baseIndexById.get(b.storeId || b.id) ?? 0)
+      );
     });
   }, [
     spotsWithEvaluation,
@@ -440,6 +464,8 @@ export default function MobileMapScreen() {
     selectedCategory,
     personalizationEnabled,
     favoriteStoreIds,
+    storeOrderCountsById,
+    storeVisitCountsById,
   ]);
 
   const hasActiveFilter =
@@ -1267,6 +1293,7 @@ export default function MobileMapScreen() {
           })() : (
             /* Clean Nearest Restaurants List when no map pin is selected */
             <ScrollView
+              ref={mainScrollRef}
               className={`flex-1 ${isWideMap ? "w-[360px]" : "w-full"}`}
               contentContainerStyle={{ padding: 14, paddingBottom: cartCount > 0 ? 76 : 20 }}
               showsVerticalScrollIndicator={false}
@@ -1385,6 +1412,7 @@ export default function MobileMapScreen() {
       ) : (
         /* LIST VIEW: LIVE RESTAURANTS SORTED BY DISTANCE */
         <ScrollView
+          ref={mainScrollRef}
           className="flex-1 px-4 pt-3.5"
           contentContainerStyle={{ paddingBottom: cartCount > 0 ? 76 : 20 }}
           showsVerticalScrollIndicator={false}

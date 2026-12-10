@@ -426,7 +426,7 @@ export default function LandingPage() {
               accessibilityRole="button"
               accessibilityLabel="Sign in to Mati FoodFinder"
               onPress={goToLogin}
-              style={[s.headerExploreBtn, isTinyPhone && s.btnCompact]}
+              style={[s.headerExploreBtn, isCompactHeader && s.btnCompact]}
             >
               <Ionicons name="log-in-outline" size={16} color="white" />
               <Text style={s.headerExploreBtnText}>Sign In</Text>
@@ -436,10 +436,10 @@ export default function LandingPage() {
                 accessibilityRole="button"
                 accessibilityLabel="Get the free mobile app"
                 onPress={() => openMobileAppModal("Get the Mati FoodFinder App")}
-                style={[s.headerAppBtn, isTinyPhone && s.btnCompact]}
+                style={[s.headerAppBtn, isCompactHeader && s.btnCompact]}
               >
                 <Ionicons name="download-outline" size={16} color={colors.ink} />
-                <Text style={s.headerAppBtnText}>Get Mobile App</Text>
+                {!isCompactHeader && <Text style={s.headerAppBtnText}>Get Mobile App</Text>}
               </TouchableOpacity>
             )}
           </View>
@@ -764,21 +764,22 @@ const s = StyleSheet.create({
     gap: 12,
   },
   headerCompact: {
-    flexDirection: "column",
-    alignItems: "stretch",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 16,
     paddingVertical: 12,
     gap: 10,
   },
   brand: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 },
-  brandCompact: { flex: 0 },
+  brandCompact: { flex: 1, minWidth: 0 },
   brandCopy: { flex: 1, minWidth: 0 },
   logo: { width: 42, height: 42, borderRadius: 14 },
   brandName: { fontSize: 17, fontWeight: "900", color: colors.ink, letterSpacing: -0.5 },
   location: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 2 },
   locationText: { fontSize: 11, color: colors.muted, fontWeight: "500" },
   navActions: { flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" },
-  navActionsCompact: { width: "100%", justifyContent: "flex-start" },
+  navActionsCompact: { flexShrink: 0, flexWrap: "nowrap", justifyContent: "flex-end" },
   headerExploreBtn: {
     flexDirection: "row",
     alignItems: "center",

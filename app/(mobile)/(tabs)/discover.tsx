@@ -20,6 +20,7 @@ import { useSession } from "../../../context/SessionContext";
 import { useCart } from "../../../context/CartContext";
 import { usePrompt } from "../../../context/PromptContext";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useScrollToTopOnFocus } from "../../../hooks/useScrollToTopOnFocus";
 import { FoodItem } from "../../../types/restaurant";
 import { MATI_BARANGAYS } from "../../../mock/barangays";
 import {
@@ -76,7 +77,8 @@ import { CheckoutSheet, CheckoutConfirmedPayload } from "../../../components/che
 import { ReservationSheet } from "../../../components/reservation/ReservationSheet";
 import { RestaurantProfileSheet } from "../../../components/restaurant/RestaurantProfileSheet";
 import { GuestGateModal } from "../../../components/auth/GuestGateModal";
-import { StoreQrScannerModal } from "../../../components/qr/StoreQrScannerModal";
+import { StoreQrScannerModal, type QrCheckInResult } from "../../../components/qr/StoreQrScannerModal";
+import { DishDetailsSheet } from "../../../components/restaurant/DishDetailsSheet";
 import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
 
 const mffLogo = require("../../../assets/logo.jpg");
@@ -130,6 +132,7 @@ export default function MobileHomeScreen() {
   const categoryBtnRef = useRef<View | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeQuickFilters, setActiveQuickFilters] = useState<string[]>([]);
+  const mainScrollRef = useScrollToTopOnFocus<ScrollView>();
   const [viewingGalleryDish, setViewingGalleryDish] = useState<FoodItem | null>(null);
   const [dishReviews, setDishReviews] = useState<MenuItemReviewItem[]>([]);
   const [loadingDishReviews, setLoadingDishReviews] = useState(false);
@@ -556,8 +559,12 @@ export default function MobileHomeScreen() {
     setShowScanQrModal(true);
   };
 
-  // QR Check-in completed
-  const handlePerformCheckIn = async (storeName: string, explicitStoreId?: string) => {
+  // QR Check-in completed. Returns the outcome so the QR sheet stays open
+  // (with the failure shown inline) instead of closing before the attempt.
+  const handlePerformCheckIn = async (
+    storeName: string,
+    explicitStoreId?: string
+  ): Promise<QrCheckInResult> => {
     const match = Object.values(restaurants).find(
       (r) =>
         (explicitStoreId && r.id === explicitStoreId) ||
@@ -569,8 +576,15 @@ export default function MobileHomeScreen() {
       (match?.id && isUuid(match.id) ? match.id : null);
 
     if (!storeId || !match) {
-      showError("Check-in Error", "Could not locate that store for check-in.");
-      return;
+      return { ok: false, message: "Could not locate that store for check-in." };
+    }
+
+    // Verified QR check-in is only available while the store is open.
+    if (!isStoreCurrentlyOpen(match.isOpen !== false, match.hours)) {
+      return {
+        ok: false,
+        message: `${match.name} is currently closed. QR check-in is only available during its operating hours.`,
+      };
     }
 
     try {
@@ -602,11 +616,10 @@ export default function MobileHomeScreen() {
       }
 
       if (!userCoords) {
-        showError(
-          "GPS Required for Dine-In Check-In",
-          `Please enable location services so we can verify you are within ${DINE_IN_CHECKIN_RADIUS_METERS}m of ${match.name}.`
-        );
-        return;
+        return {
+          ok: false,
+          message: `GPS is required for check-in. Please enable location services so we can verify you are within ${DINE_IN_CHECKIN_RADIUS_METERS}m of ${match.name}.`,
+        };
       }
 
       const proximity = isWithinStoreRadiusMeters(
@@ -616,11 +629,10 @@ export default function MobileHomeScreen() {
       );
 
       if (!proximity.within) {
-        showError(
-          "Too Far from Store",
-          `You must be within ${DINE_IN_CHECKIN_RADIUS_METERS}m of ${match.name} to check in as a diner (currently ~${proximity.distanceMeters}m away).`
-        );
-        return;
+        return {
+          ok: false,
+          message: `Too far from ${match.name}. You must be within ${DINE_IN_CHECKIN_RADIUS_METERS}m to check in (currently ~${proximity.distanceMeters}m away).`,
+        };
       }
 
       await recordStoreVisit(storeId, "qr_scan", userCoords);
@@ -634,9 +646,10 @@ export default function MobileHomeScreen() {
           `Verified within ${proximity.distanceMeters}m of ${storeName}. Place a Dine-In order and have the store confirm it to rate your dishes when you leave!`
         );
       }, 180);
+      return { ok: true };
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Could not record check-in.";
-      showError("Check-in Error", message);
+      return { ok: false, message: `Check-in failed. ${message}` };
     }
   };
 
@@ -770,6 +783,8 @@ export default function MobileHomeScreen() {
         name: s.name,
         barangay: s.barangay,
         category: s.category,
+        latitude: s.latitude,
+        longitude: s.longitude,
         checkinQrToken: s.checkin_qr_token ?? null,
       })),
     [allLiveStores]
@@ -845,6 +860,7 @@ export default function MobileHomeScreen() {
       </View>
 
       <ScrollView
+        ref={mainScrollRef}
         className="flex-1"
         contentContainerStyle={{ paddingBottom: cartCount > 0 ? 84 : 20 }}
         showsVerticalScrollIndicator={false}
@@ -1326,6 +1342,17 @@ export default function MobileHomeScreen() {
                       <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
                         {dish.store}
                       </Text>
+                      {(dish as FoodItem & { personalizationReason?: string | null })
+                        .personalizationReason ? (
+                        <View className="self-start bg-orange-100 px-1.5 py-0.5 rounded mt-1">
+                          <Text className="text-[9px] font-bold text-[#EA5410]" numberOfLines={1}>
+                            {
+                              (dish as FoodItem & { personalizationReason?: string | null })
+                                .personalizationReason
+                            }
+                          </Text>
+                        </View>
+                      ) : null}
                       {(dish.reviewCount ?? 0) > 0 && dish.rating ? (
                         <View className="flex-row items-center gap-1 mt-1">
                           <Ionicons name="star" size={11} color="#D97706" />
@@ -1432,242 +1459,73 @@ export default function MobileHomeScreen() {
       </Modal>
 
       {/* 7. MODALS & SHEETS */}
-      {/* FEATURED DISH GALLERY & DETAILS MODAL */}
-      <Modal
+      {/* FEATURED DISH GALLERY & DETAILS MODAL (shared sheet) */}
+      <DishDetailsSheet
+        dish={viewingGalleryDish}
         visible={Boolean(viewingGalleryDish)}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setViewingGalleryDish(null)}
-      >
-        <View className="flex-1 justify-end bg-black/60">
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setViewingGalleryDish(null)}
-            accessibilityRole="button"
-            accessibilityLabel="Close dish details"
-          />
-          <View className="w-full max-w-xl self-center bg-white rounded-t-3xl max-h-[88%] overflow-hidden shadow-2xl">
-            {viewingGalleryDish ? (
-              <>
-                <View className="px-5 pt-5 pb-3 border-b border-gray-100 flex-row items-center justify-between gap-2">
-                  <View className="flex-1 min-w-0">
-                    <Text className="text-base font-black text-gray-900" numberOfLines={1}>
-                      {viewingGalleryDish.name}
-                    </Text>
-                    <View className="flex-row items-center gap-2 mt-0.5 flex-wrap">
-                      <Text className="text-xs font-bold text-[#EA5410]" numberOfLines={1}>
-                        ₱{viewingGalleryDish.price.toFixed(2)} · {viewingGalleryDish.category || "Meals"} · {viewingGalleryDish.store}
-                      </Text>
-                      {(viewingGalleryDish.reviewCount ?? 0) > 0 && viewingGalleryDish.rating ? (
-                        <View className="flex-row items-center gap-1">
-                          <Ionicons name="star" size={12} color="#D97706" />
-                          <Text className="text-xs font-black text-gray-900">
-                            {Number(viewingGalleryDish.rating).toFixed(1)}
-                          </Text>
-                          <Text className="text-[11px] text-gray-500">
-                            ({viewingGalleryDish.reviewCount})
-                          </Text>
-                        </View>
-                      ) : (
-                        <Text className="text-[11px] text-gray-400 font-medium">
-                          No ratings yet
-                        </Text>
-                      )}
-                    </View>
-                  </View>
-                  <Pressable
-                    onPress={() => setViewingGalleryDish(null)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Close dish gallery"
-                    className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center active:bg-gray-200"
-                  >
-                    <Ionicons name="close" size={18} color="#4B5563" />
-                  </Pressable>
-                </View>
-
-                <ScrollView
-                  className="px-5 py-4"
-                  showsVerticalScrollIndicator={false}
-                  contentContainerStyle={{ paddingBottom: 24, gap: 14 }}
-                >
-                  <ScrollView
-                    horizontal
-                    pagingEnabled
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ gap: 10 }}
-                  >
-                    {(viewingGalleryDish.imageUrls && viewingGalleryDish.imageUrls.length > 0
-                      ? viewingGalleryDish.imageUrls
-                      : [
-                          viewingGalleryDish.imageUrl ||
-                            "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&auto=format&fit=crop&q=80",
-                        ]
-                    ).map((uri, idx, arr) => (
-                      <View key={`${uri}-${idx}`} className="relative">
-                        <Image
-                          source={{ uri }}
-                          style={{ width: 280, height: 210, borderRadius: 16 }}
-                          className="bg-gray-100"
-                          resizeMode="cover"
-                        />
-                        {arr.length > 1 ? (
-                          <View className="absolute bottom-2 right-2 bg-black/65 px-2 py-0.5 rounded-full">
-                            <Text className="text-[10px] font-bold text-white">
-                              {idx + 1} / {arr.length}
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-                    ))}
-                  </ScrollView>
-
-                  <View className="bg-gray-50 border border-gray-200/80 rounded-2xl p-3.5 gap-2.5">
-                    <View>
-                      <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                        Serving Size
-                      </Text>
-                      <Text className="text-xs font-semibold text-gray-900 mt-0.5">
-                        {viewingGalleryDish.servingSize || "Standard single serving"}
-                      </Text>
-                    </View>
-                    <View className="pt-2 border-t border-gray-200/70">
-                      <Text className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
-                        Allergy / Dietary Caution
-                      </Text>
-                      <Text className="text-xs text-gray-700 leading-5 mt-0.5">
-                        {viewingGalleryDish.allergyCaution || "No specific allergy caution listed."}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Dish Customer Reviews */}
-                  <View className="bg-gray-50 border border-gray-200/80 rounded-2xl p-3.5">
-                    <View className="flex-row items-center justify-between mb-2">
-                      <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
-                        Customer Reviews
-                      </Text>
-                      {(viewingGalleryDish.reviewCount ?? 0) > 0 && viewingGalleryDish.rating ? (
-                        <View className="flex-row items-center gap-1">
-                          <Ionicons name="star" size={11} color="#D97706" />
-                          <Text className="text-[11px] font-black text-gray-900">
-                            {Number(viewingGalleryDish.rating).toFixed(1)} ({viewingGalleryDish.reviewCount})
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-
-                    {loadingDishReviews ? (
-                      <Text className="text-xs text-gray-400">Loading reviews...</Text>
-                    ) : dishReviews.length > 0 ? (
-                      <View className="gap-2">
-                        {dishReviews.slice(0, 5).map((rev) => (
-                          <View
-                            key={rev.id}
-                            className="bg-white rounded-xl border border-gray-100 p-2.5"
-                          >
-                            <View className="flex-row items-center justify-between mb-1">
-                              <Text className="text-xs font-bold text-gray-900">
-                                {rev.customerName}
-                              </Text>
-                              <View className="flex-row items-center gap-0.5">
-                                <Ionicons name="star" size={10} color="#D97706" />
-                                <Text className="text-[10px] font-bold text-amber-900">
-                                  {rev.rating}
-                                </Text>
-                              </View>
-                            </View>
-                            {rev.comment ? (
-                              <Text className="text-[11px] text-gray-600 italic leading-snug">
-                                "{rev.comment}"
-                              </Text>
-                            ) : (
-                              <Text className="text-[10px] text-gray-400">
-                                Rated {rev.rating} stars.
-                              </Text>
-                            )}
-                          </View>
-                        ))}
-                      </View>
-                    ) : (
-                      <Text className="text-xs text-gray-400">
-                        No customer reviews for this dish yet.
-                      </Text>
-                    )}
-                  </View>
-
-                  <View className="flex-row gap-2.5">
-                    <Pressable
-                      onPress={() => {
-                        const target = viewingGalleryDish;
-                        setViewingGalleryDish(null);
-                        handleOpenRestaurant(target.store);
-                      }}
-                      className="h-11 px-4 rounded-xl border border-gray-200 bg-white items-center justify-center active:bg-gray-50"
-                    >
-                      <Text className="text-xs font-bold text-gray-700">Visit Store</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => {
-                        const target = viewingGalleryDish;
-                        const targetStore = allLiveStores.find(
-                          (s) =>
-                            (target.storeId && s.id === target.storeId) || s.name === target.store
-                        );
-                        if (
-                          targetStore &&
-                          !isStoreCurrentlyOpen(targetStore.isOpen !== false, targetStore.hours)
-                        ) {
-                          setViewingGalleryDish(null);
-                          showError(
-                            "Store Closed",
-                            `${target.store} is currently closed and cannot accept new orders right now. Please try again during its opening hours.`
-                          );
-                          return;
-                        }
-                        if (!verifyRegisteredUser("add food to your basket")) {
-                          setViewingGalleryDish(null);
-                          return;
-                        }
-                        const result = addItem(target, 1);
-                        if (result.success) {
-                          setViewingGalleryDish(null);
-                          showSuccess("Added to Basket", `${target.name} was added to your basket.`);
-                        } else if (result.conflictStore) {
-                          setViewingGalleryDish(null);
-                          showPrompt({
-                            title: "Replace Basket?",
-                            message: `Your basket has items from ${result.conflictStore}. Replace it with ${target.name} from ${target.store}?`,
-                            actionLabel: "Replace Basket",
-      cancelLabel: "Keep Basket",
-                            onAction: () => {
-                              addItem(target, 1, true);
-                              showSuccess(
-                                "Basket Updated",
-                                `${target.name} replaced your previous basket.`
-                              );
-                            },
-                          });
-                        }
-                      }}
-                      className="flex-1 h-11 rounded-xl bg-[#EA5410] items-center justify-center active:opacity-90"
-                    >
-                      <Text className="text-xs font-black text-white">
-                        Add to Basket (₱{viewingGalleryDish.price.toFixed(2)})
-                      </Text>
-                    </Pressable>
-                  </View>
-                </ScrollView>
-              </>
-            ) : null}
-          </View>
-        </View>
-      </Modal>
+        onClose={() => setViewingGalleryDish(null)}
+        reviews={dishReviews}
+        loadingReviews={loadingDishReviews}
+        onVisitStore={() => {
+          if (!viewingGalleryDish) return;
+          const target = viewingGalleryDish;
+          setViewingGalleryDish(null);
+          handleOpenRestaurant(target.store);
+        }}
+        onAddToBasket={() => {
+          if (!viewingGalleryDish) return;
+          const target = viewingGalleryDish;
+          const targetStore = allLiveStores.find(
+            (s) =>
+              (target.storeId && s.id === target.storeId) ||
+              s.name.trim().toLowerCase() === (target.store || "").trim().toLowerCase()
+          );
+          // Fail closed: an unresolvable or currently-closed store must never
+          // reach the basket — prompt instead of adding.
+          if (
+            !targetStore ||
+            !isStoreCurrentlyOpen(targetStore.isOpen !== false, targetStore.hours)
+          ) {
+            setViewingGalleryDish(null);
+            showError(
+              "Store Closed",
+              `${target.store} is currently closed and cannot accept new orders right now. Please try again during its opening hours.`
+            );
+            return;
+          }
+          if (!verifyRegisteredUser("add food to your basket")) {
+            setViewingGalleryDish(null);
+            return;
+          }
+          const result = addItem(target, 1);
+          if (result.success) {
+            setViewingGalleryDish(null);
+            showSuccess("Added to Basket", `${target.name} was added to your basket.`);
+          } else if (result.conflictStore) {
+            setViewingGalleryDish(null);
+            showPrompt({
+              title: "Replace Basket?",
+              message: `Your basket has items from ${result.conflictStore}. Replace it with ${target.name} from ${target.store}?`,
+              actionLabel: "Replace Basket",
+              cancelLabel: "Keep Basket",
+              onAction: () => {
+                addItem(target, 1, true);
+                showSuccess(
+                  "Basket Updated",
+                  `${target.name} replaced your previous basket.`
+                );
+              },
+            });
+          }
+        }}
+      />
 
       <StoreQrScannerModal
         visible={showScanQrModal}
         onClose={() => setShowScanQrModal(false)}
         userName={user?.name}
         stores={qrStoreOptions}
+        userLocation={userCoords}
         onPerformCheckIn={handlePerformCheckIn}
       />
 

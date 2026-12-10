@@ -11,8 +11,10 @@ import {
   SubmitReviewPayload,
 } from "../../services/reviews";
 import {
+  buildPersonalizationInsights,
   buildPersonalizationSignals,
   rankDishesForPersonalization,
+  scoreStorePersonalization,
 } from "../../lib/personalization";
 import {
   DINE_IN_CHECKIN_RADIUS_METERS,
@@ -232,12 +234,47 @@ test("Per-menu-item dish ratings migration and UI flows are wired across Store P
     orders: [],
     storesById: {},
     dishRatings: [
-      { menuItemId: "dish-low", storeId: "s1", rating: 1, category: "Meals" },
-      { menuItemId: "dish-high", storeId: "s1", rating: 5, category: "Meals" },
+      {
+        menuItemId: "dish-low",
+        storeId: "s1",
+        rating: 1,
+        category: "Meals",
+        dishName: "Low Rated Dish",
+        ratedAt: "2026-12-01T10:00:00Z",
+      },
+      {
+        menuItemId: "dish-high",
+        storeId: "s1",
+        rating: 5,
+        category: "Meals",
+        dishName: "High Rated Dish",
+        ratedAt: "2026-12-02T10:00:00Z",
+      },
     ],
   });
   const rankedOn = rankDishesForPersonalization(dishes, signalsOn);
   assert.equal(rankedOn[0].menuItemId, "dish-high");
+  assert.equal(
+    (rankedOn[0] as { personalizationReason?: string | null }).personalizationReason,
+    "Your 5-star favorite"
+  );
+  assert.deepEqual(signalsOn.topRatedDishByStoreId?.["s1"], {
+    dishName: "High Rated Dish",
+    menuItemId: "dish-high",
+    rating: 5,
+  });
+  const insightsOn = buildPersonalizationInsights(signalsOn, { s1: "Store One" });
+  assert.deepEqual(insightsOn.favoriteDishDetail, {
+    dishName: "High Rated Dish",
+    menuItemId: "dish-high",
+    storeId: "s1",
+    storeName: "Store One",
+    rating: 5,
+  });
+  assert.equal(
+    scoreStorePersonalization({ id: "s1", name: "Store One" }, signalsOn).reason,
+    "You loved High Rated Dish here"
+  );
 
   const signalsOff = buildPersonalizationSignals({
     enabled: false,
@@ -251,6 +288,28 @@ test("Per-menu-item dish ratings migration and UI flows are wired across Store P
   });
   const rankedOff = rankDishesForPersonalization(dishes, signalsOff);
   assert.equal(rankedOff[0].menuItemId, "dish-low");
+  assert.equal(buildPersonalizationInsights(signalsOff, { s1: "Store One" }).favoriteDishDetail, null);
+
+  // Dine-In is gated on Personalization in the basket sheet, and delivered
+  // dine-in orders prompt per-dish ratings from the Orders tab.
+  const checkoutSrc = fs.readFileSync(
+    path.join(root, "components/checkout/CheckoutSheet.tsx"),
+    "utf-8"
+  );
+  assert.ok(
+    checkoutSrc.includes("personalization_consent") &&
+      checkoutSrc.includes('"Enable Personalization"'),
+    "Basket sheet must offer Dine-In only to Personalization-enabled customers"
+  );
+  const ordersScreenSrc = fs.readFileSync(
+    path.join(root, "app/(mobile)/(tabs)/orders.tsx"),
+    "utf-8"
+  );
+  assert.ok(
+    ordersScreenSrc.includes('d.fulfillmentType === "dine_in"') &&
+      ordersScreenSrc.includes("DishRatingModal"),
+    "Delivered dine-in orders must prompt per-dish ratings"
+  );
 });
 
 test("Phase 106: 100m QR dine-in check-in, Dine-In Order Option 1A Confirm, and >100m exit rating prompt", () => {

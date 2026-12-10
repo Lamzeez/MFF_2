@@ -18,6 +18,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useScrollToTopOnFocus } from "../../../hooks/useScrollToTopOnFocus";
 import * as ImagePicker from "expo-image-picker";
 import { useAuth } from "../../../context/AuthContext";
 import { useSession } from "../../../context/SessionContext";
@@ -292,6 +293,7 @@ export default function MobileCommunityScreen() {
       refreshCurrentUserAvatar();
     }, [refreshCurrentUserAvatar])
   );
+  const feedListRef = useScrollToTopOnFocus<FlatList<any>>();
 
   // Feed opt-in Personalization: pull visited & ordered store affinities when enabled
   useEffect(() => {
@@ -1118,6 +1120,7 @@ export default function MobileCommunityScreen() {
 
       {/* 2. VIRTUALIZED FLATLIST REVIEWS FEED */}
       <FlatList
+        ref={feedListRef}
         data={visibleFeedPosts}
         keyExtractor={(item) => item.id}
         renderItem={renderPostCard}

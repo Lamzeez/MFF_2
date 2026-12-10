@@ -1267,7 +1267,11 @@ test("Customer/Guest Home page uses 100% live Supabase data, simplified UI, cate
 
   // Live features, Home header identity, and category dropdown
   assert.equal(discoverSrc.includes("available tables"), false);
-  assert.equal(discoverSrc.includes("No ratings yet"), true);
+  assert.equal(discoverSrc.includes("DishDetailsSheet"), true);
+  assert.equal(readSource("components/restaurant/DishDetailsSheet.tsx").includes("No ratings yet"), true);
+  assert.equal(readSource("components/restaurant/DishDetailsSheet.tsx").includes("Animated.timing"), true);
+  assert.equal(readSource("components/restaurant/DishDetailsSheet.tsx").includes("bottomInset + 12"), true);
+  assert.equal(readSource("app/(mobile)/store/[id].tsx").includes("<DishDetailsSheet"), true);
   assert.equal(discoverSrc.includes("estimateDeliveryTimeFromDistance"), true);
   assert.equal(discoverSrc.includes("subscribeToCatalogLiveSignals"), true);
   assert.equal(discoverSrc.includes('accessibilityLabel="Filter by store category"'), true);
@@ -1279,7 +1283,34 @@ test("Customer/Guest Home page uses 100% live Supabase data, simplified UI, cate
   assert.equal(guestModalSrc.includes("p-4.5"), false);
   assert.equal(guestModalSrc.includes("p-6"), true);
   assert.equal(qrModalSrc.includes("Mama Letty's Karenderia"), false);
-  assert.equal(qrModalSrc.includes("Available Mati Stores"), true);
+  assert.equal(qrModalSrc.includes("Nearby Restaurants"), true);
+  assert.equal(qrModalSrc.includes("Restaurant QR Check-In"), true);
+  assert.equal(qrModalSrc.includes("Scan Restaurant QR"), true);
+  assert.equal(qrModalSrc.includes("NEARBY_RESTAURANTS_LIMIT = 7"), true);
+  // Failed check-in attempts must keep the QR sheet open (close only on ok)
+  assert.equal(qrModalSrc.includes("type QrCheckInResult"), true);
+  assert.equal(qrModalSrc.includes("await onPerformCheckIn"), true);
+  assert.equal(qrModalSrc.includes("scannerInsets.bottom + 12"), true);
+  assert.equal(qrModalSrc.includes("Checking you in…"), true);
+  assert.equal(qrModalSrc.includes("attemptCheckIn(matchedStore, true)"), true);
+  assert.equal(discoverSrc.includes("Promise<QrCheckInResult>"), true);
+  // Closed stores must fail closed on Home/Explore add actions (error modal, no basket add)
+  assert.equal(discoverSrc.includes("!targetStore ||"), true);
+  assert.equal(readSource("app/(mobile)/(tabs)/map.tsx").includes("if (!isStoreCurrentlyOpen(selectedSpot.open, selectedSpot.hours))"), true);
+  assert.equal(readSource("app/(mobile)/store/[id].tsx").includes("ensureStoreOpenForBasket"), true);
+  assert.equal(readSource("app/(mobile)/store/[id].tsx").includes("bottomInset"), true);
+  assert.equal(readSource("app/(mobile)/store/[id].tsx").includes("marginBottom: bottomInset"), true);
+  assert.equal(discoverSrc.includes("QR check-in is only available during its operating hours"), true);
+  assert.equal(readSource("app/(mobile)/(tabs)/orders.tsx").includes("expandedReservationId"), true);
+  assert.equal(readSource("hooks/useScrollToTopOnFocus.ts").includes("scrollToOffset({ offset: 0"), true);
+  assert.equal(readSource("hooks/useScrollToTopOnFocus.ts").includes("scrollToLocation"), true);
+  for (const tabFile of ["discover", "map", "orders", "community", "profile"]) {
+    assert.equal(
+      readSource(`app/(mobile)/(tabs)/${tabFile}.tsx`).includes("useScrollToTopOnFocus"),
+      true,
+      `${tabFile} tab should scroll to top on focus`
+    );
+  }
 
   // No 100px/110px blank bottom void across all customer tabs
   for (const tabFile of [
@@ -1875,7 +1906,53 @@ test("Phase 88: Profile revamp, high-impact Personalization, notification mark-a
   assert.equal(insights.totalCheckIns, 1);
   assert.equal(insights.totalOrdersTracked, 1);
   assert.equal(insights.topStoreName, "Baywalk Seafood");
+  assert.equal(insights.topStoreId, "store-b");
   assert.deepEqual(insights.topCategories, ["Seafood"]);
+
+  // Favorite Spot is QR-check-in based only: orders alone never populate it.
+  const ordersOnlySignals = buildPersonalizationSignals({
+    enabled: true,
+    visits: [],
+    orders: [{ storeId: "store-b", status: "delivered" }],
+    storesById: {
+      "store-b": { categories: ["Seafood"], name: "Baywalk Seafood" },
+    },
+  });
+  const ordersOnlyInsights = buildPersonalizationInsights(ordersOnlySignals, {
+    "store-b": "Baywalk Seafood",
+  });
+  assert.equal(ordersOnlyInsights.topStoreName, null);
+  assert.equal(ordersOnlyInsights.topStoreId, null);
+  assert.equal(ordersOnlyInsights.totalCheckIns, 0);
+  assert.equal(ordersOnlyInsights.totalOrdersTracked, 1);
+
+  // Canonical store ranking: most customer orders, then most verified
+  // check-ins, then nearest (input below is pre-sorted nearest-first).
+  const tupleSignals = buildPersonalizationSignals({
+    enabled: true,
+    visits: [
+      ...Array.from({ length: 5 }, () => ({ store_id: "store-b" })),
+      { store_id: "store-c" },
+    ],
+    orders: [
+      { storeId: "store-a", status: "delivered" },
+      { storeId: "store-a", status: "delivered" },
+      { storeId: "store-b", status: "delivered" },
+      { storeId: "store-c", status: "delivered" },
+      { storeId: "store-c", status: "cancelled" },
+    ],
+    storesById: {
+      "store-a": { categories: ["BBQ & Grill"], name: "Alpha Grill" },
+      "store-b": { categories: ["Seafood"], name: "Baywalk Seafood" },
+      "store-c": { categories: ["Beverages"], name: "Central Cafe" },
+    },
+  });
+  const tupleInput = [stores[2], stores[1], stores[0]]; // nearest-first: c, b, a
+  assert.deepEqual(
+    rankStoresForPersonalization(tupleInput, tupleSignals).map((s) => s.id),
+    ["store-a", "store-b", "store-c"]
+  );
+  assert.equal(readSource("app/(mobile)/(tabs)/map.tsx").includes("storeOrderCountsById"), true);
 
   // 2. Unified streamlined Privacy Policy & Terms & Conditions across all roles
   for (const role of ["customer", "merchant", "rider"] as const) {

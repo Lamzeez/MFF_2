@@ -15,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../../context/AuthContext";
 import { usePrompt } from "../../../context/PromptContext";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { useScrollToTopOnFocus } from "../../../hooks/useScrollToTopOnFocus";
 import {
   createOrder,
   fetchCustomerOrders,
@@ -45,7 +46,13 @@ import {
   DeliveryTrackerModal,
   getDeliveryTrackerStatusLabel,
 } from "../../../components/orders/DeliveryTrackerModal";
-import { fetchOrderReviewsBatch, OrderReview } from "../../../services/reviews";
+import {
+  fetchCustomerMenuItemRatings,
+  fetchOrderReviewsBatch,
+  OrderReview,
+} from "../../../services/reviews";
+import { DishRatingModal } from "../../../components/reviews/DishRatingModal";
+import type { FoodItem } from "../../../types/restaurant";
 import { getReservationStatusTheme } from "../../../lib/status-tokens";
 import {
   evaluateReservationLifecycle,
@@ -94,6 +101,8 @@ export default function MobileOrdersScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [cancellingReservationId, setCancellingReservationId] = useState<string | null>(null);
+  const [expandedReservationId, setExpandedReservationId] = useState<string | null>(null);
+  const mainListRef = useScrollToTopOnFocus<SectionList<any>>();
   const [reorderingOrderId, setReorderingOrderId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
@@ -102,6 +111,12 @@ export default function MobileOrdersScreen() {
   const [latestMessages, setLatestMessages] = useState<Record<string, QuickDispatchMessage>>({});
   const [selectedRatingOrder, setSelectedRatingOrder] = useState<LiveOrder | null>(null);
   const [showRatingModal, setShowRatingModal] = useState(false);
+  // Dine-in orders rate each dish (per-item) instead of store/rider.
+  const [dishRatingQueue, setDishRatingQueue] = useState<FoodItem[]>([]);
+  const [dishRatingStoreId, setDishRatingStoreId] = useState<string>("");
+  const advanceDishRatingQueue = useCallback(() => {
+    setDishRatingQueue((prev) => prev.slice(1));
+  }, []);
   const [orderReviews, setOrderReviews] = useState<Record<string, OrderReview>>({});
   const autoPromptedOrdersRef = useRef<Set<string>>(new Set());
   const previousStatusesRef = useRef<Record<string, string>>({});
@@ -160,17 +175,42 @@ export default function MobileOrdersScreen() {
       const deliveredOrders = data.filter((o) => o.status === "delivered");
       if (deliveredOrders.length > 0) {
         fetchOrderReviewsBatch(deliveredOrders.map((d) => d.id))
-          .then((batchedReviews) => {
+          .then(async (batchedReviews) => {
             if (Object.keys(batchedReviews).length > 0) {
               setOrderReviews((prev) => ({ ...prev, ...batchedReviews }));
             }
+            // Dine-in orders prompt per-dish ratings (skipping dishes the
+            // customer already rated) instead of the store/rider modal.
+            const myDishRatings = await fetchCustomerMenuItemRatings().catch(() => []);
+            const ratedMenuItemIds = new Set(myDishRatings.map((r) => r.menuItemId));
             for (const d of deliveredOrders) {
-              if (!batchedReviews[d.id] && !autoPromptedOrdersRef.current.has(d.id)) {
-                autoPromptedOrdersRef.current.add(d.id);
-                setSelectedRatingOrder(d);
-                setShowRatingModal(true);
+              if (batchedReviews[d.id] || autoPromptedOrdersRef.current.has(d.id)) continue;
+              autoPromptedOrdersRef.current.add(d.id);
+              if (d.fulfillmentType === "dine_in") {
+                const unratedItems = d.items.filter(
+                  (item) => item.menuItemId && !ratedMenuItemIds.has(item.menuItemId)
+                );
+                if (unratedItems.length === 0) continue;
+                setDishRatingStoreId(d.storeId);
+                setDishRatingQueue(
+                  unratedItems.map((item, idx) => ({
+                    id: idx + 1,
+                    menuItemId: item.menuItemId ?? undefined,
+                    name: item.name,
+                    store: d.storeName,
+                    storeId: d.storeId,
+                    price: item.price,
+                    available: true,
+                    category: "",
+                    rating: "",
+                    deliveryTime: "",
+                  }))
+                );
                 break;
               }
+              setSelectedRatingOrder(d);
+              setShowRatingModal(true);
+              break;
             }
           })
           .catch(() => {});
@@ -748,6 +788,28 @@ export default function MobileOrdersScreen() {
     const isCancelling = cancellingReservationId === res.id;
     const resCancelPolicy = getReservationCancelPolicy(res, nowTick);
 
+    const isExpanded = expandedReservationId === res.id;
+    const bookedOnDate = res.created_at ? new Date(res.created_at) : null;
+    const bookedOnLabel =
+      bookedOnDate && !Number.isNaN(bookedOnDate.getTime())
+        ? bookedOnDate.toLocaleString("en-PH", {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          })
+        : null;
+    const detailRows: Array<{ label: string; value: string }> = [];
+    if (res.customer_name?.trim()) detailRows.push({ label: "Guest", value: res.customer_name.trim() });
+    if (res.customer_phone?.trim()) detailRows.push({ label: "Phone", value: res.customer_phone.trim() });
+    if (res.seating_preference?.trim())
+      detailRows.push({ label: "Seating", value: res.seating_preference.trim() });
+    if (res.storeAddress?.trim()) detailRows.push({ label: "Address", value: res.storeAddress.trim() });
+    if (bookedOnLabel) detailRows.push({ label: "Booked on", value: bookedOnLabel });
+    if (res.store_notes?.trim() && !isDeclined && !isExpired)
+      detailRows.push({ label: "Store note", value: res.store_notes.trim() });
+
     const baseTheme = getReservationStatusTheme(res.status);
     const badgeLabel = isExpired
       ? "Expired"
@@ -771,40 +833,76 @@ export default function MobileOrdersScreen() {
               : "border-gray-200"
           }`}
         >
-          <View className="flex-row justify-between items-start mb-2.5 gap-2">
-            <View className="flex-1 min-w-0">
-              <Text className="text-sm font-black text-gray-900" numberOfLines={1}>
-                {restoName}
-              </Text>
-              <Text className="text-[11px] text-gray-400 font-medium">Booking {bookingRef}</Text>
+          <Pressable
+            onPress={() =>
+              setExpandedReservationId((prev) => (prev === res.id ? null : res.id))
+            }
+            accessibilityRole="button"
+            accessibilityState={{ expanded: isExpanded }}
+            accessibilityLabel={
+              isExpanded
+                ? `Hide booking details for ${restoName}`
+                : `Show booking details for ${restoName}`
+            }
+            className="active:opacity-80 cursor-pointer"
+          >
+            <View className="flex-row justify-between items-start mb-2.5 gap-2">
+              <View className="flex-1 min-w-0">
+                <Text className="text-sm font-black text-gray-900" numberOfLines={1}>
+                  {restoName}
+                </Text>
+                <Text className="text-[11px] text-gray-400 font-medium">Booking {bookingRef}</Text>
+              </View>
+              <View className="flex-row items-center gap-1.5 shrink-0">
+                <View className={`px-2.5 py-0.5 rounded-full border ${badgeBg} ${badgeBorder}`}>
+                  <Text className={`text-[10px] font-bold uppercase ${badgeText}`}>{badgeLabel}</Text>
+                </View>
+                <Ionicons name={isExpanded ? "chevron-up" : "chevron-down"} size={16} color="#EA5410" />
+              </View>
             </View>
-            <View className={`px-2.5 py-0.5 rounded-full shrink-0 border ${badgeBg} ${badgeBorder}`}>
-              <Text className={`text-[10px] font-bold uppercase ${badgeText}`}>{badgeLabel}</Text>
-            </View>
-          </View>
 
-          <View className="bg-gray-50 p-2.5 rounded-xl mb-2.5 border border-gray-100 flex-row flex-wrap justify-between gap-2">
-            <View className="flex-row items-center gap-1.5">
-              <Ionicons name="calendar-outline" size={14} color="#EA5410" />
-              <Text className="text-xs font-bold text-gray-800">{lifecycle.displayDate}</Text>
+            <View
+              className={`bg-gray-50 p-2.5 rounded-xl border border-gray-100 flex-row flex-wrap justify-between gap-2 ${
+                isExpanded ? "mb-2.5" : "mb-0"
+              }`}
+            >
+              <View className="flex-row items-center gap-1.5">
+                <Ionicons name="calendar-outline" size={14} color="#EA5410" />
+                <Text className="text-xs font-bold text-gray-800">{lifecycle.displayDate}</Text>
+              </View>
+              <View className="flex-row items-center gap-1.5">
+                <Ionicons name="time-outline" size={14} color="#EA5410" />
+                <Text className="text-xs font-bold text-gray-800">{lifecycle.displayTime}</Text>
+              </View>
+              <View className="flex-row items-center gap-1.5">
+                <Ionicons name="people-outline" size={14} color="#EA5410" />
+                <Text className="text-xs font-bold text-gray-800">
+                  {res.party_size} {res.party_size === 1 ? "Guest" : "Guests"}
+                </Text>
+              </View>
             </View>
-            <View className="flex-row items-center gap-1.5">
-              <Ionicons name="time-outline" size={14} color="#EA5410" />
-              <Text className="text-xs font-bold text-gray-800">{lifecycle.displayTime}</Text>
-            </View>
-            <View className="flex-row items-center gap-1.5">
-              <Ionicons name="people-outline" size={14} color="#EA5410" />
-              <Text className="text-xs font-bold text-gray-800">
-                {res.party_size} {res.party_size === 1 ? "Guest" : "Guests"}
-              </Text>
-            </View>
-          </View>
+          </Pressable>
 
-          {res.special_notes ? (
-            <View className="bg-gray-50 p-2.5 rounded-xl mb-2.5 border border-gray-100">
-              <Text className="text-xs text-gray-600 italic">"{res.special_notes}"</Text>
-            </View>
-          ) : null}
+          {isExpanded ? (
+            <View>
+              {detailRows.length > 0 ? (
+                <View className="bg-gray-50 p-2.5 rounded-xl mb-2.5 border border-gray-100 gap-1.5">
+                  {detailRows.map((row) => (
+                    <View key={row.label} className="flex-row justify-between gap-3">
+                      <Text className="text-[11px] font-semibold text-gray-500">{row.label}</Text>
+                      <Text className="text-[11px] font-bold text-gray-800 flex-1 text-right">
+                        {row.value}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+
+              {res.special_notes ? (
+                <View className="bg-gray-50 p-2.5 rounded-xl mb-2.5 border border-gray-100">
+                  <Text className="text-xs text-gray-600 italic">"{res.special_notes}"</Text>
+                </View>
+              ) : null}
 
           {isPending ? (
             <View className="pt-2.5 border-t border-gray-100 flex-row flex-wrap items-center justify-between gap-2">
@@ -997,6 +1095,8 @@ export default function MobileOrdersScreen() {
               >
                 <Text className="text-xs font-bold text-gray-700">Book Again</Text>
               </Pressable>
+            </View>
+          ) : null}
             </View>
           ) : null}
         </View>
@@ -1226,6 +1326,7 @@ export default function MobileOrdersScreen() {
         </View>
       ) : activeTab === "deliveries" ? (
         <SectionList
+          ref={mainListRef}
           sections={orderSections}
           keyExtractor={(item) => item.id}
           renderItem={renderOrderItem}
@@ -1282,6 +1383,7 @@ export default function MobileOrdersScreen() {
         />
       ) : (
         <SectionList
+          ref={mainListRef}
           sections={reservationSections}
           keyExtractor={(item) => item.id}
           renderItem={renderReservationItem}
@@ -1378,6 +1480,19 @@ export default function MobileOrdersScreen() {
           }}
         />
       )}
+
+      {/* Dine-in per-dish rating queue (advances on rate or skip) */}
+      <DishRatingModal
+        visible={dishRatingQueue.length > 0}
+        dish={dishRatingQueue[0] ?? null}
+        storeId={dishRatingStoreId}
+        isLoggedIn={isLoggedIn}
+        canRate={Boolean(dishRatingQueue[0]?.menuItemId)}
+        currentUserId={user?.id}
+        onClose={advanceDishRatingQueue}
+        onRequireLogin={() => {}}
+        onRatingUpdated={advanceDishRatingQueue}
+      />
 
       <DeliveryTrackerModal
         visible={Boolean(trackingOrder)}
