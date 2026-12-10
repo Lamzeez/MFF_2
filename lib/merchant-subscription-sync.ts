@@ -29,15 +29,63 @@ type MerchantNotifCountListener = (count: number) => void;
 type MerchantOpenNotifListener = () => void;
 type MerchantNotifSnapshotListener = (items: MerchantNotificationItem[]) => void;
 
+export interface MerchantNotificationFocus {
+  kind: "order" | "reservation";
+  id: string;
+}
+type MerchantNotifFocusListener = (focus: MerchantNotificationFocus) => void;
+
 const inMemoryListeners = new Set<SubscriptionListener>();
 const inMemoryTabListeners = new Set<MerchantTabListener>();
 const inMemoryNotifCountListeners = new Set<MerchantNotifCountListener>();
 const inMemoryOpenNotifListeners = new Set<MerchantOpenNotifListener>();
 const inMemoryNotifSnapshotListeners = new Set<MerchantNotifSnapshotListener>();
+const inMemoryNotifFocusListeners = new Set<MerchantNotifFocusListener>();
 
 let latestUnreadNotifCount = 0;
 let pendingOpenNotifications = false;
 let latestNotifSnapshot: MerchantNotificationItem[] | null = null;
+let pendingNotifFocus: MerchantNotificationFocus | null = null;
+
+/**
+ * Focuses a specific order/reservation on the Overview (Dashboard) tab, mirroring
+ * System Admin notification click-through to the exact concern. Delivered to the
+ * mounted Overview immediately, or held pending until Overview subscribes
+ * (e.g. native mounts only the active tab, so Overview may mount after the click).
+ */
+export function emitMerchantNotificationFocus(focus: MerchantNotificationFocus): void {
+  if (!focus?.id || (focus.kind !== "order" && focus.kind !== "reservation")) return;
+  if (inMemoryNotifFocusListeners.size === 0) {
+    pendingNotifFocus = focus;
+    return;
+  }
+  pendingNotifFocus = null;
+  for (const listener of inMemoryNotifFocusListeners) {
+    try {
+      listener(focus);
+    } catch {
+      // Isolate listener errors
+    }
+  }
+}
+
+export function subscribeMerchantNotificationFocus(
+  onFocus: MerchantNotifFocusListener
+): () => void {
+  inMemoryNotifFocusListeners.add(onFocus);
+  if (pendingNotifFocus) {
+    const focus = pendingNotifFocus;
+    pendingNotifFocus = null;
+    try {
+      onFocus(focus);
+    } catch {
+      // Isolate initial delivery errors
+    }
+  }
+  return () => {
+    inMemoryNotifFocusListeners.delete(onFocus);
+  };
+}
 
 export function emitMerchantNotificationsSnapshot(items: MerchantNotificationItem[]): void {
   latestNotifSnapshot = items;

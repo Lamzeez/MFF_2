@@ -12,6 +12,8 @@ export interface MerchantNotificationItem {
   priority?: "normal" | "warning";
   actionTab?: "overview" | "revenue" | "billing";
   actionLabel?: string;
+  /** Entity the notification concerns (order/reservation id) for click-through focus. */
+  entityId?: string;
 }
 
 interface MerchantNotificationsModalProps {
@@ -23,6 +25,8 @@ interface MerchantNotificationsModalProps {
   onMarkRead: (id: string) => void;
   onMarkAllRead: () => void;
   onNavigateTab?: (tab: "overview" | "revenue" | "billing") => void;
+  /** Click-through to the exact order/booking the notification concerns (System Admin-style). */
+  onFocusNotification?: (item: MerchantNotificationItem) => void;
   onClose: () => void;
 }
 
@@ -54,6 +58,7 @@ export function MerchantNotificationsModal({
   onMarkRead,
   onMarkAllRead,
   onNavigateTab,
+  onFocusNotification,
   onClose,
 }: MerchantNotificationsModalProps) {
   const [filter, setFilter] = useState<NotificationFilter>("all");
@@ -194,7 +199,7 @@ export function MerchantNotificationsModal({
               <ScrollView
                 className={filtered.length >= 4 ? "flex-1" : undefined}
                 nestedScrollEnabled
-                contentContainerStyle={{ padding: 12, gap: 8 }}
+                contentContainerStyle={{ padding: 0 }}
                 showsVerticalScrollIndicator
               >
                 {filtered.map((item) => {
@@ -205,17 +210,20 @@ export function MerchantNotificationsModal({
                       key={item.id}
                       onPress={() => {
                         onMarkRead(item.id);
-                        if (item.actionTab && onNavigateTab) {
+                        if (item.entityId && onFocusNotification) {
+                          onFocusNotification(item);
+                          onClose();
+                        } else if (item.actionTab && onNavigateTab) {
                           onNavigateTab(item.actionTab);
                           onClose();
                         }
                       }}
-                      className={`p-3 rounded-xl border cursor-pointer ${
+                      className={`px-4 py-3.5 border-b cursor-pointer ${
                         isWarning
                           ? "bg-amber-50/70 border-amber-200"
                           : isUnread
-                            ? "bg-orange-50/45 border-orange-200/80"
-                            : "bg-white border-gray-200/90"
+                            ? "bg-orange-50/45 border-orange-200"
+                            : "bg-white border-gray-100 hover:bg-gray-50"
                       }`}
                     >
                       <View className="flex-row items-start gap-2.5">
@@ -263,7 +271,7 @@ export function MerchantNotificationsModal({
                             {item.body}
                           </Text>
 
-                          {item.actionLabel && item.actionTab && onNavigateTab ? (
+                          {item.actionLabel && (item.actionTab || item.entityId) && (onNavigateTab || onFocusNotification) ? (
                             <View className="mt-2 flex-row items-center gap-0.5 self-start">
                               <Text className="text-[11px] font-bold text-[#EA5410]">
                                 {item.actionLabel}

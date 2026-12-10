@@ -134,6 +134,9 @@ export function buildMerchantNotifications({
           order.fulfillmentType === "pickup" ? "self-pickup" : "delivery"
         } order (₱${order.total.toFixed(2)}).`,
         timestamp: order.createdAt,
+        actionTab: "overview",
+        actionLabel: "View Order",
+        entityId: order.id,
       });
     } else if (order.status === "cancelled") {
       const isStoreDecline = Boolean(order.notes?.startsWith("[Store Declined:"));
@@ -147,6 +150,9 @@ export function buildMerchantNotifications({
           ? order.notes.replace("[Store Declined:", "Reason:").replace(/\]$/, "")
           : `${order.customerName} cancelled this order.`,
         timestamp: order.updatedAt || order.createdAt,
+        actionTab: "overview",
+        actionLabel: "View Order",
+        entityId: order.id,
       });
     }
   }
@@ -175,6 +181,9 @@ export function buildMerchantNotifications({
           res.reservation_date
         )} at ${res.reservation_time}.`,
         timestamp: res.created_at,
+        actionTab: "overview",
+        actionLabel: "View Booking",
+        entityId: res.id,
       });
     } else if (res.status === "cancelled") {
       const noteDisplay = formatReservationNoteDisplay(res.status, res.store_notes);
@@ -186,6 +195,9 @@ export function buildMerchantNotifications({
           res.reservation_date
         )} at ${res.reservation_time})${noteDisplay ? ` · ${noteDisplay.body}` : ""}`,
         timestamp: res.updated_at || res.created_at,
+        actionTab: "overview",
+        actionLabel: "View Booking",
+        entityId: res.id,
       });
     }
   }
@@ -204,6 +216,8 @@ export function extractCustomerOrderNote(notes?: string | null): string | null {
     .replace(/\[Store Staff Self-Delivery[^\]]*\]/gi, "")
     .replace(/\[Store Declined:[^\]]*\]/gi, "")
     .replace(/\[Customer switched to Self-Pickup[^\]]*\]/gi, "")
+    .replace(/\[(?:Promo|Cancelled|System|Courier Released|Auto-Reassigned|COD Remitted)[^\]]*\]/gi, "")
+    .replace(/\(?-?\d+\.\d+°\s*[NS],?\s*-?\d+\.\d+°\s*[EW]\)?/gi, "")
     .replace(/\s*\|\s*/g, " ")
     .replace(/\s+/g, " ")
     .trim();

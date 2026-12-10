@@ -100,6 +100,13 @@ export interface LiveOrder {
   codRemittedBy?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Per-status transition timestamps (null until the status-timestamp migration applies / status not yet reached). */
+  acceptedAt?: string | null;
+  preparingAt?: string | null;
+  readyForPickupAt?: string | null;
+  outForDeliveryAt?: string | null;
+  deliveredAt?: string | null;
+  cancelledAt?: string | null;
 }
 
 /** Generates a 4-digit PIN for delivery handoff */
@@ -196,6 +203,12 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     codRemittedBy: row.cod_remitted_by ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    acceptedAt: row.accepted_at ?? null,
+    preparingAt: row.preparing_at ?? null,
+    readyForPickupAt: row.ready_for_pickup_at ?? null,
+    outForDeliveryAt: row.out_for_delivery_at ?? null,
+    deliveredAt: row.delivered_at ?? null,
+    cancelledAt: row.cancelled_at ?? null,
   };
 }
 
@@ -758,14 +771,20 @@ export async function fetchAvailableRiderJobs(): Promise<LiveOrder[]> {
 export async function fetchRiderDeliveries(): Promise<{
   active: LiveOrder[];
   completed: LiveOrder[];
+  cancelled: LiveOrder[];
+  released: LiveOrder[];
+  history: LiveOrder[];
 }> {
   const client = getSupabaseClient("rider");
   const user = (await client.auth.getUser()).data.user;
-  if (!user) return { active: [], completed: [] };
+  if (!user) return { active: [], completed: [], cancelled: [], released: [], history: [] };
+
+  const selectOrders =
+    "*, order_items(*), stores(name, address_text, public_phone, barangay, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)";
 
   const { data, error } = await client
     .from("orders")
-    .select("*, order_items(*), stores(name, address_text, public_phone, barangay, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+    .select(selectOrders)
     .eq("rider_id", user.id)
     .order("updated_at", { ascending: false });
 
@@ -773,12 +792,34 @@ export async function fetchRiderDeliveries(): Promise<{
     throw new Error(`Could not load your deliveries: ${error.message}`);
   }
 
+  // Released jobs clear rider_id, so recover this rider's releases from the
+  // audit note written by releaseDeliveryJob (`Courier Released by rider:<id>`).
+  const { data: releasedData } = await client
+    .from("orders")
+    .select(selectOrders)
+    .ilike("notes", `%Courier Released by rider:${user.id}%`)
+    .order("updated_at", { ascending: false });
+
   const orders = (data || []).map(mapDatabaseOrderToLiveOrder);
+  const assignedIds = new Set(orders.map((o) => o.id));
+  const released = ((releasedData || []) as any[])
+    .map(mapDatabaseOrderToLiveOrder)
+    .filter((o) => !assignedIds.has(o.id) && o.riderId !== user.id);
+
+  const history = [...orders, ...released].sort((a, b) => {
+    const at = new Date(a.updatedAt || a.createdAt).getTime();
+    const bt = new Date(b.updatedAt || b.createdAt).getTime();
+    return (Number.isFinite(bt) ? bt : 0) - (Number.isFinite(at) ? at : 0);
+  });
+
   return {
     active: orders.filter((o) =>
       ["accepted", "preparing", "ready_for_pickup", "out_for_delivery"].includes(o.status)
     ),
     completed: orders.filter((o) => o.status === "delivered"),
+    cancelled: orders.filter((o) => o.status === "cancelled"),
+    released,
+    history,
   };
 }
 
@@ -1109,12 +1150,13 @@ export async function releaseDeliveryJob(
 ): Promise<void> {
   const client = getSupabaseClient("rider");
   const timestamp = new Date().toLocaleTimeString();
+  const riderUser = (await client.auth.getUser()).data.user;
   const { error } = await client
     .from("orders")
     .update({
       rider_id: null,
       status: "ready_for_pickup",
-      notes: `[Courier Released: ${reason} at ${timestamp}]`,
+      notes: `[Courier Released by rider:${riderUser?.id ?? "unknown"}: ${reason} at ${timestamp}]`,
     })
     .eq("id", orderId);
 

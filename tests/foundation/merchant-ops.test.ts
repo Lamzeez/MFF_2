@@ -425,7 +425,9 @@ test("Phase 99: Store Admin uses collapsible left sidebar drawer, persistent cro
   assert.equal(layoutSrc.includes('label: "Overview"'), false);
   assert.equal(layoutSrc.includes("COMMUNITY_NAV_ITEM, STORE_PROFILE_NAV_ITEM"), true);
   assert.equal(layoutSrc.includes("BASE_MERCHANT_NAV_ITEMS, STORE_PROFILE_NAV_ITEM"), true);
-  assert.equal(layoutSrc.includes("handleOpenNotifications"), true);
+  // Top-nav & sidebar-header notification bells removed (Overview's Guide-adjacent button remains)
+  assert.equal(layoutSrc.includes("handleOpenNotifications"), false);
+  assert.equal(layoutSrc.includes('accessibilityLabel="Store notifications"'), false);
   assert.equal(layoutSrc.includes("Switch store section"), false);
   // Drawer modal avoids statusBarTranslucent overlap & respects Android/iOS safe-area insets + BackHandler restores recent tab
   assert.equal(layoutSrc.includes("statusBarTranslucent"), false);

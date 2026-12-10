@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
@@ -88,8 +88,10 @@ import {
   emitMerchantNavigateTab,
   emitMerchantNotificationsSnapshot,
   emitMerchantOpenNotifications,
+  subscribeMerchantNotificationFocus,
   subscribeMerchantUnreadNotifCount,
   subscribeToStoreSubscriptionChanges,
+  type MerchantNotificationFocus,
   type MerchantTabKey,
 } from "../../../lib/merchant-subscription-sync";
 import {
@@ -97,7 +99,10 @@ import {
   extractCustomerOrderNote,
 } from "../../../lib/merchant-notifications";
 import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
-import { DeliveryTrackerModal } from "../../../components/orders/DeliveryTrackerModal";
+import {
+  DeliveryTrackerModal,
+  getOrderCancellationReason,
+} from "../../../components/orders/DeliveryTrackerModal";
 import {
   MERCHANT_TOUR_STEPS,
   MerchantOnboardingTour,
@@ -655,6 +660,63 @@ export default function StoreDashboardOverview() {
     emitMerchantNotificationsSnapshot(merchantNotifications);
   }, [storeId, loading, merchantNotifications]);
 
+  // Notification click-through (System Admin-style): focus the exact order /
+  // booking the notification concerns. Retries once live data arrives when
+  // Overview mounts after the click (native mounts only the active tab).
+  const ordersRef = useRef<LiveOrder[]>([]);
+  const reservationsRef = useRef<ReservationRow[]>([]);
+  const pendingNotifFocusRef = useRef<MerchantNotificationFocus | null>(null);
+
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
+
+  useEffect(() => {
+    reservationsRef.current = reservations;
+  }, [reservations]);
+
+  const tryApplyNotificationFocus = useCallback((focus: MerchantNotificationFocus): boolean => {
+    if (focus.kind === "order") {
+      const order = ordersRef.current.find((o) => o.id === focus.id);
+      if (!order) return false;
+      setMobileWorkspaceTab("orders");
+      setOrderFilterTab(
+        order.status === "cancelled" ? "cancelled" : order.status === "delivered" ? "completed" : "active"
+      );
+      setOrderSearchQuery(order.orderNumber || "");
+      setViewingTicketOrder(order);
+      return true;
+    }
+    const reservation = reservationsRef.current.find((r) => r.id === focus.id);
+    if (!reservation) return false;
+    setMobileWorkspaceTab("bookings");
+    setResFilterTab(
+      reservation.status === "pending"
+        ? "pending"
+        : reservation.status === "confirmed"
+          ? "confirmed"
+          : "completed"
+    );
+    setResSearchQuery(reservation.reservation_number || reservation.customer_name || "");
+    setViewingReservation(reservation);
+    return true;
+  }, []);
+
+  useEffect(() => {
+    return subscribeMerchantNotificationFocus((focus) => {
+      if (!tryApplyNotificationFocus(focus)) {
+        pendingNotifFocusRef.current = focus;
+      }
+    });
+  }, [tryApplyNotificationFocus]);
+
+  useEffect(() => {
+    const pending = pendingNotifFocusRef.current;
+    if (pending && tryApplyNotificationFocus(pending)) {
+      pendingNotifFocusRef.current = null;
+    }
+  }, [orders, reservations, tryApplyNotificationFocus]);
+
   // On compact mobile screens, pressing Android Back while on Table Bookings returns to Kitchen Queue
   useEffect(() => {
     if (Platform.OS === "web" || !isCompactScreen || mobileWorkspaceTab !== "bookings") return;
@@ -1050,7 +1112,6 @@ export default function StoreDashboardOverview() {
             <Text className="text-[11px] font-semibold text-gray-800">Guide</Text>
           </Pressable>
 
-          {!isCompactScreen && (
             <Pressable
               ref={notificationsRef}
               accessibilityRole="button"
@@ -1068,7 +1129,6 @@ export default function StoreDashboardOverview() {
                 </View>
               ) : null}
             </Pressable>
-          )}
         </View>
       </View>
 
@@ -1502,6 +1562,19 @@ export default function StoreDashboardOverview() {
                     nowTick
                   );
 
+                const statusPillClass =
+                  order.status === "cancelled"
+                    ? "bg-red-50 border-red-200"
+                    : order.status === "delivered"
+                      ? "bg-emerald-50 border-emerald-200"
+                      : "bg-orange-50 border-orange-200";
+                const statusPillTextClass =
+                  order.status === "cancelled"
+                    ? "text-red-700"
+                    : order.status === "delivered"
+                      ? "text-emerald-700"
+                      : "text-[#EA5410]";
+
                 return (
                   <View
                     key={order.id}
@@ -1515,7 +1588,7 @@ export default function StoreDashboardOverview() {
                       onPress={() => setViewingTicketOrder(order)}
                       className="cursor-pointer"
                     >
-                      {/* Top Header: Order Number + Customer Name + Timestamp + Price */}
+                      {/* Top Header: Order Number + Customer Name + Timestamp + Status Pill */}
                       <View className="flex-row items-center justify-between gap-2 mb-1.5">
                         <View className="flex-row items-center gap-1.5 flex-1 min-w-0 flex-wrap">
                           <Text className="font-bold text-gray-900 text-[13px]">{order.orderNumber}</Text>
@@ -1528,9 +1601,11 @@ export default function StoreDashboardOverview() {
                             · {orderTime}
                           </Text>
                         </View>
-                        <Text className="font-bold text-[#EA5410] text-sm tabular-nums shrink-0">
-                          ₱{order.total.toFixed(2)}
-                        </Text>
+                        <View className={`border px-2 py-0.5 rounded-md shrink-0 ${statusPillClass}`}>
+                          <Text className={`text-[10px] font-bold uppercase tracking-wider ${statusPillTextClass}`}>
+                            {token.label}
+                          </Text>
+                        </View>
                       </View>
 
                       {/* Items + Status Pill Row */}
@@ -1548,11 +1623,9 @@ export default function StoreDashboardOverview() {
                           </View>
                         </View>
 
-                        <View className={`px-2 py-0.5 rounded-md border border-black/5 shrink-0 ${token.badgeBg}`}>
-                          <Text className={`text-[9px] font-bold uppercase tracking-wider ${token.badgeText}`}>
-                            {token.label}
-                          </Text>
-                        </View>
+                        <Text className="font-bold text-[#EA5410] text-sm tabular-nums shrink-0">
+                          ₱{order.total.toFixed(2)}
+                        </Text>
                       </View>
 
                       {/* Customer Cooking / Special Instruction Callout (Plain human-readable) */}
@@ -1567,9 +1640,8 @@ export default function StoreDashboardOverview() {
                         <View className="mt-2 bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5">
                           <Ionicons name="alert-circle-outline" size={12} color="#E11D48" />
                           <Text className="text-[11px] text-rose-800 font-medium flex-1" numberOfLines={2}>
-                            {order.notes.startsWith("[Store Declined:")
-                              ? order.notes.replace("[Store Declined:", "Reason:").replace(/\]$/, "")
-                              : `Reason: ${formatPlainOrderNote(order.notes)}`}
+                            {getOrderCancellationReason(order) ||
+                              "This order was cancelled. Please contact the store if you need help."}
                           </Text>
                         </View>
                       ) : null}
@@ -1707,19 +1779,17 @@ export default function StoreDashboardOverview() {
                         </View>
                       ) : null)}
 
-                    {order.fulfillmentType === "delivery" &&
-                      order.status !== "cancelled" &&
-                      (store?.deliveryEnabled || subscriptionSummary.tier !== "basic") && (
-                        <Pressable
-                          onPress={() => setTrackingOrderId(order.id)}
-                          className="mt-2.5 h-8 bg-gray-900 hover:bg-gray-800 px-3 rounded-lg flex-row items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <Ionicons name="navigate-outline" size={13} color="#FB923C" />
-                          <Text className="text-[11px] font-bold text-white">
-                            Track Live Delivery
-                          </Text>
-                        </Pressable>
-                      )}
+                    <Pressable
+                      onPress={() => setTrackingOrderId(order.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`View order ${order.orderNumber || order.id}`}
+                      className="mt-2.5 h-8 bg-gray-900 hover:bg-gray-800 px-3 rounded-lg flex-row items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Ionicons name="navigate-outline" size={13} color="#FB923C" />
+                      <Text className="text-[11px] font-bold text-white">
+                        View Order
+                      </Text>
+                    </Pressable>
 
                     {order.status === "out_for_delivery" && (
                       <View className="flex-row items-center gap-2 mt-2.5">
@@ -2273,9 +2343,21 @@ export default function StoreDashboardOverview() {
                         viewingTicketOrder.status,
                         viewingTicketOrder.fulfillmentType
                       );
+                      const ticketStatusPillClass =
+                        viewingTicketOrder.status === "cancelled"
+                          ? "bg-red-50 border-red-200"
+                          : viewingTicketOrder.status === "delivered"
+                            ? "bg-emerald-50 border-emerald-200"
+                            : "bg-orange-50 border-orange-200";
+                      const ticketStatusPillTextClass =
+                        viewingTicketOrder.status === "cancelled"
+                          ? "text-red-700"
+                          : viewingTicketOrder.status === "delivered"
+                            ? "text-emerald-700"
+                            : "text-[#EA5410]";
                       return (
-                        <View className={`px-2 py-0.5 rounded-md border border-black/5 shrink-0 ${ticketToken.badgeBg}`}>
-                          <Text className={`text-[9px] font-bold uppercase tracking-wider ${ticketToken.badgeText}`}>
+                        <View className={`border px-2 py-0.5 rounded-md shrink-0 ${ticketStatusPillClass}`}>
+                          <Text className={`text-[10px] font-bold uppercase tracking-wider ${ticketStatusPillTextClass}`}>
                             {ticketToken.label}
                           </Text>
                         </View>

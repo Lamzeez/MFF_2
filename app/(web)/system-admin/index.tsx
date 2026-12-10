@@ -7,6 +7,7 @@ import {
   fetchAdminStoreApplicationsWithStatus,
   fetchAdminRiderApplicationsWithStatus,
   fetchAdminUsersWithStatus,
+  fetchAdminRecentOrders,
   getRiderApplicationStatus,
   setStoreApproval,
   setStoreSuspended,
@@ -19,7 +20,11 @@ import {
   type RiderApplicationDecision,
   type AdminUserItem,
 } from "../../../services/admin";
-import { subscribeToOrders } from "../../../services/orders";
+import { subscribeToOrders, type LiveOrder } from "../../../services/orders";
+import {
+  DeliveryTrackerModal,
+  getDeliveryTrackerStatusLabel,
+} from "../../../components/orders/DeliveryTrackerModal";
 import { buildAdminCsvReport } from "../../../lib/admin-report";
 import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
 import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
@@ -31,6 +36,9 @@ export default function SystemAdminDashboard() {
   const [approvals, setApprovals] = useState<StoreApplication[]>([]);
   const [riderApplications, setRiderApplications] = useState<RiderApplicationItem[]>([]);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [recentOrders, setRecentOrders] = useState<LiveOrder[]>([]);
+  const [adminOrderFilter, setAdminOrderFilter] = useState<"all" | "cancelled" | "pending_cash">("all");
+  const [trackingOrder, setTrackingOrder] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const [successPrompt, setSuccessPrompt] = useState<{ title: string; message: string } | null>(null);
@@ -44,17 +52,20 @@ export default function SystemAdminDashboard() {
 
   const loadData = async () => {
     setLoading(true);
-    const [metricsRes, appsRes, ridersRes, usersRes] = await Promise.all([
+    const [metricsRes, appsRes, ridersRes, usersRes, ordersRes] = await Promise.all([
       fetchPlatformMetricsWithStatus(),
       fetchAdminStoreApplicationsWithStatus(),
       fetchAdminRiderApplicationsWithStatus(),
       fetchAdminUsersWithStatus(),
+      fetchAdminRecentOrders(50),
     ]);
     setMetrics(metricsRes.data);
     setApprovals(appsRes.data);
     setRiderApplications(ridersRes.data);
     setUsers(usersRes.data);
-    const loadError = metricsRes.error || appsRes.error || ridersRes.error || usersRes.error;
+    setRecentOrders(ordersRes.data);
+    const loadError =
+      metricsRes.error || appsRes.error || ridersRes.error || usersRes.error || ordersRes.error;
     if (loadError) {
       setBanner({
         type: "error",
@@ -244,6 +255,21 @@ export default function SystemAdminDashboard() {
     ...approvals.map((app) => ({ kind: "store" as const, createdAt: app.created_at, app })),
     ...riderApplications.map((rider) => ({ kind: "rider" as const, createdAt: rider.created_at, rider })),
   ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const adminCancelledOrders = recentOrders.filter((o) => o.status === "cancelled");
+  const adminPendingCashOrders = recentOrders.filter(
+    (o) =>
+      o.status === "delivered" &&
+      o.fulfillmentType !== "pickup" &&
+      (o.paymentMethod === "cod" || !o.paymentMethod) &&
+      !o.isRemitted
+  );
+  const filteredAdminOrders =
+    adminOrderFilter === "cancelled"
+      ? adminCancelledOrders
+      : adminOrderFilter === "pending_cash"
+        ? adminPendingCashOrders
+        : recentOrders;
 
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
@@ -518,6 +544,125 @@ export default function SystemAdminDashboard() {
           </Link>
         </View>
       </View>
+
+      {/* Recent Orders (View Order opens the same delivery tracker as Customer/Rider) */}
+      <View className="mt-5 bg-white rounded-2xl shadow-2xs border border-gray-200/80 overflow-hidden w-full">
+        <View className="px-5 py-3.5 border-b border-gray-100">
+          <Text className="text-sm font-bold text-gray-900">Recent Orders</Text>
+          <Text className="text-[11px] text-gray-400">Latest platform orders, newest first</Text>
+          <View className="flex-row flex-wrap gap-1.5 mt-2.5">
+            {(
+              [
+                { key: "all", label: `All (${recentOrders.length})` },
+                { key: "cancelled", label: `Cancelled (${adminCancelledOrders.length})` },
+                { key: "pending_cash", label: `Pending Cash (${adminPendingCashOrders.length})` },
+              ] as const
+            ).map((chip) => {
+              const isActive = adminOrderFilter === chip.key;
+              return (
+                <Pressable
+                  key={chip.key}
+                  onPress={() => setAdminOrderFilter(chip.key)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: isActive }}
+                  accessibilityLabel={chip.label}
+                  className={`px-2.5 py-1 rounded-full border cursor-pointer ${
+                    isActive
+                      ? "bg-[#EA5410] border-transparent"
+                      : "bg-gray-50 border-gray-200 hover:bg-gray-100"
+                  }`}
+                >
+                  <Text
+                    className={`text-[11px] font-bold ${isActive ? "text-white" : "text-gray-600"}`}
+                  >
+                    {chip.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+        {loading ? (
+          <View className="py-10 items-center justify-center">
+            <ActivityIndicator size="small" color="#EA5410" />
+            <Text className="text-[11px] text-gray-400 mt-2">Loading orders...</Text>
+          </View>
+        ) : filteredAdminOrders.length === 0 ? (
+          <View className="py-10 items-center justify-center">
+            <Ionicons name="receipt-outline" size={28} color="#9CA3AF" />
+            <Text className="text-gray-800 font-bold text-xs mt-2">No orders in this filter</Text>
+          </View>
+        ) : (
+          filteredAdminOrders.map((order) => {
+            const badgeClass =
+              order.status === "cancelled"
+                ? "bg-red-50 border-red-200"
+                : order.status === "delivered"
+                  ? "bg-emerald-50 border-emerald-200"
+                  : "bg-orange-50 border-orange-200";
+            const badgeTextClass =
+              order.status === "cancelled"
+                ? "text-red-700"
+                : order.status === "delivered"
+                  ? "text-emerald-700"
+                  : "text-[#EA5410]";
+            return (
+              <View
+                key={order.id}
+                className="px-5 py-3.5 border-b border-gray-100 flex-row flex-wrap items-center gap-3"
+              >
+                <View className="flex-1 min-w-[180px]">
+                  <View className="flex-row items-center gap-2 flex-wrap">
+                    <Text className="font-bold text-gray-900 text-sm">
+                      #{order.orderNumber || order.id}
+                    </Text>
+                    <View className={`px-2 py-0.5 rounded-md border ${badgeClass}`}>
+                      <Text className={`text-[9px] font-bold uppercase ${badgeTextClass}`}>
+                        {getDeliveryTrackerStatusLabel(order.status)}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text className="text-[11px] text-gray-500 font-medium mt-0.5">
+                    {order.storeName}
+                    {order.customerName ? ` · ${order.customerName}` : ""}
+                  </Text>
+                  <Text className="text-[11px] text-gray-400 mt-0.5">
+                    {new Date(order.updatedAt || order.createdAt).toLocaleString([], {
+                      month: "short",
+                      day: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                  </Text>
+                </View>
+                <Text className="text-sm font-black text-[#EA5410] tabular-nums">
+                  ₱{order.total.toFixed(2)}
+                </Text>
+                <Pressable
+                  onPress={() => setTrackingOrder(order)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View order ${order.orderNumber || order.id}`}
+                  className="py-2.5 px-3.5 rounded-xl flex-row items-center gap-2 bg-gray-900 hover:bg-black active:opacity-90 cursor-pointer"
+                >
+                  <Ionicons name="navigate" size={14} color="#FB923C" />
+                  <Text className="text-xs font-bold text-white">View Order</Text>
+                  <Ionicons name="chevron-forward" size={13} color="#FB923C" />
+                </Pressable>
+              </View>
+            );
+          })
+        )}
+      </View>
+
+      <DeliveryTrackerModal
+        visible={Boolean(trackingOrder)}
+        order={trackingOrder}
+        role="merchant"
+        onClose={() => setTrackingOrder(null)}
+        currentUserId=""
+        currentUserName="System Admin"
+        recipientId={trackingOrder?.customerId || null}
+      />
 
       {/* Confirm Application / Export Action Modal */}
       {(() => {

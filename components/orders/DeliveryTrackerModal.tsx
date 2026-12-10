@@ -91,9 +91,74 @@ function formatTimeShort(iso?: string | null): string {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function formatDistanceLabel(km: number): string {
-  if (km < 1) return `${Math.max(10, Math.round(km * 1000))} m`;
-  return `${km.toFixed(1)} km`;
+const NO_SHOW_REASON_TEXT: Record<string, string> = {
+  no_response: "The rider waited and tried to contact the customer. The customer did not respond.",
+  no_one_at_drop_off: "The rider arrived at the drop-off point. No one was there to receive the order.",
+  wrong_drop_off: "The rider could not find the correct drop-off point.",
+  customer_refused: "The customer refused to accept the delivery.",
+};
+
+const STORE_DECLINE_REASON_TEXT: Array<[RegExp, string]> = [
+  [/ingredients out of stock/i, "The store did not have the needed ingredients."],
+  [/kitchen at full capacity/i, "The kitchen cannot accept more orders now."],
+  [/store closing earlier/i, "The store closed earlier than usual."],
+  [/outside service area/i, "The delivery address is outside the service area."],
+  [/customer requested cancellation/i, "The customer asked the store to cancel this order."],
+];
+
+/**
+ * Converts the internal cancellation audit note into plain, short end-user
+ * sentences (ASD-STE100 style). Raw audit data — GPS coordinates, internal
+ * reason codes, and timestamps with seconds — must never reach end users.
+ */
+export function getOrderCancellationReason(order: Pick<LiveOrder, "notes"> | null | undefined): string | null {
+  const notes = typeof order?.notes === "string" ? order.notes.trim() : "";
+  if (!notes) return null;
+
+  const declined = notes.match(/\[Store Declined:\s*([^\]]+)\]/i)?.[1]?.trim();
+  if (declined) {
+    const known = STORE_DECLINE_REASON_TEXT.find(([pattern]) => pattern.test(declined));
+    if (known) return `The store cancelled this order. ${known[1]}`;
+    if (/^other reason\.?$/i.test(declined)) {
+      return "The store cancelled this order. Please contact the store if you need help.";
+    }
+    const cleanReason = declined
+      .replace(/\(?-?\d+\.\d+°\s*[NS],?\s*-?\d+\.\d+°\s*[EW]\)?/gi, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+    return cleanReason
+      ? `The store cancelled this order. Reason given by the store: ${cleanReason}${/[.!?]$/.test(cleanReason) ? "" : "."}`
+      : "The store cancelled this order. Please contact the store if you need help.";
+  }
+
+  const cancelled = notes.match(/\[Cancelled:\s*([^\]]+)\]/i)?.[1]?.trim();
+  if (cancelled) {
+    if (/no-show/i.test(cancelled)) {
+      const codedReason = cancelled.match(/-\s*([a-z_]+):/i)?.[1]?.toLowerCase();
+      if (codedReason && NO_SHOW_REASON_TEXT[codedReason]) return NO_SHOW_REASON_TEXT[codedReason];
+      const byLabel = Object.entries(NO_SHOW_REASON_TEXT).find(([, text]) =>
+        cancelled.toLowerCase().includes(text.replace(/^The (rider|customer) /, "").toLowerCase().slice(0, 24))
+      );
+      if (byLabel) return byLabel[1];
+      return "The rider arrived but could not hand over the order.";
+    }
+    return "This order was cancelled. Please contact the store if you need help.";
+  }
+
+  const system = notes.match(/\[System:\s*([^\]]+)\]/i)?.[1]?.trim() ?? notes;
+  if (/unclaimed by rider/i.test(system)) {
+    return "No rider accepted this order in time.";
+  }
+  if (/line items failed/i.test(system)) {
+    return "This order could not be saved. Please place the order again if you still need it.";
+  }
+  if (/not accepted by the restaurant/i.test(notes)) {
+    return "The store did not accept this order in time.";
+  }
+  if (/cancelled by customer/i.test(notes)) {
+    return "The customer cancelled this order.";
+  }
+  return "This order was cancelled. Please contact the store if you need help.";
 }
 
 export function getDeliveryTrackerStatusLabel(status: string): string {
@@ -454,9 +519,7 @@ export function DeliveryTrackerModal({
 
   const progressInfo = useMemo(() => {
     if (!order) return null;
-    const routeKm = roadRoute?.roadDistanceKm ?? null;
     const minutes = roadRoute ? Math.max(1, Math.ceil(roadRoute.estMinutes)) : null;
-    const distanceLabel = routeKm !== null ? formatDistanceLabel(routeKm) : null;
 
     if (forceStoreToCustomer) {
       return {
@@ -466,7 +529,6 @@ export function DeliveryTrackerModal({
           ? "Road Route · Store → Customer"
           : "Estimated Route · Store → Customer",
         value: minutes !== null ? `~${minutes} min` : "Calculating...",
-        distanceLabel,
       };
     }
 
@@ -474,17 +536,15 @@ export function DeliveryTrackerModal({
       return {
         label: "Delivery Completed",
         value: `Delivered at ${formatTimeShort(order.updatedAt || order.createdAt)}`,
-        distanceLabel: null,
       };
     }
     if (isCancelled) {
-      return { label: "Order Cancelled", value: "Delivery stopped", distanceLabel: null };
+      return { label: "Order Cancelled", value: "Delivery stopped" };
     }
     if (isOutForDelivery) {
       return {
         label: "Estimated Arrival",
         value: minutes !== null ? `~${minutes} min` : "Calculating...",
-        distanceLabel,
       };
     }
 
@@ -497,12 +557,31 @@ export function DeliveryTrackerModal({
             ? "Confirmed by Store"
             : "Order Placed";
 
-    return { label: "Order Status", value: statusText, distanceLabel };
+    return { label: "Order Status", value: statusText };
   }, [order, roadRoute, isDelivered, isCancelled, isOutForDelivery, forceStoreToCustomer]);
 
   if (!visible || !order) return null;
 
   const currentStepIdx = getStepIndex(order.status);
+
+  // Per-step timestamps: status-history columns when present, otherwise only
+  // provable times (creation, current status via updated_at, POD/delivery).
+  const stepTimestamps: Array<string | null | undefined> = [
+    order.createdAt,
+    order.acceptedAt ?? (order.status === "accepted" ? order.updatedAt : null),
+    order.preparingAt ?? (order.status === "preparing" ? order.updatedAt : null),
+    order.readyForPickupAt ?? (order.status === "ready_for_pickup" ? order.updatedAt : null),
+    order.outForDeliveryAt ?? (order.status === "out_for_delivery" ? order.updatedAt : null),
+    order.deliveredAt || order.podTimestamp || (order.status === "delivered" ? order.updatedAt : null),
+  ];
+  const lastTimestampedIdx = stepTimestamps.reduce(
+    (acc, ts, idx) => (ts ? Math.max(acc, idx) : acc),
+    0
+  );
+  const timelineCurrentIdx = isCancelled
+    ? lastTimestampedIdx
+    : Math.max(currentStepIdx, lastTimestampedIdx);
+  const cancellationReason = getOrderCancellationReason(order);
 
   const chatCustomerName = chatMessages.find((msg) => msg.senderRole === "customer")?.senderName;
   const chatRiderName = chatMessages.find((msg) => msg.senderRole === "rider")?.senderName;
@@ -666,16 +745,6 @@ export function DeliveryTrackerModal({
                 </View>
               </View>
 
-              {progressInfo?.distanceLabel ? (
-                <View className="items-end">
-                  <Text className="text-[10px] font-semibold text-gray-400 uppercase">
-                    Distance
-                  </Text>
-                  <Text className="text-sm font-black text-white tabular-nums">
-                    {progressInfo.distanceLabel}
-                  </Text>
-                </View>
-              ) : null}
             </View>
 
             {/* Full-Width Interactive Map */}
@@ -710,24 +779,15 @@ export function DeliveryTrackerModal({
               <Text className="text-xs font-black text-gray-900 uppercase tracking-wider mb-3">
                 Delivery Status Timeline
               </Text>
-              {isCancelled ? (
-                <View className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex-row items-center gap-2">
-                  <Ionicons name="alert-circle" size={18} color="#DC2626" />
-                  <Text className="text-xs font-semibold text-rose-800 flex-1">
-                    This order was cancelled ({formatTimeShort(order.updatedAt || order.createdAt)}).
-                  </Text>
-                </View>
-              ) : (
-                <View className="gap-3">
+              <View className="gap-3">
                   {DELIVERY_TIMELINE_STEPS.map((step, idx) => {
-                    const isDone = idx < currentStepIdx || isDelivered;
-                    const isCurrent = idx === currentStepIdx && !isDelivered;
-                    const timeText =
-                      idx === 0
-                        ? formatTimeShort(order.createdAt)
-                        : isCurrent || (isDelivered && idx === DELIVERY_TIMELINE_STEPS.length - 1)
-                          ? formatTimeShort(order.updatedAt || order.createdAt)
-                          : "";
+                    const stepTs = stepTimestamps[idx];
+                    const isDone =
+                      idx < timelineCurrentIdx ||
+                      isDelivered ||
+                      (isCancelled && idx === timelineCurrentIdx && Boolean(stepTs));
+                    const isCurrent = idx === timelineCurrentIdx && !isDelivered && !isCancelled;
+                    const timeText = stepTs ? formatTimeShort(stepTs) : "";
                     return (
                       <View key={step.key} className="flex-row items-start gap-3">
                         <View className="items-center">
@@ -784,8 +844,27 @@ export function DeliveryTrackerModal({
                       </View>
                     );
                   })}
-                </View>
-              )}
+                  {isCancelled ? (
+                    <View className="flex-row items-start gap-3">
+                      <View className="items-center">
+                        <View className="w-6 h-6 rounded-full items-center justify-center bg-red-600">
+                          <Ionicons name="close" size={13} color="white" />
+                        </View>
+                      </View>
+                      <View className="flex-1 pb-1">
+                        <View className="flex-row items-center justify-between gap-2">
+                          <Text className="text-xs font-bold text-red-700">Cancelled</Text>
+                          <Text className="text-[10px] font-semibold text-gray-400 tabular-nums">
+                            {formatTimeShort(order.cancelledAt || order.updatedAt || order.createdAt)}
+                          </Text>
+                        </View>
+                        <Text className="text-[11px] text-rose-700 mt-0.5">
+                          {cancellationReason || "This order was cancelled."}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : null}
+              </View>
             </View>
 
             {role === "rider" && riderActions ? (

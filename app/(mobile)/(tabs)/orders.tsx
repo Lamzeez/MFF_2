@@ -698,8 +698,18 @@ export default function MobileOrdersScreen() {
     const dateLabel = Number.isNaN(createdAt.getTime())
       ? ""
       : `${createdAt.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} · ${createdAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-    const canViewDeliveryTracker =
-      order.fulfillmentType === "delivery" && order.status !== "cancelled";
+    const statusBadgeClass =
+      order.status === "cancelled"
+        ? "bg-red-50 border-red-200"
+        : order.status === "delivered"
+          ? "bg-emerald-50 border-emerald-200"
+          : "bg-orange-50 border-orange-200";
+    const statusBadgeTextClass =
+      order.status === "cancelled"
+        ? "text-red-700"
+        : order.status === "delivered"
+          ? "text-emerald-700"
+          : "text-[#EA5410]";
 
     return (
       <View className="w-full max-w-3xl self-center px-3.5 sm:px-4">
@@ -713,8 +723,8 @@ export default function MobileOrdersScreen() {
                 {order.orderNumber || order.id}
               </Text>
             </View>
-            <View className="bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-md shrink-0 max-w-[52%]">
-              <Text className="text-[10px] font-bold uppercase text-gray-700" numberOfLines={1}>
+            <View className={`border px-2 py-0.5 rounded-md shrink-0 max-w-[52%] ${statusBadgeClass}`}>
+              <Text className={`text-[10px] font-bold uppercase ${statusBadgeTextClass}`} numberOfLines={1}>
                 {orderStatusLabel}
               </Text>
             </View>
@@ -745,26 +755,19 @@ export default function MobileOrdersScreen() {
             </Text>
           </View>
 
-          {canViewDeliveryTracker ? (
-            <Pressable
-              onPress={() => setTrackingOrderId(order.id)}
-              accessibilityRole="button"
-              accessibilityLabel="View full-screen delivery tracker"
-              accessibilityHint="Shows route, distance, ETA, live location, drop-off, and order progress"
-              className="w-full py-3 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer mt-1"
-            >
-              <Ionicons name="navigate" size={16} color="#FB923C" />
-              <View className="flex-1 min-w-0">
-                <Text className="text-xs font-bold text-white" numberOfLines={1}>
-                  View Delivery Tracker
-                </Text>
-                <Text className="text-[10px] font-medium text-gray-300" numberOfLines={1}>
-                  Route · Distance · ETA · Live GPS
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={14} color="#FB923C" />
-            </Pressable>
-          ) : null}
+          <Pressable
+            onPress={() => setTrackingOrderId(order.id)}
+            accessibilityRole="button"
+            accessibilityLabel={`View order ${order.orderNumber || order.id}`}
+            accessibilityHint="Opens the order details, status timeline, and delivery tracker"
+            className="w-full py-3 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer mt-1"
+          >
+            <Ionicons name="navigate" size={16} color="#FB923C" />
+            <Text className="flex-1 text-xs font-bold text-white" numberOfLines={1}>
+              View Order
+            </Text>
+            <Ionicons name="chevron-forward" size={14} color="#FB923C" />
+          </Pressable>
         </View>
       </View>
     );
@@ -816,21 +819,69 @@ export default function MobileOrdersScreen() {
       : isPastConfirmed
       ? "Past Booking"
       : baseTheme.label;
-    const badgeBg = isExpired || isPastConfirmed ? "bg-gray-100" : baseTheme.badgeBg;
-    const badgeBorder = isExpired || isPastConfirmed ? "border-gray-200" : baseTheme.borderColor;
-    const badgeText = isExpired || isPastConfirmed ? "text-gray-600" : baseTheme.badgeText;
+    // Same color coding as Orders labels: active = theme orange, completed =
+    // success emerald, cancelled = red. Bookings extras: declined/no-show use
+    // the rose/red family, expired (timed out awaiting confirmation) is amber,
+    // and only an elapsed Past Booking stays grey (no longer actionable).
+    const badgeBg = isExpired
+      ? "bg-amber-50"
+      : isPastConfirmed
+        ? "bg-gray-100"
+        : res.status === "pending" || res.status === "confirmed"
+          ? "bg-orange-50"
+          : res.status === "completed"
+            ? "bg-emerald-50"
+            : res.status === "cancelled"
+              ? "bg-red-50"
+              : res.status === "declined"
+                ? "bg-rose-50"
+                : res.status === "no_show"
+                  ? "bg-red-100"
+                  : baseTheme.badgeBg;
+    const badgeBorder = isExpired
+      ? "border-amber-200"
+      : isPastConfirmed
+        ? "border-gray-200"
+        : res.status === "pending" || res.status === "confirmed"
+          ? "border-orange-200"
+          : res.status === "completed"
+            ? "border-emerald-200"
+            : res.status === "cancelled"
+              ? "border-red-200"
+              : res.status === "declined"
+                ? "border-rose-200"
+                : res.status === "no_show"
+                  ? "border-red-300"
+                  : baseTheme.borderColor;
+    const badgeText = isExpired
+      ? "text-amber-700"
+      : isPastConfirmed
+        ? "text-gray-600"
+        : res.status === "pending" || res.status === "confirmed"
+          ? "text-[#EA5410]"
+          : res.status === "completed"
+            ? "text-emerald-700"
+            : res.status === "cancelled"
+              ? "text-red-700"
+              : res.status === "declined"
+                ? "text-rose-700"
+                : res.status === "no_show"
+                  ? "text-red-800"
+                  : baseTheme.badgeText;
 
     return (
       <View className="w-full max-w-3xl self-center px-3.5 sm:px-4">
         <View
           className={`bg-white rounded-2xl p-3.5 border mb-3 ${
-            isConfirmed
-              ? "border-emerald-200"
-              : isPending
-              ? "border-amber-200"
-              : isDeclined
-              ? "border-rose-200"
-              : "border-gray-200"
+            isConfirmed || isPending
+              ? "border-orange-200"
+              : res.status === "completed"
+                ? "border-emerald-200"
+                : isExpired
+                  ? "border-amber-200"
+                  : isDeclined || isCancelledManual || res.status === "no_show"
+                    ? "border-rose-200"
+                    : "border-gray-200"
           }`}
         >
           <Pressable

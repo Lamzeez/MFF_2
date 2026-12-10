@@ -234,7 +234,9 @@ export default function MobileRiderMode() {
     }
   };
 
-  const [activeTab, setActiveTab] = useState<"deliveries" | "earnings" | "profile">("deliveries");
+  const [activeTab, setActiveTab] = useState<"deliveries" | "orders" | "earnings" | "profile">(
+    "deliveries"
+  );
   const [isOnline, setIsOnline] = useState(true);
   const [activeJobId, setActiveJobId] = useState<string | number | null>(null);
   const [jobStage, setJobStage] = useState<"heading_to_store" | "picked_up" | "arrived">(
@@ -252,6 +254,13 @@ export default function MobileRiderMode() {
   const [availableJobs, setAvailableJobs] = useState<RiderJob[]>([]);
   const [settlementData, setSettlementData] = useState<CodSettlementSummary | null>(null);
   const [completedOrders, setCompletedOrders] = useState<LiveOrder[]>([]);
+  const [riderOrderHistory, setRiderOrderHistory] = useState<
+    Array<{ order: LiveOrder; kind: "active" | "completed" | "cancelled" | "released" }>
+  >([]);
+  const [historyTrackingOrder, setHistoryTrackingOrder] = useState<LiveOrder | null>(null);
+  const [riderOrderFilter, setRiderOrderFilter] = useState<
+    "all" | "active" | "completed" | "cancelled" | "released"
+  >("all");
   const [riderRatingSummary, setRiderRatingSummary] = useState<RiderRatingSummary | null>(null);
   const [loadingRatings, setLoadingRatings] = useState(false);
   const [vehicleInfo, setVehicleInfo] = useState<string | null>(null);
@@ -425,6 +434,12 @@ export default function MobileRiderMode() {
       setTodayCompletedTrips(todaysCompleted.length);
       setCompletedTrips(myDeliveries.completed.length);
       setCompletedOrders(myDeliveries.completed);
+      setRiderOrderHistory([
+        ...myDeliveries.active.map((order) => ({ order, kind: "active" as const })),
+        ...myDeliveries.completed.map((order) => ({ order, kind: "completed" as const })),
+        ...myDeliveries.cancelled.map((order) => ({ order, kind: "cancelled" as const })),
+        ...myDeliveries.released.map((order) => ({ order, kind: "released" as const })),
+      ]);
 
       const settlement = calculateCodSettlement(myDeliveries.completed);
       setSettlementData(settlement);
@@ -1391,6 +1406,31 @@ export default function MobileRiderMode() {
     ? Object.entries(riderRatingSummary.compliments)
     : [];
 
+  // Rider Orders filter — same pill filter as the Customer Orders page
+  // (All / Active / Completed / Cancelled with counts), plus Released.
+  const riderOrderFilterCounts = {
+    all: riderOrderHistory.length,
+    active: riderOrderHistory.filter((e) => e.kind === "active").length,
+    completed: riderOrderHistory.filter((e) => e.kind === "completed").length,
+    cancelled: riderOrderHistory.filter((e) => e.kind === "cancelled").length,
+    released: riderOrderHistory.filter((e) => e.kind === "released").length,
+  };
+  const visibleRiderOrderSections = ([
+    { kind: "active", title: "In Progress", label: "In Progress", labelClass: "text-[#EA5410]", pillClass: "bg-orange-50 border-orange-200" },
+    { kind: "completed", title: "Completed", label: "Completed", labelClass: "text-emerald-700", pillClass: "bg-emerald-50 border-emerald-200" },
+    { kind: "cancelled", title: "Cancelled", label: "Cancelled", labelClass: "text-red-700", pillClass: "bg-red-50 border-red-200" },
+    { kind: "released", title: "Released", label: "Released", labelClass: "text-gray-600", pillClass: "bg-gray-100 border-gray-200" },
+  ] as const)
+    .map((section) => ({
+      ...section,
+      entries: riderOrderHistory.filter(
+        (entry) =>
+          entry.kind === section.kind &&
+          (riderOrderFilter === "all" || entry.kind === riderOrderFilter)
+      ),
+    }))
+    .filter((section) => section.entries.length > 0);
+
   return (
     <SafeAreaView className="flex-1 bg-gray-50" edges={["top"]}>
       {/* Clean Top Bar (Matches Customer Home Logo Scale + Aligned Controls) */}
@@ -1413,9 +1453,6 @@ export default function MobileRiderMode() {
                   numberOfLines={1}
                 >
                   Mati FoodFinder
-                </Text>
-                <Text className="text-[11px] font-semibold text-[#EA5410] mt-0.5">
-                  Rider
                 </Text>
                 <DriverPageIntro className="mt-0.5" />
               </View>
@@ -1570,7 +1607,7 @@ export default function MobileRiderMode() {
                   }`}
                 >
                   <Text
-                    className={`text-[11px] font-bold ${
+                    className={`text-[10px] font-bold uppercase tracking-wider ${
                       jobStage === "arrived" ? "text-emerald-700" : "text-[#EA5410]"
                     }`}
                   >
@@ -1589,21 +1626,16 @@ export default function MobileRiderMode() {
                   onPress={() => setShowFullTracker(true)}
                   disabled={!activeJob.rawOrder}
                   accessibilityRole="button"
-                  accessibilityLabel="View full-screen delivery tracker"
-                  accessibilityHint="Shows route, distance, ETA, live location, drop-off, and order progress"
+                  accessibilityLabel="View order"
+                  accessibilityHint="Opens the order details, status timeline, and delivery tracker"
                   className={`flex-1 py-3 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer ${
                     !activeJob.rawOrder ? "opacity-50" : ""
                   }`}
                 >
-                  <Ionicons name="navigate" size={16} color="#FB923C" />
-                  <View className="flex-1 min-w-0">
-                    <Text className="text-xs font-bold text-white" numberOfLines={1}>
-                      View Delivery Tracker
-                    </Text>
-                    <Text className="text-[10px] font-medium text-gray-300" numberOfLines={1}>
-                      Route · Distance · ETA · Live GPS
-                    </Text>
-                  </View>
+                  <Ionicons name="receipt-outline" size={16} color="#FB923C" />
+                  <Text className="flex-1 text-xs font-bold text-white" numberOfLines={1}>
+                    View Order
+                  </Text>
                   <Ionicons name="chevron-forward" size={14} color="#FB923C" />
                 </Pressable>
 
@@ -2010,20 +2042,8 @@ export default function MobileRiderMode() {
                                 Fee {job.deliveryFee}
                               </Text>
                             </View>
-                            <View
-                              className={`px-2 py-0.5 rounded-md border ${
-                                job.orderStatus === "ready_for_pickup"
-                                  ? "bg-emerald-50 border-emerald-200"
-                                  : "bg-gray-100 border-gray-200"
-                              }`}
-                            >
-                              <Text
-                                className={`text-[10px] font-bold ${
-                                  job.orderStatus === "ready_for_pickup"
-                                    ? "text-emerald-700"
-                                    : "text-gray-600"
-                                }`}
-                              >
+                            <View className="px-2 py-0.5 rounded-md border bg-orange-50 border-orange-200 shrink-0">
+                              <Text className="text-[10px] font-bold uppercase tracking-wider text-[#EA5410]">
                                 {job.orderStatus === "ready_for_pickup"
                                   ? "Ready"
                                   : job.orderStatus === "preparing"
@@ -2105,6 +2125,158 @@ export default function MobileRiderMode() {
               )}
             </View>
           </View>
+        </ScrollView>
+      )}
+
+      {/* TAB: ORDERS (taken / completed / cancelled / released history) */}
+      {activeTab === "orders" && (
+        <ScrollView
+          className="flex-1"
+          contentContainerStyle={{
+            padding: 16,
+            paddingBottom: 24,
+            width: "100%",
+            maxWidth: 768,
+            alignSelf: "center",
+          }}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={["#EA5410"]}
+              tintColor="#EA5410"
+            />
+          }
+        >
+          {/* Orders Status Filter Pills (same as Customer Orders page) */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            className="mb-3"
+            contentContainerStyle={{ gap: 6, paddingRight: 8 }}
+          >
+            {(
+              [
+                { key: "all", label: "All" },
+                { key: "active", label: "Active" },
+                { key: "completed", label: "Completed" },
+                { key: "cancelled", label: "Cancelled" },
+                { key: "released", label: "Released" },
+              ] as const
+            ).map((chip) => {
+              const isSelected = riderOrderFilter === chip.key;
+              return (
+                <Pressable
+                  key={chip.key}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
+                  accessibilityLabel={`${chip.label} orders filter`}
+                  onPress={() => setRiderOrderFilter(chip.key)}
+                  className={`px-3 py-1.5 rounded-full border flex-row items-center gap-1.5 cursor-pointer ${
+                    isSelected
+                      ? "bg-[#EA5410] border-[#EA5410]"
+                      : "bg-white border-gray-200 active:bg-gray-50"
+                  }`}
+                >
+                  <Text className={`text-xs font-bold ${isSelected ? "text-white" : "text-gray-700"}`}>
+                    {chip.label}
+                  </Text>
+                  <Text className={`text-[10px] font-bold ${isSelected ? "text-orange-100" : "text-gray-400"}`}>
+                    {riderOrderFilterCounts[chip.key]}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {riderOrderHistory.length === 0 ? (
+            <View className="bg-white rounded-2xl p-5 border border-gray-200 items-center">
+              <Ionicons name="receipt-outline" size={28} color="#9CA3AF" />
+              <Text className="text-xs font-bold text-gray-700 mt-2">No orders yet</Text>
+              <Text className="text-[11px] text-gray-500 text-center mt-1">
+                Orders you accept will appear here, including completed, cancelled, and released
+                deliveries.
+              </Text>
+            </View>
+          ) : visibleRiderOrderSections.length === 0 ? (
+            <View className="bg-white rounded-2xl p-5 border border-gray-200 items-center">
+              <Ionicons name="receipt-outline" size={28} color="#9CA3AF" />
+              <Text className="text-xs font-bold text-gray-700 mt-2">
+                No {riderOrderFilter} orders
+              </Text>
+              <Text className="text-[11px] text-gray-500 text-center mt-1 mb-3">
+                You don&apos;t have any orders matching the {riderOrderFilter} filter right now.
+              </Text>
+              <Pressable
+                onPress={() => setRiderOrderFilter("all")}
+                accessibilityRole="button"
+                accessibilityLabel="Show all orders"
+                className="bg-[#EA5410] px-5 py-2.5 rounded-xl active:opacity-90 cursor-pointer"
+              >
+                <Text className="text-white font-bold text-xs">Show All Orders</Text>
+              </Pressable>
+            </View>
+          ) : (
+            visibleRiderOrderSections.map((section) => (
+                <View key={section.kind} className="mb-4">
+                  <Text className="text-xs font-black text-gray-900 uppercase tracking-wider mb-2">
+                    {section.title} ({section.entries.length})
+                  </Text>
+                  <View className="gap-2.5">
+                    {section.entries.map(({ order }) => {
+                      const dateLabel = new Date(
+                        order.updatedAt || order.createdAt
+                      ).toLocaleString([], {
+                        month: "short",
+                        day: "numeric",
+                        hour: "numeric",
+                        minute: "2-digit",
+                      });
+                      return (
+                        <View
+                          key={order.id}
+                          className="bg-white rounded-2xl border border-gray-200 p-3.5"
+                        >
+                          <View className="flex-row items-start justify-between gap-2">
+                            <View className="flex-1 min-w-0">
+                              <Text className="text-sm font-black text-gray-900" numberOfLines={1}>
+                                #{order.orderNumber || order.id}
+                              </Text>
+                              <Text className="text-[11px] text-gray-500" numberOfLines={1}>
+                                {order.storeName}
+                                {order.customerName ? ` · ${order.customerName}` : ""}
+                              </Text>
+                              <Text className="text-[11px] text-gray-400">{dateLabel}</Text>
+                            </View>
+                            <View className="items-end shrink-0 gap-1">
+                              <View className={`border px-2 py-0.5 rounded-md ${section.pillClass}`}>
+                                <Text className={`text-[10px] font-bold uppercase tracking-wider ${section.labelClass}`}>
+                                  {section.label}
+                                </Text>
+                              </View>
+                              <Text className="text-sm font-black text-[#EA5410] tabular-nums">
+                                ₱{order.total.toFixed(2)}
+                              </Text>
+                            </View>
+                          </View>
+                          <Pressable
+                            onPress={() => setHistoryTrackingOrder(order)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`View order ${order.orderNumber || order.id}`}
+                            className="w-full py-2.5 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer mt-2.5"
+                          >
+                            <Ionicons name="navigate" size={15} color="#FB923C" />
+                            <Text className="flex-1 text-xs font-bold text-white">View Order</Text>
+                            <Ionicons name="chevron-forward" size={14} color="#FB923C" />
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              ))
+          )}
         </ScrollView>
       )}
 
@@ -2927,6 +3099,40 @@ export default function MobileRiderMode() {
           </Pressable>
 
           <Pressable
+            onPress={() => setActiveTab("orders")}
+            accessibilityRole="tab"
+            accessibilityLabel="Orders Tab"
+            className="flex-1 items-center py-0.5 cursor-pointer"
+          >
+            <View
+              style={{
+                alignItems: "center",
+                justifyContent: "center",
+                width: 54,
+                height: 30,
+                borderRadius: 999,
+                overflow: "hidden",
+                backgroundColor: activeTab === "orders" ? "#FEF1E8" : "transparent",
+              }}
+            >
+              <Ionicons
+                name={activeTab === "orders" ? "receipt" : "receipt-outline"}
+                size={20}
+                color={activeTab === "orders" ? "#EA5410" : "#98A2B3"}
+              />
+            </View>
+            <Text
+              className={`text-[11px] mt-0.5 ${
+                activeTab === "orders"
+                  ? "font-bold text-[#EA5410]"
+                  : "font-semibold text-[#98A2B3]"
+              }`}
+            >
+              Orders
+            </Text>
+          </Pressable>
+
+          <Pressable
             onPress={() => setActiveTab("earnings")}
             accessibilityRole="tab"
             accessibilityLabel="Earnings Tab"
@@ -3039,6 +3245,16 @@ export default function MobileRiderMode() {
         role="customer"
         forceStoreToCustomer
         onClose={() => setRoutePreviewOrder(null)}
+      />
+
+      <DeliveryTrackerModal
+        visible={Boolean(historyTrackingOrder)}
+        order={historyTrackingOrder}
+        role="rider"
+        onClose={() => setHistoryTrackingOrder(null)}
+        currentUserId={identity?.id || ""}
+        currentUserName={identity?.profile?.display_name || "Rider"}
+        recipientId={historyTrackingOrder?.customerId || null}
       />
     </SafeAreaView>
   );

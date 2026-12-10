@@ -6,8 +6,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
 import { fetchMerchantMembershipStatus } from "../../../services/merchant-registration";
 import { fetchStoreById, fetchUserStoreId } from "../../../services/catalog";
-import { fetchStoreOrders } from "../../../services/orders";
-import { fetchStoreReservations } from "../../../services/reservations";
+import { fetchStoreOrders, subscribeToOrders } from "../../../services/orders";
+import { fetchStoreReservations, subscribeToStoreReservations } from "../../../services/reservations";
 import { fetchStoreSubscriptionInvoices } from "../../../services/paymongo";
 import {
   canStoreAccessCommunity,
@@ -15,6 +15,7 @@ import {
   resolveStoreSubscriptionSummary,
 } from "../../../lib/subscription-tiers";
 import {
+  emitMerchantNotificationFocus,
   emitMerchantUnreadNotifCount,
   subscribeMerchantNavigateTab,
   subscribeMerchantNotificationsSnapshot,
@@ -179,6 +180,7 @@ export default function StoreAdminLayout() {
   const insets = useSafeAreaInsets();
   const [merchantStoreId, setMerchantStoreId] = useState<string | null>(null);
   const [merchantStoreName, setMerchantStoreName] = useState<string | null>(null);
+  const [merchantStoreLogoUrl, setMerchantStoreLogoUrl] = useState<string | null>(null);
   const [subscriptionTier, setSubscriptionTier] = useState<StoreSubscriptionTier>("basic");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
@@ -245,56 +247,74 @@ export default function StoreAdminLayout() {
     setReadNotifIds(loadMerchantReadNotifIds(merchantStoreId));
   }, [merchantStoreId]);
 
-  // Hydrate notifications on initial login so bell badge & modal work even if user lands on a non-Overview tab
-  useEffect(() => {
-    let active = true;
+  // Layout-owned notification loading + realtime reload, mirroring System Admin:
+  // the layout itself (not only the Overview tab) stays subscribed, so the bell
+  // badge and Dashboard badge update on any tab the moment an order/booking arrives.
+  const loadMerchantNotifications = useCallback(async () => {
     if (!merchantStoreId) {
       setMerchantNotifications([]);
       return;
     }
-    Promise.all([
-      fetchStoreById(merchantStoreId).catch(() => null),
-      fetchStoreOrders(merchantStoreId).catch(() => []),
-      fetchStoreReservations(merchantStoreId).catch(() => []),
-      fetchStoreSubscriptionInvoices(merchantStoreId).catch(() => []),
-    ])
-      .then(([storeData, ordersData, reservationsData, invoicesData]) => {
-        if (!active) return;
-        const latestPaid = invoicesData.find((inv) => inv.status === "paid") ?? null;
-        const subscriptionSummary = resolveStoreSubscriptionSummary({
-          subscriptionTier: storeData?.subscription_tier,
-          subscriptionStatus: storeData?.subscription_status,
-          trialStartedAt: storeData?.trial_started_at,
-          trialEndsAt: storeData?.trial_ends_at,
-          subscribedAt: storeData?.subscribed_at,
-          billingCycleStart: latestPaid?.billing_cycle_start ?? null,
-          billingCycleEnd: latestPaid?.billing_cycle_end ?? null,
-        });
-        const pendingRemittanceOrders = ordersData.filter(
-          (o) =>
-            o.status === "delivered" &&
-            o.fulfillmentType !== "pickup" &&
-            (o.paymentMethod === "cod" || !o.paymentMethod) &&
-            !o.isRemitted
-        );
-        const pendingRemittanceTotal = pendingRemittanceOrders.reduce(
-          (sum, o) => sum + (o.subtotal || Math.max(0, o.total - (o.deliveryFee || 35))),
-          0
-        );
-        const built = buildMerchantNotifications({
+    try {
+      const [storeData, ordersData, reservationsData, invoicesData] = await Promise.all([
+        fetchStoreById(merchantStoreId).catch(() => null),
+        fetchStoreOrders(merchantStoreId).catch(() => []),
+        fetchStoreReservations(merchantStoreId).catch(() => []),
+        fetchStoreSubscriptionInvoices(merchantStoreId).catch(() => []),
+      ]);
+      const latestPaid = invoicesData.find((inv) => inv.status === "paid") ?? null;
+      const subscriptionSummary = resolveStoreSubscriptionSummary({
+        subscriptionTier: storeData?.subscription_tier,
+        subscriptionStatus: storeData?.subscription_status,
+        trialStartedAt: storeData?.trial_started_at,
+        trialEndsAt: storeData?.trial_ends_at,
+        subscribedAt: storeData?.subscribed_at,
+        billingCycleStart: latestPaid?.billing_cycle_start ?? null,
+        billingCycleEnd: latestPaid?.billing_cycle_end ?? null,
+      });
+      const pendingRemittanceOrders = ordersData.filter(
+        (o) =>
+          o.status === "delivered" &&
+          o.fulfillmentType !== "pickup" &&
+          (o.paymentMethod === "cod" || !o.paymentMethod) &&
+          !o.isRemitted
+      );
+      const pendingRemittanceTotal = pendingRemittanceOrders.reduce(
+        (sum, o) => sum + (o.subtotal || Math.max(0, o.total - (o.deliveryFee || 35))),
+        0
+      );
+      setMerchantNotifications(
+        buildMerchantNotifications({
           orders: ordersData,
           reservations: reservationsData,
           pendingRemittanceOrders,
           pendingRemittanceTotal,
           subscriptionSummary,
-        });
-        setMerchantNotifications((prev) => (prev.length > 0 ? prev : built));
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
+        })
+      );
+    } catch {
+      // Non-blocking background notification refresh
+    }
   }, [merchantStoreId]);
+
+  // Hydrate notifications on initial login so bell badge & modal work even if user lands on a non-Overview tab
+  useEffect(() => {
+    void loadMerchantNotifications();
+  }, [loadMerchantNotifications]);
+
+  useEffect(() => {
+    if (!merchantStoreId) return;
+    const unsubOrders = subscribeToOrders({ storeId: merchantStoreId }, () => {
+      void loadMerchantNotifications();
+    });
+    const unsubReservations = subscribeToStoreReservations(merchantStoreId, () => {
+      void loadMerchantNotifications();
+    });
+    return () => {
+      unsubOrders();
+      unsubReservations();
+    };
+  }, [merchantStoreId, loadMerchantNotifications]);
 
   const unreadNotifCount = useMemo(
     () => merchantNotifications.filter((n) => !readNotifIds[n.id]).length,
@@ -325,6 +345,20 @@ export default function StoreAdminLayout() {
       saveMerchantReadNotifIds(merchantStoreId, next);
       return next;
     });
+  };
+
+  // System Admin-style click-through: go to the tab owning the concern, then
+  // focus the exact order/booking there (Overview subscribes to the focus bus).
+  const handleFocusNotification = (item: MerchantNotificationItem) => {
+    setShowNotificationsModal(false);
+    if (item.actionTab) {
+      handleSelectTab(item.actionTab);
+    }
+    if (item.entityId && item.category === "orders") {
+      emitMerchantNotificationFocus({ kind: "order", id: item.entityId });
+    } else if (item.entityId && item.category === "bookings") {
+      emitMerchantNotificationFocus({ kind: "reservation", id: item.entityId });
+    }
   };
 
   // Allow child merchant views (e.g. Overview notifications / Billing links / Reviews lock)
@@ -406,11 +440,6 @@ export default function StoreAdminLayout() {
       } catch {}
     }
     scrollToTabTop(tab);
-  };
-
-  const handleOpenNotifications = () => {
-    setMobileSidebarOpen(false);
-    setShowNotificationsModal(true);
   };
 
   const scrollToTabTop = (tab: MerchantTab) => {
@@ -505,6 +534,7 @@ export default function StoreAdminLayout() {
     if (status !== "authenticated" || !identityId || !hasMerchantRole) {
       setMerchantStoreId(null);
       setMerchantStoreName(null);
+      setMerchantStoreLogoUrl(null);
       setSubscriptionTier("basic");
       return;
     }
@@ -517,6 +547,7 @@ export default function StoreAdminLayout() {
         const store = await fetchStoreById(id);
         if (active && store) {
           setMerchantStoreName(store.name || null);
+          setMerchantStoreLogoUrl(store.logo_url || store.logoUrl || null);
           setSubscriptionTier(normalizeSubscriptionTier(store.subscription_tier));
         }
       })
@@ -531,6 +562,16 @@ export default function StoreAdminLayout() {
     if (!merchantStoreId) return;
     return subscribeToStoreSubscriptionChanges(merchantStoreId, (update) => {
       setSubscriptionTier(normalizeSubscriptionTier(update.subscriptionTier));
+      // Any stores-row update (including a Store Profile logo change) refreshes
+      // the account avatar above Sign Out.
+      void fetchStoreById(merchantStoreId)
+        .then((store) => {
+          if (store) {
+            setMerchantStoreName(store.name || null);
+            setMerchantStoreLogoUrl(store.logo_url || store.logoUrl || null);
+          }
+        })
+        .catch(() => {});
     });
   }, [merchantStoreId]);
 
@@ -661,13 +702,20 @@ export default function StoreAdminLayout() {
                     />
                     {!desktopSidebarCollapsed ? (
                       <Text
-                        className={`text-xs ${
+                        className={`text-xs flex-1 ${
                           isActive ? "text-gray-900 font-semibold" : "text-gray-500 font-medium"
                         }`}
                         numberOfLines={1}
                       >
                         {item.label}
                       </Text>
+                    ) : null}
+                    {targetTab === "overview" && unreadNotifCount > 0 ? (
+                      <View className="px-1.5 py-0.5 rounded-full bg-[#EA5410]">
+                        <Text className="text-[9px] font-bold text-white tabular-nums">
+                          {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
+                        </Text>
+                      </View>
                     ) : null}
                   </Pressable>
                 );
@@ -680,8 +728,17 @@ export default function StoreAdminLayout() {
         <View className="p-3 border-t border-gray-100 bg-gray-50/60">
           {!desktopSidebarCollapsed ? (
             <View className="flex-row items-center gap-2.5 mb-2 p-2 rounded-xl bg-white border border-gray-200/80 shadow-2xs">
-              <View className="w-7 h-7 rounded-lg bg-orange-50 border border-orange-100 items-center justify-center shrink-0">
-                <Ionicons name="person-outline" size={13} color="#EA5410" />
+              <View className="w-7 h-7 rounded-lg bg-orange-50 border border-orange-100 items-center justify-center shrink-0 overflow-hidden">
+                {merchantStoreLogoUrl ? (
+                  <Image
+                    source={{ uri: merchantStoreLogoUrl }}
+                    style={{ width: "100%", height: "100%" }}
+                    resizeMode="cover"
+                    accessibilityLabel="Store profile picture"
+                  />
+                ) : (
+                  <Ionicons name="person-outline" size={13} color="#EA5410" />
+                )}
               </View>
               <View className="flex-1 min-w-0">
                 <Text className="text-[11px] font-bold text-gray-900" numberOfLines={1}>
@@ -750,21 +807,6 @@ export default function StoreAdminLayout() {
               </View>
             </View>
 
-            <Pressable
-              onPress={handleOpenNotifications}
-              accessibilityRole="button"
-              accessibilityLabel="Open store notifications"
-              className="w-9 h-9 rounded-xl bg-white border border-gray-200/90 items-center justify-center active:bg-gray-50 shrink-0 relative"
-            >
-              <Ionicons name="notifications-outline" size={18} color="#374151" />
-              {unreadNotifCount > 0 ? (
-                <View className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#EA5410] border-2 border-white items-center justify-center">
-                  <Text className="text-[9px] font-bold text-white leading-none">
-                    {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
-                  </Text>
-                </View>
-              ) : null}
-            </Pressable>
           </View>
         </SafeAreaView>
 
@@ -863,6 +905,13 @@ export default function StoreAdminLayout() {
                             >
                               {item.label}
                             </Text>
+                            {targetTab === "overview" && unreadNotifCount > 0 ? (
+                              <View className="px-1.5 py-0.5 rounded-full bg-[#EA5410]">
+                                <Text className="text-[9px] font-bold text-white tabular-nums">
+                                  {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
+                                </Text>
+                              </View>
+                            ) : null}
                           </View>
                           {isActive ? (
                             <View className="w-1.5 h-5 rounded-full bg-[#EA5410]" />
@@ -879,8 +928,17 @@ export default function StoreAdminLayout() {
               {/* Drawer Footer: Account & Sign Out (Anchored Flush to Very Bottom) */}
               <View className="px-3.5 py-3 border-t border-gray-100 bg-gray-50/70">
                 <View className="flex-row items-center gap-2.5 mb-2.5 p-2.5 rounded-xl bg-white border border-gray-200/80">
-                  <View className="w-8 h-8 rounded-lg bg-orange-50 border border-orange-100 items-center justify-center shrink-0">
-                    <Ionicons name="storefront-outline" size={15} color="#EA5410" />
+                  <View className="w-8 h-8 rounded-lg bg-orange-50 border border-orange-100 items-center justify-center shrink-0 overflow-hidden">
+                    {merchantStoreLogoUrl ? (
+                      <Image
+                        source={{ uri: merchantStoreLogoUrl }}
+                        style={{ width: "100%", height: "100%" }}
+                        resizeMode="cover"
+                        accessibilityLabel="Store profile picture"
+                      />
+                    ) : (
+                      <Ionicons name="storefront-outline" size={15} color="#EA5410" />
+                    )}
                   </View>
                   <View className="flex-1 min-w-0">
                     <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
@@ -1072,6 +1130,7 @@ export default function StoreAdminLayout() {
         onMarkRead={handleMarkNotificationRead}
         onMarkAllRead={handleMarkAllNotificationsRead}
         onNavigateTab={(tab) => handleSelectTab(tab)}
+        onFocusNotification={handleFocusNotification}
         onClose={() => setShowNotificationsModal(false)}
       />
 

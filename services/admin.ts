@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "../lib/supabase/client";
+import { mapDatabaseOrderToLiveOrder, type LiveOrder } from "./orders";
 import type { Database } from "../types/database";
 
 export interface PlatformMetrics {
@@ -728,6 +729,32 @@ export async function fetchMonthlyGmvTelemetry(): Promise<{
 export async function fetchMonthlyGmv(): Promise<MonthlyGmvItem[]> {
   const { items } = await fetchMonthlyGmvTelemetry();
   return items;
+}
+
+/**
+ * Fetch the most recent platform orders for the System Admin dashboard
+ * (admin RLS). Used by the Recent Orders list with its View Order tracker.
+ */
+export async function fetchAdminRecentOrders(
+  limit: number = 10
+): Promise<{ data: LiveOrder[]; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { data, error } = await supabase
+      .from("orders")
+      .select(
+        "*, order_items(*), stores(name, address_text, public_phone, barangay, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)"
+      )
+      .order("updated_at", { ascending: false })
+      .limit(limit);
+    if (error) return { data: [], error: error.message };
+    return { data: (data || []).map(mapDatabaseOrderToLiveOrder) };
+  } catch (err: unknown) {
+    return {
+      data: [],
+      error: err instanceof Error ? err.message : "Could not load recent orders.",
+    };
+  }
 }
 
 /**

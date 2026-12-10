@@ -551,7 +551,9 @@ export type Database = {
       }
       orders: {
         Row: {
+          accepted_at: string | null
           barangay: string
+          cancelled_at: string | null
           cod_remitted: boolean
           cod_remitted_at: string | null
           cod_remitted_by: string | null
@@ -564,6 +566,7 @@ export type Database = {
           customer_latitude: number | null
           customer_longitude: number | null
           customer_phone: string | null
+          delivered_at: string | null
           delivery_address: string
           delivery_fee_centavos: number
           discount_centavos: number
@@ -572,9 +575,12 @@ export type Database = {
           id: string
           notes: string
           order_number: string
+          out_for_delivery_at: string | null
           payment_method: string
           pod_image_url: string | null
           pod_timestamp: string | null
+          preparing_at: string | null
+          ready_for_pickup_at: string | null
           rider_id: string | null
           status: Database["public"]["Enums"]["order_status"]
           store_id: string
@@ -586,7 +592,9 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          accepted_at?: string | null
           barangay: string
+          cancelled_at?: string | null
           cod_remitted?: boolean
           cod_remitted_at?: string | null
           cod_remitted_by?: string | null
@@ -599,6 +607,7 @@ export type Database = {
           customer_latitude?: number | null
           customer_longitude?: number | null
           customer_phone?: string | null
+          delivered_at?: string | null
           delivery_address: string
           delivery_fee_centavos?: number
           discount_centavos?: number
@@ -607,9 +616,12 @@ export type Database = {
           id?: string
           notes?: string
           order_number?: string
+          out_for_delivery_at?: string | null
           payment_method?: string
           pod_image_url?: string | null
           pod_timestamp?: string | null
+          preparing_at?: string | null
+          ready_for_pickup_at?: string | null
           rider_id?: string | null
           status?: Database["public"]["Enums"]["order_status"]
           store_id: string
@@ -620,7 +632,9 @@ export type Database = {
           voucher_id?: string | null
         }
         Update: {
+          accepted_at?: string | null
           barangay?: string
+          cancelled_at?: string | null
           cod_remitted?: boolean
           cod_remitted_at?: string | null
           cod_remitted_by?: string | null
@@ -633,6 +647,7 @@ export type Database = {
           customer_latitude?: number | null
           customer_longitude?: number | null
           customer_phone?: string | null
+          delivered_at?: string | null
           delivery_address?: string
           delivery_fee_centavos?: number
           discount_centavos?: number
@@ -641,9 +656,12 @@ export type Database = {
           id?: string
           notes?: string
           order_number?: string
+          out_for_delivery_at?: string | null
           payment_method?: string
           pod_image_url?: string | null
           pod_timestamp?: string | null
+          preparing_at?: string | null
+          ready_for_pickup_at?: string | null
           rider_id?: string | null
           status?: Database["public"]["Enums"]["order_status"]
           store_id?: string
@@ -1543,7 +1561,9 @@ export type Database = {
       accept_delivery_job: {
         Args: { p_order_id: string }
         Returns: {
+          accepted_at: string | null
           barangay: string
+          cancelled_at: string | null
           cod_remitted: boolean
           cod_remitted_at: string | null
           cod_remitted_by: string | null
@@ -1556,6 +1576,7 @@ export type Database = {
           customer_latitude: number | null
           customer_longitude: number | null
           customer_phone: string | null
+          delivered_at: string | null
           delivery_address: string
           delivery_fee_centavos: number
           discount_centavos: number
@@ -1564,9 +1585,12 @@ export type Database = {
           id: string
           notes: string
           order_number: string
+          out_for_delivery_at: string | null
           payment_method: string
           pod_image_url: string | null
           pod_timestamp: string | null
+          preparing_at: string | null
+          ready_for_pickup_at: string | null
           rider_id: string | null
           status: Database["public"]["Enums"]["order_status"]
           store_id: string
@@ -1792,7 +1816,9 @@ export type Database = {
       claim_delivery_job: {
         Args: { p_order_id: string }
         Returns: {
+          accepted_at: string | null
           barangay: string
+          cancelled_at: string | null
           cod_remitted: boolean
           cod_remitted_at: string | null
           cod_remitted_by: string | null
@@ -1805,6 +1831,7 @@ export type Database = {
           customer_latitude: number | null
           customer_longitude: number | null
           customer_phone: string | null
+          delivered_at: string | null
           delivery_address: string
           delivery_fee_centavos: number
           discount_centavos: number
@@ -1813,9 +1840,12 @@ export type Database = {
           id: string
           notes: string
           order_number: string
+          out_for_delivery_at: string | null
           payment_method: string
           pod_image_url: string | null
           pod_timestamp: string | null
+          preparing_at: string | null
+          ready_for_pickup_at: string | null
           rider_id: string | null
           status: Database["public"]["Enums"]["order_status"]
           store_id: string
@@ -1835,7 +1865,9 @@ export type Database = {
       complete_delivery_with_pin: {
         Args: { p_order_id: string; p_pin: string }
         Returns: {
+          accepted_at: string | null
           barangay: string
+          cancelled_at: string | null
           cod_remitted: boolean
           cod_remitted_at: string | null
           cod_remitted_by: string | null
@@ -1848,6 +1880,7 @@ export type Database = {
           customer_latitude: number | null
           customer_longitude: number | null
           customer_phone: string | null
+          delivered_at: string | null
           delivery_address: string
           delivery_fee_centavos: number
           discount_centavos: number
@@ -1856,9 +1889,12 @@ export type Database = {
           id: string
           notes: string
           order_number: string
+          out_for_delivery_at: string | null
           payment_method: string
           pod_image_url: string | null
           pod_timestamp: string | null
+          preparing_at: string | null
+          ready_for_pickup_at: string | null
           rider_id: string | null
           status: Database["public"]["Enums"]["order_status"]
           store_id: string
@@ -1961,7 +1997,9 @@ export type Database = {
       merchant_rebroadcast_order: {
         Args: { p_order_id: string; p_reason?: string }
         Returns: {
+          accepted_at: string | null
           barangay: string
+          cancelled_at: string | null
           cod_remitted: boolean
           cod_remitted_at: string | null
           cod_remitted_by: string | null
@@ -1974,6 +2012,7 @@ export type Database = {
           customer_latitude: number | null
           customer_longitude: number | null
           customer_phone: string | null
+          delivered_at: string | null
           delivery_address: string
           delivery_fee_centavos: number
           discount_centavos: number
@@ -1982,9 +2021,12 @@ export type Database = {
           id: string
           notes: string
           order_number: string
+          out_for_delivery_at: string | null
           payment_method: string
           pod_image_url: string | null
           pod_timestamp: string | null
+          preparing_at: string | null
+          ready_for_pickup_at: string | null
           rider_id: string | null
           status: Database["public"]["Enums"]["order_status"]
           store_id: string
@@ -2099,7 +2141,9 @@ export type Database = {
       rider_confirm_pickup: {
         Args: { p_order_id: string }
         Returns: {
+          accepted_at: string | null
           barangay: string
+          cancelled_at: string | null
           cod_remitted: boolean
           cod_remitted_at: string | null
           cod_remitted_by: string | null
@@ -2112,6 +2156,7 @@ export type Database = {
           customer_latitude: number | null
           customer_longitude: number | null
           customer_phone: string | null
+          delivered_at: string | null
           delivery_address: string
           delivery_fee_centavos: number
           discount_centavos: number
@@ -2120,9 +2165,12 @@ export type Database = {
           id: string
           notes: string
           order_number: string
+          out_for_delivery_at: string | null
           payment_method: string
           pod_image_url: string | null
           pod_timestamp: string | null
+          preparing_at: string | null
+          ready_for_pickup_at: string | null
           rider_id: string | null
           status: Database["public"]["Enums"]["order_status"]
           store_id: string
@@ -2164,7 +2212,9 @@ export type Database = {
       start_store_self_delivery: {
         Args: { p_order_id: string }
         Returns: {
+          accepted_at: string | null
           barangay: string
+          cancelled_at: string | null
           cod_remitted: boolean
           cod_remitted_at: string | null
           cod_remitted_by: string | null
@@ -2177,6 +2227,7 @@ export type Database = {
           customer_latitude: number | null
           customer_longitude: number | null
           customer_phone: string | null
+          delivered_at: string | null
           delivery_address: string
           delivery_fee_centavos: number
           discount_centavos: number
@@ -2185,9 +2236,12 @@ export type Database = {
           id: string
           notes: string
           order_number: string
+          out_for_delivery_at: string | null
           payment_method: string
           pod_image_url: string | null
           pod_timestamp: string | null
+          preparing_at: string | null
+          ready_for_pickup_at: string | null
           rider_id: string | null
           status: Database["public"]["Enums"]["order_status"]
           store_id: string
@@ -2232,7 +2286,9 @@ export type Database = {
       switch_order_to_pickup: {
         Args: { p_order_id: string }
         Returns: {
+          accepted_at: string | null
           barangay: string
+          cancelled_at: string | null
           cod_remitted: boolean
           cod_remitted_at: string | null
           cod_remitted_by: string | null
@@ -2245,6 +2301,7 @@ export type Database = {
           customer_latitude: number | null
           customer_longitude: number | null
           customer_phone: string | null
+          delivered_at: string | null
           delivery_address: string
           delivery_fee_centavos: number
           discount_centavos: number
@@ -2253,9 +2310,12 @@ export type Database = {
           id: string
           notes: string
           order_number: string
+          out_for_delivery_at: string | null
           payment_method: string
           pod_image_url: string | null
           pod_timestamp: string | null
+          preparing_at: string | null
+          ready_for_pickup_at: string | null
           rider_id: string | null
           status: Database["public"]["Enums"]["order_status"]
           store_id: string
