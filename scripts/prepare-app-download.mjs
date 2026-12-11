@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SOURCE_URL =
-  "https://expo.dev/artifacts/eas/HmEyxdyPS-zz-GT9s6hE20JUUZ07gTV1dkOTcbRfUG8.apk";
+  "https://expo.dev/artifacts/eas/IdVAA0yPA6sU3L1QPETDZm__eXDD-9RGluOZsn-UAHE.apk";
 const OUTPUT_FILENAME = "Mati_FoodFinder.apk";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

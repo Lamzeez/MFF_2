@@ -28,6 +28,7 @@ import {
 
 const APP_DOWNLOAD_URL = "/Mati_FoodFinder.apk";
 const APP_DOWNLOAD_FILENAME = "Mati_FoodFinder.apk";
+const APP_DOWNLOAD_ORIGIN = "https://mati-foodfinder.onrender.com";
 const appDownloadQrCode = require("../../assets/qr-download-app.png");
 
 const colors = {
@@ -366,7 +367,7 @@ export default function LandingPage() {
         return;
       }
 
-      await Linking.openURL(APP_DOWNLOAD_URL);
+      await Linking.openURL(`${APP_DOWNLOAD_ORIGIN}${APP_DOWNLOAD_URL}`);
     } catch {
       Alert.alert(
         "Could Not Open Download",
