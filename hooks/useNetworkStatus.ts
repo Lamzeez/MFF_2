@@ -24,6 +24,26 @@ export function useNetworkStatus(): NetworkStatus {
   const [wasOffline, setWasOffline] = useState<boolean>(false);
   const wasOfflineRef = useRef<boolean>(false);
   const retryingRef = useRef<boolean>(false);
+  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const scheduleReconnectClear = useCallback(() => {
+    if (reconnectTimeoutRef.current) {
+      clearTimeout(reconnectTimeoutRef.current);
+    }
+    reconnectTimeoutRef.current = setTimeout(() => {
+      wasOfflineRef.current = false;
+      setWasOffline(false);
+      reconnectTimeoutRef.current = null;
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const checkConnectivity = useCallback(async (forceProbe: boolean = false): Promise<boolean> => {
     if (!forceProbe && Platform.OS === "web" && typeof navigator !== "undefined") {
@@ -63,10 +83,7 @@ export function useNetworkStatus(): NetworkStatus {
         if (wasOfflineRef.current) {
           // Trigger brief reconnected state
           setWasOffline(true);
-          setTimeout(() => {
-            wasOfflineRef.current = false;
-            setWasOffline(false);
-          }, 3000);
+          scheduleReconnectClear();
         }
         setIsOffline(false);
         return true;
@@ -77,7 +94,7 @@ export function useNetworkStatus(): NetworkStatus {
       setWasOffline(true);
       return false;
     }
-  }, []);
+  }, [scheduleReconnectClear]);
 
   const retryConnection = useCallback(async (): Promise<boolean> => {
     if (retryingRef.current) return false;
@@ -104,10 +121,7 @@ export function useNetworkStatus(): NetworkStatus {
         setIsOffline(false);
         if (wasOfflineRef.current) {
           setWasOffline(true);
-          setTimeout(() => {
-            wasOfflineRef.current = false;
-            setWasOffline(false);
-          }, 3000);
+          scheduleReconnectClear();
         }
       };
 
@@ -125,7 +139,9 @@ export function useNetworkStatus(): NetworkStatus {
         window.removeEventListener("offline", handleOffline);
       };
     } else {
-      // Native platforms: listen to AppState changes and interval checks
+      // Native platforms: probe once on mount, then listen to AppState
+      // changes and interval checks (Option A: probe-only, no NetInfo).
+      void checkConnectivity();
       const subscription = AppState.addEventListener(
         "change",
         (nextState: AppStateStatus) => {
@@ -135,19 +151,20 @@ export function useNetworkStatus(): NetworkStatus {
         }
       );
 
-      // If offline, check periodically every 15s to auto-recover
+      // Probe every 5s. This must be unconditional: a foreground
+      // connection loss (e.g. airplane mode toggled while the app is open)
+      // fires no AppState event, so a guarded interval that captured
+      // isOffline=false at mount would never probe again.
       const interval = setInterval(() => {
-        if (isOffline) {
-          checkConnectivity();
-        }
-      }, 15000);
+        void checkConnectivity();
+      }, 5000);
 
       return () => {
         subscription.remove();
         clearInterval(interval);
       };
     }
-  }, [checkConnectivity, isOffline]);
+  }, [checkConnectivity]);
 
   return {
     isOffline,

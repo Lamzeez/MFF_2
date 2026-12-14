@@ -1698,7 +1698,7 @@ export default function StoreRegister() {
                     </View>
                     <Text className="text-sm font-bold text-gray-900">1. Store Information</Text>
                   </View>
-                  {hasDraftContent && (
+                  {hasDraftContent && !hasRestoredDraft && (
                     <Pressable
                       onPress={handleClearDraft}
                       className="flex-row items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-50/80 border border-red-200 hover:bg-red-100 active:bg-red-200 transition-colors cursor-pointer"

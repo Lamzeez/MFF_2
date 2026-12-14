@@ -210,6 +210,11 @@ function buildLeafletMapHtml(
         map.setView(nextLatLng, Math.max(map.getZoom(), 15), { animate: true });
       });
 
+      // Announce readiness only after the listener above is registered, so
+      // the parent's first MFF_SET_PIN (e.g. a restored draft pin) is not
+      // posted into a dead iframe and lost.
+      window.parent.postMessage({ type: "MFF_MAP_READY" }, "*");
+
       setTimeout(function () {
         map.invalidateSize();
       }, 250);
@@ -233,6 +238,7 @@ export default function StoreMapPicker({
   const lastBroadcastedRef = useRef({ lat: latitude, lng: longitude });
   const activeRequestIdRef = useRef(0);
   const [locating, setLocating] = useState(false);
+  const [mapReady, setMapReady] = useState(false);
 
   const srcDoc = useMemo(
     () =>
@@ -253,10 +259,19 @@ export default function StoreMapPicker({
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
-      if (!editable) return;
       if (event.source !== iframeRef.current?.contentWindow) return;
       const payload = event.data;
-      if (!payload || payload.type !== "MFF_STORE_PIN_CHANGED") return;
+      if (!payload) return;
+      if (payload.type === "MFF_MAP_READY") {
+        setMapReady(true);
+        iframeRef.current?.contentWindow?.postMessage(
+          { type: "MFF_SET_PIN", lat: latitude, lng: longitude },
+          "*"
+        );
+        return;
+      }
+      if (!editable) return;
+      if (payload.type !== "MFF_STORE_PIN_CHANGED") return;
       const lat = Number(payload.lat);
       const lng = Number(payload.lng);
       if (
@@ -277,9 +292,10 @@ export default function StoreMapPicker({
 
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [editable, onChange, onClearError]);
+  }, [editable, latitude, longitude, onChange, onClearError]);
 
   useEffect(() => {
+    if (!mapReady) return;
     const unchangedFromIframe =
       Math.abs(latitude - lastBroadcastedRef.current.lat) < 0.000001 &&
       Math.abs(longitude - lastBroadcastedRef.current.lng) < 0.000001;
@@ -290,7 +306,7 @@ export default function StoreMapPicker({
       { type: "MFF_SET_PIN", lat: latitude, lng: longitude },
       "*"
     );
-  }, [latitude, longitude]);
+  }, [latitude, longitude, mapReady]);
 
   const handleUseCurrentLocation = () => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {

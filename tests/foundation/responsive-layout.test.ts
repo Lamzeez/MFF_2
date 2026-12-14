@@ -838,6 +838,9 @@ test("Store Merchant login, registration, and verification use light theme, kare
     const restored = loadMerchantRegistrationDraft();
     assert.ok(restored);
     assert.equal(restored.storeName, "Davao Gulf Grill");
+    assert.equal(restored.barangay, "Dahican");
+    assert.equal(restored.latitude, 6.94);
+    assert.equal(restored.longitude, 126.27);
     assert.deepEqual(restored.categories, ["Meals", "InvalidCategory", "Seafood"]);
     assert.equal(restored.ownerName, "Juan Dela Cruz");
     assert.equal(restored.step, "otp");
@@ -2013,6 +2016,23 @@ test("Phase 89: Community public profile modal renders unclipped avatar over cov
   assert.equal(communitySrc.includes("setActivePostDetailId(returnToPostDetailId)"), true);
 });
 
+test("Store registration draft restore: no duplicate Clear Draft while the restored banner shows, and the web map picker syncs the pin only after ready", () => {
+  const registerSrc = readSource("app/(web)/auth/store-register.tsx");
+  const webPickerSrc = readSource("components/auth/StoreMapPicker.web.tsx");
+
+  // Banner button and Section 1 header button must never show together;
+  // the header button returns once the restored banner is dismissed.
+  assert.equal(registerSrc.includes("hasDraftContent && !hasRestoredDraft"), true);
+  assert.equal(registerSrc.includes("Saved registration draft restored."), true);
+
+  // Web picker must not post MFF_SET_PIN into an iframe that is not
+  // listening yet (the lost-restore race). It announces ready first,
+  // and parent sync is gated on that signal, like the native picker.
+  assert.equal(webPickerSrc.includes("MFF_MAP_READY"), true);
+  assert.equal(webPickerSrc.includes("if (!mapReady) return;"), true);
+  assert.equal(webPickerSrc.includes("[latitude, longitude, mapReady]"), true);
+});
+
 test("Phase 90: OfflineBanner Retry button renders a compact loading spinner with Retrying state and minimum feedback duration", () => {
   const bannerSrc = readSource("components/ui/OfflineBanner.tsx");
   const networkHookSrc = readSource("hooks/useNetworkStatus.ts");
@@ -2023,4 +2043,41 @@ test("Phase 90: OfflineBanner Retry button renders a compact loading spinner wit
   assert.equal(networkHookSrc.includes("minSpinnerMs"), true);
   assert.equal(networkHookSrc.includes("checkConnectivity(true)"), true);
   assert.equal(networkHookSrc.includes("retryingRef.current"), true);
+});
+
+test("Offline handling (Option A probe-only): banner clears the status bar and Orders/Bookings hide raw connection errors", () => {
+  const bannerSrc = readSource("components/ui/OfflineBanner.tsx");
+  const networkHookSrc = readSource("hooks/useNetworkStatus.ts");
+  const ordersSrc = readSource("app/(mobile)/(tabs)/orders.tsx");
+
+  // Fixed top bar below the status bar / notch (safe-area padding)
+  assert.equal(bannerSrc.includes("useSafeAreaInsets"), true);
+  assert.equal(bannerSrc.includes("paddingTop: insets.top + 4"), true);
+
+  // Root layout owns network state and cancels the screens' duplicate top
+  // inset both ways: context zero for hook-based padding, and a negative
+  // margin for native SafeAreaView (v5 ignores context). Banner zIndex wins
+  // the narrow overlap.
+  const layoutSrc = readSource("app/_layout.tsx");
+  assert.equal(layoutSrc.includes("SafeAreaInsetsContext.Provider"), true);
+  assert.equal(layoutSrc.includes("{ ...insets, top: 0 }"), true);
+  assert.equal(layoutSrc.includes("marginTop: bannerVisible ? -insets.top : 0"), true);
+  assert.equal(bannerSrc.includes("zIndex: 50"), true);
+  assert.equal(layoutSrc.includes("<OfflineBanner {...network} />"), true);
+  assert.equal(bannerSrc.includes("You have no connection. The app tries again by itself."), true);
+  assert.equal(bannerSrc.includes("Good. You are connected again."), true);
+  assert.equal(bannerSrc.includes("Weak or No Cellular Signal"), false);
+
+  // Probe-only detection: probe on mount (native) and poll every 5s
+  // unconditionally, so a foreground connection loss is still detected
+  assert.equal(networkHookSrc.includes("void checkConnectivity();"), true);
+  assert.equal(networkHookSrc.includes("}, 5000);"), true);
+  assert.equal(networkHookSrc.includes("if (isOffline)"), false);
+
+  // Connection failures show one short STE100-style line, never the raw system error
+  assert.equal(ordersSrc.includes("isConnectionError"), true);
+  assert.equal(ordersSrc.includes("UnknownHostException"), false);
+  assert.equal(ordersSrc.includes("NO_CONNECTION_MESSAGE"), true);
+  assert.equal(ordersSrc.includes("Please try again when the signal returns."), true);
+  assert.equal(ordersSrc.includes("unable to resolve host"), true);
 });

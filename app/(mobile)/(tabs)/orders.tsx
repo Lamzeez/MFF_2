@@ -89,6 +89,19 @@ const isUuid = (val?: string | null): val is string =>
   typeof val === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 
+// User messages use ASD STE100 style: short sentences, simple words.
+// A connection loss must never show the raw system error to the user.
+const NO_CONNECTION_TITLE = "No connection";
+const NO_CONNECTION_MESSAGE = "Please try again when the signal returns.";
+
+const isConnectionError = (err: unknown): boolean => {
+  if (err instanceof Error && err.name === "AbortError") return true;
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  return /fetch failed|failed to fetch|network request failed|load failed|unknownhostexception|unable to resolve host|no address associated with hostname/i.test(
+    raw
+  );
+};
+
 type CustomerOrderFilter = "all" | "active" | "completed" | "cancelled";
 
 const NO_SHOW_DISPUTE_REASON_LABELS: Record<CustomerNoShowDisputeReason, string> = {
@@ -285,6 +298,11 @@ export default function MobileOrdersScreen() {
           .catch(() => {});
       }
     } catch (err: unknown) {
+      if (isConnectionError(err)) {
+        console.warn("Orders load failed. You have no connection.", err);
+        showError(NO_CONNECTION_TITLE, NO_CONNECTION_MESSAGE);
+        return;
+      }
       const message = err instanceof Error ? err.message : "Could not load your orders right now.";
       showError("Orders Error", message);
     }
@@ -295,6 +313,11 @@ export default function MobileOrdersScreen() {
       const data = await fetchCustomerReservations();
       setLiveReservations(data);
     } catch (err: unknown) {
+      if (isConnectionError(err)) {
+        console.warn("Bookings load failed. You have no connection.", err);
+        showError(NO_CONNECTION_TITLE, NO_CONNECTION_MESSAGE);
+        return;
+      }
       const message =
         err instanceof Error ? err.message : "Could not load your table bookings right now.";
       showError("Bookings Error", message);
