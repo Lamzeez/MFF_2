@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "../lib/supabase/client";
+import { evaluatePayables } from "./no-show-compensations";
 import { mapDatabaseOrderToLiveOrder, type LiveOrder } from "./orders";
 import type { Database } from "../types/database";
 
@@ -1212,6 +1213,508 @@ export async function resolveAdminRemittanceReport(
     const message =
       err instanceof Error ? err.message : "Failed to resolve rider cash report.";
     return { success: false, error: message };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Support dispute system (Phase 1 schema, 20261213000100–00300).
+// Internal console keeps System Admin naming; end users see "Support Team".
+// ---------------------------------------------------------------------------
+
+export interface SupportQueueItem {
+  id: string;
+  case_type: string;
+  order_id: string | null;
+  order_number: string | null;
+  compensation_id: string | null;
+  compensation_status: string | null;
+  amount_centavos: number | null;
+  store_id: string | null;
+  store_name: string | null;
+  opened_by: string;
+  opened_by_name: string | null;
+  against_user_id: string | null;
+  against_user_name: string | null;
+  reason_category: string;
+  details: string;
+  evidence_url: string | null;
+  status: string;
+  created_at: string;
+}
+
+export async function fetchAdminSupportQueue(
+  limit: number = 100
+): Promise<{ data: SupportQueueItem[]; error?: string }> {
+  // Lazy lifecycle evaluation across all payables (best-effort) so the
+  // queue never shows stale pending-confirmation/expired states.
+  await evaluatePayables("admin");
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { data, error } = await supabase.rpc("admin_get_support_queue", {
+      p_limit: limit,
+    });
+    if (error) {
+      return { data: [], error: error.message || "Could not load Support cases." };
+    }
+    return { data: (data as SupportQueueItem[] | null) || [] };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Could not load Support cases.";
+    return { data: [], error: message };
+  }
+}
+
+export async function fetchAdminNoShowReviewQueue(
+  limit: number = 100
+): Promise<{ data: SupportQueueItem[]; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { data, error } = await supabase.rpc("admin_get_no_show_review_queue", {
+      p_limit: limit,
+    });
+    if (error) {
+      return { data: [], error: error.message || "Could not load no-show reviews." };
+    }
+    return { data: (data as SupportQueueItem[] | null) || [] };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Could not load no-show reviews.";
+    return { data: [], error: message };
+  }
+}
+
+export interface SupportCaseResolutionInput {
+  reportedFinding: "no_violation" | "minor" | "major";
+  reporterFinding: "valid" | "unfounded_good_faith" | "proven_false";
+  reportedFaultSeverity?: "minor" | "major" | null;
+  reporterFaultSeverity?: "minor" | "major" | null;
+  reverseStrike?: boolean;
+  note: string;
+}
+
+/** Bilateral ruling on any Support case (atomic server-side). */
+export async function resolveAdminSupportCase(
+  caseId: string,
+  input: SupportCaseResolutionInput
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { error } = await supabase.rpc("admin_resolve_support_case", {
+      p_case_id: caseId,
+      p_reported_finding: input.reportedFinding,
+      p_reporter_finding: input.reporterFinding,
+      p_reported_fault_severity: input.reportedFaultSeverity ?? undefined,
+      p_reporter_fault_severity: input.reporterFaultSeverity ?? undefined,
+      p_reverse_strike: input.reverseStrike ?? false,
+      p_note: input.note,
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Failed to resolve the Support case.";
+    return { success: false, error: message };
+  }
+}
+
+export interface NoShowDisputeResolutionInput {
+  decision: "pay_rider" | "deny" | "inconclusive_pay";
+  faultSeverity?: "minor" | "major" | null;
+  reporterFinding?: "valid" | "unfounded_good_faith" | "proven_false";
+  reporterFaultSeverity?: "minor" | "major" | null;
+  note: string;
+  /** Set only when the underlying no-show itself was proven fake. */
+  reverseStrike?: boolean;
+}
+
+/** All-or-nothing ruling on a disputed no-show compensation. */
+export async function resolveAdminNoShowDispute(
+  compId: string,
+  input: NoShowDisputeResolutionInput
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { error } = await supabase.rpc("admin_resolve_no_show_dispute", {
+      p_comp_id: compId,
+      p_decision: input.decision,
+      p_fault_severity: input.faultSeverity ?? undefined,
+      p_reporter_finding: input.reporterFinding ?? "valid",
+      p_reporter_fault_severity: input.reporterFaultSeverity ?? undefined,
+      p_note: input.note,
+      p_reverse_strike: input.reverseStrike ?? false,
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Failed to resolve the no-show dispute.";
+    return { success: false, error: message };
+  }
+}
+
+export interface SuspensionReviewQueueItem {
+  id: string;
+  user_id: string;
+  display_name: string | null;
+  contact_phone: string | null;
+  account_status: string | null;
+  domain: string;
+  severity: string;
+  linked_type: string | null;
+  linked_id: string | null;
+  ruling_summary: string;
+  created_at: string;
+}
+
+export async function fetchAdminSuspensionReviewQueue(): Promise<{
+  data: SuspensionReviewQueueItem[];
+  error?: string;
+}> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { data, error } = await supabase.rpc("admin_get_suspension_review_queue");
+    if (error) {
+      return { data: [], error: error.message || "Could not load suspension reviews." };
+    }
+    return { data: (data as SuspensionReviewQueueItem[] | null) || [] };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Could not load suspension reviews.";
+    return { data: [], error: message };
+  }
+}
+
+export async function recordAdminFault(input: {
+  userId: string;
+  domain:
+    | "no_show_compensation"
+    | "remittance"
+    | "community"
+    | "cod_account"
+    | "rider_ops"
+    | "merchant_ops";
+  severity: "minor" | "major";
+  linkedType: string;
+  linkedId: string;
+  summary: string;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { error } = await supabase.rpc("admin_record_fault", {
+      p_user_id: input.userId,
+      p_domain: input.domain,
+      p_severity: input.severity,
+      p_linked_type: input.linkedType,
+      p_linked_id: input.linkedId,
+      p_summary: input.summary,
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Failed to record the fault.";
+    return { success: false, error: message };
+  }
+}
+
+export async function clearAdminFault(
+  faultId: string,
+  note: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { error } = await supabase.rpc("admin_clear_fault", {
+      p_fault_id: faultId,
+      p_note: note,
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Failed to clear the fault.";
+    return { success: false, error: message };
+  }
+}
+
+export async function completeAdminSuspensionReview(
+  faultId: string,
+  action: "warned" | "restricted" | "suspended" | "no_action",
+  note: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { error } = await supabase.rpc("admin_complete_suspension_review", {
+      p_fault_id: faultId,
+      p_action: action,
+      p_note: note,
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Failed to complete the suspension review.";
+    return { success: false, error: message };
+  }
+}
+
+/** Reverses ONE customer COD strike (proven-fake no-show ruling only). */
+export async function decrementCustomerCodStrike(
+  customerId: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { error } = await supabase.rpc("admin_decrement_cod_strike", {
+      p_customer_id: customerId,
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Failed to reverse the COD strike.";
+    return { success: false, error: message };
+  }
+}
+
+export interface Account360Fault {
+  id: string;
+  domain: string;
+  severity: string;
+  linked_type: string | null;
+  linked_id: string | null;
+  ruling_summary: string;
+  review_status: string;
+  review_action: string | null;
+  cleared_at: string | null;
+  created_at: string;
+}
+
+export interface Account360 {
+  profile: {
+    id: string;
+    display_name: string | null;
+    contact_phone: string | null;
+    account_status: string | null;
+    cod_strikes: number;
+    cod_eligible: boolean;
+    cod_suspended_until: string | null;
+    created_at: string | null;
+  } | null;
+  platform_roles: string[];
+  store_memberships: Array<{
+    store_id: string;
+    store_name: string | null;
+    role: string;
+    is_active: boolean;
+  }>;
+  faults: Account360Fault[];
+  fault_counts: {
+    minor_90d: number;
+    major_total: number;
+    pending_review: number;
+  };
+  open_cases: Array<Record<string, unknown>>;
+  reporter_pattern: {
+    unfounded_90d: number;
+    proven_false_90d: number;
+    resolved_total: number;
+  };
+  recent_orders: Array<Record<string, unknown>>;
+  rider_stats: {
+    no_show_compensations: number;
+    disputed_compensations: number;
+    delivered_orders: number;
+  };
+  merchant_stats: {
+    store_no_show_compensations: number;
+    pending_returns: number;
+  };
+}
+
+/** One admin-only snapshot: identity, COD standing, faults, open cases. */
+export async function fetchAdminAccount360(
+  userId: string
+): Promise<{ data: Account360 | null; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { data, error } = await supabase.rpc("admin_get_account360", {
+      p_user_id: userId,
+    });
+    if (error) {
+      return { data: null, error: error.message || "Could not load Account 360." };
+    }
+    return { data: (data as Account360 | null) || null };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Could not load Account 360.";
+    return { data: null, error: message };
+  }
+}
+
+/**
+ * Subscribe to Support case + compensation changes for System Admin
+ * (queue refresh + sidebar badges).
+ */
+export function subscribeToAdminSupportCases(onChange: () => void): () => void {
+  const supabase = getSupabaseClient("admin");
+  const channel = supabase
+    .channel(`admin_support_cases_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "support_dispute_cases",
+      },
+      () => {
+        onChange();
+      }
+    )
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "rider_no_show_compensations",
+      },
+      () => {
+        onChange();
+      }
+    )
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}
+
+export interface SupportCounts {
+  support_open: number;
+  no_show_open: number;
+  suspension_review_pending: number;
+}
+
+export async function fetchAdminSupportCounts(): Promise<{
+  data: SupportCounts | null;
+  error?: string;
+}> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { data, error } = await supabase.rpc("admin_get_support_counts");
+    if (error) {
+      return { data: null, error: error.message || "Could not load Support counts." };
+    }
+    return { data: (data as SupportCounts | null) || null };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Could not load Support counts.";
+    return { data: null, error: message };
+  }
+}
+
+export interface SupportCaseDetailParty {
+  id: string;
+  display_name: string | null;
+  contact_phone: string | null;
+  account_status: string | null;
+  cod_strikes: number;
+  cod_eligible: boolean;
+  cod_suspended_until: string | null;
+  created_at: string | null;
+}
+
+export interface SupportCaseDetailFault {
+  id: string;
+  domain: string;
+  severity: string;
+  ruling_summary: string;
+  review_status: string;
+  review_action: string | null;
+  cleared_at: string | null;
+  created_at: string;
+}
+
+export interface SupportCaseDetail {
+  case: Record<string, unknown> & {
+    id: string;
+    case_type: string;
+    order_id: string | null;
+    compensation_id: string | null;
+    store_id: string | null;
+    opened_by: string;
+    against_user_id: string | null;
+    reason_category: string;
+    details: string;
+    evidence_url: string | null;
+    status: string;
+    created_at: string;
+  };
+  order: (Record<string, unknown> & {
+    order_number?: string | null;
+    status?: string | null;
+    total_centavos?: number | null;
+    delivery_fee_centavos?: number | null;
+    subtotal_centavos?: number | null;
+    notes?: string | null;
+    customer_latitude?: number | null;
+    customer_longitude?: number | null;
+    courier_latitude?: number | null;
+    courier_longitude?: number | null;
+  }) | null;
+  compensation: (Record<string, unknown> & {
+    id: string;
+    status: string;
+    amount_centavos: number;
+    food_total_centavos: number;
+    return_checkin_at: string | null;
+    return_lat: number | null;
+    return_lng: number | null;
+    return_photo_url: string | null;
+    return_photo_sha256: string | null;
+    disposition_action: string | null;
+    disposition_source: string | null;
+    payout_checkin_at: string | null;
+    rider_paid_at: string | null;
+    expires_at: string | null;
+    dispute_reason: string | null;
+    dispute_details: string | null;
+  }) | null;
+  store: (Record<string, unknown> & {
+    id: string;
+    name: string | null;
+    no_show_food_policy?: string | null;
+  }) | null;
+  reporter: SupportCaseDetailParty | null;
+  against: SupportCaseDetailParty | null;
+  reporter_faults: SupportCaseDetailFault[];
+  against_faults: SupportCaseDetailFault[];
+  reporter_pattern: {
+    unfounded_90d: number;
+    proven_false_90d: number;
+    resolved_total: number;
+  } | null;
+  against_pattern: {
+    pending_review: number;
+    major_total: number;
+    minor_90d: number;
+  } | null;
+}
+
+export async function fetchAdminSupportCaseDetail(
+  caseId: string
+): Promise<{ data: SupportCaseDetail | null; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { data, error } = await supabase.rpc("admin_get_support_case_detail", {
+      p_case_id: caseId,
+    });
+    if (error) {
+      return { data: null, error: error.message || "Could not load the Support case." };
+    }
+    return { data: (data as SupportCaseDetail | null) || null };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Could not load the Support case.";
+    return { data: null, error: message };
   }
 }
 

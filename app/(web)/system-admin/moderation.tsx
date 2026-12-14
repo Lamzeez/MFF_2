@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, Pressable, ScrollView, ActivityIndicator } from "react-native";
+import { View, Text, Pressable, ScrollView, ActivityIndicator, Image, TextInput } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams } from "expo-router";
 import {
@@ -9,20 +9,28 @@ import {
 } from "../../../services/community";
 import {
   fetchAdminRemittanceReportsWithStatus,
+  fetchAdminSupportCaseDetail,
+  fetchAdminSupportQueue,
   fetchCodReinstatementRequests,
+  resolveAdminNoShowDispute,
   resolveAdminRemittanceReport,
+  resolveAdminSupportCase,
   resolveCodReinstatementRequest,
   subscribeToAdminCodReviews,
+  subscribeToAdminSupportCases,
   type CodReinstatementRequest,
   type RemittanceReportResolutionAction,
   type RiderRemittanceReportItem,
+  type SupportCaseDetail,
+  type SupportQueueItem,
 } from "../../../services/admin";
 import { formatCodPauseDate } from "../../../lib/cod-policy";
+import { NO_SHOW_COMPENSATION_STATUS_LABELS } from "../../../lib/no-show-compensation-policy";
 import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
 import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 
-type ModerationScope = "community" | "remittance" | "cod";
+type ModerationScope = "community" | "remittance" | "cod" | "support";
 
 type ModerationConfirmState =
   | {
@@ -39,7 +47,29 @@ type ModerationConfirmState =
       scope: "cod";
       request: CodReinstatementRequest;
       action: "approve" | "reject";
+    }
+  | {
+      scope: "support";
+      caseId: string;
+      compId: string | null;
     };
+
+const SUPPORT_CASE_TYPE_LABELS: Record<string, string> = {
+  no_show_report: "No-show dispute",
+  no_show_compensation: "No-show fee dispute",
+  rider_conduct: "Driver conduct",
+  store_conduct: "Store conduct",
+  delivery_issue: "Delivery issue",
+  remittance: "Remittance",
+  community: "Community",
+  cod_reinstatement: "COD reinstatement",
+  other: "Other",
+};
+
+function formatSupportPesos(centavos: number | null | undefined): string {
+  if (typeof centavos !== "number") return "—";
+  return `₱${(centavos / 100).toFixed(2)}`;
+}
 
 function formatCodSubmittedAt(value: string): string {
   const date = new Date(value);
@@ -54,8 +84,26 @@ function formatCodSubmittedAt(value: string): string {
 export default function ModerationPage() {
   const { scope: scopeParam } = useLocalSearchParams<{ scope?: string }>();
   const [activeScope, setActiveScope] = useState<ModerationScope>(
-    scopeParam === "remittance" || scopeParam === "cod" ? scopeParam : "community"
+    scopeParam === "remittance" || scopeParam === "cod" || scopeParam === "support"
+      ? scopeParam
+      : "community"
   );
+  const [supportCases, setSupportCases] = useState<SupportQueueItem[]>([]);
+  const [selectedCase, setSelectedCase] = useState<SupportCaseDetail | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [rulingNote, setRulingNote] = useState("");
+  const [reportedFinding, setReportedFinding] = useState<"no_violation" | "minor" | "major">(
+    "no_violation"
+  );
+  const [reporterFinding, setReporterFinding] = useState<
+    "valid" | "unfounded_good_faith" | "proven_false"
+  >("valid");
+  const [reporterSeverity, setReporterSeverity] = useState<"minor" | "major">("minor");
+  const [reverseStrike, setReverseStrike] = useState(false);
+  const [compDecision, setCompDecision] = useState<"pay_rider" | "deny" | "inconclusive_pay">(
+    "pay_rider"
+  );
+  const [rulingBusy, setRulingBusy] = useState(false);
   const [reports, setReports] = useState<ModerationReport[]>([]);
   const [remittanceReports, setRemittanceReports] = useState<RiderRemittanceReportItem[]>([]);
   const [codRequests, setCodRequests] = useState<CodReinstatementRequest[]>([]);
@@ -72,10 +120,11 @@ export default function ModerationPage() {
   const loadReports = async (showLoading = true) => {
     if (showLoading) setIsLoading(true);
     try {
-      const [communityRes, remittanceRes, codRes] = await Promise.all([
+      const [communityRes, remittanceRes, codRes, supportRes] = await Promise.all([
         fetchAdminModerationReportsWithStatus(),
         fetchAdminRemittanceReportsWithStatus(),
         fetchCodReinstatementRequests(),
+        fetchAdminSupportQueue(100),
       ]);
 
       if (communityRes.error) {
@@ -94,6 +143,12 @@ export default function ModerationPage() {
         setCodRequests([]);
       } else {
         setCodRequests(codRes.data);
+      }
+
+      if (supportRes.error) {
+        setSupportCases([]);
+      } else {
+        setSupportCases(supportRes.data);
       }
 
       setResolvedCount(
@@ -119,6 +174,11 @@ export default function ModerationPage() {
           type: "error",
           message: `Could not load COD reviews: ${codRes.error}`,
         });
+      } else if (supportRes.error) {
+        setBanner({
+          type: "error",
+          message: `Could not load Support cases: ${supportRes.error}`,
+        });
       }
     } catch (err: unknown) {
       const message =
@@ -126,6 +186,7 @@ export default function ModerationPage() {
       setReports([]);
       setRemittanceReports([]);
       setCodRequests([]);
+      setSupportCases([]);
       setResolvedCount(0);
       setBanner({
         type: "error",
@@ -137,8 +198,14 @@ export default function ModerationPage() {
   };
 
   useEffect(() => {
-    if (scopeParam === "remittance" || scopeParam === "cod" || scopeParam === "community") {
+    if (
+      scopeParam === "remittance" ||
+      scopeParam === "cod" ||
+      scopeParam === "community" ||
+      scopeParam === "support"
+    ) {
       setActiveScope(scopeParam);
+      setSelectedCase(null);
     }
   }, [scopeParam]);
 
@@ -147,11 +214,90 @@ export default function ModerationPage() {
     const unsubscribe = subscribeToAdminCodReviews(() => {
       void loadReports(false);
     });
-    return unsubscribe;
+    const unsubscribeSupport = subscribeToAdminSupportCases(() => {
+      void loadReports(false);
+    });
+    return () => {
+      unsubscribe();
+      unsubscribeSupport();
+    };
   }, []);
+
+  const openSupportCaseDetail = async (item: SupportQueueItem) => {
+    setLoadingDetail(true);
+    try {
+      const res = await fetchAdminSupportCaseDetail(item.id);
+      if (res.error || !res.data) {
+        setBanner({
+          type: "error",
+          message: res.error || "Could not load the Support case evidence.",
+        });
+        return;
+      }
+      setSelectedCase(res.data);
+      setRulingNote("");
+      setReportedFinding("no_violation");
+      setReporterFinding("valid");
+      setReporterSeverity("minor");
+      setReverseStrike(false);
+      setCompDecision("pay_rider");
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
 
   const handleConfirmAction = async () => {
     if (!confirmState) return;
+
+    if (confirmState.scope === "support") {
+      const { caseId, compId } = confirmState;
+      setActionInProgress(caseId);
+      setRulingBusy(true);
+      try {
+        const reportedSeverity =
+          reportedFinding === "no_violation" ? null : reportedFinding;
+        const reporterFaultSeverity =
+          reporterFinding === "proven_false" ? reporterSeverity : null;
+        const res =
+          compId !== null
+            ? await resolveAdminNoShowDispute(compId, {
+                decision: compDecision,
+                faultSeverity: reportedSeverity,
+                reporterFinding,
+                reporterFaultSeverity,
+                note: rulingNote.trim(),
+                reverseStrike,
+              })
+            : await resolveAdminSupportCase(caseId, {
+                reportedFinding,
+                reporterFinding,
+                reportedFaultSeverity: reportedSeverity,
+                reporterFaultSeverity,
+                reverseStrike,
+                note: rulingNote.trim(),
+              });
+        setConfirmState(null);
+        if (!res.success) {
+          setBanner({
+            type: "error",
+            message: res.error || "Failed to resolve the Support case.",
+          });
+          return;
+        }
+        setSelectedCase(null);
+        setRulingNote("");
+        void loadReports(false);
+        setSuccessPrompt({
+          title: "Support Case Ruled",
+          message:
+            "The ruling was recorded and each party was notified of their own outcome.",
+        });
+      } finally {
+        setActionInProgress(null);
+        setRulingBusy(false);
+      }
+      return;
+    }
 
     if (confirmState.scope === "cod") {
       const { request, action } = confirmState;
@@ -286,6 +432,384 @@ export default function ModerationPage() {
       ? pendingCodRequests
       : codRequests.filter((r) => r.status !== "pending");
 
+  const renderSupportDetail = () => {
+    if (!selectedCase) return null;
+    const caseRow = selectedCase.case;
+    const comp = selectedCase.compensation;
+    const order = selectedCase.order;
+    const store = selectedCase.store;
+    const isCompDispute = caseRow.case_type === "no_show_compensation" && comp !== null;
+    const isResolved = caseRow.status === "resolved";
+    const fmtTs = (value: unknown): string =>
+      typeof value === "string" && value
+        ? new Date(value).toLocaleString()
+        : "—";
+
+    const segmented = (
+      options: Array<{ value: string; label: string }>,
+      current: string,
+      onSelect: (value: string) => void
+    ) => (
+      <View className="flex-row flex-wrap gap-1.5">
+        {options.map((option) => {
+          const selected = current === option.value;
+          return (
+            <Pressable
+              key={option.value}
+              onPress={() => onSelect(option.value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              className={`px-2.5 py-1.5 rounded-lg border ${
+                selected
+                  ? "bg-[#EA5410] border-[#EA5410] cursor-pointer"
+                  : "bg-white border-gray-200 hover:bg-gray-50 cursor-pointer"
+              }`}
+            >
+              <Text className={`text-[11px] font-bold ${selected ? "text-white" : "text-gray-700"}`}>
+                {option.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    );
+
+    const partyCard = (
+      title: string,
+      party: SupportCaseDetail["reporter"],
+      faults: SupportCaseDetail["reporter_faults"],
+      extraLine: string | null
+    ) => (
+      <View className="flex-1 min-w-[260px] bg-white p-4 rounded-2xl border border-gray-200/80">
+        <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">{title}</Text>
+        {party ? (
+          <View className="mt-1.5 gap-0.5">
+            <Text className="text-sm font-bold text-gray-900">{party.display_name || "—"}</Text>
+            <Text className="text-[11px] text-gray-500">
+              {party.contact_phone || "No phone"} · Account: {party.account_status || "—"}
+            </Text>
+            <Text className="text-[11px] text-gray-500">
+              COD strikes: {party.cod_strikes} · COD eligible: {party.cod_eligible ? "yes" : "no"}
+              {formatCodPauseDate(party.cod_suspended_until)
+                ? ` · Paused until ${formatCodPauseDate(party.cod_suspended_until)}`
+                : ""}
+            </Text>
+          </View>
+        ) : (
+          <Text className="text-xs text-gray-500 mt-1.5">{extraLine || "—"}</Text>
+        )}
+        {extraLine && party ? (
+          <Text className="text-[11px] text-gray-500 mt-0.5">{extraLine}</Text>
+        ) : null}
+        <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mt-3 mb-1.5">
+          Fault history
+        </Text>
+        {faults.length === 0 ? (
+          <Text className="text-[11px] text-gray-400">No faults recorded.</Text>
+        ) : (
+          <View className="gap-1.5">
+            {faults.map((fault) => (
+              <View key={fault.id} className="bg-gray-50 border border-gray-100 rounded-lg px-2.5 py-2">
+                <Text className="text-[11px] font-bold text-gray-800">
+                  {fault.domain} · {fault.severity}
+                  {fault.cleared_at ? " · cleared" : ""}
+                  {fault.review_status === "pending_review" ? " · review pending" : ""}
+                </Text>
+                <Text className="text-[11px] text-gray-600 leading-relaxed">{fault.ruling_summary}</Text>
+                <Text className="text-[10px] text-gray-400">{fmtTs(fault.created_at)}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+      </View>
+    );
+
+    return (
+      <View className="pb-6 gap-3.5">
+        <Pressable
+          onPress={() => setSelectedCase(null)}
+          className="flex-row items-center gap-1 self-start px-3 py-2 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer"
+        >
+          <Ionicons name="chevron-back" size={14} color="#374151" />
+          <Text className="text-xs font-bold text-gray-700">Back to Support queue</Text>
+        </Pressable>
+
+        <View className="bg-white p-4 lg:p-5 rounded-2xl border border-gray-200/80">
+          <View className="flex-row items-center gap-2 flex-wrap mb-2">
+            <View className="px-2.5 py-0.5 rounded-full bg-orange-100 border border-orange-200">
+              <Text className="text-[10px] font-bold uppercase text-orange-800">
+                {SUPPORT_CASE_TYPE_LABELS[caseRow.case_type] || caseRow.case_type}
+              </Text>
+            </View>
+            <Text className="text-xs font-bold text-gray-900">
+              Case #{caseRow.id.slice(0, 8).toUpperCase()} · {caseRow.status}
+            </Text>
+            <Text className="text-gray-400 text-[11px] font-medium">{fmtTs(caseRow.created_at)}</Text>
+          </View>
+          <Text className="text-xs font-bold text-gray-900">{caseRow.reason_category}</Text>
+          <View className="bg-gray-50 p-3 rounded-xl border border-gray-100 mt-2">
+            <Text className="text-xs text-gray-700 leading-relaxed">{caseRow.details}</Text>
+          </View>
+          {caseRow.evidence_url ? (
+            <Text className="text-[11px] text-gray-500 mt-2">Evidence: {caseRow.evidence_url}</Text>
+          ) : null}
+        </View>
+
+        <View className="flex-row flex-wrap gap-3.5">
+          {partyCard(
+            "Reporter",
+            selectedCase.reporter,
+            selectedCase.reporter_faults,
+            selectedCase.reporter_pattern
+              ? `Report pattern: ${selectedCase.reporter_pattern.unfounded_90d} unfounded (90d) · ${selectedCase.reporter_pattern.proven_false_90d} proven-false (90d) · ${selectedCase.reporter_pattern.resolved_total} resolved total`
+              : null
+          )}
+          {partyCard(
+            "Reported party",
+            selectedCase.against,
+            selectedCase.against_faults,
+            selectedCase.against
+              ? selectedCase.against_pattern
+                ? `Fault pattern: ${selectedCase.against_pattern.minor_90d} minor (90d) · ${selectedCase.against_pattern.major_total} major · ${selectedCase.against_pattern.pending_review} review pending`
+                : null
+              : store
+                ? `Store: ${store.name || "—"}${store.no_show_food_policy ? ` · food policy: ${store.no_show_food_policy}` : ""}`
+                : null
+          )}
+        </View>
+
+        {order ? (
+          <View className="bg-white p-4 lg:p-5 rounded-2xl border border-gray-200/80 gap-2">
+            <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Order evidence</Text>
+            <Text className="text-xs font-bold text-gray-900">
+              {order.order_number || "Order"} · {order.status || "—"} · {formatSupportPesos(order.total_centavos)}
+            </Text>
+            <Text className="text-[11px] text-gray-500">
+              {"Food subtotal: "}{formatSupportPesos(order.subtotal_centavos)}
+              {" · Delivery fee: "}{formatSupportPesos(order.delivery_fee_centavos)}
+              {store?.name ? ` · Store: ${store.name}` : ""}
+            </Text>
+            {[
+              ["Placed", order.created_at],
+              ["Accepted", order.accepted_at],
+              ["Preparing", order.preparing_at],
+              ["Ready for pickup", order.ready_for_pickup_at],
+              ["Out for delivery", order.out_for_delivery_at],
+              ["Delivered", order.delivered_at],
+              ["Cancelled", order.cancelled_at],
+            ]
+              .filter(([, value]) => typeof value === "string" && value)
+              .map(([label, value]) => (
+                <Text key={label as string} className="text-[11px] text-gray-500">
+                  {String(label)}: {fmtTs(value)}
+                </Text>
+              ))}
+            {typeof order.customer_latitude === "number" ? (
+              <Text className="text-[11px] text-gray-500">
+                Customer pinpoint: {order.customer_latitude.toFixed(5)}, {order.customer_longitude?.toFixed(5)}
+                {typeof order.courier_latitude === "number"
+                  ? ` · Rider last location: ${order.courier_latitude.toFixed(5)}, ${order.courier_longitude?.toFixed(5)}`
+                  : ""}
+              </Text>
+            ) : null}
+            {order.notes ? (
+              <View className="bg-gray-50 p-3 rounded-xl border border-gray-100">
+                <Text className="text-[11px] text-gray-600 leading-relaxed">{order.notes}</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {comp ? (
+          <View className="bg-white p-4 lg:p-5 rounded-2xl border border-gray-200/80 gap-2">
+            <View className="flex-row items-center gap-2 flex-wrap">
+              <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                No-show trip fee evidence
+              </Text>
+              <View className="px-2 py-0.5 rounded-full bg-orange-100 border border-orange-200">
+                <Text className="text-[10px] font-bold text-orange-800">
+                  {(NO_SHOW_COMPENSATION_STATUS_LABELS as Record<string, string>)[comp.status] ||
+                    comp.status}
+                </Text>
+              </View>
+            </View>
+            <Text className="text-[11px] text-gray-500">
+              {"Trip fee: "}{formatSupportPesos(comp.amount_centavos)}
+              {" · Food total: "}{formatSupportPesos(comp.food_total_centavos)}
+              {comp.disposition_action ? ` · Disposition: ${comp.disposition_action}` : ""}
+              {comp.disposition_source ? ` (${comp.disposition_source})` : ""}
+            </Text>
+            {comp.return_checkin_at ? (
+              <Text className="text-[11px] text-gray-500">
+                Return check-in: {fmtTs(comp.return_checkin_at)}
+                {typeof comp.return_lat === "number"
+                  ? ` · GPS ${comp.return_lat.toFixed(5)}, ${comp.return_lng?.toFixed(5)}`
+                  : ""}
+                {comp.return_photo_sha256 ? ` · photo hash ${comp.return_photo_sha256.slice(0, 12)}…` : ""}
+              </Text>
+            ) : null}
+            {comp.return_photo_url ? (
+              <Image
+                source={{ uri: comp.return_photo_url }}
+                style={{ width: "100%", maxWidth: 480, height: 180, borderRadius: 12 }}
+                resizeMode="cover"
+              />
+            ) : null}
+            {comp.payout_checkin_at ? (
+              <Text className="text-[11px] text-gray-500">
+                Payout check-in: {fmtTs(comp.payout_checkin_at)}
+                {comp.rider_paid_at ? ` · Paid: ${fmtTs(comp.rider_paid_at)}` : ""}
+              </Text>
+            ) : null}
+            {comp.expires_at ? (
+              <Text className="text-[11px] text-gray-500">Payable expires: {fmtTs(comp.expires_at)}</Text>
+            ) : null}
+            {comp.dispute_details ? (
+              <View className="bg-rose-50 p-3 rounded-xl border border-rose-100">
+                <Text className="text-[11px] text-rose-800 leading-relaxed">
+                  Dispute{comp.dispute_reason ? ` (${comp.dispute_reason})` : ""}: {comp.dispute_details}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {!isResolved ? (
+          <View className="bg-white p-4 lg:p-5 rounded-2xl border border-gray-200/80 gap-3.5">
+            <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+              Bilateral ruling
+            </Text>
+
+            {isCompDispute ? (
+              <View className="gap-1.5">
+                <Text className="text-xs font-bold text-gray-800">Trip fee decision</Text>
+                {segmented(
+                  [
+                    { value: "pay_rider", label: "Pay rider" },
+                    { value: "deny", label: "Deny" },
+                    { value: "inconclusive_pay", label: "Inconclusive — pay rider" },
+                  ],
+                  compDecision,
+                  (value) => setCompDecision(value as typeof compDecision)
+                )}
+              </View>
+            ) : null}
+
+            <View className="gap-1.5">
+              <Text className="text-xs font-bold text-gray-800">Reported party finding</Text>
+              {segmented(
+                [
+                  { value: "no_violation", label: "No violation" },
+                  { value: "minor", label: "Minor fault" },
+                  { value: "major", label: "Major fault" },
+                ],
+                reportedFinding,
+                (value) => setReportedFinding(value as typeof reportedFinding)
+              )}
+            </View>
+
+            <View className="gap-1.5">
+              <Text className="text-xs font-bold text-gray-800">Reporter finding</Text>
+              {segmented(
+                [
+                  { value: "valid", label: "Valid report" },
+                  { value: "unfounded_good_faith", label: "Unfounded but good faith" },
+                  { value: "proven_false", label: "Proven false" },
+                ],
+                reporterFinding,
+                (value) => setReporterFinding(value as typeof reporterFinding)
+              )}
+              {reporterFinding === "proven_false" ? (
+                <View className="gap-1.5 mt-1">
+                  <Text className="text-[11px] font-bold text-gray-700">Reporter fault severity</Text>
+                  {segmented(
+                    [
+                      { value: "minor", label: "Minor" },
+                      { value: "major", label: "Major" },
+                    ],
+                    reporterSeverity,
+                    (value) => setReporterSeverity(value as typeof reporterSeverity)
+                  )}
+                </View>
+              ) : null}
+            </View>
+
+            {caseRow.case_type === "no_show_report" ||
+            (isCompDispute && compDecision === "deny") ? (
+              <Pressable
+                onPress={() => setReverseStrike((prev) => !prev)}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: reverseStrike }}
+                className="flex-row items-center gap-2 cursor-pointer"
+              >
+                <View
+                  className={`w-5 h-5 rounded border items-center justify-center ${
+                    reverseStrike ? "bg-[#EA5410] border-[#EA5410]" : "bg-white border-gray-300"
+                  }`}
+                >
+                  {reverseStrike ? <Ionicons name="checkmark" size={13} color="#FFFFFF" /> : null}
+                </View>
+                <Text className="text-xs font-semibold text-gray-700">
+                  Reverse one COD strike on the customer (only if the no-show itself was proven fake)
+                </Text>
+              </Pressable>
+            ) : null}
+
+            <View className="gap-1.5">
+              <Text className="text-xs font-bold text-gray-800">Decision note (required)</Text>
+              <TextInput
+                value={rulingNote}
+                onChangeText={setRulingNote}
+                placeholder="Explain the ruling based on the evidence above (at least 10 characters)..."
+                placeholderTextColor="#9CA3AF"
+                multiline
+                numberOfLines={4}
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-800 min-h-[96px] outline-none"
+                textAlignVertical="top"
+              />
+              <Text className="text-[10px] text-gray-400">{rulingNote.trim().length}/1000 characters</Text>
+            </View>
+
+            <Pressable
+              disabled={rulingBusy || loadingDetail}
+              onPress={() => {
+                if (rulingNote.trim().length < 10) {
+                  setBanner({
+                    type: "error",
+                    message: "A decision note of at least 10 characters is required to rule.",
+                  });
+                  return;
+                }
+                setConfirmState({
+                  scope: "support",
+                  caseId: caseRow.id,
+                  compId: isCompDispute ? comp.id : null,
+                });
+              }}
+              className={`self-start px-4 py-2.5 rounded-lg ${
+                rulingBusy ? "bg-gray-300" : "bg-[#EA5410] hover:bg-[#D04508] cursor-pointer"
+              }`}
+            >
+              <Text className="text-xs font-bold text-white">
+                {rulingBusy ? "Ruling..." : "Rule on this case"}
+              </Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View className="bg-white p-4 rounded-2xl border border-gray-200/80">
+            <Text className="text-xs font-bold text-gray-800">
+              Resolved — reported: {String(caseRow.reported_finding || "—")} · reporter:{" "}
+              {String(caseRow.reporter_finding || "—")}
+            </Text>
+            {caseRow.resolution_summary ? (
+              <Text className="text-[11px] text-gray-500 mt-1">{String(caseRow.resolution_summary)}</Text>
+            ) : null}
+          </View>
+        )}
+      </View>
+    );
+  };
+
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
       {/* Header */}
@@ -294,7 +818,7 @@ export default function ModerationPage() {
           Moderation
         </Text>
         <Text className="text-gray-500 text-xs mt-0.5">
-          Review and resolve community reports, rider cash reports, and COD reinstatement requests.
+          Review and resolve community reports, rider cash reports, COD reinstatement requests, and Support cases from customers, riders, and stores.
         </Text>
       </View>
 
@@ -313,7 +837,7 @@ export default function ModerationPage() {
             </View>
           </View>
           <Text className="text-xl font-bold text-rose-600">
-            {reports.length + remittanceReports.length + pendingCodRequests.length}
+            {reports.length + remittanceReports.length + pendingCodRequests.length + supportCases.length}
           </Text>
         </View>
 
@@ -391,6 +915,29 @@ export default function ModerationPage() {
             COD Reviews ({pendingCodRequests.length})
           </Text>
         </Pressable>
+
+        <Pressable
+          onPress={() => {
+            setActiveScope("support");
+            setSelectedCase(null);
+          }}
+          className={`px-3.5 py-2 rounded-lg flex-row items-center gap-1.5 cursor-pointer ${
+            activeScope === "support" ? "bg-white shadow-2xs" : "bg-transparent"
+          }`}
+        >
+          <Ionicons
+            name="help-buoy-outline"
+            size={13}
+            color={activeScope === "support" ? "#EA5410" : "#6B7280"}
+          />
+          <Text
+            className={`text-xs font-bold ${
+              activeScope === "support" ? "text-[#EA5410]" : "text-gray-600"
+            }`}
+          >
+            Support Cases ({supportCases.length})
+          </Text>
+        </Pressable>
       </View>
 
       {/* COD Pending/History Sub-Filter */}
@@ -428,6 +975,14 @@ export default function ModerationPage() {
       ) : null}
 
       {/* Reports List */}
+      {selectedCase ? (
+        renderSupportDetail()
+      ) : loadingDetail ? (
+        <View className="py-14 items-center justify-center">
+          <ActivityIndicator size="small" color="#EA5410" />
+          <Text className="text-[11px] font-semibold text-gray-500 mt-2">Loading case evidence...</Text>
+        </View>
+      ) : (
       <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
         {isLoading ? (
           <View className="py-14 items-center justify-center">
@@ -634,6 +1189,78 @@ export default function ModerationPage() {
               ))}
             </View>
           )
+        ) : activeScope === "support" ? (
+          supportCases.length === 0 ? (
+            <View className="bg-white p-12 rounded-2xl border border-gray-200/80 items-center justify-center shadow-2xs">
+              <Ionicons name="checkmark-done-circle-outline" size={32} color="#047857" />
+              <Text className="text-gray-900 font-bold text-sm mt-2.5">No Open Support Cases</Text>
+              <Text className="text-gray-400 text-[11px] mt-1 text-center max-w-xs">
+                Customer disputes and driver/store reports appear here for review.
+              </Text>
+            </View>
+          ) : (
+            <View className="gap-3.5 pb-6">
+              {supportCases.map((item) => (
+                <View
+                  key={item.id}
+                  className="bg-white p-4 lg:p-5 rounded-2xl shadow-2xs border border-gray-200/80"
+                >
+                  <View className="flex-row items-center justify-between gap-2 flex-wrap mb-2">
+                    <View className="flex-row items-center gap-2 flex-wrap">
+                      <View className="px-2.5 py-0.5 rounded-full bg-orange-100 border border-orange-200">
+                        <Text className="text-[10px] font-bold uppercase text-orange-800">
+                          {SUPPORT_CASE_TYPE_LABELS[item.case_type] || item.case_type}
+                        </Text>
+                      </View>
+                      <Text className="text-xs font-bold text-gray-900">
+                        {item.order_number || "No order"}
+                      </Text>
+                      {item.amount_centavos !== null ? (
+                        <Text className="text-xs font-extrabold text-[#EA5410]">
+                          {formatSupportPesos(item.amount_centavos)}
+                        </Text>
+                      ) : null}
+                      {item.compensation_status ? (
+                        <Text className="text-[11px] text-gray-500">
+                          Fee: {(NO_SHOW_COMPENSATION_STATUS_LABELS as Record<string, string>)[item.compensation_status] || item.compensation_status}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text className="text-gray-400 text-[11px] font-medium">
+                      {new Date(item.created_at).toLocaleDateString()}
+                    </Text>
+                  </View>
+
+                  <Text className="text-xs font-bold text-gray-900">
+                    {item.opened_by_name || "Reporter"}
+                    <Text className="font-semibold text-gray-500">
+                      {" → "}
+                      {item.against_user_name || item.store_name || "Reported party"}
+                    </Text>
+                  </Text>
+                  <Text className="text-[11px] font-semibold text-gray-600 mt-0.5">
+                    {item.reason_category}
+                  </Text>
+                  <View className="bg-gray-50 p-3 rounded-xl border border-gray-100 mt-2">
+                    <Text className="text-xs text-gray-600 leading-relaxed" numberOfLines={3}>
+                      {item.details}
+                    </Text>
+                  </View>
+
+                  <View className="mt-3 pt-3 border-t border-gray-100">
+                    <Pressable
+                      disabled={loadingDetail}
+                      onPress={() => void openSupportCaseDetail(item)}
+                      className="self-start px-3.5 py-2 bg-[#EA5410] hover:bg-[#D04508] rounded-lg flex-row items-center gap-1.5 cursor-pointer"
+                    >
+                      <Ionicons name="search-outline" size={13} color="#FFFFFF" />
+                      <Text className="text-xs font-bold text-white">View evidence &amp; rule</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ))}
+            </View>
+          )
         ) : reports.length === 0 ? (
           <View className="bg-white p-12 rounded-2xl border border-gray-200/80 items-center justify-center shadow-2xs">
             <Ionicons name="checkmark-done-circle-outline" size={32} color="#047857" />
@@ -718,11 +1345,14 @@ export default function ModerationPage() {
           </View>
         )}
       </ScrollView>
+      )}
 
       <AdminConfirmModal
         visible={Boolean(confirmState)}
         title={
-          confirmState?.scope === "cod"
+          confirmState?.scope === "support"
+            ? "Rule on Support Case"
+            : confirmState?.scope === "cod"
             ? confirmState.action === "approve"
               ? "Restore COD Delivery"
               : "Decline COD Review"
@@ -739,7 +1369,9 @@ export default function ModerationPage() {
                   : "Dismiss Report"
         }
         message={
-          confirmState?.scope === "cod"
+          confirmState?.scope === "support"
+            ? `Record this ruling? Reported: ${reportedFinding} · Reporter: ${reporterFinding}${confirmState.compId ? ` · Trip fee: ${compDecision}` : ""}${reverseStrike ? " · COD strike reversed" : ""}. Each party is notified only of their own outcome.`
+            : confirmState?.scope === "cod"
             ? confirmState.action === "approve"
               ? `Restore COD delivery for ${confirmState.request.display_name || "this customer"}? Their no-show strike record will be cleared.`
               : (() => {
@@ -767,7 +1399,9 @@ export default function ModerationPage() {
                   : "Are you sure you want to dismiss this moderation report?"
         }
         confirmLabel={
-          confirmState?.scope === "cod"
+          confirmState?.scope === "support"
+            ? "Confirm Ruling"
+            : confirmState?.scope === "cod"
             ? confirmState.action === "approve"
               ? "Approve & Restore"
               : "Decline"
@@ -794,7 +1428,9 @@ export default function ModerationPage() {
               : "primary"
         }
         icon={
-          confirmState?.scope === "cod"
+          confirmState?.scope === "support"
+            ? "help-buoy-outline"
+            : confirmState?.scope === "cod"
             ? confirmState.action === "approve"
               ? "checkmark-circle-outline"
               : "close-circle-outline"
@@ -813,11 +1449,13 @@ export default function ModerationPage() {
         loading={Boolean(
           confirmState &&
             actionInProgress ===
-              (confirmState.scope === "remittance"
-                ? confirmState.report.id
-                : confirmState.scope === "cod"
-                  ? confirmState.request.id
-                  : confirmState.reportId)
+              (confirmState.scope === "support"
+                ? confirmState.caseId
+                : confirmState.scope === "remittance"
+                  ? confirmState.report.id
+                  : confirmState.scope === "cod"
+                    ? confirmState.request.id
+                    : confirmState.reportId)
         )}
         onCancel={() => setConfirmState(null)}
         onConfirm={handleConfirmAction}

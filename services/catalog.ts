@@ -85,6 +85,7 @@ export interface LiveStoreProfile extends RestaurantProfile {
   reservations_enabled?: boolean;
   vouchersEnabled?: boolean;
   vouchers_enabled?: boolean;
+  no_show_food_policy?: string;
   checkin_qr_token?: string | null;
   checkin_qr_generated_at?: string | null;
 }
@@ -209,6 +210,10 @@ export function mapStoreToProfile(
     reservations_enabled: rawReservationsEnabled,
     vouchersEnabled: Boolean((store as { vouchers_enabled?: unknown }).vouchers_enabled),
     vouchers_enabled: Boolean((store as { vouchers_enabled?: unknown }).vouchers_enabled),
+    no_show_food_policy:
+      (store as { no_show_food_policy?: unknown }).no_show_food_policy === "driver_keeps_small_orders"
+        ? "driver_keeps_small_orders"
+        : "dispose_after_photo",
     emoji,
     description: store.description,
     reviews: reviewsCount,
@@ -525,6 +530,7 @@ export async function updateStoreProfile(
     table_capacity?: number;
     reservations_enabled?: boolean;
     vouchers_enabled?: boolean;
+    no_show_food_policy?: "dispose_after_photo" | "driver_keeps_small_orders";
     categories?: string[];
     latitude?: number;
     longitude?: number;
@@ -556,10 +562,13 @@ export async function updateStoreProfile(
     if (
       error &&
       error.message?.includes("Could not find the") &&
-      (payload.table_capacity !== undefined || payload.reservations_enabled !== undefined)
+      (payload.table_capacity !== undefined ||
+        payload.reservations_enabled !== undefined ||
+        payload.no_show_food_policy !== undefined)
     ) {
       delete payload.table_capacity;
       delete payload.reservations_enabled;
+      delete payload.no_show_food_policy;
       const retry = await client.from("stores").update(payload).eq("id", storeId);
       error = retry.error;
     }

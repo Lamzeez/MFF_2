@@ -4,6 +4,176 @@
 > development sessions. Last repository review used for this snapshot:
 > 2026-12-06.
 
+## Phase 132: ASD-STE100 Pass Over Phase 3–6 End-User Text (2026-12-13)
+
+### Completed Work
+- **Map zoom question resolved with screenshots**: the published capture is street-level zoom (~15, the picker's initial zoom); the local capture is zoomed out (~11), where the pre-existing dashed Mati boundary rectangle (`StoreMapPicker.web.tsx` lines 115–122), OpenStreetMap peak symbols, and tile seams become visible and read as "gridlines". Picker code is byte-identical between `origin/main` (published) and local `HEAD` (`git diff` empty) and no map file was touched in Phases 123–129. No map change made; a fresh-load local check (no manual zoom) is the way to tell user zoom from a dev-init difference.
+- **STE100 rewrite applied to Phase 3–6 user-facing strings only**: rider Earnings/no-show/Support modal (`app/(mobile)/rider/index.tsx`), customer dispute/report sheet and card status (`app/(mobile)/(tabs)/orders.tsx`), merchant returned-orders section + dispute modal (`app/(web)/dashboard/index.tsx`), food-policy card (`app/(web)/dashboard/profile.tsx`), status labels (`lib/no-show-compensation-policy.ts`), and new-service error messages (`services/no-show-compensations.ts`, `services/support-cases.ts`, `services/orders.ts` no-show wiring). Rules applied: short sentences, one instruction per sentence, active voice, imperatives for user actions, no contractions, consistent terms ("Support Team", "trip fee", "sealed-bag photo"), numbers spelled as digits with explicit minimums ("Use a minimum of 10 characters").
+- **Explicitly not rewritten**: notification copy inside already-applied SQL migrations (applied migrations are never edited; changing that copy would require a new forward migration), pre-existing strings outside the Phase 3–6 additions in the same files, and System Admin internal console text (STE100 pass scoped to end users per instruction).
+
+### Verification
+- `npm run check` — exit 0 (tsc clean, **220/220 tests**, no spec regressions). `npm run check:client-bundle` — PASS.
+- Scope audit: total diff deletions unchanged at 32 lines vs Phase 129 (string replacements only, no structural/logic edits); grep confirms no legacy phrasing ("Please describe…", "Could not …", "both sides", "stays private", "at least 10 characters") remains in the touched files.
+
+### Known limitations / next step (awaiting owner instruction)
+- STE100 here is a disciplined manual pass, not a certified dictionary audit (no ASD-STE100 dictionary tooling in repo); a stricter audit would need the official dictionary wordlists.
+- Map zoom behavior unchanged by instruction; if a fresh local load still opens zoomed out, that is a pre-existing dev/production init difference to investigate separately in `StoreMapPicker.web.tsx`.
+
+## Phase 131: QA Checklist Rewrite + Map/STE100 Questions (2026-12-13, docs only)
+
+### Completed Work
+- **Map gridlines question investigated**: no gridline feature exists in map code and no map file was touched by Phases 123–129 (map last changed in Phases 95–97). The map renders standard OpenStreetMap tiles via Leaflet (`components/map/leaflet-html.ts`); visible "grid" lines are OSM road/tile rendering at the current zoom (or tile seams while tiles load). No map change made.
+- **STE100 question answered honestly**: a formal ASD-STE100 pass was **not** applied to the Phase 3–6 end-user copy (short plain sentences, but no controlled-dictionary/rule audit; terms like "trip fee"/"sealed-bag photo" are product terms, not STE100-approved vocabulary). STE100 was previously applied in Phase 97 (rider portal) and referenced in the Phase 122 manuscript plan.
+- **QA guide rewritten** (`docs/support-dispute-qa-matrix.md`): plain-language executable checklist — abbreviations expanded (COD, PIN, GPS, strike, trip fee), STE100-style short imperative steps, checkbox per step, "You should see" expectations, failure rule (stop, record exact screen text), prerequisites, and a sign-off table.
+
+### Verification
+- Docs only; no code changed, suite not re-run (last verified state: Phase 129, 220/220).
+
+### Known limitations / next step (awaiting owner instruction)
+- If the owner wants it: (1) diagnose the map appearance with a screenshot/platform/zoom sample before any map change; (2) a formal STE100 rewrite pass over Phase 3–6 user-facing strings (rider, orders, merchant dashboard, profile) on instruction.
+
+## Phase 130: Support Dispute System — Phase 9 Live QA Preparation (2026-12-13)
+
+### Completed Work
+- **QA matrix written**: `docs/support-dispute-qa-matrix.md` — 14 scenario groups (A–N) covering the genuine no-show → return → cash-payout happy path, closed-store disposal, food-election cap, merchant dispute/denial, fake-no-show dispute with strike reversal, separate COD-reinstatement channel, next-opening auto-confirm parity check, payout check-in gates/freshness, day-23 warning + day-30 expiry, driver/store conduct reports, good-faith unfounded handling, isolation/privacy, and core-flow regressions — each with expected UI/DB/notification outcomes and a sign-off table. SQL-backdate steps are marked and scoped to test rows.
+- **Automated live smoke extended**: anon publishable-key calls to `admin_get_support_counts`, `admin_get_support_case_detail`, `admin_get_support_queue`, `evaluate_payables`, and `create_support_case` all return `42501` permission denied on the hosted project (function-level revokes verified live for the Phase 6/7 RPCs, complementing Phase 1's table checks).
+
+### Verification
+- No code changes this phase (docs + read-only live probes only), so the suite was not re-run; last verified state remains Phase 129 (`npm run check` 220/220, bundle PASS, advisors 0 ERROR).
+
+### Known limitations / next step (awaiting owner instruction)
+- Scenarios A–N still require human execution with real customer/rider/merchant/admin accounts and a physical device at a pinned test store — they cannot be completed from this environment. Recommended order: A (happy path) → H (gates) → E (fake no-show/strike reversal) → D/J/K (conduct rulings) → G/I (timed rules via test-row backdating) → M/N regression sweep.
+- With Phase 9 prepared, the Support dispute system build (Phases 1–8) is complete end-to-end in code; remaining risk is concentrated in live-session behavior (GPS/camera, realtime refresh, notification delivery) until the matrix is executed.
+
+## Phase 129: Support Dispute System — Phase 7 Lazy-Eval Refinement + Phase 8 Tests (2026-12-13)
+
+### Completed Work
+- **True next-opening auto-confirm**: migration `20261213000500_auto_confirm_next_opening.sql` adds `private.store_auto_confirm_deadline` (parses the store's actual `operating_hours` — AM/PM ranges, `7AM-8PM`, 24h-numeric, `Mon-Sun …`, `Open 24 Hours`; Asia/Manila) and re-creates `evaluate_payables` with the refined predicate (deadline = next opening strictly after return + 24h; 24h stores/unparseable hours fall back to return + 24h). TS mirror `parseStoreOpenMinutes`/`computeNoShowAutoConfirmDeadline` in `lib/no-show-compensation-policy.ts` with mutual sync comments.
+- **Lazy-eval hooks completed**: `evaluatePayables(scope)` is now scope-parameterized; merchant store fetch evaluates in merchant scope and the admin Support queue evaluates in admin scope before reading (rider fetch already evaluated in rider scope). Failures remain best-effort and never block reads.
+- **Phase 8 tests** (`tests/foundation/no-show-compensation.test.ts`, now 11 tests): hours parser across all in-use formats, next-opening deadline boundaries (before open / during open / after close / 24h / fallback), lazy-eval hook source contracts, TS↔SQL sync contract.
+
+### Verification
+- Migration dry-run (only `20261213000500` pending) → pushed cleanly; `db:types:check` PASS (no public schema shape change).
+- `npm run check` — exit 0 (tsc clean, **220/220 tests**). `npm run check:client-bundle` — PASS. Advisors: 0 ERROR, counts unchanged (75 authenticated secdef by design, 5 intentional anon).
+- No UI changes this phase, so `expo export` was not re-run (bundle probe covers the touched service/lib code).
+
+### Known limitations / next step (awaiting owner instruction)
+- The TS deadline mirror is test-verified logic, not yet cross-checked against live rows — Phase 9 live QA must include a pending-confirmation return aged past a next-opening deadline to prove SQL/TS parity on the hosted project.
+- Weekday-specific schedules are not modeled (all in-use formats are daily ranges; a store with per-day hours would take the daily-range parse).
+- Phase 9 (live QA matrix: genuine/fake no-show, return+collect, disputes both ways, expiry, isolation spot-checks) is the only remaining planned phase.
+
+## Phase 128: Support Dispute System — Phase 6 System Admin Support Queue + Account 360 (2026-12-13)
+
+### Completed Work
+- **Additive migration** `20261213000400_admin_support_detail_counts.sql` applied to hosted Supabase (dry-run showed only it pending): `admin_get_support_case_detail` (both parties + COD standing, order timeline/amounts/notes/pinpoints, full compensation evidence incl. return GPS/photo hash/payout trail, store + food policy, both fault histories + reporter pattern) and `admin_get_support_counts`. Types regenerated; advisors 0 ERROR (public-anon count unchanged at 5).
+- **Moderation — 4th scope "Support Cases"** (`app/(web)/system-admin/moderation.tsx`): unified open-case queue (oldest first) from `admin_get_support_queue`, realtime refresh via `subscribeToAdminSupportCases`, pending total now includes Support. **Evidence detail view**: reporter/reported party cards (COD standing, fault history, report pattern), order evidence (amounts, status timeline, pinpoint vs rider location, notes incl. no-show audit), compensation evidence (photo, hash, GPS check-ins, dispute), and a **bilateral ruling panel** — trip-fee decision (pay/deny/inconclusive-pay) for compensation disputes, reported finding (none/minor/major), reporter finding (valid/unfounded/proven-false + fault severity), optional COD strike reversal (no-show cases / denied comp disputes), required note — executed atomically via `admin_resolve_no_show_dispute` / `admin_resolve_support_case` through the existing `AdminConfirmModal`. Existing Community/Remittance/COD scopes untouched.
+- **Layout** (`_layout.tsx`): Moderation sidebar badge now counts **total** pending (community + remittance + COD + Support, previously COD only); Users badge shows pending suspension reviews; bell gains per-case Support notifications deep-linking to `moderation?scope=support`; realtime reload on case/compensation changes.
+- **Users — Account 360** (`users.tsx`): every row gains an *Account 360* action opening the snapshot modal (profile/COD standing, roles/memberships, fault counts, reporter pattern, open cases, full fault ledger); admins can reverse one COD strike (two-step), clear faults, complete suspension reviews (warned/restricted/suspended/no_action + note), and record faults (domain/severity/summary). A **Suspension Reviews** strip at the top of Users lists pending-review faults with a jump into the account.
+
+### Verification
+- `npm run check` — exit 0 (tsc clean, **216/216 tests**). `npm run check:client-bundle` — PASS. `npx expo export --platform all --max-workers 2` — PASS.
+- `db:types:check` PASS; advisors 0 ERROR (75 authenticated secdef by design, +2 for the new RPCs).
+- Deletion review of moderation/layout/users diffs: every removed line is an intentional widening (imports, scope unions, loader arrays, badge/confirm ternaries); existing scope handlers unchanged.
+
+### Known limitations / next step (awaiting owner instruction)
+- No live admin QA yet (needs a real case end-to-end: file as customer/rider/merchant → rule in Moderation → verify private notifications + strike reversal + fee payable → collect at store).
+- Phase 7 (lazy-eval refinement: true "24h past next opening" auto-confirm) and Phase 9 (live QA matrix) remain; Phase 8 test additions for the new admin surfaces are minimal so far (policy tests only).
+
+## Phase 127: Support Dispute System — Phase 5 Customer Client (2026-12-13)
+
+### Completed Work
+- **Dispute this report** (`app/(mobile)/(tabs)/orders.tsx`, insertion-only +346/−0): cancelled orders whose notes carry the verified no-show marker now show a *Dispute this report* action opening the Support sheet (reasons: I was present / wrong address / contacted the rider / other + details ≥10 chars) → `create_customer_no_show_dispute`. Fully separate from the existing COD reinstatement channel (checkout/profile untouched).
+- **Report to Support**: every non-no-show order card gains a *Report to Support* action; the sheet first picks who caused the issue (Driver / Store / Delivery issue) with per-type reason chips, then details → `create_support_case` in customer scope (store reports carry `store_id` and no `against_user_id`; driver/delivery reports target the order's rider).
+- **Case status on the card**: the customer's own cases load with the orders list (`fetchMySupportCases`, latest per order); open cases show "under Support review", resolved ones show the outcome + resolution summary; duplicate-open submissions are blocked client-side by hiding the action and mapped friendly server-side (unique-index errors).
+- Copy uses **Support Team** naming throughout (user-facing), with case receipts (`Support Case #…`) on success.
+
+### Verification
+- `npm run check` — exit 0 (tsc clean after one Ionicons name fix, **216/216 tests**, no responsive-layout regressions). `npm run check:client-bundle` — PASS. `npx expo export --platform all --max-workers 2` — PASS.
+- `git diff` on orders.tsx reviewed: insertions only, zero deletions — tracking, rating, cancellation, and reorder flows untouched.
+
+### Known limitations / next step (awaiting owner instruction)
+- No live device QA yet (dispute/report submission against real orders, case-status refresh after an admin ruling).
+- Admin ruling UI is Phase 6 — until it lands, cases accumulate in `support_dispute_cases` and notify admins via in-app notifications only; customers see status changes on next Orders load/refresh.
+
+## Phase 126: Support Dispute System — Phase 4 Merchant Client (2026-12-13)
+
+### Completed Work
+- **Returned no-show orders section** (`app/(web)/dashboard/index.tsx`, insertion-only; sits between Live Kitchen Queue and Table Bookings, shown in the orders workspace, only when records exist): evidence summary per return (amount/food-total snapshot, return timestamp, photo presence, dispute text), status chips, and actions — confirm *received + dispose & pay fee*, confirm *disposed after photo*, *rider keeps food instead* (only when `isFoodElectionAvailable`; otherwise disabled with the cap explained), and **Dispute return** modal (reason chips + details ≥10 chars → fee on hold + Support case). Payable rows show the payout assist state: "rider checked in — hand over cash" with **Mark fee paid** enabled only inside the 15-minute fresh-check-in window, otherwise disabled with the waiting copy. Loaded in the dashboard Promise.all; refreshes after every action.
+- **Store food-policy setting**: `no_show_food_policy` threaded through `services/catalog.ts` (`LiveStoreProfile` mapping with safe default, `updateStoreProfile` payload + schema-cache fallback) and `app/(web)/dashboard/profile.tsx` (state/hydrate/snapshot-restore/save + toggle card beside Promo Vouchers: dispose-after-photo default vs driver-keeps-small-orders, cap explained in copy).
+- **Mobile parity check**: `app/(mobile)/merchant/index.tsx` is a 25-line redirect into the responsive web dashboard — merchant confirmations are automatically available there; no separate mobile build needed.
+
+### Verification
+- `npm run check` — exit 0 (tsc clean, **216/216 tests**, no responsive-layout regressions). `npm run check:client-bundle` — PASS. `npx expo export --platform all --max-workers 2` — PASS.
+- Diff review: dashboard +346/−0; profile +60/−0; catalog only deletes the one fallback-condition line it widens.
+
+### Known limitations / next step (awaiting owner instruction)
+- No live merchant QA yet (needs a real return + rider check-in against a store with a pinned location); pending-confirmation returns auto-confirm after 24h via lazy evaluation even before a merchant acts.
+- Customer entry points (Phase 5: "Dispute this report" + "Report to Support" for driver/store issues) and the Admin Support queue/Account 360 UI (Phase 6) remain unbuilt — merchant disputes currently resolve only once Phase 6 ships.
+
+## Phase 125: Support Dispute System — Phase 3 Rider Client (2026-12-13)
+
+### Completed Work
+- **Earnings — "No-show returns & trip fees"** (`app/(mobile)/rider/index.tsx`, additive; only 2 pre-existing lines modified: refresh hookup + no-show success action): lists rider compensations with status chips, amount, order lookup from rider history, ≤7-day expiry countdown; per-status actions — sealed-bag camera capture (in-app camera ONLY, no gallery, anti-fraud) + "Record return at store" (`pending_return`), payout GPS check-in + "Report non-payment to Support" (`payable`), on-hold copy (`disputed`). Loads on Earnings tab entry and pull-to-refresh; lazy `evaluatePayables()` runs inside the fetch.
+- **No-show success path**: "No-Show Logged" success prompt now carries a **Return to Store** action that switches to Earnings and refreshes fees.
+- **Report store issue to Support**: new entry on the heading-to-store actions (next to Release Order) opens the Support modal (category chips: not ready / refused handoff / wrong order / closed / other + details ≥10 chars) → `create_support_case` in rider scope (`store_conduct`). The same modal handles fee non-payment reports. User-facing copy says "Support"; outcomes notify each side privately.
+- **Photo evidence** (`services/no-show-compensations.ts`): `uploadNoShowReturnPhoto` reuses the `delivery-proofs` bucket/POD pattern; `computePhotoSha256` best-effort WebCrypto hash for duplicate detection.
+
+### Verification
+- `npm run check` — exit 0 (tsc clean, **216/216 tests**, no responsive-layout spec regressions). `npm run check:client-bundle` — PASS. `npx expo export --platform all --max-workers 2` — PASS (web/Android/iOS).
+- `git diff` on the rider screen reviewed: insertions only except the refresh line and the no-show success line; existing delivery/PIN/COD flows untouched.
+
+### Known limitations / next step (awaiting owner instruction)
+- No live device QA yet: return GPS check-in, camera capture, payout check-in, and the store-report modal need on-device verification against real stores (server checks ≤100m of store PostGIS point; stores with null location will reject check-ins with a clear error).
+- Photo upload falls back to the local URI when storage fails (POD-consistent); server-side duplicate-hash flagging lands with the Admin evidence pack (Phase 6).
+- Merchant confirmations (Phase 4), customer dispute/report entry points (Phase 5), and Admin Support queue/Account 360 UI (Phase 6) remain unbuilt — rider fees will sit in `pending_merchant_confirmation` until Phase 4/6 land (24h auto-confirm via lazy evaluation still applies).
+
+## Phase 124: Support Dispute System — Phase 2 Client Foundations (2026-12-13)
+
+### Completed Work
+- **Policy libs**: `lib/no-show-compensation-policy.ts` (status lifecycle + legal transitions, food-election cap, 30d expiry/day-23 warning helpers, rider-facing labels incl. "Claim expired"; sync-commented to migrations 20261213000100/00200) and `lib/support-case-policy.ts` (shared case taxonomy, findings, customer dispute reasons, Level-1 tiering helper).
+- **Services**: `services/no-show-compensations.ts` (rider/store reads with graceful [] degradation + lazy `evaluatePayables()` on rider fetch, all lifecycle mutations, availability probe) and `services/support-cases.ts` (`createCustomerNoShowDispute`, generic scoped `createSupportCase` for rider/store conduct, my-cases/against-me reads, availability probe).
+- **Admin wrappers** (appended to `services/admin.ts`, existing functions untouched): Support/no-show queues, bilateral case + no-show dispute resolvers, fault record/clear, suspension-review completion, single-strike decrement, `fetchAdminAccount360`.
+- **No-show wiring** (only change to working code, +12 lines in `services/orders.ts`): `reportCustomerNoShow` now calls `create_no_show_compensation` after cancellation + strike commit; setup failure throws an honest partial-failure message (creation is idempotent — rider returns list can retry in Phase 3). Read paths still degrade if schema absent.
+
+### Verification
+- `npm run check` — exit 0 (tsc clean, **216/216 tests**: 209 baseline + 7 new in `tests/foundation/no-show-compensation.test.ts` covering transitions/terminal states, election cap, 30d/day-23 boundaries, labels, shared taxonomy, tiering). `npm run check:client-bundle` — PASS.
+- `git diff services/orders.ts` reviewed: only the compensation call added; strike/cancel behavior unchanged.
+
+### Known limitations / next step (awaiting owner instruction)
+- No UI yet: services are not called from any screen except the no-show compensation creation inside `reportCustomerNoShow`. Rider return/collect flow (Phase 3), merchant confirmations (Phase 4), customer "Dispute this report"/"Report to Support" (Phase 5), and Admin Support queue/Account 360 UI (Phase 6) remain unbuilt; nothing user-visible changed except that a verified no-show now also creates its (invisible-for-now) compensation record.
+- No live RPC end-to-end test yet (Phase 9 QA matrix still required); return-photo storage bucket still pending (Phase 3).
+
+## Phase 123: Support Dispute System — Phase 1 Database (2026-12-13)
+
+### Completed Work
+- **Owner decisions locked**: one shared `support_dispute_cases` table for ALL report types (no-show contests, compensation disputes, rider/store conduct, delivery issues); "Support/Support Team" naming on user-facing surfaces, System Admin internally (Reports_And_Suspensions.txt P13–P16). Scope strictly limited to driver/store/customer report concerns — no working code outside that scope touched, no client/UI changes in this phase.
+- **Migrations applied to hosted Supabase** (dry-run showed only these 3 pending; remote was verified already in sync through `20261211000100`): `20261213000100_support_case_tables.sql` (`rider_no_show_compensations`, `account_faults`, `support_dispute_cases` incl. extended case_type + `stores.no_show_food_policy`; RLS deny-by-default — customer has NO select on compensations; realtime publication), `20261213000200_support_case_rpcs.sql` (compensation lifecycle with server-side ≤100m PostGIS check-ins, dual-gate cash payout, lazy `evaluate_payables`, customer no-show dispute, generic `create_support_case`), `20261213000300_admin_support_rpcs.sql` (bilateral atomic resolvers, fault ledger + suspension-review admin, `admin_decrement_cod_strike`, Support/no-show queues, `admin_get_account360`). All RPCs security-definer, `search_path=''`, revoked from public/anon.
+- **Types**: `types/database.ts` regenerated (+489 lines, 0 deletions — additive only).
+
+### Verification
+- `npm run check` — exit 0 (tsc clean, **209/209 tests**). `npm run check:client-bundle` — PASS.
+- `npm run db:types:check` (SUPABASE_PROJECT_ID from .env.local URL) — "Database types match the applied schema."
+- `supabase db advisors --linked` — **0 ERROR**; 5 intentional anon-executable unchanged; warn growth is by design only (new authenticated secdef RPCs + new tables' own-or-admin policies).
+- Live anon smoke: `admin_get_account360` RPC + both new tables return `42501` permission denied with no rows (grants/RLS verified on the real project).
+- Pre-push `db dump` ritual could not run: CLI dump requires Docker, which AGENTS.md skips; mitigated by dry-run-only confirmation + additive-only migrations in per-file transactions.
+
+### Known limitations / next step (awaiting owner instruction)
+- Database only — tables/RPCs are dormant: no client calls them yet, so current app behavior is byte-identical. Phases 2–9 (services → rider/merchant/customer "Support" entry points → Admin Support queue + Account 360 UI → lazy-eval refinement → tests → live QA) not started.
+- `evaluate_payables` auto-confirm approximates "24h past next opening" as 24h after return check-in (operating-hours math deferred to Phase 7); return-photo storage bucket not yet created (Phase 2/3).
+- No live end-to-end RPC test yet (needs real rider/merchant/customer/admin sessions — Phase 9 QA matrix).
+
+## Phase 122: FR/NFR Implementation Plan (Docs Only) (2026-12-13)
+
+### Completed Work
+- **Plan document**: created `MFF_implementation_plan_12-13.docx` (ASD-STE100) mapping every unmet FR/NFR from `MFF_analysis_12-11.docx` to a decision — amend manuscript (tool substitutions: Leaflet/OSM/OSRM vs Google Maps SDK; Supabase vs Redis/Firestore/Node; Expo Push vs raw FCM), fix code (PayMongo webhook signature before any live key; optional dwell derivation from existing `visited_at`/`checked_out_at`), measure then claim (3s/5s perf timings, 3-interaction menu update, Android 8+ floor), or defer post-defense (video posts, payout ledger — riders already retain the COD cash fee, server-side check-in RPC, push-sender Edge Function, offline cache). Includes ready-to-paste STE100 stack paragraph and phased execution gates.
+- **Evidence correction**: rider live GPS on an active job already posts every 5s/10m (`timeInterval: 5000, distanceInterval: 10` in `app/(mobile)/rider/index.tsx`); the 2-minute interval is the availability heartbeat only. Check-in app flow enforces QR + GPS ≤100m (`discover.tsx`), but `recordStoreVisit` itself does not validate server-side.
+
+### Verification
+- Docx regenerated via `scratch/build_implementation_plan_12_13.py`; reopened with python-docx (10 headings, 3 tables). No app code changed, so `npm run check` was not re-run for this docs-only task.
+
+### Known limitations / next step
+- Plan only — implementation phases await explicit user instruction, phase by phase. Phase 0 (manuscript amendments) should complete before any code phase.
+
 ## Phase 121: Customer Saved Addresses Gain Store-Admin-Style Pinpointing (2026-12-10)
 
 ### Completed Work

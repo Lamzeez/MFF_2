@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Image,
+  Modal,
   Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   SectionList,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -52,6 +54,16 @@ import {
   OrderReview,
 } from "../../../services/reviews";
 import { DishRatingModal } from "../../../components/reviews/DishRatingModal";
+import {
+  createCustomerNoShowDispute,
+  createSupportCase,
+  fetchMySupportCases,
+  type SupportCase,
+} from "../../../services/support-cases";
+import {
+  CUSTOMER_NO_SHOW_DISPUTE_REASONS,
+  type CustomerNoShowDisputeReason,
+} from "../../../lib/support-case-policy";
 import type { FoodItem } from "../../../types/restaurant";
 import { getReservationStatusTheme } from "../../../lib/status-tokens";
 import {
@@ -78,6 +90,39 @@ const isUuid = (val?: string | null): val is string =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 
 type CustomerOrderFilter = "all" | "active" | "completed" | "cancelled";
+
+const NO_SHOW_DISPUTE_REASON_LABELS: Record<CustomerNoShowDisputeReason, string> = {
+  i_was_present: "I was present",
+  wrong_address: "Wrong address was used",
+  contacted_rider: "I contacted the rider",
+  other: "Other",
+};
+
+type SupportReportType = "rider_conduct" | "store_conduct" | "delivery_issue";
+
+const SUPPORT_REPORT_REASON_OPTIONS: Record<SupportReportType, readonly string[]> = {
+  rider_conduct: [
+    "Rider did not arrive",
+    "Rider was rude",
+    "Wrong drop-off point",
+    "Food was damaged or spilled",
+    "Rider asked for more money",
+    "Other rider problem",
+  ],
+  store_conduct: [
+    "Wrong or missing items",
+    "Store refused the order",
+    "Order was very late",
+    "Store was closed but took the order",
+    "Other store problem",
+  ],
+  delivery_issue: [
+    "Delivery was late",
+    "Food condition was bad on arrival",
+    "Wrong address was used",
+    "Other delivery problem",
+  ],
+};
 
 export default function MobileOrdersScreen() {
   const { isLoggedIn, user } = useAuth();
@@ -118,6 +163,17 @@ export default function MobileOrdersScreen() {
     setDishRatingQueue((prev) => prev.slice(1));
   }, []);
   const [orderReviews, setOrderReviews] = useState<Record<string, OrderReview>>({});
+  // Support cases (no-show disputes + driver/store reports), latest per order
+  const [supportCasesByOrder, setSupportCasesByOrder] = useState<Record<string, SupportCase>>({});
+  const [supportSheet, setSupportSheet] = useState<
+    | { kind: "dispute"; order: LiveOrder }
+    | { kind: "report"; order: LiveOrder }
+    | null
+  >(null);
+  const [supportReportType, setSupportReportType] = useState<SupportReportType>("rider_conduct");
+  const [supportReason, setSupportReason] = useState<string>("");
+  const [supportDetails, setSupportDetails] = useState<string>("");
+  const [submittingSupport, setSubmittingSupport] = useState(false);
   const autoPromptedOrdersRef = useRef<Set<string>>(new Set());
   const previousStatusesRef = useRef<Record<string, string>>({});
 
@@ -170,6 +226,19 @@ export default function MobileOrdersScreen() {
         previousStatusesRef.current[order.id] = order.status;
       });
       setLiveOrders(data);
+
+      // Support case status per order (disputes/reports stay visible here)
+      fetchMySupportCases("customer")
+        .then((cases) => {
+          const byOrder: Record<string, SupportCase> = {};
+          for (const supportCase of cases) {
+            if (supportCase.orderId && !byOrder[supportCase.orderId]) {
+              byOrder[supportCase.orderId] = supportCase;
+            }
+          }
+          setSupportCasesByOrder(byOrder);
+        })
+        .catch(() => {});
 
       // Fetch reviews for delivered orders in a single batched query (zero N+1)
       const deliveredOrders = data.filter((o) => o.status === "delivered");
@@ -231,6 +300,73 @@ export default function MobileOrdersScreen() {
       showError("Bookings Error", message);
     }
   }, [showError]);
+
+  const openSupportSheet = (sheet: { kind: "dispute" | "report"; order: LiveOrder }) => {
+    setSupportReason("");
+    setSupportDetails("");
+    setSupportReportType("rider_conduct");
+    setSupportSheet(sheet);
+  };
+
+  const closeSupportSheet = () => {
+    setSupportSheet(null);
+    setSupportReason("");
+    setSupportDetails("");
+  };
+
+  const handleSubmitSupportSheet = async () => {
+    if (!supportSheet || submittingSupport) return;
+    if (!supportReason) {
+      showError("Category Required", "Select a category.");
+      return;
+    }
+    const details = supportDetails.trim();
+    if (details.length < 10) {
+      showError("Details Required", "Write a description. Use a minimum of 10 characters.");
+      return;
+    }
+    setSubmittingSupport(true);
+    try {
+      const order = supportSheet.order;
+      const created =
+        supportSheet.kind === "dispute"
+          ? await createCustomerNoShowDispute(
+              order.id,
+              supportReason as CustomerNoShowDisputeReason,
+              details,
+            )
+          : await createSupportCase(
+              {
+                caseType: supportReportType,
+                orderId: order.id,
+                againstUserId:
+                  supportReportType === "store_conduct" ? null : (order.riderId ?? null),
+                storeId: order.storeId,
+                reasonCategory: supportReason,
+                details,
+              },
+              "customer",
+            );
+      if (created?.orderId) {
+        setSupportCasesByOrder((prev) => ({ ...prev, [created.orderId as string]: created }));
+      }
+      showSuccess(
+        "Support Case Opened",
+        `Support Case #${(created?.id || "").slice(0, 8).toUpperCase() || "-"} is open. The Support Team reviews the two accounts. You will see the status on this order.`,
+      );
+      closeSupportSheet();
+    } catch (err: unknown) {
+      const rawMessage = err instanceof Error ? err.message : "The system cannot open the Support case.";
+      showError(
+        "Support Report Failed",
+        rawMessage.toLowerCase().includes("unique") || rawMessage.toLowerCase().includes("duplicate")
+          ? "You already have an open Support case for this order."
+          : rawMessage,
+      );
+    } finally {
+      setSubmittingSupport(false);
+    }
+  };
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -710,6 +846,16 @@ export default function MobileOrdersScreen() {
         : order.status === "delivered"
           ? "text-emerald-700"
           : "text-[#EA5410]";
+    const isCustomerNoShow =
+      order.status === "cancelled" &&
+      (order.notes || "").includes("Customer No-Show verified");
+    const supportCase = supportCasesByOrder[order.id] ?? null;
+    const showDisputeCase =
+      isCustomerNoShow && supportCase?.caseType === "no_show_report";
+    const showGenericCase =
+      !isCustomerNoShow &&
+      supportCase !== null &&
+      supportCase.caseType !== "no_show_report";
 
     return (
       <View className="w-full max-w-3xl self-center px-3.5 sm:px-4">
@@ -768,6 +914,50 @@ export default function MobileOrdersScreen() {
             </Text>
             <Ionicons name="chevron-forward" size={14} color="#FB923C" />
           </Pressable>
+
+          {isCustomerNoShow && !showDisputeCase ? (
+            <Pressable
+              onPress={() => openSupportSheet({ kind: "dispute", order })}
+              accessibilityRole="button"
+              accessibilityLabel={`Dispute the no-show report on order ${order.orderNumber || order.id}`}
+              className="w-full py-2.5 px-3 rounded-xl flex-row items-center justify-center gap-1.5 bg-rose-50 border border-rose-200 active:bg-rose-100 cursor-pointer"
+            >
+              <Ionicons name="flag-outline" size={14} color="#DC2626" />
+              <Text className="text-xs font-bold text-rose-700">Dispute this report</Text>
+            </Pressable>
+          ) : null}
+
+          {showDisputeCase && supportCase ? (
+            <View className="w-full py-2.5 px-3 rounded-xl bg-gray-50 border border-gray-200">
+              <Text className="text-[11px] font-bold text-gray-700 text-center">
+                Support Case #{supportCase.id.slice(0, 8).toUpperCase()} —{" "}
+                {supportCase.status === "resolved"
+                  ? `resolved${supportCase.resolutionSummary ? `: ${supportCase.resolutionSummary}` : ""}`
+                  : "Support review in progress"}
+              </Text>
+            </View>
+          ) : null}
+
+          {!isCustomerNoShow && !showGenericCase ? (
+            <Pressable
+              onPress={() => openSupportSheet({ kind: "report", order })}
+              accessibilityRole="button"
+              accessibilityLabel={`Report a problem with order ${order.orderNumber || order.id} to the Support Team`}
+              className="w-full py-2 px-3 rounded-xl flex-row items-center justify-center gap-1.5 bg-white border border-gray-200 active:bg-gray-50 cursor-pointer"
+            >
+              <Ionicons name="help-buoy-outline" size={14} color="#374151" />
+              <Text className="text-[11px] font-bold text-gray-600">Report to Support</Text>
+            </Pressable>
+          ) : null}
+
+          {showGenericCase && supportCase ? (
+            <View className="w-full py-2 px-3 rounded-xl bg-gray-50 border border-gray-200">
+              <Text className="text-[11px] font-bold text-gray-600 text-center">
+                Support report #{supportCase.id.slice(0, 8).toUpperCase()} —{" "}
+                {supportCase.status === "resolved" ? "resolved" : "Support review in progress"}
+              </Text>
+            </View>
+          ) : null}
         </View>
       </View>
     );
@@ -1544,6 +1734,162 @@ export default function MobileOrdersScreen() {
         onRequireLogin={() => {}}
         onRatingUpdated={advanceDishRatingQueue}
       />
+
+      {/* Support sheet: dispute a no-show report / report driver or store issues */}
+      <Modal
+        visible={supportSheet !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={closeSupportSheet}
+      >
+        <View className="flex-1 justify-end bg-black/55">
+          <View className="w-full max-w-xl self-center bg-white rounded-t-3xl px-5 pt-5 pb-6">
+            <View className="flex-row justify-between items-start pb-3 border-b border-gray-100">
+              <View className="flex-1 min-w-0 mr-2">
+                <Text className="text-sm font-black text-gray-900">
+                  {supportSheet?.kind === "dispute"
+                    ? "Dispute the no-show report"
+                    : "Report to the Support Team"}
+                </Text>
+                <Text className="text-[11px] text-gray-500 mt-0.5">
+                  {supportSheet?.kind === "dispute"
+                    ? "Describe the event. If the report is incorrect, the Support Team can remove one strike."
+                    : "The Support Team reviews the two accounts before the decision. Your report is private."}
+                </Text>
+              </View>
+              <Pressable
+                onPress={closeSupportSheet}
+                accessibilityLabel="Close Support sheet"
+                className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
+              >
+                <Ionicons name="close" size={18} color="#4B5563" />
+              </Pressable>
+            </View>
+
+            <ScrollView className="mt-4" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {supportSheet?.kind === "report" ? (
+                <View className="mb-4">
+                  <Text className="text-xs font-bold text-gray-800 mb-1.5">Select the responsible party:</Text>
+                  <View className="flex-row flex-wrap gap-1.5">
+                    {(
+                      [
+                        { key: "rider_conduct", label: "Rider" },
+                        { key: "store_conduct", label: "Store" },
+                        { key: "delivery_issue", label: "Delivery problem" },
+                      ] as const
+                    ).map((option) => {
+                      const selected = supportReportType === option.key;
+                      return (
+                        <Pressable
+                          key={option.key}
+                          onPress={() => {
+                            setSupportReportType(option.key);
+                            setSupportReason("");
+                          }}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          className={`px-2.5 py-1.5 rounded-lg border ${
+                            selected
+                              ? "bg-orange-50 border-orange-300 cursor-pointer"
+                              : "bg-white border-gray-200 active:bg-gray-50 cursor-pointer"
+                          }`}
+                        >
+                          <Text className={`text-[11px] font-bold ${selected ? "text-[#EA5410]" : "text-gray-700"}`}>
+                            {option.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+
+              <Text className="text-xs font-bold text-gray-800 mb-1.5">
+                {supportSheet?.kind === "dispute" ? "Select the reason for the dispute:" : "What happened?"}
+              </Text>
+              <View className="flex-row flex-wrap gap-1.5 mb-4">
+                {supportSheet?.kind === "dispute"
+                  ? CUSTOMER_NO_SHOW_DISPUTE_REASONS.map((reason) => {
+                      const selected = supportReason === reason;
+                      return (
+                        <Pressable
+                          key={reason}
+                          onPress={() => setSupportReason(reason)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          className={`px-2.5 py-1.5 rounded-lg border ${
+                            selected
+                              ? "bg-rose-50 border-rose-300 cursor-pointer"
+                              : "bg-white border-gray-200 active:bg-gray-50 cursor-pointer"
+                          }`}
+                        >
+                          <Text className={`text-[11px] font-semibold ${selected ? "text-rose-700" : "text-gray-700"}`}>
+                            {NO_SHOW_DISPUTE_REASON_LABELS[reason]}
+                          </Text>
+                        </Pressable>
+                      );
+                    })
+                  : SUPPORT_REPORT_REASON_OPTIONS[supportReportType].map((reason) => {
+                      const selected = supportReason === reason;
+                      return (
+                        <Pressable
+                          key={reason}
+                          onPress={() => setSupportReason(reason)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          className={`px-2.5 py-1.5 rounded-lg border ${
+                        selected
+                          ? "bg-orange-50 border-orange-300 cursor-pointer"
+                          : "bg-white border-gray-200 active:bg-gray-50 cursor-pointer"
+                      }`}
+                        >
+                          <Text className={`text-[11px] font-semibold ${selected ? "text-[#EA5410]" : "text-gray-700"}`}>
+                            {reason}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+              </View>
+
+              <Text className="text-xs font-bold text-gray-800 mb-1.5">Details for the Support Team</Text>
+              <TextInput
+                value={supportDetails}
+                onChangeText={setSupportDetails}
+                placeholder="Describe the event. Use a minimum of 10 characters."
+                placeholderTextColor="#9CA3AF"
+                multiline
+                numberOfLines={4}
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-800 min-h-[96px] outline-none"
+                textAlignVertical="top"
+              />
+              <Text className="text-[10px] text-gray-400 mt-1">
+                {supportDetails.trim().length}/1000 characters
+              </Text>
+            </ScrollView>
+
+            <View className="flex-row gap-2 mt-4 pt-3 border-t border-gray-100">
+              <Pressable
+                onPress={closeSupportSheet}
+                className="flex-1 py-3 bg-gray-100 active:bg-gray-200 rounded-xl items-center cursor-pointer"
+              >
+                <Text className="text-gray-800 font-bold text-xs">Cancel</Text>
+              </Pressable>
+              <Pressable
+                disabled={submittingSupport}
+                onPress={() => void handleSubmitSupportSheet()}
+                className={`flex-1 py-3 rounded-xl items-center flex-row justify-center gap-1.5 ${
+                  submittingSupport ? "bg-gray-300" : "bg-[#EA5410] active:bg-[#D04508] cursor-pointer"
+                }`}
+              >
+                <Ionicons name="send-outline" size={14} color="#FFFFFF" />
+                <Text className="text-xs font-bold text-white">
+                  {submittingSupport ? "Sending..." : "Send to Support"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <DeliveryTrackerModal
         visible={Boolean(trackingOrder)}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   BackHandler,
+  Image,
   Modal,
   Platform,
   Pressable,
@@ -27,6 +28,19 @@ import {
   type LiveStoreProfile,
 } from "../../../services/catalog";
 import { fetchMerchantStoreMetrics, type StoreMetrics } from "../../../services/admin";
+import {
+  fetchStoreNoShowCompensations,
+  merchantConfirmNoShowReturn,
+  merchantDisputeNoShowReturn,
+  merchantMarkNoShowFeePaid,
+  type MerchantNoShowConfirmAction,
+  type NoShowCompensation,
+} from "../../../services/no-show-compensations";
+import {
+  NO_SHOW_COMPENSATION_STATUS_LABELS,
+  NO_SHOW_PAYOUT_CHECKIN_FRESH_MINUTES,
+  isFoodElectionAvailable,
+} from "../../../lib/no-show-compensation-policy";
 import {
   fetchStoreOrders,
   fetchStoreRemittanceReports,
@@ -169,6 +183,13 @@ export default function StoreDashboardOverview() {
   const [orderSearchQuery, setOrderSearchQuery] = useState("");
   const [confirmingRemittanceId, setConfirmingRemittanceId] = useState<string | null>(null);
   const [remittanceReports, setRemittanceReports] = useState<StoreRemittanceReport[]>([]);
+  // Returned no-show orders & trip fees
+  const [noShowComps, setNoShowComps] = useState<NoShowCompensation[]>([]);
+  const [actingCompId, setActingCompId] = useState<string | null>(null);
+  const [disputeComp, setDisputeComp] = useState<NoShowCompensation | null>(null);
+  const [disputeReason, setDisputeReason] = useState<string>("");
+  const [disputeDetails, setDisputeDetails] = useState<string>("");
+  const [submittingDispute, setSubmittingDispute] = useState(false);
   const [reportingOrderId, setReportingOrderId] = useState<string | null>(null);
   const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
   const trackingOrder = useMemo(
@@ -327,6 +348,7 @@ export default function StoreDashboardOverview() {
           detailedData,
           invoicesData,
           reportsData,
+          compsData,
         ] = await Promise.all([
           fetchStoreById(activeStoreId),
           fetchMerchantStoreMetrics(activeStoreId),
@@ -339,6 +361,7 @@ export default function StoreDashboardOverview() {
           ),
           fetchStoreSubscriptionInvoices(activeStoreId).catch(() => []),
           fetchStoreRemittanceReports(activeStoreId).catch(() => []),
+          fetchStoreNoShowCompensations(activeStoreId).catch(() => []),
         ]);
         if (!active) return;
 
@@ -349,6 +372,7 @@ export default function StoreDashboardOverview() {
         if (metricsData) setMetrics(metricsData);
         setOrders(ordersData);
         setRemittanceReports(reportsData);
+        setNoShowComps(compsData);
         knownPlacedOrderIdsRef.current = new Set(
           ordersData.filter((o) => o.status === "placed").map((o) => o.id)
         );
@@ -844,6 +868,72 @@ export default function StoreDashboardOverview() {
         }
       },
     });
+  };
+
+  const refreshNoShowComps = async () => {
+    if (!storeId) return;
+    setNoShowComps(await fetchStoreNoShowCompensations(storeId));
+  };
+
+  const handleConfirmNoShowReturn = async (
+    comp: NoShowCompensation,
+    action: MerchantNoShowConfirmAction
+  ) => {
+    if (actingCompId) return;
+    setActingCompId(comp.id);
+    try {
+      await merchantConfirmNoShowReturn(comp.id, action);
+      showSuccess(
+        "Return Confirmed",
+        action === "driver_kept_settlement" || action === "driver_kept_gift"
+          ? "The case is settled with food. The rider keeps the food. No cash fee is payable."
+          : "The system confirms the trip fee. The rider collects the cash at the counter after check-in."
+      );
+      await refreshNoShowComps();
+    } catch (err: unknown) {
+      showError("Confirmation Failed", err instanceof Error ? err.message : "The system cannot confirm the return.");
+    } finally {
+      setActingCompId(null);
+    }
+  };
+
+  const handleMarkNoShowFeePaid = async (comp: NoShowCompensation) => {
+    if (actingCompId) return;
+    setActingCompId(comp.id);
+    try {
+      await merchantMarkNoShowFeePaid(comp.id);
+      showSuccess("Trip Fee Paid", "You confirmed the cash payment for this trip fee.");
+      await refreshNoShowComps();
+    } catch (err: unknown) {
+      showError("Payment Failed", err instanceof Error ? err.message : "The system cannot confirm the payment.");
+    } finally {
+      setActingCompId(null);
+    }
+  };
+
+  const handleSubmitCompDispute = async () => {
+    if (!disputeComp || submittingDispute) return;
+    if (!disputeReason) {
+      showError("Category Required", "Select a dispute reason.");
+      return;
+    }
+    if (disputeDetails.trim().length < 10) {
+      showError("Details Required", "Write a description. Use a minimum of 10 characters.");
+      return;
+    }
+    setSubmittingDispute(true);
+    try {
+      await merchantDisputeNoShowReturn(disputeComp.id, disputeReason, disputeDetails.trim());
+      showSuccess("Dispute Sent", "The system puts the fee on hold. The Support Team reviews the two accounts.");
+      setDisputeComp(null);
+      setDisputeReason("");
+      setDisputeDetails("");
+      await refreshNoShowComps();
+    } catch (err: unknown) {
+      showError("Dispute Failed", err instanceof Error ? err.message : "The system cannot send the dispute.");
+    } finally {
+      setSubmittingDispute(false);
+    }
   };
 
   const handleConfirmRemittance = async (orderId: string, foodAmount: number) => {
@@ -1903,6 +1993,182 @@ export default function StoreDashboardOverview() {
       </View>
       )}
 
+      {/* Returned No-Show Orders & Trip Fees */}
+      {(!isCompactScreen || mobileWorkspaceTab === "orders") && noShowComps.length > 0 && (
+        <View className="w-full mb-5">
+          <View className="bg-white rounded-2xl border border-gray-200/90 overflow-hidden">
+            <View className="px-4 py-3.5 border-b border-gray-100">
+              <View className="flex-row items-center justify-between gap-2">
+                <Text className="text-sm font-bold text-gray-900">Returned no-show orders</Text>
+                <View className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200">
+                  <Text className="text-[10px] font-bold text-[#EA5410]">
+                    {noShowComps.filter((c) => c.status === "pending_merchant_confirmation").length} awaiting confirmation
+                  </Text>
+                </View>
+              </View>
+              <Text className="text-[11px] text-gray-500 mt-1">
+                Riders return food here after a verified customer no-show. Confirm receipt to make the fee payable. Or dispute the return for Support review.
+              </Text>
+            </View>
+
+            <View className="p-4 gap-3">
+              {noShowComps.map((comp) => {
+                const order = orders.find((o) => o.id === comp.orderId);
+                const orderLabel = order?.orderNumber || `#${comp.orderId.slice(0, 8)}`;
+                const electionAvailable = isFoodElectionAvailable(comp.foodTotalCentavos, comp.amountCentavos);
+                const payoutFresh =
+                  comp.payoutCheckinAt !== null &&
+                  Date.now() - new Date(comp.payoutCheckinAt).getTime() <
+                    NO_SHOW_PAYOUT_CHECKIN_FRESH_MINUTES * 60000;
+                return (
+                  <View key={comp.id} className="p-3.5 bg-gray-50 border border-gray-200 rounded-2xl gap-2.5">
+                    <View className="flex-row items-center justify-between gap-2 flex-wrap">
+                      <Text className="text-xs font-bold text-gray-900">
+                        {orderLabel} · Trip fee ₱{(comp.amountCentavos / 100).toFixed(2)}
+                        <Text className="font-semibold text-gray-500">
+                          {" "}· Food ₱{(comp.foodTotalCentavos / 100).toFixed(2)}
+                        </Text>
+                      </Text>
+                      <View className="px-2 py-0.5 rounded-full bg-orange-100 border border-orange-200">
+                        <Text className="text-[10px] font-bold text-orange-800">
+                          {NO_SHOW_COMPENSATION_STATUS_LABELS[comp.status]}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {comp.returnCheckinAt ? (
+                      <Text className="text-[11px] text-gray-500">
+                        Rider returned: {new Date(comp.returnCheckinAt).toLocaleString()}
+                        {comp.returnPhotoSha256 ? " · The rider gave a sealed-bag photo." : ""}
+                      </Text>
+                    ) : null}
+
+                    {comp.returnPhotoUrl ? (
+                      <Image
+                        source={{ uri: comp.returnPhotoUrl }}
+                        style={{ width: "100%", height: 140, borderRadius: 12 }}
+                        resizeMode="cover"
+                      />
+                    ) : null}
+
+                    {comp.disputeDetails ? (
+                      <Text className="text-[11px] text-gray-500">
+                        Dispute: {comp.disputeReason ? `${comp.disputeReason} — ` : ""}{comp.disputeDetails}
+                      </Text>
+                    ) : null}
+
+                    {comp.status === "pending_merchant_confirmation" ? (
+                      <View className="gap-2">
+                        <View className="flex-row flex-wrap gap-2">
+                          <Pressable
+                            disabled={actingCompId === comp.id}
+                            onPress={() => void handleConfirmNoShowReturn(comp, "received_disposed")}
+                            className={`px-3 py-2 rounded-lg flex-row items-center gap-1.5 ${
+                              actingCompId === comp.id ? "bg-gray-300" : "bg-emerald-600 active:bg-emerald-700 cursor-pointer"
+                            }`}
+                          >
+                            <Ionicons name="checkmark-circle-outline" size={13} color="#FFFFFF" />
+                            <Text className="text-[11px] font-bold text-white">Received. Dispose and pay fee</Text>
+                          </Pressable>
+                          <Pressable
+                            disabled={actingCompId === comp.id}
+                            onPress={() => void handleConfirmNoShowReturn(comp, "disposed_after_photo")}
+                            className="px-3 py-2 bg-white border border-gray-300 active:bg-gray-100 rounded-lg flex-row items-center gap-1.5 cursor-pointer"
+                          >
+                            <Ionicons name="trash-outline" size={13} color="#374151" />
+                            <Text className="text-[11px] font-bold text-gray-700">Confirm disposal from photo</Text>
+                          </Pressable>
+                          <Pressable
+                            disabled={actingCompId === comp.id || !electionAvailable}
+                            onPress={() => void handleConfirmNoShowReturn(comp, "driver_kept_settlement")}
+                            className={`px-3 py-2 rounded-lg flex-row items-center gap-1.5 border ${
+                              electionAvailable
+                                ? "bg-white border-gray-300 active:bg-gray-100 cursor-pointer"
+                                : "bg-gray-100 border-gray-200"
+                            }`}
+                          >
+                            <Ionicons name="restaurant-outline" size={13} color={electionAvailable ? "#374151" : "#9CA3AF"} />
+                            <Text className={`text-[11px] font-bold ${electionAvailable ? "text-gray-700" : "text-gray-400"}`}>
+                              Rider keeps food instead
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => {
+                              setDisputeComp(comp);
+                              setDisputeReason("");
+                              setDisputeDetails("");
+                            }}
+                            className="px-3 py-2 bg-white border border-rose-200 active:bg-rose-50 rounded-lg flex-row items-center gap-1.5 cursor-pointer"
+                          >
+                            <Ionicons name="flag-outline" size={13} color="#DC2626" />
+                            <Text className="text-[11px] font-bold text-rose-700">Dispute return</Text>
+                          </Pressable>
+                        </View>
+                        {!electionAvailable ? (
+                          <Text className="text-[10px] text-gray-400">
+                            The rider cannot keep the food. The food total is more than the trip fee.
+                          </Text>
+                        ) : null}
+                      </View>
+                    ) : null}
+
+                    {comp.status === "payable" ? (
+                      <View className="gap-1.5">
+                        {payoutFresh ? (
+                          <Text className="text-[11px] font-semibold text-emerald-700">
+                            The rider checks in at the store now. Give ₱{(comp.amountCentavos / 100).toFixed(2)} cash to the rider. Then tap Paid.
+                          </Text>
+                        ) : (
+                          <Text className="text-[11px] text-gray-500">
+                            Wait for the rider check-in. You can confirm payment after the check-in.
+                          </Text>
+                        )}
+                        <Pressable
+                          disabled={actingCompId === comp.id || !payoutFresh}
+                          onPress={() => void handleMarkNoShowFeePaid(comp)}
+                          className={`self-start px-3 py-2 rounded-lg flex-row items-center gap-1.5 ${
+                            payoutFresh && actingCompId !== comp.id
+                              ? "bg-emerald-600 active:bg-emerald-700 cursor-pointer"
+                              : "bg-gray-200"
+                          }`}
+                        >
+                          <Ionicons name="cash-outline" size={13} color={payoutFresh ? "#FFFFFF" : "#9CA3AF"} />
+                          <Text className={`text-[11px] font-bold ${payoutFresh ? "text-white" : "text-gray-400"}`}>
+                            {actingCompId === comp.id ? "Confirming..." : "Mark fee paid"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                    {comp.status === "disputed" ? (
+                      <Text className="text-[11px] font-semibold text-gray-600">
+                        The Support Team reviews this case now. The fee is on hold until the decision.
+                      </Text>
+                    ) : null}
+
+                    {comp.status === "settled_cash" || comp.status === "settled_food" ? (
+                      <Text className="text-[11px] text-emerald-700 font-semibold">
+                        Settled{comp.riderPaidAt ? ` · paid ${new Date(comp.riderPaidAt).toLocaleString()}` : ""}.
+                      </Text>
+                    ) : null}
+
+                    {comp.status === "denied" ? (
+                      <Text className="text-[11px] text-rose-600 font-semibold">
+                        The Support Team denied this fee{comp.decisionNote ? `: ${comp.decisionNote}` : ""}
+                      </Text>
+                    ) : null}
+
+                    {comp.status === "expired_uncollected" ? (
+                      <Text className="text-[11px] text-gray-500">The claim period ended. The record stays in the system.</Text>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+      )}
+
       {/* Table Bookings Section (Single-Row Filter/Search + Scrollable Container) */}
       {(!isCompactScreen || mobileWorkspaceTab === "bookings") && (
       <View ref={tableBookingsRef} className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5 mb-6">
@@ -2083,6 +2349,86 @@ export default function StoreDashboardOverview() {
         </View>
       </View>
       )}
+
+      {/* Dispute No-Show Return Modal (Support review) */}
+      <Modal
+        visible={disputeComp !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDisputeComp(null)}
+      >
+        <View className="flex-1 items-center justify-center bg-black/50 px-4">
+          <View className="w-full max-w-md bg-white rounded-2xl p-5">
+            <Text className="text-sm font-black text-gray-900">Dispute the return</Text>
+            <Text className="text-[11px] text-gray-500 mt-1 mb-3">
+              The system puts the trip fee on hold. The Support Team reviews the evidence from the two accounts.
+            </Text>
+
+            <View className="flex-row flex-wrap gap-1.5 mb-3">
+              {[
+                "Disposal proof is missing or invalid",
+                "Rider did not arrive",
+                "Rider kept the food against policy",
+                "Fee amount is incorrect",
+                "Other",
+              ].map((reason) => {
+                const selected = disputeReason === reason;
+                return (
+                  <Pressable
+                    key={reason}
+                    onPress={() => setDisputeReason(reason)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    className={`px-2.5 py-1.5 rounded-lg border ${
+                      selected
+                        ? "bg-rose-50 border-rose-300 cursor-pointer"
+                        : "bg-white border-gray-200 active:bg-gray-50 cursor-pointer"
+                    }`}
+                  >
+                    <Text className={`text-[11px] font-semibold ${selected ? "text-rose-700" : "text-gray-700"}`}>
+                      {reason}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <TextInput
+              value={disputeDetails}
+              onChangeText={setDisputeDetails}
+              placeholder="Describe the event. Use a minimum of 10 characters."
+              placeholderTextColor="#9CA3AF"
+              multiline
+              numberOfLines={4}
+              className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-800 min-h-[96px] outline-none"
+              textAlignVertical="top"
+            />
+            <Text className="text-[10px] text-gray-400 mt-1">
+              {disputeDetails.trim().length}/1000 characters
+            </Text>
+
+            <View className="flex-row gap-2 mt-4">
+              <Pressable
+                onPress={() => setDisputeComp(null)}
+                className="flex-1 py-2.5 bg-gray-100 active:bg-gray-200 rounded-xl items-center cursor-pointer"
+              >
+                <Text className="text-xs font-bold text-gray-800">Cancel</Text>
+              </Pressable>
+              <Pressable
+                disabled={submittingDispute}
+                onPress={() => void handleSubmitCompDispute()}
+                className={`flex-1 py-2.5 rounded-xl items-center ${
+                  submittingDispute ? "bg-gray-300" : "bg-rose-600 active:bg-rose-700 cursor-pointer"
+                }`}
+              >
+                <Text className="text-xs font-bold text-white">
+                  {submittingDispute ? "Sending..." : "Send to Support"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Mark as No-Show Confirmation Modal */}
       <Modal

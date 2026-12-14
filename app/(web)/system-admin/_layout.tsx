@@ -6,21 +6,28 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
 import { hasAdminApplicationRole } from "../../../services/auth";
 import {
+  fetchAdminRemittanceReportsWithStatus,
   fetchAdminRiderApplicationEvents,
   fetchAdminRiderApplicationsWithStatus,
   fetchAdminStoreApplicationEvents,
   fetchAdminStoreApplicationsWithStatus,
+  fetchAdminSupportCounts,
+  fetchAdminSupportQueue,
   fetchCodReinstatementRequests,
   getRiderApplicationStatus,
   subscribeToAdminCodReviews,
   subscribeToAdminStores,
+  subscribeToAdminSupportCases,
   subscribeToAdminUsers,
   type CodReinstatementRequest,
   type RiderApplicationHistoryItem,
   type RiderApplicationItem,
   type StoreApplication,
   type StoreApplicationHistoryItem,
+  type SupportCounts,
+  type SupportQueueItem,
 } from "../../../services/admin";
+import { fetchAdminModerationReportsWithStatus } from "../../../services/community";
 import { isAdminNavItemActive } from "../../../lib/admin-report";
 import { canAccessSystemAdmin } from "../../../lib/platform-policy";
 import { LogoutConfirmModal } from "../../../components/ui/LogoutConfirmModal";
@@ -77,6 +84,12 @@ export default function SystemAdminLayout() {
   const [storeApplicationEvents, setStoreApplicationEvents] = useState<StoreApplicationHistoryItem[]>([]);
   const [riderApplicationEvents, setRiderApplicationEvents] = useState<RiderApplicationHistoryItem[]>([]);
   const [codReviewRequests, setCodReviewRequests] = useState<CodReinstatementRequest[]>([]);
+  const [supportCounts, setSupportCounts] = useState<SupportCounts | null>(null);
+  const [supportOpenCases, setSupportOpenCases] = useState<SupportQueueItem[]>([]);
+  const [moderationPendingCounts, setModerationPendingCounts] = useState<{
+    community: number;
+    remittance: number;
+  }>({ community: 0, remittance: 0 });
   const [readNotifIds, setReadNotifIds] = useState<Record<string, true>>(() => {
     try {
       if (typeof window !== "undefined" && window.localStorage) {
@@ -126,21 +139,44 @@ export default function SystemAdminLayout() {
       setStoreApplicationEvents([]);
       setRiderApplicationEvents([]);
       setCodReviewRequests([]);
+      setSupportCounts(null);
+      setSupportOpenCases([]);
+      setModerationPendingCounts({ community: 0, remittance: 0 });
       return;
     }
     try {
-      const [storesRes, ridersRes, storeEventsRes, riderEventsRes, codRes] = await Promise.all([
+      const [
+        storesRes,
+        ridersRes,
+        storeEventsRes,
+        riderEventsRes,
+        codRes,
+        supportCountsRes,
+        supportQueueRes,
+        communityRes,
+        remittanceRes,
+      ] = await Promise.all([
         fetchAdminStoreApplicationsWithStatus(),
         fetchAdminRiderApplicationsWithStatus(),
         fetchAdminStoreApplicationEvents(),
         fetchAdminRiderApplicationEvents(),
         fetchCodReinstatementRequests(),
+        fetchAdminSupportCounts(),
+        fetchAdminSupportQueue(20),
+        fetchAdminModerationReportsWithStatus(),
+        fetchAdminRemittanceReportsWithStatus(),
       ]);
       setPendingStores(storesRes.data || []);
       setPendingRiders(ridersRes.data || []);
       setStoreApplicationEvents(storeEventsRes);
       setRiderApplicationEvents(riderEventsRes);
       setCodReviewRequests(codRes.data || []);
+      setSupportCounts(supportCountsRes.data || null);
+      setSupportOpenCases(supportQueueRes.data || []);
+      setModerationPendingCounts({
+        community: (communityRes.reports || []).filter((r) => r.status === "pending").length,
+        remittance: (remittanceRes.data || []).filter((r) => r.status === "pending").length,
+      });
     } catch {
       // Non-blocking background notification refresh
     }
@@ -158,10 +194,14 @@ export default function SystemAdminLayout() {
     const unsubCodReviews = subscribeToAdminCodReviews(() => {
       void loadPendingApplications();
     });
+    const unsubSupportCases = subscribeToAdminSupportCases(() => {
+      void loadPendingApplications();
+    });
     return () => {
       unsubStores();
       unsubUsers();
       unsubCodReviews();
+      unsubSupportCases();
     };
   }, [isAdminUnlocked, loadPendingApplications]);
 
@@ -323,10 +363,22 @@ export default function SystemAdminLayout() {
         createdAt: request.created_at,
       }));
 
-    return [...storeEventNotifs, ...riderEventNotifs, ...storeFallbackNotifs, ...riderFallbackNotifs, ...codReviewNotifs].sort(
+    const supportCaseNotifs = supportOpenCases.map((item) => ({
+      id: `support-${item.id}`,
+      entityId: item.id,
+      kind: "support" as const,
+      isPending: true,
+      title: "Support Case Needs Review",
+      message: `${item.opened_by_name || "A user"} reported: ${item.reason_category}${
+        item.order_number ? ` (order ${item.order_number})` : ""
+      }.`,
+      createdAt: item.created_at,
+    }));
+
+    return [...storeEventNotifs, ...riderEventNotifs, ...storeFallbackNotifs, ...riderFallbackNotifs, ...codReviewNotifs, ...supportCaseNotifs].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [pendingStores, pendingRiders, storeApplicationEvents, riderApplicationEvents, codReviewRequests]);
+  }, [pendingStores, pendingRiders, storeApplicationEvents, riderApplicationEvents, codReviewRequests, supportOpenCases]);
 
   const unreadCount = useMemo(
     () => adminNotifications.filter((n) => n.isPending && !readNotifIds[n.id]).length,
@@ -338,10 +390,19 @@ export default function SystemAdminLayout() {
     [codReviewRequests]
   );
 
+  const moderationTotalPending = useMemo(
+    () =>
+      pendingCodReviewCount +
+      moderationPendingCounts.community +
+      moderationPendingCounts.remittance +
+      (supportCounts?.support_open ?? supportOpenCases.length),
+    [pendingCodReviewCount, moderationPendingCounts, supportCounts, supportOpenCases.length]
+  );
+
   const applicationsUnreadCount = useMemo(
     () =>
       adminNotifications.filter(
-        (n) => n.kind !== "cod" && n.isPending && !readNotifIds[n.id]
+        (n) => n.kind !== "cod" && n.kind !== "support" && n.isPending && !readNotifIds[n.id]
       ).length,
     [adminNotifications, readNotifIds]
   );
@@ -472,8 +533,10 @@ export default function SystemAdminLayout() {
                   item.href === "/(web)/system-admin/approvals"
                     ? applicationsUnreadCount
                     : item.href === "/(web)/system-admin/moderation"
-                      ? pendingCodReviewCount
-                      : 0;
+                      ? moderationTotalPending
+                      : item.href === "/(web)/system-admin/users"
+                        ? (supportCounts?.suspension_review_pending ?? 0)
+                        : 0;
                 return (
                   <Link key={item.label} href={item.href as any} asChild>
                     <Pressable
@@ -642,7 +705,9 @@ export default function SystemAdminLayout() {
                             ? `/(web)/system-admin/approvals/${notif.entityId}`
                             : notif.kind === "rider"
                               ? `/(web)/system-admin/approvals/rider/${notif.entityId}`
-                              : "/(web)/system-admin/moderation?scope=cod"
+                              : notif.kind === "support"
+                                ? "/(web)/system-admin/moderation?scope=support"
+                                : "/(web)/system-admin/moderation?scope=cod"
                         );
                       }}
                       className={`w-full px-5 py-3.5 border-b border-gray-100 flex-row items-start gap-3 cursor-pointer ${
@@ -662,7 +727,9 @@ export default function SystemAdminLayout() {
                               ? "storefront-outline"
                               : notif.kind === "rider"
                                 ? "bicycle-outline"
-                                : "cash-outline"
+                                : notif.kind === "support"
+                                  ? "help-buoy-outline"
+                                  : "cash-outline"
                           }
                           size={16}
                           color={isRead ? "#6B7280" : "#EA5410"}

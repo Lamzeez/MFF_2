@@ -1247,6 +1247,18 @@ export async function reportCustomerNoShow(
   if (strikeFailure) {
     throw new Error(`Order cancelled, but no-show strike failed: ${strikeFailure}`);
   }
+
+  // Store-funded trip compensation (idempotent server-side, one per order).
+  // Cancellation + strike above have committed; report setup failure
+  // honestly so the rider screen can retry creation later.
+  const { error: compError } = await client.rpc("create_no_show_compensation", {
+    p_order_id: orderId,
+  });
+  if (compError) {
+    throw new Error(
+      "The system recorded the no-show and the strike. The system cannot create the trip fee record. Retry from the returns list in Earnings.",
+    );
+  }
 }
 
 /**

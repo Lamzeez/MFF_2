@@ -106,6 +106,7 @@ type StoreProfileSnapshot = {
   tableCapacity: number;
   reservationsEnabled: boolean;
   vouchersEnabled: boolean;
+  noShowFoodPolicy: "dispose_after_photo" | "driver_keeps_small_orders";
   logoUrl: string | null;
   coverImageUrl: string | null;
   galleryUrls: string[];
@@ -143,6 +144,8 @@ export default function StoreProfile() {
   const [savingCapacity, setSavingCapacity] = useState(false);
   const [reservationsEnabled, setReservationsEnabled] = useState<boolean>(true);
   const [vouchersEnabled, setVouchersEnabled] = useState<boolean>(false);
+  const [noShowFoodPolicy, setNoShowFoodPolicy] =
+    useState<"dispose_after_photo" | "driver_keeps_small_orders">("dispose_after_photo");
   const [subscriptionTier, setSubscriptionTier] = useState<StoreSubscriptionTier>("basic");
   const [galleryUrls, setGalleryUrls] = useState<string[]>([]);
   const [selectedGalleryIndices, setSelectedGalleryIndices] = useState<number[]>([]);
@@ -259,6 +262,11 @@ export default function StoreProfile() {
           const nextVouchersEnabled = Boolean(
             (store as any).vouchers_enabled ?? store.vouchersEnabled ?? false
           );
+          const nextNoShowFoodPolicy: "dispose_after_photo" | "driver_keeps_small_orders" =
+            ((store as any).no_show_food_policy ?? store.no_show_food_policy) ===
+            "driver_keeps_small_orders"
+              ? "driver_keeps_small_orders"
+              : "dispose_after_photo";
 
           let nextIsOpen24Hours = false;
           let nextOpenTime = DEFAULT_OPEN_TIME;
@@ -292,6 +300,7 @@ export default function StoreProfile() {
           setTableCapacityInput(String(nextTableCapacity));
           setReservationsEnabled(nextReservationsEnabled);
           setVouchersEnabled(nextVouchersEnabled);
+          setNoShowFoodPolicy(nextNoShowFoodPolicy);
           if (store.subscription_tier) {
             setSubscriptionTier((store.subscription_tier || "basic") as StoreSubscriptionTier);
           }
@@ -319,6 +328,7 @@ export default function StoreProfile() {
             tableCapacity: nextTableCapacity,
             reservationsEnabled: nextReservationsEnabled,
             vouchersEnabled: nextVouchersEnabled,
+            noShowFoodPolicy: nextNoShowFoodPolicy,
             logoUrl: nextLogoUrl,
             coverImageUrl: nextCoverUrl,
             galleryUrls: nextGalleryUrls,
@@ -718,6 +728,7 @@ export default function StoreProfile() {
       setTableCapacityInput(String(savedSnapshot.tableCapacity));
       setReservationsEnabled(savedSnapshot.reservationsEnabled);
       setVouchersEnabled(savedSnapshot.vouchersEnabled);
+      setNoShowFoodPolicy(savedSnapshot.noShowFoodPolicy);
       setLogoUrl(savedSnapshot.logoUrl);
       setCoverImageUrl(savedSnapshot.coverImageUrl);
       setGalleryUrls(savedSnapshot.galleryUrls);
@@ -907,6 +918,7 @@ export default function StoreProfile() {
       table_capacity: capacityValidation.value,
       reservations_enabled: reservationsEnabled,
       vouchers_enabled: vouchersEnabled,
+      no_show_food_policy: noShowFoodPolicy,
       latitude,
       longitude,
     });
@@ -928,6 +940,7 @@ export default function StoreProfile() {
         tableCapacity: capacityValidation.value,
         reservationsEnabled,
         vouchersEnabled,
+        noShowFoodPolicy,
         logoUrl,
         coverImageUrl,
         galleryUrls: [...galleryUrls],
@@ -1827,6 +1840,53 @@ export default function StoreProfile() {
                   {vouchersEnabled
                     ? "Customers can apply promo codes (such as MATIFIRST or MATI50) at checkout. Voucher discounts are deducted from your store's food subtotal, while riders always keep 100% of the delivery fee (e.g., ₱130 food + ₱35 delivery − ₱50 MATI50 = ₱115 collected → ₱35 rider fee, ₱80 remitted to your store)."
                     : "When enabled, customers can apply promo codes at checkout. Voucher discounts are deducted from your food subtotal while riders keep 100% of the delivery fee."}
+                </Text>
+              </View>
+
+              {/* No-Show Food Handling Card */}
+              <View className="p-3.5 rounded-xl border border-gray-200 bg-gray-50 flex-col gap-2">
+                <View className="flex-row items-center justify-between">
+                  <View className="flex-row items-center gap-2">
+                    <View className="w-7 h-7 rounded-lg bg-white border border-gray-200 items-center justify-center">
+                      <Ionicons name="restaurant-outline" size={14} color="#374151" />
+                    </View>
+                    <View>
+                      <Text className="text-xs font-bold text-gray-900">
+                        No-show food handling
+                      </Text>
+                      <Text className="text-[10px] text-gray-500">
+                        {noShowFoodPolicy === "driver_keeps_small_orders"
+                          ? "The rider may keep a small returned order"
+                          : "The rider disposes of the food after the sealed-bag photo"}
+                      </Text>
+                    </View>
+                  </View>
+                  <Pressable
+                    onPress={() =>
+                      setNoShowFoodPolicy((prev) =>
+                        prev === "driver_keeps_small_orders"
+                          ? "dispose_after_photo"
+                          : "driver_keeps_small_orders"
+                      )
+                    }
+                    accessibilityRole="switch"
+                    accessibilityLabel="Toggle driver-keeps-small-orders no-show food policy"
+                    accessibilityState={{ checked: noShowFoodPolicy === "driver_keeps_small_orders" }}
+                    className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer ${
+                      noShowFoodPolicy === "driver_keeps_small_orders" ? "bg-[#EA5410]" : "bg-gray-300"
+                    }`}
+                  >
+                    <View
+                      className={`w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
+                        noShowFoodPolicy === "driver_keeps_small_orders" ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </Pressable>
+                </View>
+                <Text className="text-[11px] text-gray-600 leading-relaxed">
+                  {noShowFoodPolicy === "driver_keeps_small_orders"
+                    ? "If a customer does not show up and the store is closed, the rider may keep the food instead of the cash trip fee. This is permitted only if the food total is not more than the delivery fee. For larger orders, the rider disposes of the food after the sealed-bag photo."
+                    : "If a customer does not show up and the store is closed, the rider disposes of the food after the sealed-bag photo. The rider records the disposal in the app. You confirm the trip fee at the next opening."}
                 </Text>
               </View>
             </View>

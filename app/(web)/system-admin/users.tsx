@@ -1,16 +1,24 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator } from "react-native";
+import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator, Modal } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import {
   fetchAdminUsersWithStatus,
+  fetchAdminAccount360,
+  fetchAdminSuspensionReviewQueue,
   fetchPlatformMetricsWithStatus,
   setAdminUserAccountStatus,
   setAdminUserPlatformRole,
   adminResetCustomerCodStrikes,
+  clearAdminFault,
+  completeAdminSuspensionReview,
+  decrementCustomerCodStrike,
   deleteAdminUser,
+  recordAdminFault,
   subscribeToAdminStores,
   subscribeToAdminUsers,
+  type Account360,
   type AdminUserItem,
+  type SuspensionReviewQueueItem,
 } from "../../../services/admin";
 import { getUserAccountStatusTheme, getUserRoleTheme } from "../../../lib/status-tokens";
 import { NotificationBanner, type BannerMessage } from "../../../components/ui/NotificationBanner";
@@ -22,6 +30,23 @@ type UserConfirmAction =
   | { type: "toggle_rider"; user: AdminUserItem; isRider: boolean }
   | { type: "reset_strikes"; user: AdminUserItem }
   | { type: "delete"; user: AdminUserItem };
+
+type Account360FaultDomain =
+  | "no_show_compensation"
+  | "remittance"
+  | "community"
+  | "cod_account"
+  | "rider_ops"
+  | "merchant_ops";
+
+const FAULT_DOMAIN_OPTIONS: Account360FaultDomain[] = [
+  "no_show_compensation",
+  "remittance",
+  "community",
+  "cod_account",
+  "rider_ops",
+  "merchant_ops",
+];
 
 const USER_ROLE_FILTERS = [
   { value: "All", label: "All" },
@@ -50,14 +75,28 @@ export default function UsersPage() {
     null
   );
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+  // Account 360 + suspension reviews
+  const [suspensionReviews, setSuspensionReviews] = useState<SuspensionReviewQueueItem[]>([]);
+  const [selected360User, setSelected360User] = useState<AdminUserItem | null>(null);
+  const [account360, setAccount360] = useState<Account360 | null>(null);
+  const [loading360, setLoading360] = useState(false);
+  const [faultDomain, setFaultDomain] = useState<Account360FaultDomain>("rider_ops");
+  const [faultSeverity, setFaultSeverity] = useState<"minor" | "major">("minor");
+  const [faultSummary, setFaultSummary] = useState("");
+  const [faultBusy, setFaultBusy] = useState(false);
+  const [faultNotes, setFaultNotes] = useState<Record<string, string>>({});
+  const [faultActions, setFaultActions] = useState<Record<string, string>>({});
+  const [confirmReverseStrike, setConfirmReverseStrike] = useState(false);
 
   const loadUsers = async () => {
     setLoading(true);
-    const [usersRes, metricsRes] = await Promise.all([
+    const [usersRes, metricsRes, suspensionRes] = await Promise.all([
       fetchAdminUsersWithStatus(),
       fetchPlatformMetricsWithStatus(),
+      fetchAdminSuspensionReviewQueue(),
     ]);
     setUsers(usersRes.data);
+    setSuspensionReviews(suspensionRes.data || []);
     setActiveStoresCount(metricsRes.data?.total_stores ?? null);
     if (usersRes.error || metricsRes.error) {
       setBanner({
@@ -77,6 +116,133 @@ export default function UsersPage() {
       unsubStores();
     };
   }, []);
+
+  const openAccount360 = async (user: AdminUserItem) => {
+    setSelected360User(user);
+    setAccount360(null);
+    setConfirmReverseStrike(false);
+    setLoading360(true);
+    try {
+      const res = await fetchAdminAccount360(user.id);
+      if (res.error || !res.data) {
+        setBanner({
+          type: "error",
+          message: res.error || "Could not load Account 360.",
+        });
+        return;
+      }
+      setAccount360(res.data);
+    } finally {
+      setLoading360(false);
+    }
+  };
+
+  const reloadAccount360 = async () => {
+    if (!selected360User) return;
+    const res = await fetchAdminAccount360(selected360User.id);
+    if (!res.error && res.data) setAccount360(res.data);
+    void loadUsers();
+  };
+
+  const handleRecordFault360 = async () => {
+    if (!selected360User || faultBusy) return;
+    if (faultSummary.trim().length < 10) {
+      setBanner({
+        type: "error",
+        message: "A fault summary of at least 10 characters is required.",
+      });
+      return;
+    }
+    setFaultBusy(true);
+    try {
+      const res = await recordAdminFault({
+        userId: selected360User.id,
+        domain: faultDomain,
+        severity: faultSeverity,
+        linkedType: "account360_manual",
+        linkedId: selected360User.id,
+        summary: faultSummary.trim(),
+      });
+      if (!res.success) {
+        setBanner({ type: "error", message: res.error || "Failed to record the fault." });
+        return;
+      }
+      setFaultSummary("");
+      setSuccessPrompt({
+        title: "Fault Recorded",
+        message: "The fault is on this account's ledger and the user was notified.",
+      });
+      await reloadAccount360();
+    } finally {
+      setFaultBusy(false);
+    }
+  };
+
+  const handleCompleteReview360 = async (faultId: string) => {
+    const action = (faultActions[faultId] || "warned") as
+      | "warned"
+      | "restricted"
+      | "suspended"
+      | "no_action";
+    const note = (faultNotes[faultId] || "").trim();
+    if (note.length < 10) {
+      setBanner({
+        type: "error",
+        message: "A review note of at least 10 characters is required.",
+      });
+      return;
+    }
+    const res = await completeAdminSuspensionReview(faultId, action, note);
+    if (!res.success) {
+      setBanner({ type: "error", message: res.error || "Failed to complete the review." });
+      return;
+    }
+    setSuccessPrompt({
+      title: "Suspension Review Completed",
+      message: `Outcome recorded: ${action}. Apply any restriction/suspension with the existing user tools.`,
+    });
+    await reloadAccount360();
+  };
+
+  const handleClearFault360 = async (faultId: string) => {
+    const note = (faultNotes[faultId] || "").trim();
+    if (note.length < 10) {
+      setBanner({
+        type: "error",
+        message: "A clear note of at least 10 characters is required.",
+      });
+      return;
+    }
+    const res = await clearAdminFault(faultId, note);
+    if (!res.success) {
+      setBanner({ type: "error", message: res.error || "Failed to clear the fault." });
+      return;
+    }
+    setSuccessPrompt({
+      title: "Fault Cleared",
+      message: "The fault was cleared on appeal; history is retained.",
+    });
+    await reloadAccount360();
+  };
+
+  const handleReverseStrike360 = async () => {
+    if (!selected360User) return;
+    if (!confirmReverseStrike) {
+      setConfirmReverseStrike(true);
+      return;
+    }
+    setConfirmReverseStrike(false);
+    const res = await decrementCustomerCodStrike(selected360User.id);
+    if (!res.success) {
+      setBanner({ type: "error", message: res.error || "Failed to reverse the strike." });
+      return;
+    }
+    setSuccessPrompt({
+      title: "Strike Reversed",
+      message: "One COD strike was reversed for this customer.",
+    });
+    await reloadAccount360();
+  };
 
   const toggleStatus = async (id: string, currentStatus: "active" | "suspended") => {
     const nextStatus = currentStatus === "active" ? "suspended" : "active";
@@ -296,6 +462,47 @@ export default function UsersPage() {
         </View>
       </View>
 
+      {/* Suspension Reviews Queue */}
+      {suspensionReviews.length > 0 ? (
+        <View className="bg-rose-50 border border-rose-200 rounded-2xl p-4 mb-5">
+          <View className="flex-row items-center gap-2 mb-2">
+            <Ionicons name="shield-checkmark-outline" size={16} color="#DC2626" />
+            <Text className="text-sm font-bold text-rose-900">
+              Suspension reviews pending ({suspensionReviews.length})
+            </Text>
+          </View>
+          <Text className="text-[11px] text-rose-700 mb-3">
+            Major faults and repeated minor faults open a review here. Nothing auto-suspends — open the account to rule.
+          </Text>
+          <View className="gap-2">
+            {suspensionReviews.map((item) => (
+              <View
+                key={item.id}
+                className="bg-white border border-rose-100 rounded-xl px-3.5 py-2.5 flex-row items-center justify-between gap-3 flex-wrap"
+              >
+                <View className="flex-1 min-w-[220px]">
+                  <Text className="text-xs font-bold text-gray-900">
+                    {item.display_name || "User"} · {item.domain} · {item.severity}
+                  </Text>
+                  <Text className="text-[11px] text-gray-500" numberOfLines={2}>
+                    {item.ruling_summary}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    const target = users.find((u) => u.id === item.user_id);
+                    if (target) void openAccount360(target);
+                  }}
+                  className="px-3 py-2 bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer"
+                >
+                  <Text className="text-[11px] font-bold text-white">Review account</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
       {/* Search and Filters */}
       <View className="flex-col lg:flex-row justify-between items-start lg:items-center gap-3 mb-4">
         <View className="flex-row items-center gap-3 w-full lg:w-auto">
@@ -358,7 +565,7 @@ export default function UsersPage() {
           <Text className="w-[96px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
             Status
           </Text>
-          <Text className="w-[264px] xl:w-[310px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider text-right">
+          <Text className="w-[320px] xl:w-[380px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider text-right">
             Actions
           </Text>
         </View>
@@ -479,7 +686,19 @@ export default function UsersPage() {
                   </View>
 
                   {/* Actions — Single horizontal row on desktop */}
-                  <View className="w-full lg:w-[264px] xl:w-[310px] lg:shrink-0 flex-row flex-wrap xl:flex-nowrap items-center gap-1.5 lg:justify-end">
+                  <View className="w-full lg:w-[320px] xl:w-[380px] lg:shrink-0 flex-row flex-wrap xl:flex-nowrap items-center gap-1.5 lg:justify-end">
+                    <Pressable
+                      disabled={isProcessing}
+                      onPress={() => void openAccount360(user)}
+                      accessibilityLabel={`Open Account 360 for ${user.display_name}`}
+                      className="h-8 px-2.5 rounded-lg border border-orange-200 bg-orange-50 hover:bg-orange-100 items-center justify-center flex-row gap-1 cursor-pointer"
+                    >
+                      <Ionicons name="scan-outline" size={11} color="#EA5410" />
+                      <Text className="text-[11px] font-semibold text-[#EA5410]">
+                        Account 360
+                      </Text>
+                    </Pressable>
+
                     {hasStrikes && (
                       <Pressable
                         disabled={isProcessing}
@@ -561,6 +780,235 @@ export default function UsersPage() {
           </View>
         )}
       </View>
+
+      {/* Account 360 Modal */}
+      <Modal
+        visible={selected360User !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelected360User(null)}
+      >
+        <View className="flex-1 justify-end bg-black/55">
+          <View className="w-full max-w-3xl self-center bg-white rounded-t-3xl px-5 pt-5 max-h-[92%]">
+            <View className="flex-row justify-between items-start pb-3 border-b border-gray-100">
+              <View className="flex-1 min-w-0 mr-2">
+                <Text className="text-sm font-black text-gray-900">
+                  Account 360 — {selected360User?.display_name}
+                </Text>
+                <Text className="text-[11px] text-gray-500 mt-0.5">
+                  {selected360User?.email} · COD standing, fault ledger, and open Support cases in one view.
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setSelected360User(null)}
+                accessibilityLabel="Close Account 360"
+                className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
+              >
+                <Ionicons name="close" size={18} color="#4B5563" />
+              </Pressable>
+            </View>
+
+            {loading360 || !account360 ? (
+              <View className="py-14 items-center justify-center">
+                <ActivityIndicator size="small" color="#EA5410" />
+                <Text className="text-[11px] font-semibold text-gray-500 mt-2">Loading account...</Text>
+              </View>
+            ) : (
+              <ScrollView className="mt-4" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                <View className="gap-3 pb-6">
+                  <View className="bg-gray-50 border border-gray-200 rounded-2xl p-4 gap-1">
+                    <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Profile &amp; COD standing</Text>
+                    <Text className="text-xs text-gray-700">
+                      Status: {account360.profile?.account_status || "—"} · Phone: {account360.profile?.contact_phone || "—"}
+                    </Text>
+                    <Text className="text-xs text-gray-700">
+                      COD strikes: {account360.profile?.cod_strikes ?? 0} · Eligible:{" "}
+                      {account360.profile?.cod_eligible ? "yes" : "no"}
+                      {account360.profile?.cod_suspended_until
+                        ? ` · Paused until ${new Date(account360.profile.cod_suspended_until).toLocaleDateString()}`
+                        : ""}
+                    </Text>
+                    <Text className="text-xs text-gray-500">
+                      Platform roles: {account360.platform_roles.length > 0 ? account360.platform_roles.join(", ") : "customer"}
+                    </Text>
+                    {account360.store_memberships.length > 0 ? (
+                      <Text className="text-xs text-gray-500">
+                        Stores: {account360.store_memberships.map((m) => `${m.store_name || m.store_id} (${m.role})`).join(" · ")}
+                      </Text>
+                    ) : null}
+                    <Text className="text-xs text-gray-500">
+                      Faults: {account360.fault_counts.minor_90d} minor (90d) · {account360.fault_counts.major_total} major ·{" "}
+                      {account360.fault_counts.pending_review} review pending
+                    </Text>
+                    <Text className="text-xs text-gray-500">
+                      Report pattern: {account360.reporter_pattern.unfounded_90d} unfounded (90d) ·{" "}
+                      {account360.reporter_pattern.proven_false_90d} proven-false (90d) · {account360.reporter_pattern.resolved_total} resolved reports
+                    </Text>
+                    {(account360.profile?.cod_strikes ?? 0) > 0 ? (
+                      <Pressable
+                        onPress={() => void handleReverseStrike360()}
+                        className={`self-start mt-1 px-3 py-2 rounded-lg cursor-pointer ${
+                          confirmReverseStrike ? "bg-rose-600" : "bg-white border border-amber-300"
+                        }`}
+                      >
+                        <Text className={`text-[11px] font-bold ${confirmReverseStrike ? "text-white" : "text-amber-800"}`}>
+                          {confirmReverseStrike ? "Tap again to reverse 1 strike" : "Reverse one COD strike"}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  {account360.open_cases.length > 0 ? (
+                    <View className="bg-gray-50 border border-gray-200 rounded-2xl p-4 gap-2">
+                      <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Open Support cases</Text>
+                      {account360.open_cases.map((item, idx) => (
+                        <Text key={idx} className="text-[11px] text-gray-600">
+                          {String(item.case_type ?? "case")} · {String(item.status ?? "")} ·{" "}
+                          {item.created_at ? new Date(String(item.created_at)).toLocaleDateString() : ""}
+                        </Text>
+                      ))}
+                    </View>
+                  ) : null}
+
+                  <View className="bg-gray-50 border border-gray-200 rounded-2xl p-4 gap-3">
+                    <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Fault ledger</Text>
+                    {account360.faults.length === 0 ? (
+                      <Text className="text-[11px] text-gray-400">No faults recorded for this account.</Text>
+                    ) : (
+                      account360.faults.map((fault) => (
+                        <View key={fault.id} className="bg-white border border-gray-100 rounded-xl p-3 gap-1.5">
+                          <Text className="text-[11px] font-bold text-gray-800">
+                            {fault.domain} · {fault.severity}
+                            {fault.cleared_at ? " · cleared" : ""}
+                            {fault.review_status === "pending_review" ? " · REVIEW PENDING" : ""}
+                          </Text>
+                          <Text className="text-[11px] text-gray-600 leading-relaxed">{fault.ruling_summary}</Text>
+                          <Text className="text-[10px] text-gray-400">
+                            {new Date(fault.created_at).toLocaleString()}
+                            {fault.review_action ? ` · outcome: ${fault.review_action}` : ""}
+                          </Text>
+                          {!fault.cleared_at ? (
+                            <View className="gap-1.5 mt-1">
+                              {fault.review_status === "pending_review" ? (
+                                <View className="flex-row flex-wrap gap-1.5">
+                                  {(["warned", "restricted", "suspended", "no_action"] as const).map((action) => {
+                                    const selected = (faultActions[fault.id] || "warned") === action;
+                                    return (
+                                      <Pressable
+                                        key={action}
+                                        onPress={() => setFaultActions((prev) => ({ ...prev, [fault.id]: action }))}
+                                        className={`px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                                          selected
+                                            ? "bg-[#EA5410] border-[#EA5410]"
+                                            : "bg-white border-gray-200 hover:bg-gray-50"
+                                        }`}
+                                      >
+                                        <Text className={`text-[11px] font-bold ${selected ? "text-white" : "text-gray-700"}`}>
+                                          {action === "no_action" ? "No action" : action}
+                                        </Text>
+                                      </Pressable>
+                                    );
+                                  })}
+                                </View>
+                              ) : null}
+                              <TextInput
+                                value={faultNotes[fault.id] || ""}
+                                onChangeText={(value) =>
+                                  setFaultNotes((prev) => ({ ...prev, [fault.id]: value }))
+                                }
+                                placeholder="Note (required, at least 10 characters)..."
+                                placeholderTextColor="#9CA3AF"
+                                className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs text-gray-800 outline-none"
+                              />
+                              <View className="flex-row flex-wrap gap-2">
+                                {fault.review_status === "pending_review" ? (
+                                  <Pressable
+                                    onPress={() => void handleCompleteReview360(fault.id)}
+                                    className="px-3 py-2 bg-[#EA5410] hover:bg-[#D04508] rounded-lg cursor-pointer"
+                                  >
+                                    <Text className="text-[11px] font-bold text-white">Complete review</Text>
+                                  </Pressable>
+                                ) : null}
+                                <Pressable
+                                  onPress={() => void handleClearFault360(fault.id)}
+                                  className="px-3 py-2 bg-white border border-gray-300 hover:bg-gray-50 rounded-lg cursor-pointer"
+                                >
+                                  <Text className="text-[11px] font-bold text-gray-700">Clear fault</Text>
+                                </Pressable>
+                              </View>
+                            </View>
+                          ) : null}
+                        </View>
+                      ))
+                    )}
+                  </View>
+
+                  <View className="bg-gray-50 border border-gray-200 rounded-2xl p-4 gap-2.5">
+                    <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Record a fault</Text>
+                    <View className="flex-row flex-wrap gap-1.5">
+                      {FAULT_DOMAIN_OPTIONS.map((domain) => {
+                        const selected = faultDomain === domain;
+                        return (
+                          <Pressable
+                            key={domain}
+                            onPress={() => setFaultDomain(domain)}
+                            className={`px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                              selected ? "bg-[#EA5410] border-[#EA5410]" : "bg-white border-gray-200 hover:bg-gray-50"
+                            }`}
+                          >
+                            <Text className={`text-[11px] font-bold ${selected ? "text-white" : "text-gray-700"}`}>
+                              {domain}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    <View className="flex-row gap-1.5">
+                      {(["minor", "major"] as const).map((severity) => {
+                        const selected = faultSeverity === severity;
+                        return (
+                          <Pressable
+                            key={severity}
+                            onPress={() => setFaultSeverity(severity)}
+                            className={`px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                              selected ? "bg-[#EA5410] border-[#EA5410]" : "bg-white border-gray-200 hover:bg-gray-50"
+                            }`}
+                          >
+                            <Text className={`text-[11px] font-bold ${selected ? "text-white" : "text-gray-700"}`}>
+                              {severity}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    <TextInput
+                      value={faultSummary}
+                      onChangeText={setFaultSummary}
+                      placeholder="Fault summary / ruling basis (at least 10 characters)..."
+                      placeholderTextColor="#9CA3AF"
+                      multiline
+                      numberOfLines={3}
+                      className="w-full bg-white border border-gray-200 rounded-xl p-3 text-xs text-gray-800 min-h-[72px] outline-none"
+                      textAlignVertical="top"
+                    />
+                    <Pressable
+                      disabled={faultBusy}
+                      onPress={() => void handleRecordFault360()}
+                      className={`self-start px-3.5 py-2 rounded-lg ${
+                        faultBusy ? "bg-gray-300" : "bg-[#EA5410] hover:bg-[#D04508] cursor-pointer"
+                      }`}
+                    >
+                      <Text className="text-[11px] font-bold text-white">
+                        {faultBusy ? "Recording..." : "Record fault"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
 
       <AdminConfirmModal
         visible={Boolean(confirmAction)}

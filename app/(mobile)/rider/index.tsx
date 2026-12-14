@@ -46,6 +46,17 @@ import {
   uploadProofOfDeliveryPhoto,
 } from "../../../services/orders";
 import { sendRiderHeartbeat } from "../../../services/rider-availability";
+import {
+  fetchMyNoShowCompensations,
+  recordNoShowReturn,
+  recordPayoutCheckin,
+  riderReportNonpayment,
+  uploadNoShowReturnPhoto,
+  computePhotoSha256,
+  type NoShowCompensation,
+} from "../../../services/no-show-compensations";
+import { createSupportCase } from "../../../services/support-cases";
+import { NO_SHOW_COMPENSATION_STATUS_LABELS } from "../../../lib/no-show-compensation-policy";
 import type { OrderStatus } from "../../../types/order";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
@@ -78,6 +89,14 @@ const NO_SHOW_REASONS = [
   { key: "customer_refused", label: "Customer refused delivery" },
 ] as const;
 type NoShowReasonKey = (typeof NO_SHOW_REASONS)[number]["key"];
+
+const STORE_SUPPORT_REASONS = [
+  "Order not ready",
+  "Store refused handoff",
+  "Wrong order at pickup",
+  "Store closed",
+  "Other store issue",
+] as const;
 
 function calculateDistanceMeters(
   lat1: number,
@@ -285,6 +304,20 @@ export default function MobileRiderMode() {
   const [noShowReason, setNoShowReason] = useState<NoShowReasonKey>("no_response");
   const [podImageUri, setPodImageUri] = useState<string | null>(null);
   const [uploadingPod, setUploadingPod] = useState(false);
+  // No-show returns & trip fees (Earnings tab)
+  const [noShowComps, setNoShowComps] = useState<NoShowCompensation[]>([]);
+  const [loadingNoShowComps, setLoadingNoShowComps] = useState(false);
+  const [actingCompId, setActingCompId] = useState<string | null>(null);
+  const [returnPhotoUriByComp, setReturnPhotoUriByComp] = useState<Record<string, string>>({});
+  // Support report modal (store issue / fee non-payment)
+  const [supportModal, setSupportModal] = useState<
+    | { kind: "store"; job: RiderJob }
+    | { kind: "nonpayment"; comp: NoShowCompensation }
+    | null
+  >(null);
+  const [supportReason, setSupportReason] = useState<string>("");
+  const [supportDetails, setSupportDetails] = useState<string>("");
+  const [submittingSupport, setSubmittingSupport] = useState(false);
   const [gpsBeaconEnabled, setGpsBeaconEnabled] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -490,9 +523,24 @@ export default function MobileRiderMode() {
     return () => clearInterval(interval);
   }, [identity?.id, isOnline, riderGps?.latitude, riderGps?.longitude]);
 
+  const loadNoShowComps = useCallback(async () => {
+    setLoadingNoShowComps(true);
+    try {
+      setNoShowComps(await fetchMyNoShowCompensations());
+    } finally {
+      setLoadingNoShowComps(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === "earnings") {
+      void loadNoShowComps();
+    }
+  }, [activeTab, loadNoShowComps]);
+
   const onRefresh = async () => {
     setRefreshing(true);
-    await Promise.all([loadRiderJobs(), loadRiderRatings()]);
+    await Promise.all([loadRiderJobs(), loadRiderRatings(), loadNoShowComps()]);
     setRefreshing(false);
   };
 
@@ -757,6 +805,141 @@ export default function MobileRiderMode() {
       } catch {
         showError("Photo Unavailable", "Camera and gallery are unavailable. Verify the PIN to finish.");
       }
+    }
+  };
+
+  const getCurrentGpsOrError = async (): Promise<{
+    latitude: number;
+    longitude: number;
+  } | null> => {
+    try {
+      const { status: locPerm } = await Location.requestForegroundPermissionsAsync();
+      if (locPerm !== "granted") {
+        showError("Location Required", "Turn on location. The system must verify your location at the store.");
+        return null;
+      }
+      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
+    } catch {
+      showError("Location Required", "The system cannot verify your location. Try again.");
+      return null;
+    }
+  };
+
+  // In-app camera only for return evidence (no gallery picks — anti-fraud).
+  const handleCaptureReturnPhoto = async (compId: string) => {
+    try {
+      const { status: camStatus } = await ImagePicker.requestCameraPermissionsAsync();
+      if (camStatus !== "granted") {
+        showError(
+          "Camera Required",
+          "Use the in-app camera. The system does not accept gallery photos.",
+        );
+        return;
+      }
+      const res = await ImagePicker.launchCameraAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.7,
+      });
+      if (!res.canceled && res.assets && res.assets[0]) {
+        setReturnPhotoUriByComp((prev) => ({ ...prev, [compId]: res.assets[0].uri }));
+      }
+    } catch {
+      showError("Photo Unavailable", "The camera is not available now. Try again at the store.");
+    }
+  };
+
+  const handleRecordReturn = async (comp: NoShowCompensation) => {
+    const photoUri = returnPhotoUriByComp[comp.id];
+    if (!photoUri) {
+      showError("Sealed-Bag Photo Required", "Take the sealed-bag photo first. Then record the return at the store.");
+      return;
+    }
+    if (actingCompId) return;
+    setActingCompId(comp.id);
+    try {
+      const coords = await getCurrentGpsOrError();
+      if (!coords) return;
+      const photoUrl = await uploadNoShowReturnPhoto(comp.id, photoUri);
+      const photoSha256 = (await computePhotoSha256(photoUri)) ?? undefined;
+      await recordNoShowReturn(comp.id, coords, photoUrl, photoSha256);
+      showSuccess("Return Recorded", "The store now confirms the trip fee. Wait for the store confirmation.");
+      await loadNoShowComps();
+    } catch (err: unknown) {
+      showError("Return Failed", err instanceof Error ? err.message : "The system cannot record the return.");
+    } finally {
+      setActingCompId(null);
+    }
+  };
+
+  const handlePayoutCheckin = async (comp: NoShowCompensation) => {
+    if (actingCompId) return;
+    setActingCompId(comp.id);
+    try {
+      const coords = await getCurrentGpsOrError();
+      if (!coords) return;
+      await recordPayoutCheckin(comp.id, coords);
+      showSuccess("Checked In", "The system verifies your location at the store. Ask the store for the cash. The store then taps Paid.");
+      await loadNoShowComps();
+    } catch (err: unknown) {
+      showError("Check-In Failed", err instanceof Error ? err.message : "The system cannot record the check-in.");
+    } finally {
+      setActingCompId(null);
+    }
+  };
+
+  const closeSupportModal = () => {
+    setSupportModal(null);
+    setSupportReason("");
+    setSupportDetails("");
+  };
+
+  const handleSubmitSupportModal = async () => {
+    if (!supportModal || submittingSupport) return;
+    const details = supportDetails.trim();
+    if (details.length < 10) {
+      showError("Details Required", "Write a description. Use a minimum of 10 characters.");
+      return;
+    }
+    setSubmittingSupport(true);
+    try {
+      if (supportModal.kind === "store") {
+        const job = supportModal.job;
+        if (!job.rawOrderId) {
+          showError("Order Required", "Open this report from the active order.");
+          return;
+        }
+        if (!supportReason) {
+          showError("Category Required", "Select a store problem category.");
+          return;
+        }
+        await createSupportCase(
+          {
+            caseType: "store_conduct",
+            orderId: job.rawOrderId,
+            storeId: job.rawOrder?.storeId ?? null,
+            againstUserId: null,
+            reasonCategory: supportReason,
+            details,
+          },
+          "rider",
+        );
+        showSuccess("Report Sent", "The Support Team reviews this report and the order information.");
+      } else {
+        await riderReportNonpayment(supportModal.comp.id, details);
+        showSuccess("Report Sent", "The Support Team reviews the non-payment report and the two accounts.");
+        await loadNoShowComps();
+      }
+      closeSupportModal();
+    } catch (err: unknown) {
+      showError(
+        "Report Failed",
+        err instanceof Error ? err.message : "The system cannot send the report to Support.",
+      );
+    } finally {
+      setSubmittingSupport(false);
     }
   };
 
@@ -1029,7 +1212,15 @@ export default function MobileRiderMode() {
           setWaitRemainingSeconds(0);
           setNoShowReason("no_response");
           setLatestCustomerMessage(null);
-          showSuccess("No-Show Logged", "Order cancelled and customer no-show recorded.");
+          showSuccess(
+            "No-Show Logged",
+            "The system cancelled the order. The system recorded the customer no-show. Return the food to the store. The trip fee then starts.",
+            "Return to Store",
+            () => {
+              setActiveTab("earnings");
+              void loadNoShowComps();
+            },
+          );
           await loadRiderJobs();
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : "Could not log customer no-show.";
@@ -1187,6 +1378,18 @@ export default function MobileRiderMode() {
           >
             <Ionicons name="close-circle-outline" size={15} color="#DC2626" />
             <Text className="text-xs font-bold text-red-700">Release Order</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              setSupportReason("");
+              setSupportDetails("");
+              setSupportModal({ kind: "store", job: activeJob });
+            }}
+            className="w-full py-2.5 bg-white active:bg-gray-50 rounded-xl items-center flex-row justify-center gap-1.5 border border-gray-200 cursor-pointer"
+          >
+            <Ionicons name="flag-outline" size={15} color="#374151" />
+            <Text className="text-xs font-bold text-gray-700">Report store issue to Support</Text>
           </Pressable>
         </>
       );
@@ -2041,6 +2244,134 @@ export default function MobileRiderMode() {
             </Pressable>
           </View>
 
+          {/* No-Show Returns & Trip Fees */}
+          <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-5">
+            <View className="pb-3 border-b border-gray-100 mb-3">
+              <Text className="text-sm font-bold text-gray-900">No-show returns &amp; trip fees</Text>
+              <Text className="text-[11px] text-gray-500 mt-0.5">
+                The store pays the trip fee after a verified customer no-show. Return the food to the store. Collect the fee at the store.
+              </Text>
+            </View>
+
+            {loadingNoShowComps && noShowComps.length === 0 ? (
+              <View className="py-6 items-center">
+                <ActivityIndicator size="small" color="#EA5410" />
+                <Text className="text-[11px] text-gray-500 mt-2">Loading trip fees...</Text>
+              </View>
+            ) : noShowComps.length === 0 ? (
+              <Text className="text-xs text-gray-500 py-2">
+                No returned orders yet. After you record a verified no-show, return the food here. The trip fee then starts.
+              </Text>
+            ) : (
+              <View className="gap-3">
+                {noShowComps.map((comp) => {
+                  const historyOrder = riderOrderHistory.find((h) => h.order.id === comp.orderId)?.order;
+                  const orderLabel = historyOrder?.orderNumber || `#${comp.orderId.slice(0, 8)}`;
+                  const returnPhotoUri = returnPhotoUriByComp[comp.id] || comp.returnPhotoUrl;
+                  const expiryDays = comp.expiresAt
+                    ? Math.ceil((new Date(comp.expiresAt).getTime() - Date.now()) / 86400000)
+                    : null;
+                  return (
+                    <View key={comp.id} className="p-3 bg-gray-50 border border-gray-200 rounded-xl gap-2">
+                      <View className="flex-row items-center justify-between gap-2">
+                        <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                          {orderLabel} · ₱{(comp.amountCentavos / 100).toFixed(2)}
+                        </Text>
+                        <View className="px-2 py-0.5 rounded-full bg-orange-100 border border-orange-200">
+                          <Text className="text-[10px] font-bold text-orange-800">
+                            {NO_SHOW_COMPENSATION_STATUS_LABELS[comp.status]}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {comp.status === "payable" && expiryDays !== null ? (
+                        <Text className={`text-[11px] font-semibold ${expiryDays <= 7 ? "text-red-600" : "text-gray-500"}`}>
+                          {expiryDays <= 0
+                            ? "Claim expires today."
+                            : `Collect the fee within ${expiryDays} ${expiryDays === 1 ? "day" : "days"}. The claim then expires.`}
+                        </Text>
+                      ) : null}
+
+                      {comp.status === "pending_merchant_confirmation" ? (
+                        <Text className="text-[11px] text-gray-500">
+                          Return recorded. Wait for the store confirmation. If the store does not confirm in time, the system confirms the fee automatically.
+                        </Text>
+                      ) : null}
+
+                      {comp.status === "disputed" ? (
+                        <Text className="text-[11px] text-gray-500">
+                          The Support Team reviews this fee now. You must wait for the decision.
+                        </Text>
+                      ) : null}
+
+                      {returnPhotoUri ? (
+                        <Image
+                          source={{ uri: returnPhotoUri }}
+                          style={{ width: "100%", height: 110, borderRadius: 10 }}
+                          resizeMode="cover"
+                        />
+                      ) : null}
+
+                      {comp.status === "pending_return" ? (
+                        <View className="flex-row gap-2">
+                          <Pressable
+                            onPress={() => void handleCaptureReturnPhoto(comp.id)}
+                            className="flex-1 py-2.5 bg-white border border-gray-300 active:bg-gray-100 rounded-xl flex-row items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Ionicons name="camera-outline" size={14} color="#374151" />
+                            <Text className="text-[11px] font-bold text-gray-700">
+                              {returnPhotoUriByComp[comp.id] ? "Retake photo" : "Sealed-bag photo"}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            disabled={actingCompId === comp.id}
+                            onPress={() => void handleRecordReturn(comp)}
+                            className={`flex-1 py-2.5 rounded-xl flex-row items-center justify-center gap-1.5 ${
+                              actingCompId === comp.id ? "bg-gray-300" : "bg-[#EA5410] active:bg-[#D04508] cursor-pointer"
+                            }`}
+                          >
+                            <Ionicons name="storefront-outline" size={14} color="#FFFFFF" />
+                            <Text className="text-[11px] font-bold text-white">
+                              {actingCompId === comp.id ? "Recording..." : "Record return at store"}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : null}
+
+                      {comp.status === "payable" ? (
+                        <View className="gap-2">
+                          <Pressable
+                            disabled={actingCompId === comp.id}
+                            onPress={() => void handlePayoutCheckin(comp)}
+                            className={`w-full py-2.5 rounded-xl flex-row items-center justify-center gap-1.5 ${
+                              actingCompId === comp.id ? "bg-gray-300" : "bg-emerald-600 active:bg-emerald-700 cursor-pointer"
+                            }`}
+                          >
+                            <Ionicons name="location-outline" size={14} color="#FFFFFF" />
+                            <Text className="text-[11px] font-bold text-white">
+                              {actingCompId === comp.id ? "Checking in..." : "Check in at store to collect"}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => {
+                              setSupportReason("");
+                              setSupportDetails("");
+                              setSupportModal({ kind: "nonpayment", comp });
+                            }}
+                            className="w-full py-2 bg-white border border-gray-200 active:bg-gray-50 rounded-xl flex-row items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Ionicons name="flag-outline" size={13} color="#374151" />
+                            <Text className="text-[11px] font-bold text-gray-700">Store does not pay? Send a report to Support</Text>
+                          </Pressable>
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+
           {/* Shift History & Take-Home Pay (Anchored Dropdown + Fixed Scrollable Container) */}
           <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-5">
             <View className="flex-row items-center justify-between gap-2 pb-3 border-b border-gray-100 mb-3">
@@ -2749,6 +3080,104 @@ export default function MobileRiderMode() {
                 className="w-full py-3 bg-gray-100 active:bg-gray-200 rounded-xl items-center cursor-pointer"
               >
                 <Text className="text-gray-800 font-bold text-xs">Close</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* SUPPORT REPORT MODAL (store issue / fee non-payment) */}
+      <Modal
+        visible={supportModal !== null}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={closeSupportModal}
+      >
+        <View className="flex-1 justify-end bg-black/55">
+          <View
+            className="w-full max-w-xl self-center bg-white rounded-t-3xl px-5 pt-5 max-h-[88%]"
+            style={{ paddingBottom: insets.bottom > 0 ? insets.bottom + 8 : 16 }}
+          >
+            <View className="flex-row justify-between items-center pb-3 border-b border-gray-100">
+              <View>
+                <Text className="text-sm font-black text-gray-900">
+                  {supportModal?.kind === "store" ? "Report store issue to Support" : "Report non-payment to Support"}
+                </Text>
+                <Text className="text-[11px] text-gray-500 mt-0.5">
+                  The Support Team reviews the two accounts. The Support Team then makes a decision.
+                </Text>
+              </View>
+              <Pressable
+                onPress={closeSupportModal}
+                className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
+              >
+                <Ionicons name="close" size={18} color="#4B5563" />
+              </Pressable>
+            </View>
+
+            <ScrollView className="mt-4" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {supportModal?.kind === "store" ? (
+                <View className="mb-4">
+                  <Text className="text-xs font-bold text-gray-800 mb-1.5">What happened at the store?</Text>
+                  <View className="flex-row flex-wrap gap-1.5">
+                    {STORE_SUPPORT_REASONS.map((reason) => {
+                      const selected = supportReason === reason;
+                      return (
+                        <Pressable
+                          key={reason}
+                          onPress={() => setSupportReason(reason)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          className={`px-2.5 py-1.5 rounded-lg border ${
+                            selected
+                              ? "bg-orange-50 border-orange-300 cursor-pointer"
+                              : "bg-white border-gray-200 active:bg-gray-50 cursor-pointer"
+                          }`}
+                        >
+                          <Text className={`text-[11px] font-semibold ${selected ? "text-[#EA5410]" : "text-gray-700"}`}>
+                            {reason}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+
+              <Text className="text-xs font-bold text-gray-800 mb-1.5">Details for the Support Team</Text>
+              <TextInput
+                value={supportDetails}
+                onChangeText={setSupportDetails}
+                placeholder="Describe the event. Use a minimum of 10 characters."
+                placeholderTextColor="#9CA3AF"
+                multiline
+                numberOfLines={4}
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-800 min-h-[96px]"
+                textAlignVertical="top"
+              />
+              <Text className="text-[10px] text-gray-400 mt-1">
+                {supportDetails.trim().length}/1000 characters · Your report is private. The other side sees only the decision for that side.
+              </Text>
+            </ScrollView>
+
+            <View className="pt-3 border-t border-gray-100 flex-row gap-2">
+              <Pressable
+                onPress={closeSupportModal}
+                className="flex-1 py-3 bg-gray-100 active:bg-gray-200 rounded-xl items-center cursor-pointer"
+              >
+                <Text className="text-gray-800 font-bold text-xs">Cancel</Text>
+              </Pressable>
+              <Pressable
+                disabled={submittingSupport}
+                onPress={() => void handleSubmitSupportModal()}
+                className={`flex-1 py-3 rounded-xl items-center flex-row justify-center gap-1.5 ${
+                  submittingSupport ? "bg-gray-300" : "bg-[#EA5410] active:bg-[#D04508] cursor-pointer"
+                }`}
+              >
+                <Ionicons name="send-outline" size={14} color="#FFFFFF" />
+                <Text className="text-xs font-bold text-white">
+                  {submittingSupport ? "Sending..." : "Send to Support"}
+                </Text>
               </Pressable>
             </View>
           </View>

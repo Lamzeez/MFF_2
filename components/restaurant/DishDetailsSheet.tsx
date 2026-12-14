@@ -113,12 +113,14 @@ export function DishDetailsSheet({
         </Animated.View>
 
         <Animated.View
-          className="w-full max-w-xl self-center bg-white rounded-t-3xl overflow-hidden shadow-2xl"
-          style={{
-            maxHeight: "92%",
-            opacity: sheetOpacity,
-            transform: [{ translateY: sheetTranslateY }],
-          }}
+          style={[
+            styles.sheet,
+            {
+              maxHeight: "92%",
+              opacity: sheetOpacity,
+              transform: [{ translateY: sheetTranslateY }],
+            },
+          ]}
         >
           {activeDish ? (
             <>
@@ -335,3 +337,23 @@ export function DishDetailsSheet({
     </Modal>
   );
 }
+
+// NativeWind className is not applied to Animated.View, so the sheet
+// container's appearance must live in a StyleSheet (same pattern as
+// BottomSheetModal). Children keep their className styles.
+const styles = StyleSheet.create({
+  sheet: {
+    width: "100%",
+    maxWidth: 576,
+    alignSelf: "center",
+    backgroundColor: "#ffffff",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 16,
+    elevation: 24,
+  },
+});

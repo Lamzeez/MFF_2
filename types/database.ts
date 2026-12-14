@@ -15,6 +15,99 @@ export type Database = {
   }
   public: {
     Tables: {
+      account_faults: {
+        Row: {
+          clear_note: string | null
+          cleared_at: string | null
+          cleared_by: string | null
+          created_at: string
+          decided_at: string
+          decided_by: string
+          domain: string
+          id: string
+          linked_id: string | null
+          linked_type: string | null
+          review_action: string | null
+          review_note: string | null
+          review_status: string
+          reviewed_at: string | null
+          reviewed_by: string | null
+          ruling_summary: string
+          severity: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          clear_note?: string | null
+          cleared_at?: string | null
+          cleared_by?: string | null
+          created_at?: string
+          decided_at?: string
+          decided_by: string
+          domain: string
+          id?: string
+          linked_id?: string | null
+          linked_type?: string | null
+          review_action?: string | null
+          review_note?: string | null
+          review_status?: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          ruling_summary: string
+          severity: string
+          user_id: string
+        }
+        Update: {
+          clear_note?: string | null
+          cleared_at?: string | null
+          cleared_by?: string | null
+          created_at?: string
+          decided_at?: string
+          decided_by?: string
+          domain?: string
+          id?: string
+          linked_id?: string | null
+          linked_type?: string | null
+          review_action?: string | null
+          review_note?: string | null
+          review_status?: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          ruling_summary?: string
+          severity?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "account_faults_cleared_by_fkey"
+            columns: ["cleared_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "account_faults_decided_by_fkey"
+            columns: ["decided_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "account_faults_reviewed_by_fkey"
+            columns: ["reviewed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "account_faults_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       cod_reinstatement_requests: {
         Row: {
           admin_note: string | null
@@ -939,6 +1032,187 @@ export type Database = {
           },
         ]
       }
+      rider_no_show_compensations: {
+        Row: {
+          admin_decision: string | null
+          amount_centavos: number
+          created_at: string
+          customer_id: string
+          decided_at: string | null
+          decided_by: string | null
+          decision_note: string | null
+          disposition_action: string | null
+          disposition_source: string | null
+          dispute_details: string | null
+          dispute_reason: string | null
+          disputed_at: string | null
+          disputed_by: string | null
+          expires_at: string | null
+          expiry_warned_at: string | null
+          food_total_centavos: number
+          id: string
+          merchant_confirmed_at: string | null
+          merchant_confirmed_by: string | null
+          order_id: string
+          paid_confirmed_by: string | null
+          payable_created_at: string | null
+          payout_checkin_at: string | null
+          payout_lat: number | null
+          payout_lng: number | null
+          reporter_finding: string | null
+          return_checkin_at: string | null
+          return_lat: number | null
+          return_lng: number | null
+          return_photo_sha256: string | null
+          return_photo_url: string | null
+          rider_id: string
+          rider_paid_at: string | null
+          settlement_method: string | null
+          status: string
+          store_id: string
+          store_policy_snapshot: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          admin_decision?: string | null
+          amount_centavos: number
+          created_at?: string
+          customer_id: string
+          decided_at?: string | null
+          decided_by?: string | null
+          decision_note?: string | null
+          disposition_action?: string | null
+          disposition_source?: string | null
+          dispute_details?: string | null
+          dispute_reason?: string | null
+          disputed_at?: string | null
+          disputed_by?: string | null
+          expires_at?: string | null
+          expiry_warned_at?: string | null
+          food_total_centavos: number
+          id?: string
+          merchant_confirmed_at?: string | null
+          merchant_confirmed_by?: string | null
+          order_id: string
+          paid_confirmed_by?: string | null
+          payable_created_at?: string | null
+          payout_checkin_at?: string | null
+          payout_lat?: number | null
+          payout_lng?: number | null
+          reporter_finding?: string | null
+          return_checkin_at?: string | null
+          return_lat?: number | null
+          return_lng?: number | null
+          return_photo_sha256?: string | null
+          return_photo_url?: string | null
+          rider_id: string
+          rider_paid_at?: string | null
+          settlement_method?: string | null
+          status?: string
+          store_id: string
+          store_policy_snapshot?: string | null
+          updated_at?: string
+        }
+        Update: {
+          admin_decision?: string | null
+          amount_centavos?: number
+          created_at?: string
+          customer_id?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          decision_note?: string | null
+          disposition_action?: string | null
+          disposition_source?: string | null
+          dispute_details?: string | null
+          dispute_reason?: string | null
+          disputed_at?: string | null
+          disputed_by?: string | null
+          expires_at?: string | null
+          expiry_warned_at?: string | null
+          food_total_centavos?: number
+          id?: string
+          merchant_confirmed_at?: string | null
+          merchant_confirmed_by?: string | null
+          order_id?: string
+          paid_confirmed_by?: string | null
+          payable_created_at?: string | null
+          payout_checkin_at?: string | null
+          payout_lat?: number | null
+          payout_lng?: number | null
+          reporter_finding?: string | null
+          return_checkin_at?: string | null
+          return_lat?: number | null
+          return_lng?: number | null
+          return_photo_sha256?: string | null
+          return_photo_url?: string | null
+          rider_id?: string
+          rider_paid_at?: string | null
+          settlement_method?: string | null
+          status?: string
+          store_id?: string
+          store_policy_snapshot?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rider_no_show_compensations_customer_id_fkey"
+            columns: ["customer_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rider_no_show_compensations_decided_by_fkey"
+            columns: ["decided_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rider_no_show_compensations_disputed_by_fkey"
+            columns: ["disputed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rider_no_show_compensations_merchant_confirmed_by_fkey"
+            columns: ["merchant_confirmed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rider_no_show_compensations_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: true
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rider_no_show_compensations_paid_confirmed_by_fkey"
+            columns: ["paid_confirmed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rider_no_show_compensations_rider_id_fkey"
+            columns: ["rider_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rider_no_show_compensations_store_id_fkey"
+            columns: ["store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       rider_remittance_reports: {
         Row: {
           admin_action: string | null
@@ -1247,6 +1521,7 @@ export type Database = {
           location: unknown
           logo_url: string | null
           name: string
+          no_show_food_policy: string
           operating_hours: string
           public_phone: string | null
           reservations_enabled: boolean
@@ -1283,6 +1558,7 @@ export type Database = {
           location?: unknown
           logo_url?: string | null
           name: string
+          no_show_food_policy?: string
           operating_hours?: string
           public_phone?: string | null
           reservations_enabled?: boolean
@@ -1318,6 +1594,7 @@ export type Database = {
           location?: unknown
           logo_url?: string | null
           name?: string
+          no_show_food_policy?: string
           operating_hours?: string
           public_phone?: string | null
           reservations_enabled?: boolean
@@ -1335,6 +1612,113 @@ export type Database = {
           vouchers_enabled?: boolean
         }
         Relationships: []
+      }
+      support_dispute_cases: {
+        Row: {
+          against_user_id: string | null
+          case_type: string
+          compensation_id: string | null
+          created_at: string
+          details: string
+          evidence_url: string | null
+          id: string
+          opened_by: string
+          order_id: string | null
+          reason_category: string
+          reported_finding: string | null
+          reporter_finding: string | null
+          resolution_summary: string | null
+          resolved_at: string | null
+          resolved_by: string | null
+          status: string
+          store_id: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          against_user_id?: string | null
+          case_type: string
+          compensation_id?: string | null
+          created_at?: string
+          details: string
+          evidence_url?: string | null
+          id?: string
+          opened_by: string
+          order_id?: string | null
+          reason_category: string
+          reported_finding?: string | null
+          reporter_finding?: string | null
+          resolution_summary?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          store_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          against_user_id?: string | null
+          case_type?: string
+          compensation_id?: string | null
+          created_at?: string
+          details?: string
+          evidence_url?: string | null
+          id?: string
+          opened_by?: string
+          order_id?: string | null
+          reason_category?: string
+          reported_finding?: string | null
+          reporter_finding?: string | null
+          resolution_summary?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          store_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "support_dispute_cases_against_user_id_fkey"
+            columns: ["against_user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "support_dispute_cases_compensation_id_fkey"
+            columns: ["compensation_id"]
+            isOneToOne: false
+            referencedRelation: "rider_no_show_compensations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "support_dispute_cases_opened_by_fkey"
+            columns: ["opened_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "support_dispute_cases_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "support_dispute_cases_resolved_by_fkey"
+            columns: ["resolved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "support_dispute_cases_store_id_fkey"
+            columns: ["store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       table_reservations: {
         Row: {
@@ -1607,6 +1991,14 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      admin_clear_fault: {
+        Args: { p_fault_id: string; p_note: string }
+        Returns: Json
+      }
+      admin_complete_suspension_review: {
+        Args: { p_action: string; p_fault_id: string; p_note: string }
+        Returns: Json
+      }
       admin_create_store: {
         Args: {
           owner_user: string
@@ -1616,13 +2008,35 @@ export type Database = {
         }
         Returns: string
       }
+      admin_decrement_cod_strike: {
+        Args: { p_customer_id: string }
+        Returns: Json
+      }
       admin_delete_user: { Args: { target_user: string }; Returns: Json }
+      admin_get_account360: { Args: { p_user_id: string }; Returns: Json }
       admin_get_discovery_channels: {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
       admin_get_monthly_gmv: { Args: Record<PropertyKey, never>; Returns: Json }
+      admin_get_no_show_review_queue: {
+        Args: { p_limit?: number }
+        Returns: Json
+      }
       admin_get_platform_metrics: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      admin_get_support_case_detail: {
+        Args: { p_case_id: string }
+        Returns: Json
+      }
+      admin_get_support_counts: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      admin_get_support_queue: { Args: { p_limit?: number }; Returns: Json }
+      admin_get_suspension_review_queue: {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
@@ -1725,6 +2139,17 @@ export type Database = {
           role: string
         }[]
       }
+      admin_record_fault: {
+        Args: {
+          p_domain: string
+          p_linked_id: string
+          p_linked_type: string
+          p_severity: string
+          p_summary: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
       admin_request_rider_revision: {
         Args: { p_note: string; target_user: string }
         Returns: undefined
@@ -1739,6 +2164,18 @@ export type Database = {
       }
       admin_resolve_cod_reinstatement_request: {
         Args: { p_approve: boolean; p_note?: string; p_request_id: string }
+        Returns: Json
+      }
+      admin_resolve_no_show_dispute: {
+        Args: {
+          p_comp_id: string
+          p_decision: string
+          p_fault_severity?: string
+          p_note?: string
+          p_reporter_fault_severity?: string
+          p_reporter_finding?: string
+          p_reverse_strike?: boolean
+        }
         Returns: Json
       }
       admin_resolve_remittance_report: {
@@ -1765,6 +2202,18 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      admin_resolve_support_case: {
+        Args: {
+          p_case_id: string
+          p_note?: string
+          p_reported_fault_severity?: string
+          p_reported_finding: string
+          p_reporter_fault_severity?: string
+          p_reporter_finding: string
+          p_reverse_strike?: boolean
+        }
+        Returns: Json
       }
       admin_review_rider_application: {
         Args: { decision: string; target_user: string }
@@ -1919,6 +2368,27 @@ export type Database = {
         }
         Returns: Json
       }
+      create_customer_no_show_dispute: {
+        Args: { p_details: string; p_order_id: string; p_reason: string }
+        Returns: Json
+      }
+      create_no_show_compensation: {
+        Args: { p_order_id: string }
+        Returns: Json
+      }
+      create_support_case: {
+        Args: {
+          p_against_user_id?: string
+          p_case_type: string
+          p_details?: string
+          p_evidence_url?: string
+          p_order_id: string
+          p_reason_category?: string
+          p_store_id?: string
+        }
+        Returns: Json
+      }
+      evaluate_payables: { Args: Record<PropertyKey, never>; Returns: Json }
       expire_stale_orders_and_reservations: {
         Args: Record<PropertyKey, never>
         Returns: Json
@@ -1986,6 +2456,14 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      merchant_confirm_no_show_return: {
+        Args: { p_action: string; p_comp_id: string }
+        Returns: Json
+      }
+      merchant_dispute_no_show_return: {
+        Args: { p_comp_id: string; p_details: string; p_reason: string }
+        Returns: Json
+      }
       merchant_get_own_store_application: {
         Args: { p_store_id?: string }
         Returns: Json
@@ -1994,6 +2472,7 @@ export type Database = {
         Args: { p_store_id: string }
         Returns: Json
       }
+      merchant_mark_paid: { Args: { p_comp_id: string }; Returns: Json }
       merchant_rebroadcast_order: {
         Args: { p_order_id: string; p_reason?: string }
         Returns: {
@@ -2107,6 +2586,20 @@ export type Database = {
         Args: { p_customer_id: string }
         Returns: Json
       }
+      record_no_show_return: {
+        Args: {
+          p_comp_id: string
+          p_lat: number
+          p_lng: number
+          p_photo_sha256?: string
+          p_photo_url: string
+        }
+        Returns: Json
+      }
+      record_payout_checkin: {
+        Args: { p_comp_id: string; p_lat: number; p_lng: number }
+        Returns: Json
+      }
       record_subscription_checkout_intent: {
         Args: {
           p_amount: number
@@ -2189,6 +2682,10 @@ export type Database = {
       }
       rider_get_own_application: {
         Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      rider_report_nonpayment: {
+        Args: { p_comp_id: string; p_details: string }
         Returns: Json
       }
       rider_resubmit_application: {
