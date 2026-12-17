@@ -254,8 +254,11 @@ export function getOrderStatusNotificationCopy(
 }
 
 /**
- * Sends both an in-system notification (OS banner/vibrate/sound)
- * AND records an in-app notification in Supabase so the customer has full history.
+ * Records the in-app notification in Supabase (bell history) AND dispatches
+ * a remote push to the customer's device (the single OS banner path).
+ * This must NOT schedule a local notification: sendSystemNotification fires
+ * on the actor's device (merchant/rider), which duplicated banners whenever
+ * the same device was used for both roles.
  */
 export async function notifyCustomerOrderLifecycle(params: {
   status: OrderStatus;
@@ -279,14 +282,7 @@ export async function notifyCustomerOrderLifecycle(params: {
 
   const callerScope: AuthPortalScope = params.scope ?? "customer";
 
-  // 1. In-System OS Notification (Heads-up banner, sound, vibration on lock-screen)
-  await sendSystemNotification(copy.title, copy.body, {
-    orderId: params.orderId,
-    screen: "orders",
-    status: params.status,
-  });
-
-  // 2. In-App Notification Record (Bell badge & history sheet) using caller's authenticated scope
+  // 1. In-App Notification Record (Bell badge & history sheet) using caller's authenticated scope
   if (params.customerId) {
     try {
       await createNotification(
@@ -302,7 +298,7 @@ export async function notifyCustomerOrderLifecycle(params: {
       console.warn("[device-notifications] In-app notification logging note:", notifErr);
     }
 
-    // 3. Remote In-System Push Notification (Delivers to phone even when app is locked/at home)
+    // 2. Remote In-System Push Notification (Delivers to phone even when app is locked/at home)
     dispatchRemotePushToRecipient(
       params.customerId,
       copy.title,
@@ -325,7 +321,8 @@ export async function sendExpoPushNotification(
   pushToken: string,
   title: string,
   body: string,
-  data: Record<string, any> = {}
+  data: Record<string, any> = {},
+  collapseId?: string
 ): Promise<{ success: boolean; id?: string; error?: string }> {
   if (!isValidExpoPushToken(pushToken)) {
     return { success: false, error: "Invalid Expo push token format" };
@@ -339,6 +336,9 @@ export async function sendExpoPushNotification(
     data,
     channelId: "orders-channel",
     priority: "high",
+    // Collapses re-sends of the same event into one tray entry instead of
+    // stacking duplicates (Android collapse_key / iOS collapse id).
+    ...(collapseId ? { collapseId } : {}),
   };
 
   try {
@@ -388,7 +388,11 @@ export async function dispatchRemotePushToRecipient(
       return { success: false, error: "Recipient has no registered Expo push token" };
     }
 
-    const pushRes = await sendExpoPushNotification(pushToken, title, body, data);
+    const collapseId =
+      typeof data?.orderId === "string" && typeof data?.status === "string"
+        ? `${data.orderId}:${data.status}`
+        : undefined;
+    const pushRes = await sendExpoPushNotification(pushToken, title, body, data, collapseId);
 
     // Record into remote push outbox queue
     try {

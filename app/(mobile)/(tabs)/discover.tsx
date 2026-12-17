@@ -77,6 +77,16 @@ import { CheckoutSheet, CheckoutConfirmedPayload } from "../../../components/che
 import { ReservationSheet } from "../../../components/reservation/ReservationSheet";
 import { RestaurantProfileSheet } from "../../../components/restaurant/RestaurantProfileSheet";
 import { GuestGateModal } from "../../../components/auth/GuestGateModal";
+import {
+  GuidedOnboardingTour,
+  type GuidedTourHighlight,
+  type GuidedTourStep,
+  type TourTargetRect,
+} from "../../../components/ui/GuidedOnboardingTour";
+import {
+  isPortalTourCompleted,
+  markPortalTourCompleted,
+} from "../../../lib/onboarding-tour";
 import { StoreQrScannerModal, type QrCheckInResult } from "../../../components/qr/StoreQrScannerModal";
 import { DishDetailsSheet } from "../../../components/restaurant/DishDetailsSheet";
 import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
@@ -102,6 +112,60 @@ const CATEGORY_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
 const isUuid = (val?: string | null): val is string =>
   typeof val === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+
+const CUSTOMER_TOUR_HIGHLIGHTS: readonly GuidedTourHighlight[] = [
+  {
+    icon: "restaurant-outline",
+    title: "Discover Local Eats",
+    desc: "Browse Mati City restaurants, filter by category, and order delivery or pickup.",
+  },
+  {
+    icon: "qr-code-outline",
+    title: "Verified Dine-In QR",
+    desc: "Scan a store's counter QR within 100m to check in and order dine-in.",
+  },
+  {
+    icon: "map-outline",
+    title: "Interactive Food Map",
+    desc: "Explore nearby spots, check live open status, and preview routes.",
+  },
+  {
+    icon: "chatbubbles-outline",
+    title: "Live Tracking & Community",
+    desc: "Track deliveries in real time, reserve tables, and share food reviews.",
+  },
+];
+
+const CUSTOMER_TOUR_STEPS: readonly GuidedTourStep[] = [
+  {
+    key: "scanQr",
+    title: "QR Dine-In Check-In",
+    description:
+      "Scan a restaurant's counter QR code when you're within 100m to verify your dine-in visit.",
+    placement: "bottom",
+  },
+  {
+    key: "notifications",
+    title: "Order & Booking Alerts",
+    description:
+      "Get real-time updates on your food orders, table reservations, and check-ins.",
+    placement: "bottom",
+  },
+  {
+    key: "searchBar",
+    title: "Search Restaurants & Dishes",
+    description:
+      "Find your favorite Mati eateries, dishes, or barangays in seconds.",
+    placement: "bottom",
+  },
+  {
+    key: "categoryFilter",
+    title: "Category Filter",
+    description:
+      "Filter restaurants by cuisine or food category to narrow down your cravings.",
+    placement: "bottom",
+  },
+];
 
 export default function MobileHomeScreen() {
   const { isLoggedIn, user } = useAuth();
@@ -229,6 +293,17 @@ export default function MobileHomeScreen() {
   const [showRestaurantModal, setShowRestaurantModal] = useState(false);
   const [activeRestaurant, setActiveRestaurant] = useState<LiveStoreProfile | null>(null);
   const [showScanQrModal, setShowScanQrModal] = useState(false);
+  const [customerTourVisible, setCustomerTourVisible] = useState(false);
+  const [customerTourStep, setCustomerTourStep] = useState(-1);
+  const [customerTourRect, setCustomerTourRect] = useState<TourTargetRect | null>(null);
+  const scanQrRef = useRef<View>(null);
+  const notificationsRef = useRef<View>(null);
+  const searchBarRef = useRef<View>(null);
+  const [checkedInStore, setCheckedInStore] = useState<{
+    id: string;
+    name: string;
+    distanceMeters: number;
+  } | null>(null);
   const [showGuestGateModal, setShowGuestGateModal] = useState(false);
   const [guestGateAction, setGuestGateAction] = useState<string>("order food or reserve tables");
 
@@ -543,6 +618,51 @@ export default function MobileHomeScreen() {
   };
 
   // Open QR Scanner (respects opt-in Personalization consent)
+  useEffect(() => {
+    if (!isLoggedIn || !user?.id || !identity?.id) return;
+    if (!isPortalTourCompleted("customer", user.id, identity.profile?.onboarding_completed_tours)) {
+      setCustomerTourStep(-1);
+      setCustomerTourVisible(true);
+    }
+  }, [isLoggedIn, user?.id, identity?.id, identity?.profile?.onboarding_completed_tours]);
+
+  useEffect(() => {
+    if (!customerTourVisible || customerTourStep < 0) {
+      setCustomerTourRect(null);
+      return;
+    }
+    const stepKey = CUSTOMER_TOUR_STEPS[customerTourStep]?.key;
+    const refMap: Record<string, React.RefObject<View | null>> = {
+      scanQr: scanQrRef,
+      notifications: notificationsRef,
+      searchBar: searchBarRef,
+      categoryFilter: categoryBtnRef,
+    };
+    const activeRef = stepKey ? refMap[stepKey] : undefined;
+    const timer = setTimeout(() => {
+      const node = activeRef?.current as any;
+      if (node && typeof node.measureInWindow === "function") {
+        node.measureInWindow((x: number, y: number, width: number, height: number) => {
+          if (width > 0 && height > 0) {
+            setCustomerTourRect({ x, y, width, height });
+          } else {
+            setCustomerTourRect(null);
+          }
+        });
+      } else {
+        setCustomerTourRect(null);
+      }
+    }, 90);
+    return () => clearTimeout(timer);
+  }, [customerTourVisible, customerTourStep]);
+
+  const handleFinishCustomerTour = () => {
+    setCustomerTourVisible(false);
+    setCustomerTourStep(-1);
+    setCustomerTourRect(null);
+    void markPortalTourCompleted("customer", user?.id, user?.id);
+  };
+
   const handleOpenScanner = () => {
     if (!verifyRegisteredUser("check in at store counters")) return;
     if (!personalizationEnabled) {
@@ -641,10 +761,11 @@ export default function MobileHomeScreen() {
       setShowScanQrModal(false);
 
       setTimeout(() => {
-        showSuccess(
-          "Dine-In Check-in Confirmed",
-          `Verified within ${proximity.distanceMeters}m of ${storeName}. Place a Dine-In order and have the store confirm it to rate your dishes when you leave!`
-        );
+        setCheckedInStore({
+          id: storeId,
+          name: storeName,
+          distanceMeters: proximity.distanceMeters,
+        });
       }, 180);
       return { ok: true };
     } catch (err: unknown) {
@@ -820,31 +941,50 @@ export default function MobileHomeScreen() {
 
           {/* Right Action Icons */}
           <View className="flex-row items-center gap-2 shrink-0">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Scan Store QR Code"
-              onPress={handleOpenScanner}
-              className="w-9 h-9 rounded-full bg-gray-50 border border-gray-200 items-center justify-center active:bg-gray-100 cursor-pointer"
-            >
-              <Ionicons name="qr-code-outline" size={16} color="#374151" />
-            </Pressable>
-
             {isLoggedIn ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="View Notifications"
-                onPress={() => setShowNotificationsModal(true)}
-                className="w-9 h-9 rounded-full bg-gray-50 border border-gray-200 items-center justify-center relative active:bg-gray-100 cursor-pointer"
+                accessibilityLabel="Open customer guide"
+                onPress={() => {
+                  setCustomerTourStep(-1);
+                  setCustomerTourVisible(true);
+                }}
+                className="h-9 px-2.5 rounded-full bg-gray-50 border border-gray-200 flex-row items-center gap-1 active:bg-gray-100 cursor-pointer"
               >
-                <Ionicons name="notifications-outline" size={16} color="#374151" />
-                {displayUnreadCount > 0 && (
-                  <View className="absolute -top-1 -right-1 bg-[#EA5410] rounded-full min-w-[16px] h-[16px] items-center justify-center px-1 border border-white">
-                    <Text className="text-white text-[8px] font-black">
-                      {displayUnreadCount}
-                    </Text>
-                  </View>
-                )}
+                <Ionicons name="help-circle-outline" size={15} color="#EA5410" />
+                <Text className="text-[11px] font-semibold text-gray-800">Guide</Text>
               </Pressable>
+            ) : null}
+
+            <View ref={scanQrRef} collapsable={false}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Scan Store QR Code"
+                onPress={handleOpenScanner}
+                className="w-9 h-9 rounded-full bg-gray-50 border border-gray-200 items-center justify-center active:bg-gray-100 cursor-pointer"
+              >
+                <Ionicons name="qr-code-outline" size={16} color="#374151" />
+              </Pressable>
+            </View>
+
+            {isLoggedIn ? (
+              <View ref={notificationsRef} collapsable={false}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="View Notifications"
+                  onPress={() => setShowNotificationsModal(true)}
+                  className="w-9 h-9 rounded-full bg-gray-50 border border-gray-200 items-center justify-center relative active:bg-gray-100 cursor-pointer"
+                >
+                  <Ionicons name="notifications-outline" size={16} color="#374151" />
+                  {displayUnreadCount > 0 && (
+                    <View className="absolute -top-1 -right-1 bg-[#EA5410] rounded-full min-w-[16px] h-[16px] items-center justify-center px-1 border border-white">
+                      <Text className="text-white text-[8px] font-black">
+                        {displayUnreadCount}
+                      </Text>
+                    </View>
+                  )}
+                </Pressable>
+              </View>
             ) : (
               <Pressable
                 accessibilityRole="button"
@@ -972,7 +1112,11 @@ export default function MobileHomeScreen() {
 
           {/* 4. SEARCH & CATEGORY DROPDOWN FILTER */}
           <View className="px-4 mt-3.5 mb-3.5 gap-2.5">
-            <View className="flex-row items-center bg-white border border-gray-200 rounded-xl px-3 py-2.5">
+            <View
+              ref={searchBarRef}
+              collapsable={false}
+              className="flex-row items-center bg-white border border-gray-200 rounded-xl px-3 py-2.5"
+            >
               <Ionicons name="search" size={16} color="#9CA3AF" />
               <TextInput
                 placeholder="Search restaurants, dishes, or barangay..."
@@ -1529,6 +1673,84 @@ export default function MobileHomeScreen() {
         onPerformCheckIn={handlePerformCheckIn}
       />
 
+      {/* Post-QR Check-In Dine-In Decision Sheet */}
+      <Modal
+        visible={Boolean(checkedInStore)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCheckedInStore(null)}
+      >
+        <View className="flex-1 justify-end bg-black/50">
+          <View className="w-full max-w-lg self-center bg-white rounded-t-3xl px-5 pt-5 pb-7 border-t border-gray-200">
+            <View className="flex-row items-start justify-between gap-3 mb-4">
+              <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+                <View className="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-200 items-center justify-center shrink-0">
+                  <Ionicons name="checkmark-circle" size={22} color="#059669" />
+                </View>
+                <View className="flex-1 min-w-0">
+                  <Text className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                    Verified Check-In · ~{checkedInStore?.distanceMeters ?? 0}m away
+                  </Text>
+                  <Text className="text-base font-black text-gray-900 mt-0.5" numberOfLines={1}>
+                    {checkedInStore?.name || "Store"}
+                  </Text>
+                </View>
+              </View>
+              <Pressable
+                onPress={() => setCheckedInStore(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Close dine-in options"
+                className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center"
+              >
+                <Ionicons name="close" size={18} color="#4B5563" />
+              </Pressable>
+            </View>
+
+            <Text className="text-xs text-gray-600 leading-5 mb-4">
+              You are checked in for dine-in. Choose whether to place your dine-in order in the app or order directly at the counter.
+            </Text>
+
+            <View className="gap-2.5">
+              <Pressable
+                onPress={() => {
+                  const target = checkedInStore;
+                  setCheckedInStore(null);
+                  if (target) {
+                    router.push({
+                      pathname: "/(mobile)/store/[id]",
+                      params: {
+                        id: target.id,
+                        name: target.name,
+                        defaultFulfillment: "dine_in",
+                      },
+                    });
+                  }
+                }}
+                className="w-full py-3.5 px-4 rounded-2xl bg-[#EA5410] active:bg-[#D04508] flex-row items-center justify-center gap-2"
+              >
+                <Ionicons name="restaurant-outline" size={17} color="#FFFFFF" />
+                <Text className="text-sm font-bold text-white">Order Dine-In in App</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  const name = checkedInStore?.name || "this store";
+                  setCheckedInStore(null);
+                  showSuccess(
+                    "Check-In Active",
+                    `Your dine-in visit at ${name} is recorded. Enjoy ordering at the counter!`
+                  );
+                }}
+                className="w-full py-3.5 px-4 rounded-2xl bg-gray-100 border border-gray-200 active:bg-gray-200 flex-row items-center justify-center gap-2"
+              >
+                <Ionicons name="storefront-outline" size={17} color="#374151" />
+                <Text className="text-sm font-bold text-gray-800">Order Physically at Counter</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       <NotificationsSheet
         visible={showNotificationsModal}
         onClose={() => setShowNotificationsModal(false)}
@@ -1623,6 +1845,22 @@ export default function MobileHomeScreen() {
 
       {/* Floating Bottom Basket Pill */}
       <FloatingCartBar onPress={() => setShowCheckoutModal(true)} />
+
+      <GuidedOnboardingTour
+        visible={customerTourVisible}
+        welcomeTitle={`Welcome to Mati FoodFinder${user?.name ? `, ${user.name}` : ""}!`}
+        welcomeSubtitle="Your account is ready. Here is what you can explore in Mati City:"
+        highlights={CUSTOMER_TOUR_HIGHLIGHTS}
+        steps={CUSTOMER_TOUR_STEPS}
+        stepIndex={customerTourStep}
+        targetRect={customerTourRect}
+        onStartTour={() => setCustomerTourStep(0)}
+        onNext={() =>
+          setCustomerTourStep((prev) => Math.min(CUSTOMER_TOUR_STEPS.length - 1, prev + 1))
+        }
+        onPrev={() => setCustomerTourStep((prev) => Math.max(0, prev - 1))}
+        onFinish={handleFinishCustomerTour}
+      />
     </SafeAreaView>
   );
 }

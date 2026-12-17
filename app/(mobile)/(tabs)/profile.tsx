@@ -16,7 +16,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
+import { FontAwesome6, Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useScrollToTopOnFocus } from "../../../hooks/useScrollToTopOnFocus";
@@ -87,6 +87,8 @@ import {
   findClosestMatiBarangay,
   getBarangayDefaultCoordinates,
 } from "../../../services/merchant-registration";
+import { refreshSupportCaseWarnings } from "../../../services/support-cases";
+import { ContactSupportSheet } from "../../../components/support/ContactSupportSheet";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 import { LogoutConfirmModal } from "../../../components/ui/LogoutConfirmModal";
 import { TermsModal } from "../../../components/ui/TermsModal";
@@ -789,6 +791,15 @@ export default function MobileCustomerProfileScreen() {
       },
     });
   };
+
+  const [showContactSupport, setShowContactSupport] = useState(false);
+
+  // Overdue-case warnings are notification-only: refresh them lazily here.
+  useEffect(() => {
+    if (isLoggedIn) {
+      void refreshSupportCaseWarnings("customer");
+    }
+  }, [isLoggedIn]);
 
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -1677,6 +1688,17 @@ export default function MobileCustomerProfileScreen() {
                 <Text className="text-[11px] text-gray-600">Terms & Conditions</Text>
                 <Ionicons name="help-circle-outline" size={18} color="#EA5410" />
               </Pressable>
+              {isLoggedIn ? (
+                <Pressable
+                  onPress={() => setShowContactSupport(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Contact Support"
+                  className="flex-row justify-between items-center py-1 border-b border-gray-100 active:opacity-70 cursor-pointer"
+                >
+                  <Text className="text-[11px] text-gray-600">Contact Support</Text>
+                  <FontAwesome6 name="headset" size={17} color="#EA5410" />
+                </Pressable>
+              ) : null}
               <View className="flex-row justify-between items-center py-1">
                 <Text className="text-[11px] text-gray-600">App Version</Text>
                 <Text className="text-[11px] font-mono text-gray-400">v1.0.0 (Expo SDK 57)</Text>
@@ -1701,6 +1723,12 @@ export default function MobileCustomerProfileScreen() {
           )}
         </View>
       </ScrollView>
+
+      <ContactSupportSheet
+        visible={showContactSupport}
+        onClose={() => setShowContactSupport(false)}
+        scope="customer"
+      />
 
       {/* Floating New Delivery Address Modal (tap outside to close; tap card background to dismiss keyboard) */}
       <Modal

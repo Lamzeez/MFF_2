@@ -658,6 +658,7 @@ export type Database = {
           customer_id: string
           customer_latitude: number | null
           customer_longitude: number | null
+          customer_name_snapshot: string | null
           customer_phone: string | null
           delivered_at: string | null
           delivery_address: string
@@ -675,8 +676,15 @@ export type Database = {
           preparing_at: string | null
           ready_for_pickup_at: string | null
           rider_id: string | null
+          rider_name_snapshot: string | null
+          rider_phone_snapshot: string | null
           status: Database["public"]["Enums"]["order_status"]
+          store_address_snapshot: string | null
           store_id: string
+          store_latitude_snapshot: number | null
+          store_longitude_snapshot: number | null
+          store_name_snapshot: string | null
+          store_phone_snapshot: string | null
           subtotal_centavos: number
           total_centavos: number
           updated_at: string
@@ -699,6 +707,7 @@ export type Database = {
           customer_id: string
           customer_latitude?: number | null
           customer_longitude?: number | null
+          customer_name_snapshot?: string | null
           customer_phone?: string | null
           delivered_at?: string | null
           delivery_address: string
@@ -716,8 +725,15 @@ export type Database = {
           preparing_at?: string | null
           ready_for_pickup_at?: string | null
           rider_id?: string | null
+          rider_name_snapshot?: string | null
+          rider_phone_snapshot?: string | null
           status?: Database["public"]["Enums"]["order_status"]
+          store_address_snapshot?: string | null
           store_id: string
+          store_latitude_snapshot?: number | null
+          store_longitude_snapshot?: number | null
+          store_name_snapshot?: string | null
+          store_phone_snapshot?: string | null
           subtotal_centavos: number
           total_centavos: number
           updated_at?: string
@@ -739,6 +755,7 @@ export type Database = {
           customer_id?: string
           customer_latitude?: number | null
           customer_longitude?: number | null
+          customer_name_snapshot?: string | null
           customer_phone?: string | null
           delivered_at?: string | null
           delivery_address?: string
@@ -756,8 +773,15 @@ export type Database = {
           preparing_at?: string | null
           ready_for_pickup_at?: string | null
           rider_id?: string | null
+          rider_name_snapshot?: string | null
+          rider_phone_snapshot?: string | null
           status?: Database["public"]["Enums"]["order_status"]
+          store_address_snapshot?: string | null
           store_id?: string
+          store_latitude_snapshot?: number | null
+          store_longitude_snapshot?: number | null
+          store_name_snapshot?: string | null
+          store_phone_snapshot?: string | null
           subtotal_centavos?: number
           total_centavos?: number
           updated_at?: string
@@ -870,6 +894,7 @@ export type Database = {
           display_name: string
           expo_push_token: string | null
           id: string
+          onboarding_completed_tours: NonNullable<Json>
           personalization_consent: boolean
           updated_at: string
         }
@@ -886,6 +911,7 @@ export type Database = {
           display_name?: string
           expo_push_token?: string | null
           id: string
+          onboarding_completed_tours?: NonNullable<Json>
           personalization_consent?: boolean
           updated_at?: string
         }
@@ -901,6 +927,7 @@ export type Database = {
           display_name?: string
           expo_push_token?: string | null
           id?: string
+          onboarding_completed_tours?: NonNullable<Json>
           personalization_consent?: boolean
           updated_at?: string
         }
@@ -1627,6 +1654,7 @@ export type Database = {
           reason_category: string
           reported_finding: string | null
           reporter_finding: string | null
+          reservation_id: string | null
           resolution_summary: string | null
           resolved_at: string | null
           resolved_by: string | null
@@ -1648,6 +1676,7 @@ export type Database = {
           reason_category: string
           reported_finding?: string | null
           reporter_finding?: string | null
+          reservation_id?: string | null
           resolution_summary?: string | null
           resolved_at?: string | null
           resolved_by?: string | null
@@ -1668,6 +1697,7 @@ export type Database = {
           reason_category?: string
           reported_finding?: string | null
           reporter_finding?: string | null
+          reservation_id?: string | null
           resolution_summary?: string | null
           resolved_at?: string | null
           resolved_by?: string | null
@@ -1702,6 +1732,13 @@ export type Database = {
             columns: ["order_id"]
             isOneToOne: false
             referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "support_dispute_cases_reservation_id_fkey"
+            columns: ["reservation_id"]
+            isOneToOne: false
+            referencedRelation: "table_reservations"
             referencedColumns: ["id"]
           },
           {
@@ -1959,6 +1996,7 @@ export type Database = {
           customer_id: string
           customer_latitude: number | null
           customer_longitude: number | null
+          customer_name_snapshot: string | null
           customer_phone: string | null
           delivered_at: string | null
           delivery_address: string
@@ -1976,8 +2014,15 @@ export type Database = {
           preparing_at: string | null
           ready_for_pickup_at: string | null
           rider_id: string | null
+          rider_name_snapshot: string | null
+          rider_phone_snapshot: string | null
           status: Database["public"]["Enums"]["order_status"]
+          store_address_snapshot: string | null
           store_id: string
+          store_latitude_snapshot: number | null
+          store_longitude_snapshot: number | null
+          store_name_snapshot: string | null
+          store_phone_snapshot: string | null
           subtotal_centavos: number
           total_centavos: number
           updated_at: string
@@ -2279,6 +2324,7 @@ export type Database = {
           customer_id: string
           customer_latitude: number | null
           customer_longitude: number | null
+          customer_name_snapshot: string | null
           customer_phone: string | null
           delivered_at: string | null
           delivery_address: string
@@ -2296,8 +2342,15 @@ export type Database = {
           preparing_at: string | null
           ready_for_pickup_at: string | null
           rider_id: string | null
+          rider_name_snapshot: string | null
+          rider_phone_snapshot: string | null
           status: Database["public"]["Enums"]["order_status"]
+          store_address_snapshot: string | null
           store_id: string
+          store_latitude_snapshot: number | null
+          store_longitude_snapshot: number | null
+          store_name_snapshot: string | null
+          store_phone_snapshot: string | null
           subtotal_centavos: number
           total_centavos: number
           updated_at: string
@@ -2328,6 +2381,7 @@ export type Database = {
           customer_id: string
           customer_latitude: number | null
           customer_longitude: number | null
+          customer_name_snapshot: string | null
           customer_phone: string | null
           delivered_at: string | null
           delivery_address: string
@@ -2345,8 +2399,15 @@ export type Database = {
           preparing_at: string | null
           ready_for_pickup_at: string | null
           rider_id: string | null
+          rider_name_snapshot: string | null
+          rider_phone_snapshot: string | null
           status: Database["public"]["Enums"]["order_status"]
+          store_address_snapshot: string | null
           store_id: string
+          store_latitude_snapshot: number | null
+          store_longitude_snapshot: number | null
+          store_name_snapshot: string | null
+          store_phone_snapshot: string | null
           subtotal_centavos: number
           total_centavos: number
           updated_at: string
@@ -2368,8 +2429,25 @@ export type Database = {
         }
         Returns: Json
       }
+      create_contact_support_case: {
+        Args: {
+          p_case_type?: string
+          p_details?: string
+          p_evidence_url?: string
+          p_intake_type: string
+          p_order_number?: string
+          p_reason_category?: string
+          p_reservation_number?: string
+          p_store_id?: string
+        }
+        Returns: Json
+      }
       create_customer_no_show_dispute: {
         Args: { p_details: string; p_order_id: string; p_reason: string }
+        Returns: Json
+      }
+      create_customer_reservation_no_show_dispute: {
+        Args: { p_details: string; p_reason: string; p_reservation_id: string }
         Returns: Json
       }
       create_no_show_compensation: {
@@ -2490,6 +2568,7 @@ export type Database = {
           customer_id: string
           customer_latitude: number | null
           customer_longitude: number | null
+          customer_name_snapshot: string | null
           customer_phone: string | null
           delivered_at: string | null
           delivery_address: string
@@ -2507,8 +2586,15 @@ export type Database = {
           preparing_at: string | null
           ready_for_pickup_at: string | null
           rider_id: string | null
+          rider_name_snapshot: string | null
+          rider_phone_snapshot: string | null
           status: Database["public"]["Enums"]["order_status"]
+          store_address_snapshot: string | null
           store_id: string
+          store_latitude_snapshot: number | null
+          store_longitude_snapshot: number | null
+          store_name_snapshot: string | null
+          store_phone_snapshot: string | null
           subtotal_centavos: number
           total_centavos: number
           updated_at: string
@@ -2521,6 +2607,14 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      merchant_report_reservation_no_show: {
+        Args: {
+          p_details?: string
+          p_reason_category?: string
+          p_reservation_id: string
+        }
+        Returns: Json
       }
       merchant_resubmit_store_application: {
         Args: {
@@ -2648,6 +2742,7 @@ export type Database = {
           customer_id: string
           customer_latitude: number | null
           customer_longitude: number | null
+          customer_name_snapshot: string | null
           customer_phone: string | null
           delivered_at: string | null
           delivery_address: string
@@ -2665,8 +2760,15 @@ export type Database = {
           preparing_at: string | null
           ready_for_pickup_at: string | null
           rider_id: string | null
+          rider_name_snapshot: string | null
+          rider_phone_snapshot: string | null
           status: Database["public"]["Enums"]["order_status"]
+          store_address_snapshot: string | null
           store_id: string
+          store_latitude_snapshot: number | null
+          store_longitude_snapshot: number | null
+          store_name_snapshot: string | null
+          store_phone_snapshot: string | null
           subtotal_centavos: number
           total_centavos: number
           updated_at: string
@@ -2723,6 +2825,7 @@ export type Database = {
           customer_id: string
           customer_latitude: number | null
           customer_longitude: number | null
+          customer_name_snapshot: string | null
           customer_phone: string | null
           delivered_at: string | null
           delivery_address: string
@@ -2740,8 +2843,15 @@ export type Database = {
           preparing_at: string | null
           ready_for_pickup_at: string | null
           rider_id: string | null
+          rider_name_snapshot: string | null
+          rider_phone_snapshot: string | null
           status: Database["public"]["Enums"]["order_status"]
+          store_address_snapshot: string | null
           store_id: string
+          store_latitude_snapshot: number | null
+          store_longitude_snapshot: number | null
+          store_name_snapshot: string | null
+          store_phone_snapshot: string | null
           subtotal_centavos: number
           total_centavos: number
           updated_at: string
@@ -2797,6 +2907,7 @@ export type Database = {
           customer_id: string
           customer_latitude: number | null
           customer_longitude: number | null
+          customer_name_snapshot: string | null
           customer_phone: string | null
           delivered_at: string | null
           delivery_address: string
@@ -2814,8 +2925,15 @@ export type Database = {
           preparing_at: string | null
           ready_for_pickup_at: string | null
           rider_id: string | null
+          rider_name_snapshot: string | null
+          rider_phone_snapshot: string | null
           status: Database["public"]["Enums"]["order_status"]
+          store_address_snapshot: string | null
           store_id: string
+          store_latitude_snapshot: number | null
+          store_longitude_snapshot: number | null
+          store_name_snapshot: string | null
+          store_phone_snapshot: string | null
           subtotal_centavos: number
           total_centavos: number
           updated_at: string
@@ -2837,6 +2955,10 @@ export type Database = {
           p_longitude?: number
         }
         Returns: undefined
+      }
+      warn_overdue_support_cases: {
+        Args: Record<PropertyKey, never>
+        Returns: number
       }
     }
     Enums: {

@@ -41,6 +41,7 @@ export interface ReviewPageHeader {
 
 export interface ReviewPageProps {
   onBack: () => void;
+  backLabel?: string;
   header: ReviewPageHeader;
   banner?: BannerMessage | null;
   onDismissBanner?: () => void;
@@ -51,6 +52,7 @@ export interface ReviewPageProps {
 
 export function ReviewPage({
   onBack,
+  backLabel = "Back to Applications",
   header,
   banner,
   onDismissBanner,
@@ -80,7 +82,7 @@ export function ReviewPage({
         >
           <Ionicons name="arrow-back" size={14} color="#374151" />
           <Text className="text-xs font-semibold text-gray-700">
-            Back to Applications
+            {backLabel}
           </Text>
         </Pressable>
 

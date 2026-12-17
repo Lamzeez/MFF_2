@@ -23,6 +23,7 @@ export interface MatiInteractiveMapProps {
   fitRouteKey?: number | string;
   fitRouteBounds?: { key: number | string; points: RouteCoordinate[] };
   routePolyline?: RouteCoordinate[];
+  riderTrail?: RouteCoordinate[];
   liveRider?: {
     latitude: number;
     longitude: number;
@@ -46,6 +47,7 @@ export default function MatiInteractiveMap({
   fitRouteKey,
   fitRouteBounds,
   routePolyline = [],
+  riderTrail = [],
   liveRider,
   showLandmarks = true,
   interactive = true,
@@ -67,7 +69,8 @@ export default function MatiInteractiveMap({
         markers,
         routePolyline,
         liveRider,
-        emphasizedRoute
+        emphasizedRoute,
+        riderTrail
       ),
     []
   );
@@ -139,7 +142,16 @@ export default function MatiInteractiveMap({
     );
   }, [routePolyline, emphasizedRoute]);
 
-  // Re-fit route bounds on trigger or points update
+  // Update traveled rider breadcrumb trail without altering camera zoom/bounds
+  useEffect(() => {
+    if (!iframeRef.current?.contentWindow) return;
+    iframeRef.current.contentWindow.postMessage(
+      { type: "UPDATE_TRAIL", trail: riderTrail },
+      "*"
+    );
+  }, [riderTrail]);
+
+  // Re-fit route bounds only when explicitly requested via fitRouteKey / fitRouteBounds.key
   useEffect(() => {
     if (!iframeRef.current?.contentWindow || (!fitRouteKey && !fitRouteBounds)) return;
     iframeRef.current.contentWindow.postMessage(
@@ -150,7 +162,7 @@ export default function MatiInteractiveMap({
       },
       "*"
     );
-  }, [fitRouteKey, fitRouteBounds?.key, routePolyline, emphasizedRoute]);
+  }, [fitRouteKey, fitRouteBounds?.key]);
 
   return (
     <View style={[styles.container, borderless && styles.containerBorderless, { height }]}>

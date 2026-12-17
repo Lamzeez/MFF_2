@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -14,16 +15,27 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
+import { FontAwesome6, Ionicons } from "@expo/vector-icons";
 import { Redirect, useRouter } from "expo-router";
 import * as Location from "expo-location";
 import * as ImagePicker from "expo-image-picker";
 import { ENFORCE_STRICT_PLATFORM_GUARDS, isDesktopDevice } from "../../../lib/platform-policy";
 import { callPhoneNumber, filterPhoneInput, sanitizePhoneNumber } from "../../../lib/phone";
 import { uploadCustomerProfilePhoto } from "../../../services/storage";
+import { resolveUserAvatarUrl } from "../../../services/community";
 import { getCustomerProfile, saveCustomerProfile } from "../../../lib/customer-profile";
 import { getSupabaseClient } from "../../../lib/supabase/client";
 import { DeliveryTrackerModal } from "../../../components/orders/DeliveryTrackerModal";
+import {
+  GuidedOnboardingTour,
+  type GuidedTourHighlight,
+  type GuidedTourStep,
+  type TourTargetRect,
+} from "../../../components/ui/GuidedOnboardingTour";
+import {
+  isPortalTourCompleted,
+  markPortalTourCompleted,
+} from "../../../lib/onboarding-tour";
 import { resolveMatiCoordinates } from "../../../lib/mati-routing";
 import {
   calculateHaversineDistanceKm,
@@ -55,7 +67,11 @@ import {
   computePhotoSha256,
   type NoShowCompensation,
 } from "../../../services/no-show-compensations";
-import { createSupportCase } from "../../../services/support-cases";
+import {
+  createSupportCase,
+  refreshSupportCaseWarnings,
+} from "../../../services/support-cases";
+import { ContactSupportSheet } from "../../../components/support/ContactSupportSheet";
 import { NO_SHOW_COMPENSATION_STATUS_LABELS } from "../../../lib/no-show-compensation-policy";
 import type { OrderStatus } from "../../../types/order";
 import { useSession } from "../../../context/SessionContext";
@@ -151,6 +167,67 @@ const SHIFT_PERIOD_OPTIONS: readonly MerchantFilterOption<ShiftPeriodFilter>[] =
   { value: "month", label: "Past 30 Days" },
 ];
 
+const RIDER_TOUR_HIGHLIGHTS: readonly GuidedTourHighlight[] = [
+  {
+    icon: "radio-outline",
+    title: "Online Availability",
+    desc: "Go Online to receive live delivery requests around Mati City.",
+  },
+  {
+    icon: "bicycle-outline",
+    title: "Dispatch & Early Claim",
+    desc: "Claim jobs while food is preparing, confirm pickup, and navigate to drop-off.",
+  },
+  {
+    icon: "shield-checkmark-outline",
+    title: "PIN & Photo Proof",
+    desc: "Verify handoff using the customer's 4-digit PIN and optional delivery photo.",
+  },
+  {
+    icon: "wallet-outline",
+    title: "Earnings & COD Remittance",
+    desc: "Track completed trips, store COD balances, and no-show trip fees.",
+  },
+];
+
+const RIDER_TOUR_STEPS: readonly GuidedTourStep[] = [
+  {
+    key: "onlineToggle",
+    title: "Online / Offline Toggle",
+    description:
+      "Switch to Online when you are ready to accept delivery jobs, or Offline to pause new requests.",
+    placement: "bottom",
+  },
+  {
+    key: "deliveriesTab",
+    title: "Deliveries & Dispatch",
+    description:
+      "View open jobs, claim a delivery, confirm store pickup, and track your active trip.",
+    placement: "top",
+  },
+  {
+    key: "ordersTab",
+    title: "Order History",
+    description:
+      "Review your active, completed, cancelled, and released deliveries anytime.",
+    placement: "top",
+  },
+  {
+    key: "earningsTab",
+    title: "Earnings & COD Remittance",
+    description:
+      "Track daily earnings, store COD settlements, and no-show return trip fees.",
+    placement: "top",
+  },
+  {
+    key: "profileTab",
+    title: "Courier Profile",
+    description:
+      "Update your courier photo, contact details, and account settings.",
+    placement: "top",
+  },
+];
+
 export default function MobileRiderMode() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -160,12 +237,59 @@ export default function MobileRiderMode() {
   const isLoading = status === "loading";
   const [sessionNoticeShown, setSessionNoticeShown] = useState(false);
 
+  const [showContactSupport, setShowContactSupport] = useState(false);
   const [editingRiderProfile, setEditingRiderProfile] = useState(false);
   const [editRiderName, setEditRiderName] = useState("");
   const [editRiderPhone, setEditRiderPhone] = useState("");
   const [savingRiderProfile, setSavingRiderProfile] = useState(false);
   const [uploadingRiderAvatar, setUploadingRiderAvatar] = useState(false);
   const [riderAvatarUrl, setRiderAvatarUrl] = useState<string | null>(null);
+  const [riderTourVisible, setRiderTourVisible] = useState(false);
+  const [riderTourStep, setRiderTourStep] = useState(-1);
+  const [riderTourRect, setRiderTourRect] = useState<TourTargetRect | null>(null);
+  const onlineToggleRef = useRef<View>(null);
+  const deliveriesTabRef = useRef<View>(null);
+  const ordersTabRef = useRef<View>(null);
+  const earningsTabRef = useRef<View>(null);
+  const profileTabRef = useRef<View>(null);
+
+  useEffect(() => {
+    if (!riderTourVisible || riderTourStep < 0) {
+      setRiderTourRect(null);
+      return;
+    }
+    const stepKey = RIDER_TOUR_STEPS[riderTourStep]?.key;
+    const refMap: Record<string, React.RefObject<View | null>> = {
+      onlineToggle: onlineToggleRef,
+      deliveriesTab: deliveriesTabRef,
+      ordersTab: ordersTabRef,
+      earningsTab: earningsTabRef,
+      profileTab: profileTabRef,
+    };
+    const activeRef = stepKey ? refMap[stepKey] : undefined;
+    const timer = setTimeout(() => {
+      const node = activeRef?.current as any;
+      if (node && typeof node.measureInWindow === "function") {
+        node.measureInWindow((x: number, y: number, width: number, height: number) => {
+          if (width > 0 && height > 0) {
+            setRiderTourRect({ x, y, width, height });
+          } else {
+            setRiderTourRect(null);
+          }
+        });
+      } else {
+        setRiderTourRect(null);
+      }
+    }, 90);
+    return () => clearTimeout(timer);
+  }, [riderTourVisible, riderTourStep]);
+
+  const handleFinishRiderTour = () => {
+    setRiderTourVisible(false);
+    setRiderTourStep(-1);
+    setRiderTourRect(null);
+    void markPortalTourCompleted("rider", identity?.id, identity?.id);
+  };
 
   useEffect(() => {
     if (!identity?.id) {
@@ -174,8 +298,20 @@ export default function MobileRiderMode() {
     }
     let active = true;
     void getCustomerProfile(identity.id, "rider")
-      .then((prof) => {
-        if (active) setRiderAvatarUrl(prof.avatarUrl || null);
+      .then(async (prof) => {
+        if (!active) return;
+        if (prof.avatarUrl) {
+          setRiderAvatarUrl(prof.avatarUrl);
+          return;
+        }
+        const storageAvatar = await resolveUserAvatarUrl(identity.id, "rider");
+        if (!active) return;
+        if (storageAvatar) {
+          setRiderAvatarUrl(storageAvatar);
+          void saveCustomerProfile(identity.id, { avatarUrl: storageAvatar }, "rider");
+        } else {
+          setRiderAvatarUrl(null);
+        }
       })
       .catch(() => {});
     return () => {
@@ -287,6 +423,15 @@ export default function MobileRiderMode() {
   );
   const [loadJobsError, setLoadJobsError] = useState<string | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
+
+  useEffect(() => {
+    if (!loadingInitial && identity?.id && identity.roles.includes("rider")) {
+      if (!isPortalTourCompleted("rider", identity.id, identity.profile?.onboarding_completed_tours)) {
+        setRiderTourStep(-1);
+        setRiderTourVisible(true);
+      }
+    }
+  }, [loadingInitial, identity?.id, identity?.roles, identity?.profile?.onboarding_completed_tours]);
   const [routePreviewOrder, setRoutePreviewOrder] = useState<LiveOrder | null>(null);
 
   // Upgraded anchored dropdown filter states
@@ -318,6 +463,7 @@ export default function MobileRiderMode() {
   const [supportReason, setSupportReason] = useState<string>("");
   const [supportDetails, setSupportDetails] = useState<string>("");
   const [submittingSupport, setSubmittingSupport] = useState(false);
+  const supportScrollRef = useRef<ScrollView>(null);
   const [gpsBeaconEnabled, setGpsBeaconEnabled] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -376,6 +522,7 @@ export default function MobileRiderMode() {
   useEffect(() => {
     if (activeTab === "profile") {
       void loadRiderRatings();
+      void refreshSupportCaseWarnings("rider");
     } else {
       setEditingRiderProfile(false);
       setEditRiderName(identity?.profile?.display_name || "");
@@ -479,6 +626,9 @@ export default function MobileRiderMode() {
       if (myDeliveries.active.length > 0) {
         const activeMapped = mapOrderToRiderJob(myDeliveries.active[0]);
         setActiveJobId(activeMapped.id);
+        if (activeMapped.orderStatus === "out_for_delivery") {
+          setJobStage((prev) => (prev === "heading_to_store" ? "picked_up" : prev));
+        }
         setAvailableJobs(
           mappedJobs.some((j) => j.id === activeMapped.id)
             ? mappedJobs
@@ -1669,7 +1819,21 @@ export default function MobileRiderMode() {
             </View>
 
             <View className="flex-row items-center gap-2 shrink-0">
+              <Pressable
+                onPress={() => {
+                  setRiderTourStep(-1);
+                  setRiderTourVisible(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Open rider portal guide"
+                className="h-8 px-2.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 flex-row items-center gap-1 cursor-pointer"
+              >
+                <Ionicons name="help-circle-outline" size={14} color="#EA5410" />
+                <Text className="text-[11px] font-semibold text-gray-800">Guide</Text>
+              </Pressable>
+
               {/* Clean Availability Toggle (no outer pill container) */}
+              <View ref={onlineToggleRef} collapsable={false}>
               <Pressable
                 onPress={() => {
                   const next = !isOnline;
@@ -1699,6 +1863,7 @@ export default function MobileRiderMode() {
                   <View className="w-3 h-3 rounded-full bg-white" />
                 </View>
               </Pressable>
+              </View>
             </View>
           </View>
         </View>
@@ -2757,6 +2922,17 @@ export default function MobileRiderMode() {
             )}
           </View>
 
+          {/* Contact Support (profile entry; notifications carry case outcomes) */}
+          <Pressable
+            onPress={() => setShowContactSupport(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Contact Support"
+            className="bg-white active:bg-orange-50 border border-gray-200 py-3 rounded-xl items-center flex-row justify-center gap-2 cursor-pointer mb-2.5"
+          >
+            <FontAwesome6 name="headset" size={15} color="#EA5410" />
+            <Text className="text-gray-800 font-bold text-xs">Contact Support</Text>
+          </Pressable>
+
           {/* Sign Out Button */}
           <Pressable
             onPress={handleSignOutRider}
@@ -2774,6 +2950,12 @@ export default function MobileRiderMode() {
           </Pressable>
         </ScrollView>
       )}
+
+      <ContactSupportSheet
+        visible={showContactSupport}
+        onClose={() => setShowContactSupport(false)}
+        scope="rider"
+      />
 
       {/* COD HANDSHAKE VERIFICATION MODAL */}
       <Modal
@@ -3093,10 +3275,17 @@ export default function MobileRiderMode() {
         animationType="slide"
         onRequestClose={closeSupportModal}
       >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{ flex: 1 }}
+        >
         <View className="flex-1 justify-end bg-black/55">
           <View
             className="w-full max-w-xl self-center bg-white rounded-t-3xl px-5 pt-5 max-h-[88%]"
-            style={{ paddingBottom: insets.bottom > 0 ? insets.bottom + 8 : 16 }}
+            style={{
+              paddingBottom:
+                (insets.bottom > 0 ? insets.bottom : Platform.OS === "android" ? 24 : 12) + 16,
+            }}
           >
             <View className="flex-row justify-between items-center pb-3 border-b border-gray-100">
               <View>
@@ -3115,7 +3304,12 @@ export default function MobileRiderMode() {
               </Pressable>
             </View>
 
-            <ScrollView className="mt-4" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView
+              ref={supportScrollRef}
+              className="mt-4"
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
               {supportModal?.kind === "store" ? (
                 <View className="mb-4">
                   <Text className="text-xs font-bold text-gray-800 mb-1.5">What happened at the store?</Text>
@@ -3148,6 +3342,9 @@ export default function MobileRiderMode() {
               <TextInput
                 value={supportDetails}
                 onChangeText={setSupportDetails}
+                onFocus={() =>
+                  setTimeout(() => supportScrollRef.current?.scrollToEnd({ animated: true }), 80)
+                }
                 placeholder="Describe the event. Use a minimum of 10 characters."
                 placeholderTextColor="#9CA3AF"
                 multiline
@@ -3182,6 +3379,7 @@ export default function MobileRiderMode() {
             </View>
           </View>
         </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* PERSISTENT COURIER BOTTOM NAVIGATION BAR */}
@@ -3200,6 +3398,8 @@ export default function MobileRiderMode() {
             className="flex-1 items-center py-0.5 cursor-pointer"
           >
             <View
+              ref={deliveriesTabRef}
+              collapsable={false}
               style={{
                 position: "relative",
                 alignItems: "center",
@@ -3238,6 +3438,8 @@ export default function MobileRiderMode() {
             className="flex-1 items-center py-0.5 cursor-pointer"
           >
             <View
+              ref={ordersTabRef}
+              collapsable={false}
               style={{
                 alignItems: "center",
                 justifyContent: "center",
@@ -3272,6 +3474,8 @@ export default function MobileRiderMode() {
             className="flex-1 items-center py-0.5 cursor-pointer"
           >
             <View
+              ref={earningsTabRef}
+              collapsable={false}
               style={{
                 position: "relative",
                 alignItems: "center",
@@ -3310,6 +3514,8 @@ export default function MobileRiderMode() {
             className="flex-1 items-center py-0.5 cursor-pointer"
           >
             <View
+              ref={profileTabRef}
+              collapsable={false}
               style={{
                 alignItems: "center",
                 justifyContent: "center",
@@ -3388,6 +3594,20 @@ export default function MobileRiderMode() {
         currentUserId={identity?.id || ""}
         currentUserName={identity?.profile?.display_name || "Rider"}
         recipientId={historyTrackingOrder?.customerId || null}
+      />
+
+      <GuidedOnboardingTour
+        visible={riderTourVisible}
+        welcomeTitle={`Welcome to Mati FoodFinder${identity?.profile?.display_name ? `, ${identity.profile.display_name}` : ""}!`}
+        welcomeSubtitle="Your courier application has been approved and your rider portal is ready. Here is what you can do:"
+        highlights={RIDER_TOUR_HIGHLIGHTS}
+        steps={RIDER_TOUR_STEPS}
+        stepIndex={riderTourStep}
+        targetRect={riderTourRect}
+        onStartTour={() => setRiderTourStep(0)}
+        onNext={() => setRiderTourStep((prev) => Math.min(RIDER_TOUR_STEPS.length - 1, prev + 1))}
+        onPrev={() => setRiderTourStep((prev) => Math.max(0, prev - 1))}
+        onFinish={handleFinishRiderTour}
       />
     </SafeAreaView>
   );

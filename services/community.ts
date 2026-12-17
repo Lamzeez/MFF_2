@@ -170,7 +170,8 @@ async function resolveStoreIdentityByUserId(
 
 async function resolveCustomerStorageAssetUrl(
   userId: string | null | undefined,
-  kind: "avatar" | "cover"
+  kind: "avatar" | "cover",
+  scope: "customer" | "merchant" | "rider" | "admin" = "customer"
 ): Promise<string | null> {
   if (!userId) return null;
   const safeUserId = userId.replace(/[^a-zA-Z0-9_-]/g, "");
@@ -182,7 +183,7 @@ async function resolveCustomerStorageAssetUrl(
   }
 
   try {
-    const supabase = getSupabaseClient();
+    const supabase = getSupabaseClient(scope);
     const folder = `customer-profiles/${safeUserId}/${kind}`;
     const { data, error } = await supabase.storage
       .from("foodie-uploads")
@@ -192,7 +193,6 @@ async function resolveCustomerStorageAssetUrl(
       });
 
     if (error || !data || data.length === 0 || !data[0]?.name) {
-      storageAssetCache.set(cacheKey, null);
       return null;
     }
 
@@ -200,11 +200,20 @@ async function resolveCustomerStorageAssetUrl(
       .from("foodie-uploads")
       .getPublicUrl(`${folder}/${data[0].name}`);
     const url = pub?.publicUrl || null;
-    storageAssetCache.set(cacheKey, url);
+    if (url) {
+      storageAssetCache.set(cacheKey, url);
+    }
     return url;
   } catch {
     return null;
   }
+}
+
+export async function resolveUserAvatarUrl(
+  userId: string | null | undefined,
+  scope: "customer" | "merchant" | "rider" | "admin" = "customer"
+): Promise<string | null> {
+  return resolveCustomerStorageAssetUrl(userId, "avatar", scope);
 }
 
 async function resolveAvatarsForUsers(

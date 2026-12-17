@@ -367,6 +367,44 @@ export async function updateReservationStatus(
   return data;
 }
 
+export interface ReservationNoShowReportResult {
+  reservation: ReservationRow;
+  caseId: string | null;
+}
+
+/**
+ * Merchant reports a confirmed reservation as No-Show. The server rechecks
+ * store role, confirmed status, and scheduled time + 15 minutes, then writes
+ * the no_show status and opens a bilateral Support case atomically. No fault
+ * is recorded automatically; the Support ruling decides.
+ */
+export async function merchantReportReservationNoShow(
+  reservationId: string,
+  details?: string,
+  scope: AuthPortalScope = "merchant",
+): Promise<ReservationNoShowReportResult> {
+  const client = getSupabaseClient(scope);
+  const { data, error } = await client.rpc("merchant_report_reservation_no_show", {
+    p_reservation_id: reservationId,
+    p_details: details ?? "",
+    p_reason_category: "Customer did not arrive",
+  });
+  if (error) {
+    throw new Error(error.message || "Could not mark this reservation as No-Show.");
+  }
+  const payload = (data ?? {}) as {
+    reservation?: ReservationRow;
+    case?: { id?: string } | null;
+  };
+  if (!payload.reservation) {
+    throw new Error("Could not mark this reservation as No-Show.");
+  }
+  return {
+    reservation: payload.reservation,
+    caseId: payload.case?.id ?? null,
+  };
+}
+
 /**
  * Subscribes to real-time changes on table_reservations for a customer.
  */

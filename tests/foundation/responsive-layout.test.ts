@@ -459,6 +459,7 @@ test("System Admin console highlights active nav items, uses standard wording wi
   assert.equal(isAdminNavItemActive("/system-admin/approvals", "/(web)/system-admin/approvals"), true);
   assert.equal(isAdminNavItemActive("/system-admin/approvals", "/(web)/system-admin"), false);
   assert.equal(isAdminNavItemActive("/system-admin/users", "/(web)/system-admin/users"), true);
+  assert.equal(isAdminNavItemActive("/system-admin/users/user-123", "/(web)/system-admin/users"), true);
   assert.equal(isAdminNavItemActive("/system-admin/moderation", "/(web)/system-admin/moderation"), true);
   assert.equal(isAdminNavItemActive("/system-admin/metrics", "/(web)/system-admin/metrics"), true);
 
@@ -495,7 +496,8 @@ test("System Admin console highlights active nav items, uses standard wording wi
     "app/(web)/system-admin/index.tsx",
     "app/(web)/system-admin/approvals/index.tsx",
     "app/(web)/system-admin/approvals/[id].tsx",
-    "app/(web)/system-admin/users.tsx",
+    "app/(web)/system-admin/users/index.tsx",
+    "app/(web)/system-admin/users/[id].tsx",
     "app/(web)/system-admin/moderation.tsx",
     "app/(web)/system-admin/metrics.tsx",
   ];
@@ -528,7 +530,8 @@ test("System Admin console highlights active nav items, uses standard wording wi
   const indexSrc = readSource("app/(web)/system-admin/index.tsx");
   const approvalsSrc = readSource("app/(web)/system-admin/approvals/index.tsx");
   const approvalDetailSrc = readSource("app/(web)/system-admin/approvals/[id].tsx");
-  const usersSrc = readSource("app/(web)/system-admin/users.tsx");
+  const usersSrc = readSource("app/(web)/system-admin/users/index.tsx");
+  const userDetailSrc = readSource("app/(web)/system-admin/users/[id].tsx");
   const moderationSrc = readSource("app/(web)/system-admin/moderation.tsx");
   const metricsSrc = readSource("app/(web)/system-admin/metrics.tsx");
   const adminServiceSrc = readSource("services/admin.ts");
@@ -557,14 +560,19 @@ test("System Admin console highlights active nav items, uses standard wording wi
   assert.equal(approvalDetailSrc.includes("max-h-[540px]"), false);
   assert.equal(approvalsSrc.includes("lg:w-80 h-9"), true);
   assert.equal(approvalsSrc.includes("min-h-[36px]"), true);
-  assert.equal(usersSrc.includes("deleteAdminUser"), true);
-  assert.equal(usersSrc.includes("Delete User"), true);
-  assert.equal(usersSrc.includes("handleConfirmDeleteUser"), true);
   assert.equal(usersSrc.includes("max-h-[540px]"), false);
-  assert.equal(usersSrc.includes("w-8 h-8 rounded-lg border border-red-200/80"), true);
-  assert.equal(usersSrc.includes("Protected"), true);
   assert.equal(usersSrc.includes("lg:w-80 h-9"), true);
   assert.equal(usersSrc.includes("min-h-[36px]"), true);
+  assert.equal(usersSrc.includes("openUserDetail(user.id)"), true);
+  assert.equal(usersSrc.includes("deleteAdminUser"), false);
+  assert.equal(userDetailSrc.includes("ReviewPage"), true);
+  assert.equal(userDetailSrc.includes("Account Created"), true);
+  assert.equal(userDetailSrc.includes("deleteAdminUser"), true);
+  assert.equal(userDetailSrc.includes("Delete User"), true);
+  assert.equal(userDetailSrc.includes("handleConfirmDeleteUser"), true);
+  assert.equal(userDetailSrc.includes("max-h-[540px]"), false);
+  assert.equal(userDetailSrc.includes("w-8 h-8 rounded-lg border border-red-200/80"), true);
+  assert.equal(userDetailSrc.includes("Protected"), true);
   assert.equal(adminServiceSrc.includes("admin_delete_user"), true);
   assert.equal(adminServiceSrc.includes("admin_list_store_applications"), true);
   assert.equal(adminServiceSrc.includes("admin_set_store_archived"), true);

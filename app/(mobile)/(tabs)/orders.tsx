@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -12,8 +13,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { FontAwesome6, Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../../context/AuthContext";
 import { usePrompt } from "../../../context/PromptContext";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
@@ -39,10 +40,6 @@ import {
   QuickDispatchMessage,
   subscribeToQuickDispatch,
 } from "../../../services/quick-dispatch";
-import {
-  getOrderStatusNotificationCopy,
-  sendSystemNotification,
-} from "../../../services/device-notifications";
 import { PostDeliveryRatingModal } from "../../../components/orders/PostDeliveryRatingModal";
 import {
   DeliveryTrackerModal,
@@ -58,8 +55,10 @@ import {
   createCustomerNoShowDispute,
   createSupportCase,
   fetchMySupportCases,
+  refreshSupportCaseWarnings,
   type SupportCase,
 } from "../../../services/support-cases";
+import { ContactSupportSheet } from "../../../components/support/ContactSupportSheet";
 import {
   CUSTOMER_NO_SHOW_DISPUTE_REASONS,
   type CustomerNoShowDisputeReason,
@@ -141,6 +140,11 @@ export default function MobileOrdersScreen() {
   const { isLoggedIn, user } = useAuth();
   const { showError, showSuccess, showPrompt } = usePrompt();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  // Same bottom-inset floor as DishDetailsSheet, so system nav buttons never
+  // overlap support sheet actions on devices reporting a 0 bottom inset.
+  const bottomInset = insets.bottom > 0 ? insets.bottom : Platform.OS === "android" ? 24 : 12;
+  const supportScrollRef = useRef<ScrollView>(null);
   const params = useLocalSearchParams<{ tab?: string; from?: string; ts?: string }>();
 
   const [activeTab, setActiveTab] = useState<"deliveries" | "reservations">(
@@ -178,6 +182,11 @@ export default function MobileOrdersScreen() {
   const [orderReviews, setOrderReviews] = useState<Record<string, OrderReview>>({});
   // Support cases (no-show disputes + driver/store reports), latest per order
   const [supportCasesByOrder, setSupportCasesByOrder] = useState<Record<string, SupportCase>>({});
+  const [supportCasesByReservation, setSupportCasesByReservation] = useState<Record<string, SupportCase>>({});
+  const [disputeReservationTarget, setDisputeReservationTarget] = useState<{
+    id: string;
+    number: string | null;
+  } | null>(null);
   const [supportSheet, setSupportSheet] = useState<
     | { kind: "dispute"; order: LiveOrder }
     | { kind: "report"; order: LiveOrder }
@@ -188,7 +197,7 @@ export default function MobileOrdersScreen() {
   const [supportDetails, setSupportDetails] = useState<string>("");
   const [submittingSupport, setSubmittingSupport] = useState(false);
   const autoPromptedOrdersRef = useRef<Set<string>>(new Set());
-  const previousStatusesRef = useRef<Record<string, string>>({});
+
 
   useEffect(() => {
     if (params.tab === "reservations") {
@@ -219,37 +228,28 @@ export default function MobileOrdersScreen() {
   const loadLiveOrders = useCallback(async () => {
     try {
       const data = await fetchCustomerOrders();
-      data.forEach((order) => {
-        const prevStatus = previousStatusesRef.current[order.id];
-        if (prevStatus && prevStatus !== order.status) {
-          const copy = getOrderStatusNotificationCopy(
-            order.status,
-            order.storeName,
-            order.handshakePin,
-            order.orderNumber
-          );
-          if (copy) {
-            sendSystemNotification(copy.title, copy.body, {
-              orderId: order.id,
-              screen: "orders",
-              status: order.status,
-            });
-          }
-        }
-        previousStatusesRef.current[order.id] = order.status;
-      });
+      // No local banner scheduling here: the single OS banner path is the
+      // remote push dispatched by the actor-side lifecycle notifier (with a
+      // per-order/status collapse ID). Scheduling locally in this detector
+      // duplicated every system notification.
       setLiveOrders(data);
 
       // Support case status per order (disputes/reports stay visible here)
+      void refreshSupportCaseWarnings("customer");
       fetchMySupportCases("customer")
         .then((cases) => {
           const byOrder: Record<string, SupportCase> = {};
+          const byReservation: Record<string, SupportCase> = {};
           for (const supportCase of cases) {
             if (supportCase.orderId && !byOrder[supportCase.orderId]) {
               byOrder[supportCase.orderId] = supportCase;
             }
+            if (supportCase.reservationId && !byReservation[supportCase.reservationId]) {
+              byReservation[supportCase.reservationId] = supportCase;
+            }
           }
           setSupportCasesByOrder(byOrder);
+          setSupportCasesByReservation(byReservation);
         })
         .catch(() => {});
 
@@ -968,7 +968,7 @@ export default function MobileOrdersScreen() {
               accessibilityLabel={`Report a problem with order ${order.orderNumber || order.id} to the Support Team`}
               className="w-full py-2 px-3 rounded-xl flex-row items-center justify-center gap-1.5 bg-white border border-gray-200 active:bg-gray-50 cursor-pointer"
             >
-              <Ionicons name="help-buoy-outline" size={14} color="#374151" />
+              <FontAwesome6 name="headset" size={13} color="#374151" />
               <Text className="text-[11px] font-bold text-gray-600">Report to Support</Text>
             </Pressable>
           ) : null}
@@ -1312,11 +1312,38 @@ export default function MobileOrdersScreen() {
               </Text>
             </View>
           ) : res.status === "no_show" ? (
-            <View className="pt-2.5 border-t border-gray-100 flex-row items-center gap-1.5">
-              <Ionicons name="alert-circle-outline" size={15} color="#e11d48" />
-              <Text className="text-xs font-semibold text-rose-800">
-                Table released (No-Show) · 15-minute hold period elapsed
-              </Text>
+            <View className="pt-2.5 border-t border-gray-100 gap-2">
+              <View className="flex-row items-center gap-1.5">
+                <Ionicons name="alert-circle-outline" size={15} color="#e11d48" />
+                <Text className="text-xs font-semibold text-rose-800 flex-1">
+                  Table released (No-Show) · 15-minute hold period elapsed
+                </Text>
+              </View>
+              {supportCasesByReservation[res.id] ? (
+                <View className="py-2 px-3 rounded-xl bg-gray-50 border border-gray-200">
+                  <Text className="text-[11px] font-bold text-gray-700 text-center">
+                    Support Case #{supportCasesByReservation[res.id].id.slice(0, 8).toUpperCase()} —{" "}
+                    {supportCasesByReservation[res.id].status === "resolved"
+                      ? `resolved${supportCasesByReservation[res.id].resolutionSummary ? `: ${supportCasesByReservation[res.id].resolutionSummary}` : ""}`
+                      : "Support review in progress"}
+                  </Text>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={() =>
+                    setDisputeReservationTarget({
+                      id: res.id,
+                      number: res.reservation_number ?? null,
+                    })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`Dispute the no-show report on booking ${res.reservation_number || res.id}`}
+                  className="w-full py-2.5 px-3 rounded-xl flex-row items-center justify-center gap-1.5 bg-rose-50 border border-rose-200 active:bg-rose-100 cursor-pointer"
+                >
+                  <Ionicons name="flag-outline" size={14} color="#DC2626" />
+                  <Text className="text-xs font-bold text-rose-700">Dispute this No-Show</Text>
+                </Pressable>
+              )}
             </View>
           ) : isDeclined ? (
             <View className="pt-2.5 border-t border-gray-100 gap-2">
@@ -1758,6 +1785,22 @@ export default function MobileOrdersScreen() {
         onRatingUpdated={advanceDishRatingQueue}
       />
 
+      <ContactSupportSheet
+        visible={disputeReservationTarget !== null}
+        onClose={() => setDisputeReservationTarget(null)}
+        scope="customer"
+        disputeReservationId={disputeReservationTarget?.id ?? null}
+        disputeReservationNumber={disputeReservationTarget?.number ?? null}
+        onSubmitted={(created) => {
+          if (created?.reservationId) {
+            setSupportCasesByReservation((prev) => ({
+              ...prev,
+              [created.reservationId as string]: created,
+            }));
+          }
+        }}
+      />
+
       {/* Support sheet: dispute a no-show report / report driver or store issues */}
       <Modal
         visible={supportSheet !== null}
@@ -1765,8 +1808,15 @@ export default function MobileOrdersScreen() {
         animationType="slide"
         onRequestClose={closeSupportSheet}
       >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{ flex: 1 }}
+        >
         <View className="flex-1 justify-end bg-black/55">
-          <View className="w-full max-w-xl self-center bg-white rounded-t-3xl px-5 pt-5 pb-6">
+          <View
+            className="w-full max-w-xl self-center bg-white rounded-t-3xl px-5 pt-5"
+            style={{ paddingBottom: bottomInset + 24 }}
+          >
             <View className="flex-row justify-between items-start pb-3 border-b border-gray-100">
               <View className="flex-1 min-w-0 mr-2">
                 <Text className="text-sm font-black text-gray-900">
@@ -1789,7 +1839,12 @@ export default function MobileOrdersScreen() {
               </Pressable>
             </View>
 
-            <ScrollView className="mt-4" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView
+              ref={supportScrollRef}
+              className="mt-4"
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
               {supportSheet?.kind === "report" ? (
                 <View className="mb-4">
                   <Text className="text-xs font-bold text-gray-800 mb-1.5">Select the responsible party:</Text>
@@ -1878,6 +1933,9 @@ export default function MobileOrdersScreen() {
               <TextInput
                 value={supportDetails}
                 onChangeText={setSupportDetails}
+                onFocus={() =>
+                  setTimeout(() => supportScrollRef.current?.scrollToEnd({ animated: true }), 80)
+                }
                 placeholder="Describe the event. Use a minimum of 10 characters."
                 placeholderTextColor="#9CA3AF"
                 multiline
@@ -1912,6 +1970,7 @@ export default function MobileOrdersScreen() {
             </View>
           </View>
         </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <DeliveryTrackerModal

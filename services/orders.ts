@@ -151,6 +151,14 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
   }
 
   const parsedStoreCoords = parsePostGisPoint(row.stores?.location);
+  const snapshotStoreLat =
+    typeof row.store_latitude_snapshot === "number" && Number.isFinite(row.store_latitude_snapshot)
+      ? row.store_latitude_snapshot
+      : null;
+  const snapshotStoreLng =
+    typeof row.store_longitude_snapshot === "number" && Number.isFinite(row.store_longitude_snapshot)
+      ? row.store_longitude_snapshot
+      : null;
   const parsedCustomerCoords = parseCustomerDropoffCoords(
     row.customer_latitude,
     row.customer_longitude,
@@ -163,18 +171,24 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     orderNumber: row.order_number,
     customerId: row.customer_id,
     storeId: row.store_id,
-    storeName: row.stores?.name || "Mati Restaurant",
-    storeAddress: row.stores?.address_text,
-    storePhone: row.stores?.public_phone,
-    storeLatitude: parsedStoreCoords?.latitude ?? null,
-    storeLongitude: parsedStoreCoords?.longitude ?? null,
-    customerName: row.customer?.display_name || row.profiles?.display_name || "Mati Foodie",
+    storeName: row.store_name_snapshot || row.stores?.name || "Mati Restaurant",
+    storeAddress: row.store_address_snapshot ?? row.stores?.address_text,
+    storePhone: row.store_phone_snapshot ?? row.stores?.public_phone,
+    storeLatitude: snapshotStoreLat ?? parsedStoreCoords?.latitude ?? null,
+    storeLongitude: snapshotStoreLng ?? parsedStoreCoords?.longitude ?? null,
+    customerName:
+      row.customer_name_snapshot ||
+      row.customer?.display_name ||
+      row.profiles?.display_name ||
+      "Mati Foodie",
     customerPhone: row.customer_phone || row.customer?.contact_phone || row.profiles?.contact_phone || "",
     customerLatitude: parsedCustomerCoords?.latitude ?? null,
     customerLongitude: parsedCustomerCoords?.longitude ?? null,
     riderId: row.rider_id,
-    riderName: row.rider?.display_name || row.rider_profiles?.display_name,
-    riderPhone: row.rider?.contact_phone || row.rider_profiles?.contact_phone,
+    riderName:
+      row.rider_name_snapshot || row.rider?.display_name || row.rider_profiles?.display_name,
+    riderPhone:
+      row.rider_phone_snapshot || row.rider?.contact_phone || row.rider_profiles?.contact_phone,
     status: row.status as OrderStatus,
     fulfillmentType: row.fulfillment_type as "delivery" | "pickup" | "dine_in",
     paymentMethod: row.payment_method as "cod" | "gcash",
@@ -687,32 +701,11 @@ export async function reassignStaleDeliveryJob(orderId: string): Promise<boolean
 
 /**
  * Fetches fresh, unassigned delivery jobs ready for pickup across Mati City.
- * Automatically releases stale recent deliveries (>15 min inactivity within active window)
- * and filters out expired unclaimed orders (>3 hours old) so riders never see dead orders.
+ * Filters out expired unclaimed orders (>3 hours old) so riders never see dead orders.
  */
 export async function fetchAvailableRiderJobs(): Promise<LiveOrder[]> {
   const client = getSupabaseClient("rider");
   const nowMs = Date.now();
-  const expiryCutoffIso = new Date(
-    nowMs - READY_FOR_PICKUP_EXPIRY_HOURS * 60 * 60 * 1000
-  ).toISOString();
-
-  // Auto-reassign only RECENT deliveries stuck in out_for_delivery for > 15 minutes
-  // (never revive ancient/expired orders back into ready_for_pickup).
-  const fifteenMinutesAgo = new Date(nowMs - 15 * 60 * 1000).toISOString();
-  const { data: staleOrders } = await client
-    .from("orders")
-    .select("id, created_at, updated_at")
-    .eq("status", "out_for_delivery")
-    .eq("fulfillment_type", "delivery")
-    .lt("updated_at", fifteenMinutesAgo)
-    .gte("created_at", expiryCutoffIso);
-
-  if (staleOrders && staleOrders.length > 0) {
-    for (const stale of staleOrders) {
-      await reassignStaleDeliveryJob(stale.id);
-    }
-  }
 
   // Layer 3: Early dispatch — include unassigned accepted, preparing, and ready_for_pickup delivery orders
   const { data, error } = await client

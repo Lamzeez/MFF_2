@@ -60,6 +60,7 @@ import {
   fetchStoreReservations,
   subscribeToStoreReservations,
   updateReservationStatus,
+  merchantReportReservationNoShow,
   type ReservationRow,
   type ReservationStatus,
 } from "../../../services/reservations";
@@ -122,6 +123,10 @@ import {
   MerchantOnboardingTour,
   type TourTargetRect,
 } from "../../../components/merchant/MerchantOnboardingTour";
+import {
+  isPortalTourCompleted,
+  markPortalTourCompleted,
+} from "../../../lib/onboarding-tour";
 import { playKitchenChimeAudio } from "../../../lib/kitchen-audio";
 import type { FoodItem } from "../../../types/restaurant";
 import type { OrderStatus } from "../../../types/order";
@@ -229,19 +234,12 @@ export default function StoreDashboardOverview() {
   const tableBookingsRef = useRef<View>(null);
 
   useEffect(() => {
-    if (loading || !storeId) return;
-    try {
-      if (Platform.OS === "web" && typeof window !== "undefined" && window.localStorage) {
-        const done = window.localStorage.getItem(`mff_merchant_onboarding_done_${storeId}`);
-        if (!done) {
-          setTourStep(-1);
-          setTourVisible(true);
-        }
-      }
-    } catch {
-      // Ignore storage errors
+    if (loading || !storeId || !identity?.id) return;
+    if (!isPortalTourCompleted("merchant", storeId, identity.profile?.onboarding_completed_tours)) {
+      setTourStep(-1);
+      setTourVisible(true);
     }
-  }, [loading, storeId]);
+  }, [loading, storeId, identity?.id, identity?.profile?.onboarding_completed_tours]);
 
   useEffect(() => {
     if (!tourVisible || tourStep < 0) {
@@ -280,13 +278,7 @@ export default function StoreDashboardOverview() {
     setTourVisible(false);
     setTourStep(-1);
     setTourTargetRect(null);
-    if (storeId && Platform.OS === "web" && typeof window !== "undefined" && window.localStorage) {
-      try {
-        window.localStorage.setItem(`mff_merchant_onboarding_done_${storeId}`, "1");
-      } catch {
-        // Ignore storage errors
-      }
-    }
+    void markPortalTourCompleted("merchant", storeId, identity?.id);
   };
 
   // Table Reservation Filter States
@@ -1048,6 +1040,29 @@ export default function StoreDashboardOverview() {
     }
   };
 
+  // Server-gated No-Show report: the RPC rechecks store role, confirmed
+  // status, and scheduled time + 15 minutes, writes no_show, and opens a
+  // bilateral Support case. No fault is recorded until an admin rules.
+  const handleReservationNoShowReport = async (resId: string) => {
+    if (!storeId) return;
+    setProcessingResId(resId);
+    try {
+      const result = await merchantReportReservationNoShow(resId, "", "merchant");
+      const updated = await fetchStoreReservations(storeId);
+      setReservations(updated);
+      showSuccess(
+        "No-Show Reported",
+        result.caseId
+          ? `Support Case #${result.caseId.slice(0, 8).toUpperCase()} is open. The Support Team reviews both accounts and notifies you of the outcome. The customer can dispute this report.`
+          : "The table is released. The Support Team reviews this report and notifies you of the outcome.",
+      );
+    } catch (err: any) {
+      showError("No-Show Report Failed", err?.message || "Could not mark this reservation as No-Show.");
+    } finally {
+      setProcessingResId(null);
+    }
+  };
+
   const openDeclineReservationModal = (reservation: ReservationRow) => {
     setDecliningReservation(reservation);
     setDeclineReason("");
@@ -1514,7 +1529,7 @@ export default function StoreDashboardOverview() {
         <View className="bg-white rounded-2xl border border-gray-200/90 overflow-hidden">
           <View className="px-4 py-3.5 border-b border-gray-100">
             <View className="flex-row justify-between items-center gap-2 mb-2.5">
-              <Text className="text-sm font-bold text-gray-900">Live Kitchen Queue</Text>
+              <Text className="text-sm font-bold text-gray-900">Kitchen Queue</Text>
             </View>
 
             {/* Compact Single-Row Search (Left) & Filter (Right) */}
@@ -1736,6 +1751,21 @@ export default function StoreDashboardOverview() {
                         </View>
                       ) : null}
                     </Pressable>
+
+                    {/* Handshake Completion PIN */}
+                    {order.handshakePin ? (
+                      <View className="mt-2 px-2.5 py-1.5 rounded-lg bg-indigo-50 border border-indigo-100 flex-row items-center justify-between">
+                        <View className="flex-row items-center gap-1.5">
+                          <Ionicons name="key-outline" size={13} color="#4338CA" />
+                          <Text className="text-[11px] font-semibold text-indigo-950">
+                            Handshake PIN
+                          </Text>
+                        </View>
+                        <Text className="font-mono text-[11px] font-extrabold tracking-widest text-indigo-700 tabular-nums">
+                          {order.handshakePin}
+                        </Text>
+                      </View>
+                    ) : null}
 
                     {/* Clean Status Strip (Click to open Receipt) */}
                     <Pressable
@@ -2241,6 +2271,15 @@ export default function StoreDashboardOverview() {
               const isActiveBooking = isPending || isConfirmed;
               const isProcessing = processingResId === res.id;
               const noShowStatus = isConfirmed ? canMerchantMarkNoShow(res, nowTick) : null;
+              const noShowPastGrace = isConfirmed
+                ? evaluateReservationLifecycle(res, new Date(nowTick)).isPastConfirmed
+                : false;
+              const noShowAllowed = Boolean(noShowStatus?.allowed && noShowPastGrace);
+              const noShowLabel = !noShowStatus?.allowed
+                ? noShowStatus?.label || ""
+                : !noShowPastGrace
+                  ? "Wait 15 min after booking time"
+                  : "Mark No-Show";
 
               return (
                 <View
@@ -2304,31 +2343,29 @@ export default function StoreDashboardOverview() {
                           <Text className="text-[11px] font-bold text-white">Mark as Seated</Text>
                         </Pressable>
                         <Pressable
-                          disabled={isProcessing || !noShowStatus?.allowed}
+                          disabled={isProcessing || !noShowAllowed}
                           onPress={() => {
-                            if (!noShowStatus?.allowed) {
+                            if (!noShowAllowed) {
                               showError(
-                                "5-Minute Lock Active",
-                                `Please ${noShowStatus?.label.toLowerCase() || "wait 5 minutes"} after approval before marking as No-Show.`
+                                "No-Show Not Yet Allowed",
+                                "You can mark a No-Show 15 minutes after the scheduled reservation time. The system records a Support report when you confirm."
                               );
                               return;
                             }
                             setNoShowConfirmTarget(res);
                           }}
                           className={`h-7 px-2.5 rounded-lg flex-row items-center gap-1 border ${
-                            noShowStatus?.allowed
+                            noShowAllowed
                               ? "bg-rose-50 border-rose-200 hover:bg-rose-100 cursor-pointer"
                               : "bg-gray-100 border-gray-200 opacity-70"
                           }`}
                         >
                           <Text
                             className={`text-[11px] font-semibold ${
-                              noShowStatus?.allowed ? "text-rose-800" : "text-gray-600"
+                              noShowAllowed ? "text-rose-800" : "text-gray-600"
                             }`}
                           >
-                            {noShowStatus?.allowed
-                              ? "No-Show"
-                              : `No-Show (${noShowStatus?.label})`}
+                            {noShowAllowed ? "No-Show" : `No-Show (${noShowLabel})`}
                           </Text>
                         </Pressable>
                       </>
@@ -2464,7 +2501,7 @@ export default function StoreDashboardOverview() {
 
               <View className="bg-rose-50 border border-rose-200 rounded-xl p-2.5 mb-4">
                 <Text className="text-[11px] font-semibold text-rose-900 leading-snug">
-                  This will release the table back to available capacity and record a no-show status.
+                  This will release the table back to available capacity, record a no-show status, and open a Support case. The Support Team reviews both accounts. The customer can dispute this report.
                 </Text>
               </View>
 
@@ -2481,17 +2518,21 @@ export default function StoreDashboardOverview() {
                   disabled={Boolean(processingResId)}
                   onPress={async () => {
                     const check = canMerchantMarkNoShow(noShowConfirmTarget, Date.now());
-                    if (!check.allowed) {
+                    const pastGrace = evaluateReservationLifecycle(
+                      noShowConfirmTarget,
+                      new Date(),
+                    ).isPastConfirmed;
+                    if (!check.allowed || !pastGrace) {
                       showError(
-                        "5-Minute Lock Active",
-                        `Please ${check.label.toLowerCase()} before marking as No-Show.`
+                        "No-Show Not Yet Allowed",
+                        "You can mark a No-Show 15 minutes after the scheduled reservation time."
                       );
                       setNoShowConfirmTarget(null);
                       return;
                     }
                     const targetId = noShowConfirmTarget.id;
                     setNoShowConfirmTarget(null);
-                    await handleReservationUpdate(targetId, "no_show");
+                    await handleReservationNoShowReport(targetId);
                   }}
                   className="h-8 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 flex-row items-center gap-1.5 cursor-pointer shadow-2xs"
                 >
@@ -2640,285 +2681,189 @@ export default function StoreDashboardOverview() {
             accessibilityLabel="Close receipt"
           />
           {viewingTicketOrder ? (
-            <View className="bg-white rounded-2xl w-full max-w-lg border border-gray-200 shadow-2xl overflow-hidden max-h-[90vh]">
-              {/* Chit Header */}
-              <View className="bg-gray-900 px-5 py-4 flex-row items-center justify-between text-white">
-                <View>
-                  <View className="flex-row items-center gap-2">
-                    <Ionicons name="receipt" size={16} color="#EA5410" />
-                    <Text className="text-white text-xs font-bold uppercase tracking-wider">
-                      Mati FoodFinder Kitchen Ticket
-                    </Text>
-                  </View>
-                  <Text className="text-white text-base font-extrabold mt-0.5">
+            <View className="bg-white rounded-md w-full max-w-sm border border-gray-200 shadow-2xl overflow-hidden max-h-[90vh]">
+              <Pressable
+                onPress={() => setViewingTicketOrder(null)}
+                className="absolute top-3 right-3 z-10 w-8 h-8 rounded-lg bg-gray-100 hover:bg-gray-200 items-center justify-center cursor-pointer"
+                accessibilityRole="button"
+                accessibilityLabel="Close receipt"
+              >
+                <Ionicons name="close" size={18} color="#111827" />
+              </Pressable>
+
+              <ScrollView>
+                {/* Simple paper-receipt header */}
+                <View className="px-6 pt-7 pb-4 items-center">
+                  <Ionicons name="bicycle-outline" size={46} color="#111827" />
+                  <Text className="font-mono text-sm font-bold text-gray-900 mt-2 text-center">
+                    Mati FoodFinder
+                  </Text>
+                  <Text className="font-mono text-xs text-gray-700 text-center">Order Receipt</Text>
+                  <Text className="font-mono text-sm font-extrabold text-gray-900 mt-2 text-center">
                     {viewingTicketOrder.orderNumber}
                   </Text>
-                  <Text className="text-gray-400 text-[11px] mt-0.5">
-                    Placed: {new Date(viewingTicketOrder.createdAt).toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })} • {new Date(viewingTicketOrder.createdAt).toLocaleDateString([], {
+                  {(() => {
+                    const ticketToken = getOrderStatusTheme(
+                      viewingTicketOrder.status,
+                      viewingTicketOrder.fulfillmentType
+                    );
+                    const ticketStatusTextClass =
+                      viewingTicketOrder.status === "cancelled"
+                        ? "text-red-600"
+                        : viewingTicketOrder.status === "delivered"
+                          ? "text-emerald-600"
+                          : "text-[#EA5410]";
+                    return (
+                      <Text
+                        className={`font-mono text-xs font-bold uppercase mt-1 text-center ${ticketStatusTextClass}`}
+                      >
+                        {ticketToken.label}
+                      </Text>
+                    );
+                  })()}
+                </View>
+
+                <View className="border-t border-dashed border-gray-300 mx-6" />
+
+                {/* Order details */}
+                <View className="px-6 py-4">
+                  <Text className="font-mono text-xs text-gray-800 mb-1.5">
+                    Date:{" "}
+                    {new Date(viewingTicketOrder.createdAt).toLocaleString("en-PH", {
                       month: "short",
                       day: "numeric",
                       year: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                      second: "2-digit",
+                      hour12: true,
                     })}
                   </Text>
-                </View>
-                <Pressable
-                  onPress={() => setViewingTicketOrder(null)}
-                  className="w-8 h-8 rounded-lg bg-gray-800 hover:bg-gray-700 items-center justify-center cursor-pointer"
-                >
-                  <Ionicons name="close" size={18} color="white" />
-                </Pressable>
-              </View>
-
-              <ScrollView className="p-5">
-                {/* Store & Customer Details Box */}
-                <View className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 mb-4">
-                  <View className="flex-row justify-between items-center mb-2 pb-2 border-b border-gray-200">
-                    <View>
-                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                        Kitchen Storefront
-                      </Text>
-                      <Text className="text-xs font-bold text-gray-900 mt-0.5">
-                        {store?.name || "Merchant Store"}
-                      </Text>
-                    </View>
-                    {(() => {
-                      const ticketToken = getOrderStatusTheme(
-                        viewingTicketOrder.status,
-                        viewingTicketOrder.fulfillmentType
-                      );
-                      const ticketStatusPillClass =
-                        viewingTicketOrder.status === "cancelled"
-                          ? "bg-red-50 border-red-200"
-                          : viewingTicketOrder.status === "delivered"
-                            ? "bg-emerald-50 border-emerald-200"
-                            : "bg-orange-50 border-orange-200";
-                      const ticketStatusPillTextClass =
-                        viewingTicketOrder.status === "cancelled"
-                          ? "text-red-700"
-                          : viewingTicketOrder.status === "delivered"
-                            ? "text-emerald-700"
-                            : "text-[#EA5410]";
-                      return (
-                        <View className={`border px-2 py-0.5 rounded-md shrink-0 ${ticketStatusPillClass}`}>
-                          <Text className={`text-[10px] font-bold uppercase tracking-wider ${ticketStatusPillTextClass}`}>
-                            {ticketToken.label}
-                          </Text>
-                        </View>
-                      );
-                    })()}
-                  </View>
-
-                  <View className="flex-row flex-wrap gap-3 mb-2 pb-2 border-b border-gray-200">
-                    <View className="flex-1 min-w-[130px]">
-                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                        Order Type
-                      </Text>
-                      <Text className="text-xs font-bold text-gray-900 mt-0.5">
-                        {viewingTicketOrder.fulfillmentType === "pickup"
-                          ? "Self-Pickup"
-                          : viewingTicketOrder.fulfillmentType === "dine_in"
-                          ? "Dine-In"
-                          : "Delivery"}
-                      </Text>
-                    </View>
-                    <View className="flex-1 min-w-[130px]">
-                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                        Payment Method
-                      </Text>
-                      <Text className="text-xs font-bold text-gray-900 mt-0.5">
-                        {viewingTicketOrder.paymentMethod === "gcash"
-                          ? "GCash"
-                          : viewingTicketOrder.fulfillmentType === "delivery"
-                          ? "Cash on Delivery (COD)"
-                          : "Pay at Store"}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View className="flex-row flex-wrap gap-3 mb-2 pb-2 border-b border-gray-200">
-                    <View className="flex-1 min-w-[130px]">
-                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                        Order Date & Time
-                      </Text>
-                      <Text className="text-xs font-semibold text-gray-800 mt-0.5">
-                        {new Date(viewingTicketOrder.createdAt).toLocaleString("en-PH", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                          hour: "numeric",
-                          minute: "2-digit",
-                          hour12: true,
-                        })}
-                      </Text>
-                    </View>
-                    <View className="flex-1 min-w-[130px]">
-                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                        Assigned Rider
-                      </Text>
-                      <Text className="text-xs font-semibold text-gray-800 mt-0.5">
-                        {viewingTicketOrder.fulfillmentType === "pickup"
-                          ? "Counter Pickup (No rider)"
-                          : viewingTicketOrder.fulfillmentType === "dine_in"
-                          ? "Dine-In (No rider)"
-                          : viewingTicketOrder.riderName
-                            ? `${viewingTicketOrder.riderName}${viewingTicketOrder.riderPhone ? ` (${viewingTicketOrder.riderPhone})` : ""}`
-                            : "Store Staff Self-Delivery"}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View className="flex-row flex-wrap gap-3">
-                    <View className="flex-1 min-w-[130px]">
-                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                        Customer
-                      </Text>
-                      <Text className="text-xs font-bold text-gray-800 mt-0.5">
-                        {viewingTicketOrder.customerName || "Customer Diner"}
-                      </Text>
-                      {viewingTicketOrder.customerPhone ? (
-                        <Text className="text-[11px] text-gray-600 mt-0.5">
-                          Phone: {viewingTicketOrder.customerPhone}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <View className="flex-1 min-w-[130px]">
-                      <Text className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                        {viewingTicketOrder.fulfillmentType === "pickup"
-                          ? "Pickup Location"
-                          : viewingTicketOrder.fulfillmentType === "dine_in"
-                          ? "Dine-In Location"
-                          : "Delivery Address"}
-                      </Text>
-                      <Text className="text-xs font-semibold text-gray-800 mt-0.5">
-                        {viewingTicketOrder.fulfillmentType === "pickup"
-                          ? store?.address || store?.barangay || "Store Counter"
-                          : viewingTicketOrder.fulfillmentType === "dine_in"
-                          ? store?.address || store?.barangay || "Store Dining Area"
-                          : viewingTicketOrder.deliveryAddress || `Barangay ${viewingTicketOrder.barangay}`}
-                      </Text>
-                      <Text className="text-[11px] text-gray-500">
-                        {viewingTicketOrder.barangay ? `Brgy. ${viewingTicketOrder.barangay}, ` : ""}Mati City
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Delivery Handshake PIN */}
-                  {viewingTicketOrder.handshakePin ? (
-                    <View className="mt-3 pt-2.5 border-t border-gray-200 flex-row items-center justify-between bg-indigo-50/80 -mx-3.5 -mb-3.5 p-3 rounded-b-xl border-t border-indigo-100">
-                      <Text className="text-xs font-bold text-indigo-950">
-                        Handshake Completion PIN
-                      </Text>
-                      <Text className="text-sm font-extrabold tracking-widest text-indigo-700 bg-white px-2.5 py-0.5 rounded-lg border border-indigo-200 tabular-nums">
-                        {viewingTicketOrder.handshakePin}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                {/* Items List */}
-                <View className="mb-4">
-                  <View className="flex-row justify-between items-center pb-2 border-b-2 border-gray-900 mb-2">
-                    <Text className="text-[11px] font-extrabold text-gray-900 uppercase tracking-wider">
-                      Item
+                  <Text className="font-mono text-xs text-gray-800 mb-1.5">
+                    <Text className="font-bold">Restaurant: </Text>
+                    {store?.name || "Merchant Store"}
+                  </Text>
+                  <Text className="font-mono text-xs text-gray-800 mb-1.5">
+                    <Text className="font-bold">Customer: </Text>
+                    {viewingTicketOrder.customerName || "Customer Diner"}
+                    {viewingTicketOrder.customerPhone ? ` (${viewingTicketOrder.customerPhone})` : ""}
+                  </Text>
+                  <Text className="font-mono text-xs text-gray-800 mb-1.5">
+                    <Text className="font-bold">Order Type: </Text>
+                    {viewingTicketOrder.fulfillmentType === "pickup"
+                      ? "Self-Pickup"
+                      : viewingTicketOrder.fulfillmentType === "dine_in"
+                      ? "Dine-In"
+                      : "Delivery"}
+                  </Text>
+                  <Text className="font-mono text-xs text-gray-800 mb-1.5">
+                    <Text className="font-bold">Payment: </Text>
+                    {viewingTicketOrder.paymentMethod === "gcash"
+                      ? "GCash"
+                      : viewingTicketOrder.fulfillmentType === "delivery"
+                      ? "Cash on Delivery (COD)"
+                      : "Pay at Store"}
+                  </Text>
+                  <Text className="font-mono text-xs text-gray-800 mb-1.5">
+                    <Text className="font-bold">Courier: </Text>
+                    {viewingTicketOrder.fulfillmentType === "pickup"
+                      ? "Counter Pickup (No rider)"
+                      : viewingTicketOrder.fulfillmentType === "dine_in"
+                      ? "Dine-In (No rider)"
+                      : viewingTicketOrder.riderName
+                        ? `${viewingTicketOrder.riderName}${viewingTicketOrder.riderPhone ? ` (${viewingTicketOrder.riderPhone})` : ""}`
+                        : "Store Staff Self-Delivery"}
+                  </Text>
+                  <Text className="font-mono text-xs text-gray-800">
+                    <Text className="font-bold">
+                      {viewingTicketOrder.fulfillmentType === "pickup"
+                        ? "Pickup location: "
+                        : viewingTicketOrder.fulfillmentType === "dine_in"
+                        ? "Dine-In location: "
+                        : "Delivery address: "}
                     </Text>
-                    <View className="flex-row items-center gap-4">
-                      <Text className="text-[11px] font-extrabold text-gray-900 uppercase tracking-wider w-8 text-center">
-                        Qty
-                      </Text>
-                      <Text className="text-[11px] font-extrabold text-gray-900 uppercase tracking-wider w-16 text-right">
-                        Price
-                      </Text>
-                      <Text className="text-[11px] font-extrabold text-gray-900 uppercase tracking-wider w-20 text-right">
-                        Amount
-                      </Text>
-                    </View>
-                  </View>
+                    {viewingTicketOrder.fulfillmentType === "pickup"
+                      ? store?.address || store?.barangay || "Store Counter"
+                      : viewingTicketOrder.fulfillmentType === "dine_in"
+                      ? store?.address || store?.barangay || "Store Dining Area"
+                      : viewingTicketOrder.deliveryAddress || `Barangay ${viewingTicketOrder.barangay}`}
+                    {viewingTicketOrder.barangay ? `, Brgy. ${viewingTicketOrder.barangay}` : ""}, Mati City
+                  </Text>
+                </View>
 
+                <View className="border-t border-dashed border-gray-300 mx-6 mt-4" />
+
+                {/* Items */}
+                <View className="px-6 py-4">
                   {viewingTicketOrder.items?.map((item: LiveOrderItem, idx: number) => {
                     const lineTotal = (item.price || 0) * (item.quantity || 1);
                     return (
-                      <View
-                        key={idx}
-                        className="flex-row justify-between items-center py-2 border-b border-dashed border-gray-200"
-                      >
-                        <View className="flex-1 pr-2">
-                          <Text className="text-xs font-bold text-gray-900">{item.name}</Text>
+                      <View key={idx} className="flex-row justify-between items-start mb-2">
+                        <View className="flex-1 pr-3">
+                          <Text className="font-mono text-xs text-gray-800">
+                            {item.name} x{item.quantity}
+                          </Text>
+                          {item.quantity > 1 ? (
+                            <Text className="font-mono text-[10px] text-gray-500">
+                              @ ₱{item.price.toFixed(2)} each
+                            </Text>
+                          ) : null}
                         </View>
-                        <View className="flex-row items-center gap-4 shrink-0">
-                          <Text className="text-xs font-bold text-gray-800 w-8 text-center tabular-nums">
-                            {item.quantity}x
-                          </Text>
-                          <Text className="text-xs text-gray-500 w-16 text-right tabular-nums">
-                            ₱{item.price.toFixed(2)}
-                          </Text>
-                          <Text className="text-xs font-bold text-gray-900 w-20 text-right tabular-nums">
-                            ₱{lineTotal.toFixed(2)}
-                          </Text>
-                        </View>
+                        <Text className="font-mono text-xs font-semibold text-gray-900 tabular-nums">
+                          ₱{lineTotal.toFixed(2)}
+                        </Text>
                       </View>
                     );
                   })}
                 </View>
 
-                {/* Pricing Breakdown */}
-                <View className="bg-gray-50 rounded-xl p-3.5 border border-gray-200 mb-4">
-                  <View className="flex-row justify-between items-center mb-1">
-                    <Text className="text-xs text-gray-600">Subtotal</Text>
-                    <Text className="text-xs font-semibold text-gray-900 tabular-nums">
+                <View className="border-t border-dashed border-gray-300 mx-6" />
+
+                {/* Pricing */}
+                <View className="px-6 py-4">
+                  <View className="flex-row justify-between items-center mb-1.5">
+                    <Text className="font-mono text-xs text-gray-700">Subtotal</Text>
+                    <Text className="font-mono text-xs text-gray-900 tabular-nums">
                       ₱{(viewingTicketOrder.items?.reduce((acc, i) => acc + i.price * i.quantity, 0) || viewingTicketOrder.total).toFixed(2)}
                     </Text>
                   </View>
                   {viewingTicketOrder.deliveryFee ? (
-                    <View className="flex-row justify-between items-center mb-1">
-                      <Text className="text-xs text-gray-600">Delivery Fee (Mati City)</Text>
-                      <Text className="text-xs font-semibold text-gray-900 tabular-nums">
+                    <View className="flex-row justify-between items-center mb-1.5">
+                      <Text className="font-mono text-xs text-gray-700">Delivery Fee (Mati City)</Text>
+                      <Text className="font-mono text-xs text-gray-900 tabular-nums">
                         ₱{viewingTicketOrder.deliveryFee.toFixed(2)}
                       </Text>
                     </View>
                   ) : null}
                   {viewingTicketOrder.discount ? (
-                    <View className="flex-row justify-between items-center mb-1">
-                      <Text className="text-xs text-emerald-600 font-semibold">Voucher Discount</Text>
-                      <Text className="text-xs font-bold text-emerald-700 tabular-nums">
+                    <View className="flex-row justify-between items-center mb-1.5">
+                      <Text className="font-mono text-xs font-semibold text-emerald-600">Voucher Discount</Text>
+                      <Text className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
                         -₱{viewingTicketOrder.discount.toFixed(2)}
                       </Text>
                     </View>
                   ) : null}
-                  <View className="pt-2 border-t border-gray-200 flex-row justify-between items-center mt-1">
-                    <View>
-                      <Text className="text-xs font-bold text-gray-900">Total COD Amount</Text>
-                      <Text className="text-[10px] text-gray-500 font-medium">Cash on Delivery</Text>
-                    </View>
-                    <Text className="text-base font-extrabold text-[#EA5410] tabular-nums">
+                  <View className="flex-row justify-between items-baseline mt-2">
+                    <Text className="font-mono text-xs font-bold text-gray-900">
+                      {viewingTicketOrder.paymentMethod === "gcash"
+                        ? "Total Paid"
+                        : viewingTicketOrder.fulfillmentType === "delivery"
+                        ? "Total COD Amount"
+                        : "Total Amount"}
+                    </Text>
+                    <Text className="font-mono text-sm font-extrabold text-gray-900 tabular-nums">
                       ₱{viewingTicketOrder.total.toFixed(2)}
                     </Text>
                   </View>
                 </View>
 
-                {/* Rider Info if assigned */}
-                {viewingTicketOrder.riderName ? (
-                  <View className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl mb-4 flex-row items-center justify-between">
-                    <View className="flex-row items-center gap-2">
-                      <Ionicons name="bicycle" size={16} color="#4338CA" />
-                      <View>
-                        <Text className="text-[10px] font-bold text-indigo-900 uppercase">
-                          Assigned Courier
-                        </Text>
-                        <Text className="text-xs font-bold text-indigo-950">
-                          {viewingTicketOrder.riderName}
-                        </Text>
-                      </View>
-                    </View>
-                    {viewingTicketOrder.riderPhone ? (
-                      <Text className="text-xs font-semibold text-indigo-700">
-                        {viewingTicketOrder.riderPhone}
-                      </Text>
-                    ) : null}
-                  </View>
-                ) : null}
+                <View className="border-t border-dashed border-gray-300 mx-6" />
+
+                <View className="px-6 py-4 pb-6">
+                  <Text className="font-mono text-[11px] leading-4 text-gray-700 text-center">
+                    Thank you for your order. Please contact support through the app for delivery issues.
+                  </Text>
+                </View>
               </ScrollView>
 
               {/* Chit Modal Action Buttons */}
@@ -3098,6 +3043,15 @@ export default function StoreDashboardOverview() {
             const isPending = res.status === "pending";
             const isConfirmed = res.status === "confirmed";
             const noShowStatus = isConfirmed ? canMerchantMarkNoShow(res, nowTick) : null;
+            const noShowPastGrace = isConfirmed
+              ? evaluateReservationLifecycle(res, new Date(nowTick)).isPastConfirmed
+              : false;
+            const noShowAllowed = Boolean(noShowStatus?.allowed && noShowPastGrace);
+            const noShowLabel = !noShowStatus?.allowed
+              ? noShowStatus?.label || ""
+              : !noShowPastGrace
+                ? "Wait 15 min after booking time"
+                : "Mark No-Show";
 
             return (
               <View className="bg-white rounded-2xl w-full max-w-md border border-gray-200 shadow-2xl overflow-hidden">
@@ -3268,12 +3222,12 @@ export default function StoreDashboardOverview() {
                           <Text className="text-xs font-bold text-white">Mark as Seated</Text>
                         </Pressable>
                         <Pressable
-                          disabled={processingResId === res.id || !noShowStatus?.allowed}
+                          disabled={processingResId === res.id || !noShowAllowed}
                           onPress={() => {
-                            if (!noShowStatus?.allowed) {
+                            if (!noShowAllowed) {
                               showError(
-                                "5-Minute Lock Active",
-                                `Please ${noShowStatus?.label.toLowerCase() || "wait 5 minutes"} after approval before marking as No-Show.`
+                                "No-Show Not Yet Allowed",
+                                "You can mark a No-Show 15 minutes after the scheduled reservation time. The system records a Support report when you confirm."
                               );
                               return;
                             }
@@ -3281,17 +3235,17 @@ export default function StoreDashboardOverview() {
                             setNoShowConfirmTarget(res);
                           }}
                           className={`h-8 px-3 rounded-lg border items-center justify-center ${
-                            noShowStatus?.allowed
+                            noShowAllowed
                               ? "bg-rose-50 border-rose-200 cursor-pointer"
                               : "bg-gray-100 border-gray-200 opacity-70"
                           }`}
                         >
                           <Text
                             className={`text-xs font-semibold ${
-                              noShowStatus?.allowed ? "text-rose-800" : "text-gray-500"
+                              noShowAllowed ? "text-rose-800" : "text-gray-500"
                             }`}
                           >
-                            {noShowStatus?.allowed ? "No-Show" : noShowStatus?.label}
+                            {noShowAllowed ? "No-Show" : noShowLabel}
                           </Text>
                         </Pressable>
                       </>

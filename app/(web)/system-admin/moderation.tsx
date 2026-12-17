@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { View, Text, Pressable, ScrollView, ActivityIndicator, Image, TextInput } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { FontAwesome6, Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams } from "expo-router";
 import {
   fetchAdminModerationReportsWithStatus,
@@ -10,6 +10,7 @@ import {
 import {
   fetchAdminRemittanceReportsWithStatus,
   fetchAdminSupportCaseDetail,
+  fetchAdminSupportHistory,
   fetchAdminSupportQueue,
   fetchCodReinstatementRequests,
   resolveAdminNoShowDispute,
@@ -63,6 +64,8 @@ const SUPPORT_CASE_TYPE_LABELS: Record<string, string> = {
   remittance: "Remittance",
   community: "Community",
   cod_reinstatement: "COD reinstatement",
+  reservation_no_show: "Reservation No-Show",
+  reservation_issue: "Reservation Issue",
   other: "Other",
 };
 
@@ -107,7 +110,13 @@ export default function ModerationPage() {
   const [reports, setReports] = useState<ModerationReport[]>([]);
   const [remittanceReports, setRemittanceReports] = useState<RiderRemittanceReportItem[]>([]);
   const [codRequests, setCodRequests] = useState<CodReinstatementRequest[]>([]);
-  const [codFilter, setCodFilter] = useState<"pending" | "history">("pending");
+  const [supportHistory, setSupportHistory] = useState<SupportQueueItem[]>([]);
+  const [scopeFilters, setScopeFilters] = useState<Record<ModerationScope, "pending" | "history">>({
+    community: "pending",
+    remittance: "pending",
+    cod: "pending",
+    support: "pending",
+  });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
   const [resolvedCount, setResolvedCount] = useState<number>(0);
@@ -120,23 +129,24 @@ export default function ModerationPage() {
   const loadReports = async (showLoading = true) => {
     if (showLoading) setIsLoading(true);
     try {
-      const [communityRes, remittanceRes, codRes, supportRes] = await Promise.all([
+      const [communityRes, remittanceRes, codRes, supportRes, supportHistoryRes] = await Promise.all([
         fetchAdminModerationReportsWithStatus(),
         fetchAdminRemittanceReportsWithStatus(),
         fetchCodReinstatementRequests(),
         fetchAdminSupportQueue(100),
+        fetchAdminSupportHistory(100),
       ]);
 
       if (communityRes.error) {
         setReports([]);
       } else {
-        setReports(communityRes.reports.filter((r) => r.status === "pending"));
+        setReports(communityRes.reports);
       }
 
       if (remittanceRes.error) {
         setRemittanceReports([]);
       } else {
-        setRemittanceReports(remittanceRes.data.filter((r) => r.status === "pending"));
+        setRemittanceReports(remittanceRes.data);
       }
 
       if (codRes.error) {
@@ -151,12 +161,19 @@ export default function ModerationPage() {
         setSupportCases(supportRes.data);
       }
 
+      if (supportHistoryRes.error) {
+        setSupportHistory([]);
+      } else {
+        setSupportHistory(supportHistoryRes.data);
+      }
+
       setResolvedCount(
         (communityRes.error
           ? 0
           : communityRes.reports.filter((r) => r.status !== "pending").length) +
           remittanceRes.data.filter((r) => r.status !== "pending").length +
-          codRes.data.filter((r) => r.status !== "pending").length
+          codRes.data.filter((r) => r.status !== "pending").length +
+          supportHistoryRes.data.length
       );
 
       if (communityRes.error) {
@@ -187,6 +204,7 @@ export default function ModerationPage() {
       setRemittanceReports([]);
       setCodRequests([]);
       setSupportCases([]);
+      setSupportHistory([]);
       setResolvedCount(0);
       setBanner({
         type: "error",
@@ -352,7 +370,18 @@ export default function ModerationPage() {
           });
           return;
         }
-        setRemittanceReports((prev) => prev.filter((r) => r.id !== report.id));
+        setRemittanceReports((prev) =>
+          prev.map((r) =>
+            r.id === report.id
+              ? {
+                  ...r,
+                  status: action === "dismiss" ? "dismissed" : "resolved",
+                  admin_action: action,
+                  resolved_at: new Date().toISOString(),
+                }
+              : r
+          )
+        );
         setResolvedCount((c) => c + 1);
         setSuccessPrompt({
           title:
@@ -380,9 +409,25 @@ export default function ModerationPage() {
     try {
       await moderateReportedPost(reportId, action);
       if (action === "delete" && targetReport?.postId) {
-        setReports((prev) => prev.filter((r) => r.postId !== targetReport.postId));
+        setReports((prev) =>
+          prev.map((r) =>
+            r.postId === targetReport.postId
+              ? { ...r, status: "resolved", actionTaken: action }
+              : r
+          )
+        );
       } else {
-        setReports((prev) => prev.filter((r) => r.id !== reportId));
+        setReports((prev) =>
+          prev.map((r) =>
+            r.id === reportId
+              ? {
+                  ...r,
+                  status: action === "dismiss" ? "dismissed" : "resolved",
+                  actionTaken: action,
+                }
+              : r
+          )
+        );
         setResolvedCount((c) => c + 1);
       }
       setConfirmState(null);
@@ -426,17 +471,51 @@ export default function ModerationPage() {
     }
   };
 
+  const pendingCommunityReports = reports.filter((r) => r.status === "pending");
+  const visibleCommunityReports =
+    scopeFilters.community === "pending"
+      ? pendingCommunityReports
+      : reports.filter((r) => r.status !== "pending");
+
+  const pendingRemittanceReports = remittanceReports.filter((r) => r.status === "pending");
+  const visibleRemittanceReports =
+    scopeFilters.remittance === "pending"
+      ? pendingRemittanceReports
+      : remittanceReports.filter((r) => r.status !== "pending");
+
   const pendingCodRequests = codRequests.filter((r) => r.status === "pending");
   const visibleCodRequests =
-    codFilter === "pending"
+    scopeFilters.cod === "pending"
       ? pendingCodRequests
       : codRequests.filter((r) => r.status !== "pending");
+
+  const visibleSupportCases =
+    scopeFilters.support === "pending" ? supportCases : supportHistory;
+
+  const activeScopeFilter = scopeFilters[activeScope];
+  const activeScopePendingCount =
+    activeScope === "community"
+      ? pendingCommunityReports.length
+      : activeScope === "remittance"
+        ? pendingRemittanceReports.length
+        : activeScope === "cod"
+          ? pendingCodRequests.length
+          : supportCases.length;
+  const activeScopeHistoryCount =
+    activeScope === "community"
+      ? reports.length - pendingCommunityReports.length
+      : activeScope === "remittance"
+        ? remittanceReports.length - pendingRemittanceReports.length
+        : activeScope === "cod"
+          ? codRequests.length - pendingCodRequests.length
+          : supportHistory.length;
 
   const renderSupportDetail = () => {
     if (!selectedCase) return null;
     const caseRow = selectedCase.case;
     const comp = selectedCase.compensation;
     const order = selectedCase.order;
+    const reservation = selectedCase.reservation ?? null;
     const store = selectedCase.store;
     const isCompDispute = caseRow.case_type === "no_show_compensation" && comp !== null;
     const isResolved = caseRow.status === "resolved";
@@ -615,6 +694,35 @@ export default function ModerationPage() {
             {order.notes ? (
               <View className="bg-gray-50 p-3 rounded-xl border border-gray-100">
                 <Text className="text-[11px] text-gray-600 leading-relaxed">{order.notes}</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {reservation ? (
+          <View className="bg-white p-4 lg:p-5 rounded-2xl border border-gray-200/80 gap-2">
+            <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+              Reservation evidence
+            </Text>
+            <Text className="text-xs font-bold text-gray-900">
+              {reservation.reservation_number || "Reservation"} · {reservation.status || "—"} ·{" "}
+              {reservation.reservation_date || ""} {reservation.reservation_time || ""} · Party of{" "}
+              {reservation.party_size ?? "—"}
+            </Text>
+            <Text className="text-[11px] text-gray-500">
+              Guest: {reservation.customer_name || "—"}
+              {reservation.customer_phone ? ` · ${reservation.customer_phone}` : ""}
+              {reservation.seating_preference ? ` · Seating: ${reservation.seating_preference}` : ""}
+              {store?.name ? ` · Store: ${store.name}` : ""}
+            </Text>
+            {reservation.special_notes ? (
+              <Text className="text-[11px] text-gray-600 leading-relaxed">
+                Customer notes: {reservation.special_notes}
+              </Text>
+            ) : null}
+            {reservation.store_notes ? (
+              <View className="bg-gray-50 p-3 rounded-xl border border-gray-100">
+                <Text className="text-[11px] text-gray-600 leading-relaxed">{reservation.store_notes}</Text>
               </View>
             ) : null}
           </View>
@@ -872,7 +980,7 @@ export default function ModerationPage() {
               activeScope === "community" ? "text-[#EA5410]" : "text-gray-600"
             }`}
           >
-            Community Reports ({reports.length})
+            Community Reports ({pendingCommunityReports.length})
           </Text>
         </Pressable>
 
@@ -892,7 +1000,7 @@ export default function ModerationPage() {
               activeScope === "remittance" ? "text-[#EA5410]" : "text-gray-600"
             }`}
           >
-            Rider Cash Reports ({remittanceReports.length})
+            Rider Cash Reports ({pendingRemittanceReports.length})
           </Text>
         </Pressable>
 
@@ -925,9 +1033,9 @@ export default function ModerationPage() {
             activeScope === "support" ? "bg-white shadow-2xs" : "bg-transparent"
           }`}
         >
-          <Ionicons
-            name="help-buoy-outline"
-            size={13}
+          <FontAwesome6
+            name="headset"
+            size={12}
             color={activeScope === "support" ? "#EA5410" : "#6B7280"}
           />
           <Text
@@ -940,35 +1048,39 @@ export default function ModerationPage() {
         </Pressable>
       </View>
 
-      {/* COD Pending/History Sub-Filter */}
-      {activeScope === "cod" ? (
+      {/* Unified Pending/History Sub-Filter across all tabs */}
+      {!selectedCase ? (
         <View className="flex-row items-center gap-1 bg-gray-100 p-1 rounded-xl self-start mb-4">
           <Pressable
-            onPress={() => setCodFilter("pending")}
-            className={`h-7 px-3 rounded-lg items-center justify-center ${
-              codFilter === "pending" ? "bg-white shadow-2xs" : "bg-transparent"
+            onPress={() =>
+              setScopeFilters((prev) => ({ ...prev, [activeScope]: "pending" }))
+            }
+            className={`h-7 px-3 rounded-lg items-center justify-center cursor-pointer ${
+              activeScopeFilter === "pending" ? "bg-white shadow-2xs" : "bg-transparent"
             }`}
           >
             <Text
               className={`text-[11px] font-semibold ${
-                codFilter === "pending" ? "text-[#EA5410]" : "text-gray-500"
+                activeScopeFilter === "pending" ? "text-[#EA5410]" : "text-gray-500"
               }`}
             >
-              Pending{pendingCodRequests.length > 0 ? ` (${pendingCodRequests.length})` : ""}
+              Pending{activeScopePendingCount > 0 ? ` (${activeScopePendingCount})` : ""}
             </Text>
           </Pressable>
           <Pressable
-            onPress={() => setCodFilter("history")}
-            className={`h-7 px-3 rounded-lg items-center justify-center ${
-              codFilter === "history" ? "bg-white shadow-2xs" : "bg-transparent"
+            onPress={() =>
+              setScopeFilters((prev) => ({ ...prev, [activeScope]: "history" }))
+            }
+            className={`h-7 px-3 rounded-lg items-center justify-center cursor-pointer ${
+              activeScopeFilter === "history" ? "bg-white shadow-2xs" : "bg-transparent"
             }`}
           >
             <Text
               className={`text-[11px] font-semibold ${
-                codFilter === "history" ? "text-[#EA5410]" : "text-gray-500"
+                activeScopeFilter === "history" ? "text-[#EA5410]" : "text-gray-500"
               }`}
             >
-              History
+              History{activeScopeHistoryCount > 0 ? ` (${activeScopeHistoryCount})` : ""}
             </Text>
           </Pressable>
         </View>
@@ -993,15 +1105,15 @@ export default function ModerationPage() {
           visibleCodRequests.length === 0 ? (
             <View className="bg-white p-12 rounded-2xl border border-gray-200/80 items-center justify-center shadow-2xs">
               <Ionicons
-                name={codFilter === "pending" ? "checkmark-done-circle-outline" : "time-outline"}
+                name={scopeFilters.cod === "pending" ? "checkmark-done-circle-outline" : "time-outline"}
                 size={32}
                 color="#047857"
               />
               <Text className="text-gray-900 font-bold text-sm mt-2.5">
-                {codFilter === "pending" ? "No Pending COD Reviews" : "No Past COD Reviews"}
+                {scopeFilters.cod === "pending" ? "No Pending COD Reviews" : "No Past COD Reviews"}
               </Text>
               <Text className="text-gray-400 text-[11px] mt-1 text-center max-w-xs">
-                {codFilter === "pending"
+                {scopeFilters.cod === "pending"
                   ? "Customer COD reinstatement requests appear here."
                   : "Resolved COD requests appear here."}
               </Text>
@@ -1103,26 +1215,54 @@ export default function ModerationPage() {
             </View>
           )
         ) : activeScope === "remittance" ? (
-          remittanceReports.length === 0 ? (
+          visibleRemittanceReports.length === 0 ? (
             <View className="bg-white p-12 rounded-2xl border border-gray-200/80 items-center justify-center shadow-2xs">
-              <Ionicons name="checkmark-done-circle-outline" size={32} color="#047857" />
-              <Text className="text-gray-900 font-bold text-sm mt-2.5">No Rider Cash Reports</Text>
+              <Ionicons
+                name={scopeFilters.remittance === "pending" ? "checkmark-done-circle-outline" : "time-outline"}
+                size={32}
+                color="#047857"
+              />
+              <Text className="text-gray-900 font-bold text-sm mt-2.5">
+                {scopeFilters.remittance === "pending"
+                  ? "No Pending Rider Cash Reports"
+                  : "No Past Rider Cash Reports"}
+              </Text>
               <Text className="text-gray-400 text-[11px] mt-1 text-center max-w-xs">
-                All unremitted COD cash reports have been reviewed.
+                {scopeFilters.remittance === "pending"
+                  ? "All unremitted COD cash reports have been reviewed."
+                  : "Resolved and dismissed rider cash reports appear here."}
               </Text>
             </View>
           ) : (
             <View className="gap-3.5 pb-6">
-              {remittanceReports.map((rep) => (
+              {visibleRemittanceReports.map((rep) => {
+                const isPending = rep.status === "pending";
+                return (
                 <View
                   key={rep.id}
                   className="bg-white p-4 lg:p-5 rounded-2xl shadow-2xs border border-gray-200/80"
                 >
                   <View className="flex-row items-center justify-between gap-2 flex-wrap mb-2">
                     <View className="flex-row items-center gap-2 flex-wrap">
-                      <View className="px-2.5 py-0.5 rounded-full bg-rose-100 border border-rose-200">
-                        <Text className="text-[10px] font-bold uppercase text-rose-800">
-                          Unremitted Cash
+                      <View
+                        className={`px-2.5 py-0.5 rounded-full border ${
+                          isPending
+                            ? "bg-rose-100 border-rose-200"
+                            : rep.status === "resolved"
+                              ? "bg-emerald-100 border-emerald-200"
+                              : "bg-gray-100 border-gray-200"
+                        }`}
+                      >
+                        <Text
+                          className={`text-[10px] font-bold uppercase ${
+                            isPending
+                              ? "text-rose-800"
+                              : rep.status === "resolved"
+                                ? "text-emerald-800"
+                                : "text-gray-700"
+                          }`}
+                        >
+                          {isPending ? "Unremitted Cash" : rep.status}
                         </Text>
                       </View>
                       <Text className="text-xs font-bold text-gray-900">{rep.order_number}</Text>
@@ -1154,6 +1294,7 @@ export default function ModerationPage() {
                     ) : null}
                   </View>
 
+                  {isPending ? (
                   <View className="flex-row flex-wrap gap-2 mt-4 pt-3 border-t border-gray-100">
                     <Pressable
                       disabled={actionInProgress === rep.id || !rep.rider_id}
@@ -1185,22 +1326,43 @@ export default function ModerationPage() {
                       <Text className="text-gray-700 font-semibold text-xs">Dismiss</Text>
                     </Pressable>
                   </View>
+                  ) : (
+                  <View className="mt-3 pt-3 border-t border-gray-100">
+                    <Text className="text-[11px] text-gray-500">
+                      Status: <Text className="font-semibold text-gray-700">{rep.status}</Text>
+                      {rep.admin_action ? ` · Action: ${rep.admin_action.replace(/_/g, " ")}` : ""}
+                      {rep.resolved_at ? ` · ${new Date(rep.resolved_at).toLocaleDateString()}` : ""}
+                    </Text>
+                    {rep.admin_notes ? (
+                      <Text className="text-[11px] text-gray-600 mt-1">Note: {rep.admin_notes}</Text>
+                    ) : null}
+                  </View>
+                  )}
                 </View>
-              ))}
+                );
+              })}
             </View>
           )
         ) : activeScope === "support" ? (
-          supportCases.length === 0 ? (
+          visibleSupportCases.length === 0 ? (
             <View className="bg-white p-12 rounded-2xl border border-gray-200/80 items-center justify-center shadow-2xs">
-              <Ionicons name="checkmark-done-circle-outline" size={32} color="#047857" />
-              <Text className="text-gray-900 font-bold text-sm mt-2.5">No Open Support Cases</Text>
+              <Ionicons
+                name={scopeFilters.support === "pending" ? "checkmark-done-circle-outline" : "time-outline"}
+                size={32}
+                color="#047857"
+              />
+              <Text className="text-gray-900 font-bold text-sm mt-2.5">
+                {scopeFilters.support === "pending" ? "No Open Support Cases" : "No Past Support Cases"}
+              </Text>
               <Text className="text-gray-400 text-[11px] mt-1 text-center max-w-xs">
-                Customer disputes and driver/store reports appear here for review.
+                {scopeFilters.support === "pending"
+                  ? "Customer disputes and driver/store reports appear here for review."
+                  : "Resolved Support cases appear here for audit."}
               </Text>
             </View>
           ) : (
             <View className="gap-3.5 pb-6">
-              {supportCases.map((item) => (
+              {visibleSupportCases.map((item) => (
                 <View
                   key={item.id}
                   className="bg-white p-4 lg:p-5 rounded-2xl shadow-2xs border border-gray-200/80"
@@ -1213,7 +1375,10 @@ export default function ModerationPage() {
                         </Text>
                       </View>
                       <Text className="text-xs font-bold text-gray-900">
-                        {item.order_number || "No order"}
+                        {item.order_number ||
+                          (item.reservation_number
+                            ? `${item.reservation_number} · ${item.reservation_date || ""} ${item.reservation_time || ""} · Party of ${item.party_size ?? "—"}`
+                            : "No order")}
                       </Text>
                       {item.amount_centavos !== null ? (
                         <Text className="text-xs font-extrabold text-[#EA5410]">
@@ -1261,17 +1426,27 @@ export default function ModerationPage() {
               ))}
             </View>
           )
-        ) : reports.length === 0 ? (
+        ) : visibleCommunityReports.length === 0 ? (
           <View className="bg-white p-12 rounded-2xl border border-gray-200/80 items-center justify-center shadow-2xs">
-            <Ionicons name="checkmark-done-circle-outline" size={32} color="#047857" />
-            <Text className="text-gray-900 font-bold text-sm mt-2.5">No Pending Reports</Text>
+            <Ionicons
+              name={scopeFilters.community === "pending" ? "checkmark-done-circle-outline" : "time-outline"}
+              size={32}
+              color="#047857"
+            />
+            <Text className="text-gray-900 font-bold text-sm mt-2.5">
+              {scopeFilters.community === "pending" ? "No Pending Reports" : "No Past Reports"}
+            </Text>
             <Text className="text-gray-400 text-[11px] mt-1 text-center max-w-xs">
-              All reported community posts have been reviewed.
+              {scopeFilters.community === "pending"
+                ? "All reported community posts have been reviewed."
+                : "Resolved and dismissed community reports appear here."}
             </Text>
           </View>
         ) : (
           <View className="gap-3.5 pb-6">
-            {reports.map((report) => (
+            {visibleCommunityReports.map((report) => {
+              const isPending = report.status === "pending";
+              return (
               <View
                 key={report.id}
                 className="bg-white p-4 lg:p-5 rounded-2xl shadow-2xs border border-gray-200/80 flex-col lg:flex-row gap-4"
@@ -1284,6 +1459,23 @@ export default function ModerationPage() {
                           {report.reason}
                         </Text>
                       </View>
+                      {!isPending ? (
+                        <View
+                          className={`px-2 py-0.5 rounded-full border ${
+                            report.status === "resolved"
+                              ? "bg-emerald-50 border-emerald-200"
+                              : "bg-gray-100 border-gray-200"
+                          }`}
+                        >
+                          <Text
+                            className={`text-[10px] font-bold uppercase ${
+                              report.status === "resolved" ? "text-emerald-700" : "text-gray-700"
+                            }`}
+                          >
+                            {report.status}
+                          </Text>
+                        </View>
+                      ) : null}
                       <Text className="text-gray-400 text-[11px] font-medium">
                         • {new Date(report.createdAt).toLocaleDateString()}{" "}
                         {new Date(report.createdAt).toLocaleTimeString([], {
@@ -1307,7 +1499,7 @@ export default function ModerationPage() {
                     </Text>
                   </View>
 
-                  {/* Action Row */}
+                  {isPending ? (
                   <View className="flex-row flex-wrap gap-2 mt-4 pt-3 border-t border-gray-100">
                     <Pressable
                       disabled={actionInProgress === report.id}
@@ -1339,9 +1531,18 @@ export default function ModerationPage() {
                       <Text className="text-gray-700 font-semibold text-xs">Dismiss</Text>
                     </Pressable>
                   </View>
+                  ) : (
+                  <View className="mt-3 pt-3 border-t border-gray-100">
+                    <Text className="text-[11px] text-gray-500">
+                      Status: <Text className="font-semibold text-gray-700">{report.status}</Text>
+                      {report.actionTaken ? ` · Action: ${report.actionTaken}` : ""}
+                    </Text>
+                  </View>
+                  )}
                 </View>
               </View>
-            ))}
+              );
+            })}
           </View>
         )}
       </ScrollView>
@@ -1427,9 +1628,10 @@ export default function ModerationPage() {
               ? "success"
               : "primary"
         }
+        iconFont={confirmState?.scope === "support" ? "fa6" : "ionicons"}
         icon={
           confirmState?.scope === "support"
-            ? "help-buoy-outline"
+            ? "headset"
             : confirmState?.scope === "cod"
             ? confirmState.action === "approve"
               ? "checkmark-circle-outline"

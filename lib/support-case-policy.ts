@@ -16,6 +16,8 @@ export const SUPPORT_CASE_TYPES = [
   "remittance",
   "community",
   "cod_reinstatement",
+  "reservation_no_show",
+  "reservation_issue",
   "other",
 ] as const;
 
@@ -62,5 +64,12 @@ export type CustomerNoShowDisputeReason =
  * Routine validated no-shows are Level 0 — drill-down only, never queued.
  */
 export function isLevelOneSupportCase(caseType: SupportCaseType): boolean {
-  return caseType === "no_show_report" || caseType === "no_show_compensation";
+  return (
+    caseType === "no_show_report" ||
+    caseType === "no_show_compensation" ||
+    caseType === "reservation_no_show"
+  );
 }
+
+/** Profile Contact Support intake kinds (create_contact_support_case). */
+export type ContactSupportIntakeType = "bug_report" | "order_case" | "reservation_case";

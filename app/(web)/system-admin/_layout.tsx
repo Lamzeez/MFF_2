@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Slot, Link, Redirect, usePathname, useRouter } from "expo-router";
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
+import { FontAwesome6, Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
 import { hasAdminApplicationRole } from "../../../services/auth";
 import {
@@ -721,19 +721,25 @@ export default function SystemAdminLayout() {
                           isRead ? "bg-gray-200/80" : "bg-orange-100"
                         }`}
                       >
-                        <Ionicons
-                          name={
-                            notif.kind === "store"
-                              ? "storefront-outline"
-                              : notif.kind === "rider"
-                                ? "bicycle-outline"
-                                : notif.kind === "support"
-                                  ? "help-buoy-outline"
+                        {notif.kind === "support" ? (
+                          <FontAwesome6
+                            name="headset"
+                            size={15}
+                            color={isRead ? "#6B7280" : "#EA5410"}
+                          />
+                        ) : (
+                          <Ionicons
+                            name={
+                              notif.kind === "store"
+                                ? "storefront-outline"
+                                : notif.kind === "rider"
+                                  ? "bicycle-outline"
                                   : "cash-outline"
-                          }
-                          size={16}
-                          color={isRead ? "#6B7280" : "#EA5410"}
-                        />
+                            }
+                            size={16}
+                            color={isRead ? "#6B7280" : "#EA5410"}
+                          />
+                        )}
                       </View>
                       <View className="flex-1 min-w-0">
                         <Text className="text-xs font-bold text-gray-900">

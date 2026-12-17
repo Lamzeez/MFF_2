@@ -73,6 +73,7 @@ interface CheckoutSheetProps {
   onClose: () => void;
   dish?: FoodItem | null;
   barangays: readonly string[];
+  defaultFulfillment?: "delivery" | "pickup" | "dine_in";
   onConfirmOrder: (orderPayload: CheckoutConfirmedPayload) => Promise<boolean | void> | boolean | void;
 }
 
@@ -81,6 +82,7 @@ export function CheckoutSheet({
   onClose,
   dish,
   barangays,
+  defaultFulfillment,
   onConfirmOrder,
 }: CheckoutSheetProps) {
   const router = useRouter();
@@ -105,6 +107,12 @@ export function CheckoutSheet({
   const [step, setStep] = useState<1 | 2>(1);
   const [singleDishQty, setSingleDishQty] = useState(1);
   const [fulfillment, setFulfillment] = useState<"delivery" | "pickup" | "dine_in">("delivery");
+
+  useEffect(() => {
+    if (!visible || !defaultFulfillment) return;
+    if (defaultFulfillment === "dine_in" && !personalizationEnabled) return;
+    setFulfillment(defaultFulfillment);
+  }, [visible, defaultFulfillment, personalizationEnabled]);
   const [selectedBarangay, setSelectedBarangay] = useState("Central (City Proper/Poblacion)");
   const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");

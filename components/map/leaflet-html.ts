@@ -23,12 +23,14 @@ export function buildUnifiedLeafletHtml(
   initialMarkers: MapMarker[],
   initialPolyline: RouteCoordinate[],
   initialRider?: { latitude: number; longitude: number; heading?: number },
-  emphasizedRoute: boolean = false
+  emphasizedRoute: boolean = false,
+  initialTrail: RouteCoordinate[] = []
 ): string {
   const safeCenterLat = Number(center.latitude.toFixed(6));
   const safeCenterLng = Number(center.longitude.toFixed(6));
   const markersJson = JSON.stringify(initialMarkers).replace(/<\/script/gi, "<\\/script");
   const polylineJson = JSON.stringify(initialPolyline).replace(/<\/script/gi, "<\\/script");
+  const trailJson = JSON.stringify(initialTrail).replace(/<\/script/gi, "<\\/script");
   const riderJson = JSON.stringify(initialRider || null).replace(/<\/script/gi, "<\\/script");
 
   return `<!DOCTYPE html>
@@ -164,6 +166,7 @@ export function buildUnifiedLeafletHtml(
       }).addTo(map);
 
       var markersLayer = L.layerGroup().addTo(map);
+      var trailLayer = L.layerGroup().addTo(map);
       var polylineLayer = L.layerGroup().addTo(map);
       var riderMarker = null;
       var currentMarkers = ${markersJson};
@@ -379,11 +382,38 @@ export function buildUnifiedLeafletHtml(
           zIndexOffset: 950
         }).addTo(polylineLayer);
 
-        if (latLngs.length > 0) {
-          fitRouteLatLngs(latLngs, isEmphasizedRoute);
-        }
-
         return latLngs;
+      }
+
+      function renderTrail(points) {
+        trailLayer.clearLayers();
+        if (!points || points.length < 2) return;
+        var latLngs = points.map(function(p) { return [p.latitude, p.longitude]; });
+        L.polyline(latLngs, {
+          color: "#FFFFFF",
+          weight: 7,
+          opacity: 0.9,
+          lineCap: "round",
+          lineJoin: "round",
+          interactive: false
+        }).addTo(trailLayer);
+        L.polyline(latLngs, {
+          color: "#0D9488",
+          weight: 4,
+          opacity: 0.95,
+          dashArray: "6 8",
+          lineCap: "round",
+          lineJoin: "round",
+          interactive: false
+        }).addTo(trailLayer);
+        L.circleMarker(latLngs[0], {
+          radius: 4,
+          color: "#0D9488",
+          weight: 2,
+          fillColor: "#FFFFFF",
+          fillOpacity: 1,
+          interactive: false
+        }).addTo(trailLayer);
       }
 
       function updateRider(r) {
@@ -424,9 +454,11 @@ export function buildUnifiedLeafletHtml(
 
       var initialMarkers = ${markersJson};
       var initialPoly = ${polylineJson};
+      var initialTrail = ${trailJson};
       var initialRider = ${riderJson};
 
       var mBounds = renderMarkers(initialMarkers);
+      renderTrail(initialTrail);
       var pBounds = renderPolyline(initialPoly, isEmphasizedRoute);
       updateRider(initialRider);
 
@@ -463,6 +495,8 @@ export function buildUnifiedLeafletHtml(
           renderMarkers(currentMarkers, currentSelectedId);
         } else if (msg.type === "UPDATE_POLYLINE") {
           renderPolyline(msg.polyline || [], msg.emphasized);
+        } else if (msg.type === "UPDATE_TRAIL") {
+          renderTrail(msg.trail || []);
         } else if (msg.type === "FIT_ROUTE_BOUNDS") {
           var pts = (msg.points && msg.points.length > 0) ? msg.points : [];
           var latLngs = [];

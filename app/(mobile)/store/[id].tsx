@@ -60,7 +60,12 @@ import { isStoreCurrentlyOpen, MATI_CITY_HALL_COORDS } from "../../../lib/geo-se
 import { formatServingSizeLabel } from "../../../lib/merchant-validation";
 
 export default function StoreProfileScreen() {
-  const params = useLocalSearchParams<{ id?: string; name?: string; dishId?: string }>();
+  const params = useLocalSearchParams<{
+    id?: string;
+    name?: string;
+    dishId?: string;
+    defaultFulfillment?: string;
+  }>();
   const router = useRouter();
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
@@ -1323,6 +1328,7 @@ export default function StoreProfileScreen() {
         onClose={() => setShowCheckoutSheet(false)}
         dish={checkoutDish}
         barangays={MATI_BARANGAYS}
+        defaultFulfillment={params.defaultFulfillment === "dine_in" ? "dine_in" : undefined}
         onConfirmOrder={handlePlaceOrder}
       />
 

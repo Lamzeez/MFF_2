@@ -1,5 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { isDeliveryStale } from "../../services/orders";
 
@@ -116,5 +118,26 @@ test("Dining table capacity accurately calculates available tables from confirme
 
   assert.equal(updatedConfirmedCount, 1);
   assert.equal(updatedAvailableTables, 5);
+});
+
+test("fetchAvailableRiderJobs never auto-unclaims out_for_delivery orders on refresh", () => {
+  const ordersSrc = fs.readFileSync(
+    path.join(process.cwd(), "services/orders.ts"),
+    "utf-8"
+  );
+  const fetchStart = ordersSrc.indexOf("export async function fetchAvailableRiderJobs()");
+  const fetchEnd = ordersSrc.indexOf("export async function fetchRiderDeliveries()");
+  assert.ok(fetchStart !== -1 && fetchEnd > fetchStart);
+  const fetchBody = ordersSrc.slice(fetchStart, fetchEnd);
+  assert.equal(fetchBody.includes("reassignStaleDeliveryJob"), false);
+
+  const riderSrc = fs.readFileSync(
+    path.join(process.cwd(), "app/(mobile)/rider/index.tsx"),
+    "utf-8"
+  );
+  assert.equal(
+    riderSrc.includes('activeMapped.orderStatus === "out_for_delivery"'),
+    true
+  );
 });
 

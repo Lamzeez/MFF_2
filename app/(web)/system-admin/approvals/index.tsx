@@ -556,30 +556,6 @@ export default function ApprovalsPage() {
                           <Ionicons name="eye-outline" size={12} color="#374151" />
                           <Text className="text-[11px] font-semibold text-gray-700">Review</Text>
                         </Pressable>
-
-                        {riderStatus === "approved" && (
-                          <Pressable
-                            onPress={(e) => {
-                              e.stopPropagation?.();
-                              setConfirmAction({ rider, kind: "suspend" });
-                            }}
-                            className="h-8 px-3 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
-                          >
-                            <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
-                          </Pressable>
-                        )}
-
-                        {riderStatus === "suspended" && (
-                          <Pressable
-                            onPress={(e) => {
-                              e.stopPropagation?.();
-                              setConfirmAction({ rider, kind: "restore" });
-                            }}
-                            className="h-8 px-3 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
-                          >
-                            <Text className="text-emerald-700 font-bold text-[11px]">Restore</Text>
-                          </Pressable>
-                        )}
                       </View>
                     </Pressable>
                   );
@@ -711,32 +687,6 @@ export default function ApprovalsPage() {
                       <Ionicons name="eye-outline" size={12} color="#374151" />
                       <Text className="text-[11px] font-semibold text-gray-700">Review</Text>
                     </Pressable>
-
-                    {effectiveStatus === "approved" && (
-                      <Pressable
-                        disabled={isProcessing}
-                        onPress={(e) => {
-                          e.stopPropagation?.();
-                          setConfirmAction({ store: app, kind: "suspend" });
-                        }}
-                        className="h-8 px-3 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
-                      >
-                        <Text className="text-amber-800 font-bold text-[11px]">Suspend</Text>
-                      </Pressable>
-                    )}
-
-                    {effectiveStatus === "suspended" && (
-                      <Pressable
-                        disabled={isProcessing}
-                        onPress={(e) => {
-                          e.stopPropagation?.();
-                          setConfirmAction({ store: app, kind: "reinstate" });
-                        }}
-                        className="h-8 px-3 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors items-center justify-center cursor-pointer"
-                      >
-                        <Text className="text-emerald-700 font-bold text-[11px]">Restore</Text>
-                      </Pressable>
-                    )}
                   </View>
                 </Pressable>
               );

@@ -1,6 +1,6 @@
 import React from "react";
 import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { FontAwesome6, Ionicons } from "@expo/vector-icons";
 
 export interface AdminConfirmModalProps {
   visible: boolean;
@@ -10,6 +10,8 @@ export interface AdminConfirmModalProps {
   cancelLabel?: string;
   tone?: "primary" | "danger" | "success";
   icon?: keyof typeof Ionicons.glyphMap;
+  /** Icon font for `icon`. Defaults to Ionicons; "fa6" renders Font Awesome 6. */
+  iconFont?: "ionicons" | "fa6";
   loading?: boolean;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
@@ -47,6 +49,7 @@ export function AdminConfirmModal({
   cancelLabel = "Cancel",
   tone = "primary",
   icon,
+  iconFont = "ionicons",
   loading = false,
   onConfirm,
   onCancel,
@@ -80,7 +83,11 @@ export function AdminConfirmModal({
               { backgroundColor: palette.iconBg, borderColor: palette.iconBorder },
             ]}
           >
-            <Ionicons name={resolvedIcon} size={28} color={palette.iconColor} />
+            {iconFont === "fa6" ? (
+              <FontAwesome6 name={resolvedIcon as never} size={26} color={palette.iconColor} />
+            ) : (
+              <Ionicons name={resolvedIcon} size={28} color={palette.iconColor} />
+            )}
           </View>
 
           <Text style={styles.title}>{title}</Text>

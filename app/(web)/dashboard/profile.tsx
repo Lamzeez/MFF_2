@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { FontAwesome6, Ionicons } from "@expo/vector-icons";
 import { toQR } from "toqr";
 import { Link, useNavigation } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
@@ -53,6 +53,8 @@ import {
   type StoreReviewItem,
 } from "../../../services/reviews";
 import { StoreReviewsSection } from "../../../components/merchant/StoreReviewsSection";
+import { refreshSupportCaseWarnings } from "../../../services/support-cases";
+import { ContactSupportSheet } from "../../../components/support/ContactSupportSheet";
 import {
   getSubscriptionTierDefinition,
   normalizeSubscriptionTier,
@@ -117,6 +119,14 @@ export default function StoreProfile() {
   const { showError, showSuccess, showPrompt } = usePrompt();
   const navigation = useNavigation();
   const [storeId, setStoreId] = useState<string | null>(null);
+  const [showContactSupport, setShowContactSupport] = useState(false);
+
+  // Overdue-case warnings are notification-only: refresh them lazily here.
+  useEffect(() => {
+    if (storeId) {
+      void refreshSupportCaseWarnings("merchant");
+    }
+  }, [storeId]);
   const [profileRefreshNonce, setProfileRefreshNonce] = useState(0);
   const [isEditing, setIsEditing] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState<StoreProfileSnapshot | null>(null);
@@ -2148,6 +2158,38 @@ export default function StoreProfile() {
         onUpgradePress={() => {
           emitMerchantNavigateTab("billing");
         }}
+      />
+
+      {/* Contact Support (profile entry for merchants) */}
+      <View className="bg-white border border-gray-200/90 rounded-2xl p-4 shadow-2xs mb-4">
+        <View className="flex-row items-center justify-between gap-3">
+          <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+            <View className="w-9 h-9 rounded-xl bg-orange-100 items-center justify-center shrink-0">
+              <FontAwesome6 name="headset" size={16} color="#EA5410" />
+            </View>
+            <View className="flex-1 min-w-0">
+              <Text className="text-sm font-bold text-gray-900">Contact Support</Text>
+              <Text className="text-[11px] text-gray-500">
+                Report a bug or a case. The Support Team reviews your message.
+              </Text>
+            </View>
+          </View>
+          <Pressable
+            onPress={() => setShowContactSupport(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Contact Support"
+            className="px-3.5 py-2 rounded-lg bg-[#EA5410] items-center justify-center cursor-pointer shrink-0"
+          >
+            <Text className="text-[11px] font-bold text-white">Contact Support</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <ContactSupportSheet
+        visible={showContactSupport}
+        onClose={() => setShowContactSupport(false)}
+        scope="merchant"
+        preset={{ storeId }}
       />
 
       {/* Mati City Barangay Picker Modal */}

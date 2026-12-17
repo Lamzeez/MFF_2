@@ -1226,6 +1226,12 @@ export interface SupportQueueItem {
   case_type: string;
   order_id: string | null;
   order_number: string | null;
+  reservation_id: string | null;
+  reservation_number: string | null;
+  reservation_date: string | null;
+  reservation_time: string | null;
+  party_size: number | null;
+  reservation_status: string | null;
   compensation_id: string | null;
   compensation_status: string | null;
   amount_centavos: number | null;
@@ -1260,6 +1266,99 @@ export async function fetchAdminSupportQueue(
   } catch (err: unknown) {
     const message =
       err instanceof Error ? err.message : "Could not load Support cases.";
+    return { data: [], error: message };
+  }
+}
+
+export async function fetchAdminSupportHistory(
+  limit: number = 100
+): Promise<{ data: SupportQueueItem[]; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { data, error } = await supabase
+      .from("support_dispute_cases")
+      .select(
+        `
+        id,
+        case_type,
+        order_id,
+        reservation_id,
+        compensation_id,
+        store_id,
+        opened_by,
+        against_user_id,
+        reason_category,
+        details,
+        evidence_url,
+        status,
+        created_at,
+        resolved_at,
+        orders:order_id (order_number),
+        table_reservations:reservation_id (reservation_number, reservation_date, reservation_time, party_size, status),
+        rider_no_show_compensations:compensation_id (status, amount_centavos),
+        stores:store_id (name),
+        opener:opened_by (display_name),
+        against:against_user_id (display_name)
+      `
+      )
+      .not("status", "in", "(open,under_review)")
+      .order("resolved_at", { ascending: false, nullsFirst: false })
+      .order("created_at", { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      return { data: [], error: error.message || "Could not load Support case history." };
+    }
+
+    const mapped: SupportQueueItem[] = (data || []).map((row: Record<string, unknown>) => {
+      const orderRel = row.orders as { order_number?: string | null } | null;
+      const resRel = row.table_reservations as {
+        reservation_number?: string | null;
+        reservation_date?: string | null;
+        reservation_time?: string | null;
+        party_size?: number | null;
+        status?: string | null;
+      } | null;
+      const compRel = row.rider_no_show_compensations as {
+        status?: string | null;
+        amount_centavos?: number | null;
+      } | null;
+      const storeRel = row.stores as { name?: string | null } | null;
+      const openerRel = row.opener as { display_name?: string | null } | null;
+      const againstRel = row.against as { display_name?: string | null } | null;
+
+      return {
+        id: String(row.id),
+        case_type: String(row.case_type || ""),
+        order_id: row.order_id ? String(row.order_id) : null,
+        order_number: orderRel?.order_number ?? null,
+        reservation_id: row.reservation_id ? String(row.reservation_id) : null,
+        reservation_number: resRel?.reservation_number ?? null,
+        reservation_date: resRel?.reservation_date ?? null,
+        reservation_time: resRel?.reservation_time ?? null,
+        party_size: typeof resRel?.party_size === "number" ? resRel.party_size : null,
+        reservation_status: resRel?.status ?? null,
+        compensation_id: row.compensation_id ? String(row.compensation_id) : null,
+        compensation_status: compRel?.status ?? null,
+        amount_centavos: typeof compRel?.amount_centavos === "number" ? compRel.amount_centavos : null,
+        store_id: row.store_id ? String(row.store_id) : null,
+        store_name: storeRel?.name ?? null,
+        opened_by: String(row.opened_by || ""),
+        opened_by_name: openerRel?.display_name ?? null,
+        against_user_id: row.against_user_id ? String(row.against_user_id) : null,
+        against_user_name: againstRel?.display_name ?? null,
+        reason_category: String(row.reason_category || ""),
+        details: String(row.details || ""),
+        evidence_url: row.evidence_url ? String(row.evidence_url) : null,
+        status: String(row.status || "resolved"),
+        created_at: String(row.created_at || ""),
+      };
+    });
+
+    return { data: mapped };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Could not load Support case history.";
     return { data: [], error: message };
   }
 }
@@ -1638,6 +1737,7 @@ export interface SupportCaseDetail {
     id: string;
     case_type: string;
     order_id: string | null;
+    reservation_id: string | null;
     compensation_id: string | null;
     store_id: string | null;
     opened_by: string;
@@ -1659,6 +1759,19 @@ export interface SupportCaseDetail {
     customer_longitude?: number | null;
     courier_latitude?: number | null;
     courier_longitude?: number | null;
+  }) | null;
+  reservation?: (Record<string, unknown> & {
+    id: string;
+    reservation_number?: string | null;
+    status?: string | null;
+    reservation_date?: string | null;
+    reservation_time?: string | null;
+    party_size?: number | null;
+    seating_preference?: string | null;
+    special_notes?: string | null;
+    store_notes?: string | null;
+    customer_name?: string | null;
+    customer_phone?: string | null;
   }) | null;
   compensation: (Record<string, unknown> & {
     id: string;
