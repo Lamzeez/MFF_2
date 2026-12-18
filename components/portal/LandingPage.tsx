@@ -26,10 +26,10 @@ import {
   isMobileDevice,
 } from "../../lib/platform-policy";
 
-const APP_DOWNLOAD_URL = "/Mati_FoodFinder.apk";
-const APP_DOWNLOAD_FILENAME = "Mati_FoodFinder.apk";
 const APP_DOWNLOAD_ORIGIN = "https://mati-foodfinder.onrender.com";
-const appDownloadQrCode = require("../../assets/qr-download-app.png");
+const APP_DOWNLOAD_PATH = "/Mati_FoodFinder.apk";
+const APP_DOWNLOAD_FILENAME = "Mati_FoodFinder.apk";
+const appDownloadQrCode = require("../../assets/eas-apk-qr.png");
 
 const colors = {
   primary: "#EA5410",
@@ -52,6 +52,10 @@ const quickCategories = [
   { name: "BBQ & Street Eats", filter: "BBQ & Grill", icon: "flame-outline" as const },
   { name: "Merienda", filter: "Merienda", icon: "fast-food-outline" as const },
   { name: "Beverages", filter: "Beverages", icon: "cafe-outline" as const },
+  { name: "Halal", filter: "Halal", icon: "checkmark-circle-outline" as const },
+  { name: "Non-Halal", filter: "Non-Halal", icon: "restaurant-outline" as const },
+  { name: "Salad", filter: "Salad", icon: "leaf-outline" as const },
+  { name: "Meat", filter: "Meat", icon: "nutrition-outline" as const },
 ] as const;
 
 const highlights = [
@@ -356,8 +360,10 @@ export default function LandingPage() {
   const handleDownloadApp = async () => {
     try {
       if (Platform.OS === "web" && typeof document !== "undefined") {
+        // Same-origin file: served by render.yaml with
+        // Content-Disposition: attachment; filename="Mati_FoodFinder.apk".
         const anchor = document.createElement("a");
-        anchor.href = APP_DOWNLOAD_URL;
+        anchor.href = APP_DOWNLOAD_PATH;
         anchor.download = APP_DOWNLOAD_FILENAME;
         anchor.rel = "noopener noreferrer";
         anchor.style.display = "none";
@@ -367,7 +373,7 @@ export default function LandingPage() {
         return;
       }
 
-      await Linking.openURL(`${APP_DOWNLOAD_ORIGIN}${APP_DOWNLOAD_URL}`);
+      await Linking.openURL(`${APP_DOWNLOAD_ORIGIN}${APP_DOWNLOAD_PATH}`);
     } catch {
       Alert.alert(
         "Could Not Open Download",
@@ -744,7 +750,7 @@ export default function LandingPage() {
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.surface },
   scrollContent: { paddingBottom: 36 },
-  container: { width: "100%", maxWidth: 1120, alignSelf: "center" },
+  container: { width: "100%", maxWidth: 1360, alignSelf: "center" },
 
   // Header
   headerWrap: {
@@ -755,7 +761,7 @@ const s = StyleSheet.create({
   },
   header: {
     width: "100%",
-    maxWidth: 1120,
+    maxWidth: 1360,
     alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",

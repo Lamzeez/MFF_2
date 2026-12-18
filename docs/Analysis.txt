@@ -1,0 +1,259 @@
+================================================================================
+MATI FOODFINDER (MFF) - MANUSCRIPT vs. CODEBASE ANALYSIS
+Analyzed Document: docs/Mati_FoodFinder_App.pdf
+Analyzed Codebase: Current workspace (MFF_2 - Copy, Expo SDK 57 / Supabase)
+Date: 2026-12-18
+================================================================================
+
+1. EXECUTIVE SUMMARY
+--------------------------------------------------------------------------------
+Overall, the implemented system in this repository EXCEEDS the core functional
+scope described in Chapters I-III of docs/Mati_FoodFinder_App.pdf. All three
+primary Objectives (Consumer Mobile App, Store Admin Module, System Admin
+Module) and the Delivery Rider scope are implemented and running against a live
+hosted Supabase backend with Row-Level Security (RLS).
+
+However, there are:
+  (A) Several specific Functional / Non-Functional nuances where the paper's
+      specification differs from what is actually implemented in code; and
+  (B) Multiple technical inconsistencies in the manuscript's diagrams, tool
+      lists, database schema/Data Dictionary, and internal sections compared to
+      the actual repository.
+
+
+================================================================================
+2. OBJECTIVES OF THE STUDY (PDF Section 1.3, pp. 4-5)
+--------------------------------------------------------------------------------
+Objective 1 - Consumer Mobile Application (Diners & Consumers)
+  1.1 Detect user's location and display nearby restaurants:          [MET]
+      - Implemented via expo-location / browser geolocation, PostGIS
+        coordinates on public.stores, and Haversine/OSRM distance sorting in
+        app/(mobile)/(tabs)/discover.tsx and app/(mobile)/(tabs)/map.tsx.
+  1.2 Show real-time restaurant availability status (open/closed):     [MET]
+      - Implemented via stores.is_open + operating_hours + Asia/Manila time
+        evaluation and Supabase Realtime subscriptions.
+  1.3 Allow regular user to enable/disable personalization:            [MET]
+      - Implemented via profiles.personalization_consent opt-in toggle in
+        Profile and enforced in lib/personalization.ts and CheckoutSheet.
+  1.4 Display gallery, menus with updated prices, and descriptions:    [MET]
+      - Implemented in app/(mobile)/store/[id].tsx with live Realtime updates,
+        dish galleries, allergens, serving info, and per-dish ratings.
+  1.5 Present independent delivery options and how to avail them:      [MET]
+      - Implemented with store delivery_enabled, serviceability radius (6 km
+        default / 12 km coastal), distance-based fee (P35 base + P10/km, cap
+        P145), and online rider availability check.
+
+Objective 2 - Store Admin Module
+  2.1 Update restaurant gallery, description, and profile:             [MET]
+      - Implemented in app/(web)/dashboard/profile.tsx (including store pin,
+        hours, logo, cover, gallery photos, and Store QR download).
+  2.2 Create/add, edit, view, and delete menu items:                   [MET]
+      - Implemented in app/(web)/dashboard/menu.tsx.
+  2.3 Update menu item prices in real time visible to users:           [MET]
+      - Implemented via menu_items updates + Supabase Realtime.
+  2.4 Toggle item and store availability at any time:                  [MET]
+      - Implemented via is_available (menu item) and is_open (store) toggles.
+
+Objective 3 - System Admin Module
+  3.  Platform-level management (stores, users, content):              [MET]
+      - Implemented in app/(web)/system-admin/ (Dashboard, Applications for
+        stores & riders, Users list + detail/Account 360, Moderation with
+        Community / Rider Cash / COD Reviews / Support Cases, and Metrics/CSV).
+
+
+================================================================================
+3. FUNCTIONAL REQUIREMENTS (PDF Section 3.3, pp. 48-51)
+--------------------------------------------------------------------------------
+FR1 - General Users (Discovery, Ordering, Reservations)
+  - GPS detection, proximity map, live open/closed, gallery/menus/prices,
+    delivery options:                                                  [MET]
+  - Select fulfillment mode (delivery, self-pickup, dine-in):          [MET]
+  - Table reservations (guests, date, time, name, phone, notes,
+    Pending/Confirmed/Declined status):                                [MET]
+    * Note: Capacity is enforced at creation in services/reservations.ts,
+      though merchant approval-side overbooking is not DB-constrained.
+
+FR2 - Store Admins
+  - Authenticated login tied to registered establishment:              [MET]
+  - Gallery, descriptions, real-time menu CRUD, availability toggles,
+    delivery settings, reservations, role-based order processing
+    (owner / manager / staff):                                         [MET]
+
+FR3 - System Admin
+  - Register/approve/manage restaurant listings, suspend/delete users,
+    moderate platform content:                                         [MET]
+  - Nuance on "creation" of user accounts: Users register via Auth flows;
+    System Admin lists, suspends/activates, deletes, and assigns/revokes
+    rider/admin roles in app/(web)/system-admin/users/[id].tsx.
+
+FR4 - Guests
+  - Browse nearby establishments, menus, live status, and map routes
+    without login; prompted to sign in for transactional actions:      [MET]
+
+FR5 - Delivery Riders
+  - Register, submit identity & vehicle documents, toggle online/offline,
+    accept/decline/claim jobs, live navigation:                        [MET]
+  - Nuance on "earnings wallet that supports payout requests":
+    * The codebase implements COD settlement tracking (cash on hand,
+      store remittance balances, remittance discrepancy reports, and
+      no-show return trip fees) in app/(mobile)/rider/index.tsx and
+      lib/cod-settlement.ts, rather than a withdrawable GCash wallet /
+      payout-request ledger (rider_wallet_transactions).
+
+FR6 - Registered Customers
+  - Delivery checkout with delivery fee estimation, opt-in
+    personalization toggle:                                            [MET]
+  - Nuance on "Verified check-in (at least 2 of 4 signals: GPS, QR,
+    dwell time, order data)":
+    * Current implementation (services/visits.ts, discover.tsx, and
+      (tabs)/_layout.tsx) requires GPS proximity (<=100m) + QR code scan
+      to create an active store_visits row, and uses a 120m exit geofence
+      + delivered dine_in order to trigger post-dine-in dish ratings.
+      It does not compute a generic 4-signal score table.
+
+FR7 - Social Food Feed (Registered Users)
+  - Post content strictly tagged to listed restaurants/dishes, react
+    (like), and comment:                                               [MET]
+  - Nuance on "Post photos, videos, or text content":
+    * Text and photo uploads are supported (services/community.ts,
+      services/storage.ts); video upload is NOT implemented.
+
+FR8 - Real-Time Sync & Personalization
+  - Real-time Store Admin updates without manual refresh:              [MET]
+  - Opt-in personalization (most-visited / recommended dishes):        [MET]
+    * Uses deterministic rule-based heuristics (lib/personalization.ts),
+      not ML, and is properly consent-gated.
+
+
+================================================================================
+4. NON-FUNCTIONAL REQUIREMENTS (PDF Section 3.3, pp. 51-53)
+--------------------------------------------------------------------------------
+1. Performance
+   - GPS restaurant list within 3s, Store Admin updates within 5s,
+     social feed updates within 3s:                                    [MET*]
+     * Dependent on mobile network / Supabase Realtime / public OSRM
+       latency (OSRM failures gracefully fall back to local corridor
+       estimates in lib/mati-routing.ts).
+2. Usability
+   - "Navigable without requiring onboarding instructions/tutorials":  [CHANGED]
+     * While navigable on its own, the codebase now ALSO includes an
+       optional, skippable Welcome & Guided Spotlight Tour for Store
+       Admin, Rider, and Customer (with cross-device persistence).
+   - Menu update within 3 interactions:                                [MET]
+   - "Auto-flag untagged/off-topic posts within 2 seconds":            [PARTIAL]
+     * Untagged posts are blocked at submission by validation; there is
+       no automated off-topic AI/NLP auto-flagger (moderation relies on
+       user/store reports in post_reports).
+3. Reliability
+   - >=99% availability (6 AM - 11 PM): Hosted on Supabase + Render.
+   - "Rider location updates at intervals of no more than 5 seconds":  [MET*]
+     * Verified: rider/index.tsx (line 894) uses Location.watchPositionAsync
+       with timeInterval: 5000 (and distanceInterval: 10). Separately,
+       DeliveryTrackerModal throttles road-route polyline recomputation to
+       20s / 200m to avoid rate-limiting public OSRM (the route line, not
+       the rider position, is what is throttled).
+   - Background/closed-app push notifications:                         [GAP]
+     * remote_push_queue and profiles.expo_push_token exist, but no
+       push-sender Edge Function is implemented in supabase/functions/
+       yet (in-app Realtime & local notifications work).
+4. Security
+   - Encrypted auth, role-based access via PostgreSQL RLS, guest
+     isolation:                                                        [MET]
+   - Nuances:
+     * Order subtotal/delivery fee/total are computed client-side in
+       services/orders.ts createOrder() rather than a server-side
+       recomputing RPC.
+     * Supabase leaked-password protection is OFF by owner decision
+       (client password policy checker is enforced at registration).
+5. Compatibility
+   - Android 8.0+ compatibility:                                       [MET]
+   - iOS: Paper Section 1.5/5.3 states iOS is excluded in initial
+     release, whereas app.json has iOS config and Appendix L lists iOS
+     TestFlight. Building installable iOS builds requires an Apple
+     Developer account ($99/yr).
+6. Maintainability & 7. Scalability
+   - Modular service/component/migration architecture on Supabase:     [MET]
+8. Privacy
+   - Explicit RA 10173 opt-in consent for personalization:               [MET]
+
+
+================================================================================
+5. PAPER vs. CODEBASE INCONSISTENCIES (TOOLS, ARCHITECTURE & SCHEMA)
+--------------------------------------------------------------------------------
+1. Upstash Redis Cache (Figure 9 p. 43, Figure 12 p. 55)
+   - Paper states: "Upstash Redis Cache" / "SUPABASE STORAGE & REDIS CACHE".
+   - Codebase reality: Redis / Upstash is NOT used anywhere in package.json
+     or source code. Caching uses Supabase Realtime and local/in-memory
+     state.
+
+2. Firebase Push Engine / Firebase FCM (Figure 9 p. 43, Figure 12 p. 55,
+   Table 2.1 p. 36, Table 34 p. 95)
+   - Paper states: "Firebase Push Engine", "FIREBASE FCM", and table
+     "fcm_device_tokens".
+   - Codebase reality: No Firebase SDK is installed in package.json. The
+     app uses expo-notifications (profiles.expo_push_token +
+     remote_push_queue), and no FCM/Expo push-sender Edge Function exists
+     in supabase/functions/ yet.
+
+3. Google Maps SDK (Figure 9 p. 43, Figure 10 p. 44, Table 40 p. 115)
+   - Paper states: "Google Maps SDK" (WBS Sprint 1), "Google Maps SDK
+     Integration" (Gantt Sprint 3), and "Google Maps / OpenStreetMap,
+     Leaflet" (Table 40).
+   - Codebase reality: Zero Google Maps SDK is installed. All in-app maps
+     use Leaflet 1.9.4 + OpenStreetMap tiles + OSRM routing (Google Maps
+     is only opened as an external directions link, as noted in Sec. 1.5).
+
+4. Separate Backend/API Server & Recommendation Server (Figure 12 p. 55)
+   - Paper depicts a standalone "BACKEND / API SERVER" and
+     "RECOMMENDATION SYSTEM" tier between the app and Supabase.
+   - Codebase reality: There is no separate backend server; the Expo app
+     communicates directly with Supabase (PostgREST, Auth, RLS, Realtime,
+     Storage, RPCs, and 2 Edge Functions: paymongo-checkout and
+     send-application-status-email). Recommendations are computed in-app
+     via lib/personalization.ts.
+
+5. Database Table & Column Names (ERD pp. 58-62 & Data Dictionary pp. 63-98)
+   - Almost all table names in the paper differ from the real PostgreSQL
+     schema (types/database.ts / supabase/migrations/):
+       Paper Name                   -> Actual DB Table
+       establishments               -> stores
+       establishment_*              -> columns/arrays on stores (+ store_application_history)
+       menu_categories / price_hist -> category text & price_centavos on menu_items
+       rider_profiles / documents   -> private.platform_roles + rider_application_history
+       delivery_dispatches / logs   -> columns on orders + rider_availability
+       order_chat_messages          -> order_messages / quick-dispatch
+       rider_wallet_transactions    -> COD settlement computed from orders + rider_no_show_compensations
+       social_posts / reactions     -> community_posts / community_likes / community_comments
+       content_moderation_flags     -> post_reports
+       verified_visits              -> store_visits
+       subscription_plans / subs    -> columns on stores + store_subscription_payments
+       fcm_device_tokens            -> profiles.expo_push_token + remote_push_queue
+       admin_audit_logs             -> private.access_audit_events
+       profiles.role                -> derived via store_memberships + private.platform_roles
+   - Order status values in Table 17 (pending, confirmed, rider_assigned,
+     picked_up, in_transit) do not match the canonical DB enum
+     (placed, accepted, preparing, ready_for_pickup, out_for_delivery,
+     delivered, cancelled).
+
+6. PayMongo Payment Channels (Table 50 p. 140 vs Sec. 1.5 p. 11 & App. L)
+   - Table 50 states subscription billing operates "exclusively through
+     PayMongo GCash", whereas Section 1.5 (p. 11), Appendix L (p. 281), and
+     paymongo-checkout support GCash, cards, QR Ph, and online banking.
+
+7. Internal Manuscript / Editorial Discrepancies
+   - iOS Support: Sec. 1.5 (p. 12) & Table 2.6 (p. 41) exclude iOS, while
+     Appendix L User's Manual (pp. 267, 270, 271) documents iOS TestFlight.
+   - Sprint Count & Naming: Text (p. 32) says "seven sprints (Sprint 0 to
+     Sprint 6)", while Figure 10 Gantt Chart (p. 44) lists different sprint
+     titles/assignments (e.g., Sprint 3 = Map & Geolocation).
+   - Figure Numbering: List of Figures (p. ix) maps ERD Figures 13-19 to
+     pp. 55-57, but the body labels them Figures 17-24 (pp. 58-62).
+   - Wireframes vs Live UI: Figure 13 wireframe (p. 159) shows "Snap Daily
+     Special", which does not exist in the implemented Store Admin UI.
+   - Appendix H (p. 258): Section header reads "Evaluation Form for
+     Regular User/ Customer / Diner" above a scanned "EVALUATION FORM FOR
+     STORE ADMIN" sheet.
+
+================================================================================
+END OF ANALYSIS
+================================================================================

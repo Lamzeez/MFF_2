@@ -1,0 +1,334 @@
+================================================================================
+MATI FOODFINDER (MFF) - CAPSTONE DEFENSE PREPARATION GUIDE
+Prepared: 2026-12-18 (5-Hour Pre-Defense Briefing)
+Source Manuscript: docs/Mati_FoodFinder_App.pdf
+Source Codebase: MFF_2 - Copy (Expo SDK 57 / React Native / Supabase)
+================================================================================
+
+================================================================================
+PART 1: RRL SUFFICIENCY AUDIT (ARE YOUR RRLs SUFFICIENT?)
+================================================================================
+
+VERDICT: SUFFICIENT FOR CORE DEFENSE, BUT WITH SPECIFIC GAPS & CITATION BUGS.
+Your Chapter II (pp. 19-30) is well-structured around a Literature Map (Fig. 2)
+and covers 5 logical themes plus 5 Related Systems (GrabFood, FoodPanda, Google
+Maps, Uber Eats, Postmates). Most citations are recent (2020-2025).
+
+However, a sharp panelist will notice 4 missing RRL topics and 3 citation bugs:
+
+A. WHAT IS ALREADY STRONG IN YOUR RRLs
+--------------------------------------------------------------------------------
+1. SME Digitalization & Platform Commissions:
+   - Mia et al. (2024), Cordova et al. (2025), Haidar (2024), Chan et al. (2023)
+   - Strong justification for why Mati City karenderias cannot afford 20%-35%
+     commissions on GrabFood/FoodPanda.
+2. Location-Based Services (LBS) & Local Directories:
+   - Straits Research (2023), Pitchay et al. (2022), Wicaksana et al. (2025),
+     Pariwongkhuntorn (2024)
+   - Directly supports GPS discovery, real-time open/closed status, and local
+     merchant visibility.
+3. Cross-Platform Mobile Engineering:
+   - Albesher et al. (2023), Bukowski (2023), Ramachandrappa (2024),
+     Rokicki & Wierzbicki (2025)
+   - Directly justifies React Native + Expo for Android + Web dashboards.
+4. Role-Based Access Control (RBAC):
+   - Mpamugo & Ansa (2024), Singh et al. (2024), Jiao et al. (2022)
+   - Supports separating Customer, Guest, Store Admin, Rider, and System Admin.
+5. Software Quality Evaluation (ISO/IEC 25010):
+   - ISO/IEC 25010:2011, Mitra & Debnath (2023), Weichbroth (2020),
+     Rojas et al. (2025), Lusiani & Princes (2024)
+   - Directly backs your Chapter III/IV evaluation instrument.
+
+B. RRL GAPS (TOPICS IMPLEMENTED IN YOUR APP BUT MISSING FROM CHAPTER II)
+--------------------------------------------------------------------------------
+If the panel asks "Where is the literature basis for X?", be ready to explain:
+1. Verified Check-In (GPS + QR) & Anti-Fake-Review Mechanisms:
+   - Your system's signature trust feature is Verified Visit (100m GPS + QR
+     scan + 120m exit geofence for post-dine-in ratings), yet Chapter II has
+     NO RRL on location-verified reviews, geofencing, or fake-review mitigation.
+2. Cash-on-Delivery (COD) Risk & Crowdsourced Last-Mile Rider Dispatch:
+   - Your Rider module handles COD cash-on-hand, store remittance balances, and
+     no-show compensations, yet Chapter II has NO RRL on COD e-commerce risk in
+     Southeast Asia or gig/crowdsourced last-mile delivery dispatch.
+3. Opt-In Personalization & Data Privacy (RA 10173):
+   - You enforce profiles.personalization_consent for recommendations, yet
+     Chapter II has NO RRL on consent-based personalization or RA 10173 privacy
+     compliance in mobile apps.
+4. Real-Time BaaS / PostgreSQL Row-Level Security (RLS):
+   - You cite RBAC papers, but have NO literature specifically on BaaS
+     (Supabase), PostgreSQL RLS, or WebSocket real-time synchronization.
+
+C. CITATION BUGS IN LITERATURE CITED (PDF pp. 218-220) - KNOW THESE!
+--------------------------------------------------------------------------------
+1. MISSING REFERENCE: Shankar et al. (2022) is cited in Chapter II (under Uber
+   Eats, p. 27), but is COMPLETELY MISSING from LITERATURE CITED.
+   -> Fix in final revision: Add the full reference to Literature Cited.
+2. GARBLED CITATION: Mpamugo & Ansa (2024) ends with:
+   "https://doi.org/10.51519/journalisi.v6i3.863 18(2), 44-59."
+   -> Clean up the stray "18(2), 44-59." during final revision.
+3. YEAR vs. DOI MISMATCH: Weichbroth (2020) lists IEEE Access Vol. 12 with a
+   2024 DOI (10.1109/ACCESS.2024.3354765). Verify whether you meant the 2020
+   paper (Vol. 8) or the 2024 follow-up paper.
+4. SPOT-CHECK ALL DOIs: Before submitting your final hardbound copy, verify that
+   every DOI link in Literature Cited resolves properly on https://doi.org/.
+
+
+================================================================================
+PART 2: POSSIBLE DEFENSE QUESTIONS, ANSWERS & SUPPORTING RRLs
+================================================================================
+
+--------------------------------------------------------------------------------
+CATEGORY A: PROBLEM STATEMENT, NOVELTY & BUSINESS MODEL
+--------------------------------------------------------------------------------
+
+Q1. Why build Mati FoodFinder when GrabFood, FoodPanda, and Google Maps already
+    exist? What is your actual contribution / novelty?
+ANSWER:
+- GrabFood and FoodPanda charge 20%-35% per-order commissions and focus on major
+  metros, leaving small karenderias and eateries in Mati City out of the digital
+  market.
+- Google Maps is a static general directory: it lacks real-time dish sold-out
+  toggles, live menu price updates, local COD rider dispatch, table bookings,
+  and verified dine-in check-ins.
+- Mati FoodFinder combines: (1) zero per-order commission (flat store
+  subscription model), (2) real-time menu/store availability via Supabase
+  Realtime, (3) local independent rider COD dispatch with store remittance
+  tracking, and (4) GPS + QR verified check-ins tied to dine-in ratings.
+SUPPORTING RRLs:
+- Chan et al. (2023) & Haidar (2024): 20%-35% commission barriers and platform
+  control over small restaurants.
+- Mia et al. (2024) & Cordova et al. (2025): Philippine MSME capital/technical
+  barriers and the need for affordable digital tools.
+- Pariwongkhuntorn (2024) & Wicaksana et al. (2025): Value of localized,
+  community-tailored business directories over generic global maps.
+
+Q2. If you charge zero per-order commission, how is the platform sustainable?
+ANSWER:
+- Stores pay a flat recurring subscription fee (Starter / Growth / Pro tiers
+  integrated with PayMongo checkout), while customers pay distance-based
+  delivery fees (P35 base + P10/km, capped at P145) that go to rider fulfillment
+  and operations. That keeps small karenderias' margins intact while covering
+  hosting (Supabase, Render) and maintenance.
+SUPPORTING RRLs:
+- Cordova et al. (2025): Affordable pricing matched to micro-enterprise
+  realities drives sustained adoption.
+- Haidar (2024): Moving away from extractive per-order commissions reduces
+  merchant exclusion.
+
+--------------------------------------------------------------------------------
+CATEGORY B: ARCHITECTURE, TECH STACK & MANUSCRIPT CONSISTENCY
+--------------------------------------------------------------------------------
+
+Q3. Why did you choose React Native (Expo) + Supabase instead of native Android
+    (Kotlin/Java) and a custom Node.js/Laravel backend?
+ANSWER:
+- A single TypeScript codebase powers both the Android mobile app (Customer,
+  Guest, Rider) and the web portals (Store Admin, System Admin), cutting
+  development and maintenance overhead for a small team.
+- Supabase provides PostgreSQL + PostGIS (spatial queries), Auth, Row-Level
+  Security (RLS), Realtime WebSockets, Storage, and Edge Functions out of the
+  box without managing separate servers.
+SUPPORTING RRLs:
+- Ramachandrappa (2024) & Rokicki & Wierzbicki (2025): React Native reduces
+  development time/overhead while maintaining near-native responsiveness.
+- Albesher et al. (2023) & Bukowski (2023): Mature Expo/React Native ecosystem
+  for production cross-platform builds.
+
+Q4. Why did you use Leaflet + OpenStreetMap + OSRM instead of Google Maps SDK?
+ANSWER:
+- Proprietary Google Maps SDKs incur per-request API billing (Maps, Routes,
+  Places) that would make a low-cost local MSME platform financially heavy.
+- Leaflet 1.9.4 + OpenStreetMap tiles + OSRM provide interactive maps,
+  barangay-level discovery, and road-network routing at zero licensing cost,
+  with a graceful local corridor fallback (lib/mati-routing.ts) if public OSRM
+  is slow or unavailable. Google Maps is only launched externally when the user
+  requests turn-by-turn navigation.
+SUPPORTING RRLs:
+- Straits Research (2023) & Pitchay et al. (2022): Real-time spatial discovery
+  and accurate distance estimation drive LBS food app adoption.
+
+Q5. [TRAP QUESTION] Your Chapter III diagrams (Fig. 9 & Fig. 12) mention Upstash
+    Redis Cache, Firebase FCM, Google Maps SDK, and a separate Backend/API
+    Server, and your Data Dictionary lists tables like `establishments` and
+    `fcm_device_tokens`. Are those actually in your code?
+HOW TO ANSWER HONESTLY (DO NOT BLUFF):
+- Acknowledge clearly and professionally:
+  "During actual implementation, we streamlined the architecture directly onto
+  Supabase (PostgREST, RLS, Realtime, Storage, and Edge Functions) instead of
+  maintaining a separate API server or Redis cache. Similarly, we used
+  Expo Notifications (expo_push_token) instead of Firebase SDK, and Leaflet +
+  OpenStreetMap + OSRM instead of Google Maps SDK inside the app. The
+  production PostgreSQL tables (such as `stores`, `store_visits`,
+  `community_posts`, and `orders`) follow the canonical Supabase migrations. We
+  have already documented these manuscript-to-code alignment items so the
+  final bound copy matches the deployed system 100%."
+- Panelists respect honesty + awareness far more than bluffing about code that
+  isn't there.
+
+--------------------------------------------------------------------------------
+CATEGORY C: CORE FEATURES, SECURITY & TECHNICAL INTEGRITY
+--------------------------------------------------------------------------------
+
+Q6. How does your Verified Check-In prevent fake reviews or abuse?
+ANSWER:
+- Regular reviews/posts are strictly tagged to a listed store or dish (untagged
+  posts are blocked at submission).
+- For Verified Dine-In Check-Ins, the customer must physically be within 100
+  meters of the store's pinned PostGIS coordinates AND scan the store's unique
+  counter QR code to create an active `store_visits` record.
+- Post-dine-in dish ratings are triggered only after a delivered dine-in order
+  and exit beyond the 120-meter geofence, tying feedback to real physical
+  presence.
+RRL NOTE:
+- Mention that while your current RRL covers LBS/GPS accuracy (Pitchay et al.,
+  2022) and RBAC/data integrity (Mpamugo & Ansa, 2024), adding a dedicated
+  citation on geofenced/QR check-in verification is a great recommendation for
+  the final manuscript.
+
+Q7. How do you enforce security across 5 user roles? What stops a Customer from
+    calling Store Admin or System Admin APIs?
+ANSWER:
+- Security is enforced in two layers, not just UI hiding:
+  1. Application routing layer (SessionContext + role guards).
+  2. Database layer via PostgreSQL Row-Level Security (RLS) policies and
+     security-definer helper functions on Supabase, backed by `store_memberships`
+     and `private.platform_roles`. Even if someone bypasses the mobile UI and
+     calls the Supabase API directly with a valid JWT, PostgreSQL rejects
+     unauthorized reads/writes.
+- Guest users are isolated to read-only discovery and are prompted to sign in
+  (`GuestGateModal`) before ordering, reserving, checking in, or posting.
+SUPPORTING RRLs:
+- Mpamugo & Ansa (2024), Singh et al. (2024), Jiao et al. (2022): Enforcing
+  strict RBAC boundaries across shared multi-user mobile data layers prevents
+  unauthorized actions and preserves data integrity.
+
+Q8. How does Real-Time Synchronization work without draining battery or hitting
+    API limits?
+ANSWER:
+- Menu price changes, item availability (`is_available`), store open/closed
+  status (`is_open`), and order status transitions use Supabase Realtime
+  subscriptions (push-based WebSocket updates) rather than aggressive polling.
+- During active delivery tracking, road-route polyline recomputation against
+  public OSRM is throttled (every 20 seconds or 200 meters of rider movement),
+  with a deterministic local corridor fallback if OSRM times out.
+- Once an order is picked up (`out_for_delivery`), the tracker freezes auto-fit
+  after the initial route framing so the user's manual zoom/pan is preserved.
+SUPPORTING RRLs:
+- Pitchay et al. (2022): Real-time accuracy increases perceived usefulness.
+- Weichbroth (2020): Efficiency and responsiveness on resource-constrained
+  mobile devices directly affect usability and retention.
+
+Q9. How does your "Personalization" work? Is it Machine Learning?
+ANSWER:
+- No—it is intentionally a transparent, deterministic rule-based heuristic
+  (based on the user's opt-in favorites, order/visit history, and most-visited
+  patterns in `lib/personalization.ts`), NOT Machine Learning.
+- Crucially, it is strictly opt-in (`profiles.personalization_consent`) in
+  compliance with the Philippine Data Privacy Act (RA 10173): if a user opts
+  out, personalized ranking/data collection is disabled.
+
+Q10. How do you handle Cash-on-Delivery (COD) integrity and rider disputes?
+ANSWER:
+- Delivery orders follow a canonical 7-state machine (`placed` -> `accepted` ->
+  `preparing` -> `ready_for_pickup` -> `out_for_delivery` -> `delivered` /
+  `cancelled`) with validated transitions.
+- Rider job claims are atomic (preventing two riders from claiming the same
+  order).
+- COD cash-on-hand, store remittance balances, remittance discrepancy reports,
+  and customer no-show return-trip compensations are tracked and moderated by
+  System Admins in the Moderation / COD Reviews portal.
+
+--------------------------------------------------------------------------------
+CATEGORY D: METHODOLOGY, TESTING & ISO 25010 EVALUATION (CH. III & IV)
+--------------------------------------------------------------------------------
+
+Q11. Why did you use Scrum as your software methodology?
+ANSWER:
+- Scrum's iterative sprints allowed us to build and test role modules
+  incrementally (Core discovery -> Store Admin -> Rider/Delivery -> System
+  Admin/Moderation), gather adviser/user feedback at each increment, and adapt
+  when real-world constraints emerged (such as switching to Leaflet/OSRM and
+  hosted Supabase without Docker).
+SUPPORTING RRL:
+- Schwaber & Sutherland (2017): The Scrum Guide (iterative delivery and
+  empirical inspection/adaptation).
+
+Q12. Your evaluation only has N = 17 respondents (3 Regular Users, 2 Guests,
+     5 Store Admins, 5 Riders, 2 System Admins). Isn't that too small? And why
+     are the ratings all 4.88 to 4.96?
+ANSWER:
+- Be direct and honest:
+  "Yes, N = 17 is a purposive, small-scale usability and acceptance sample
+  representing all five distinct user roles in the local Mati City ecosystem
+  (rather than a large city-wide statistical survey). Because each role has a
+  specialized workflow—especially Store Admins, Delivery Riders, and System
+  Admins—we used targeted role-based evaluation to validate functional
+  completeness and usability across every module. The high scores (4.88-4.96)
+  reflect that evaluators tested a working, real-time system tailored to their
+  actual workflow, while we still noted areas for improvement such as loading
+  speed under weak mobile data and expanding respondent sample size in future
+  rollout."
+SUPPORTING RRLs:
+- ISO/IEC 25010:2011, Mitra & Debnath (2023), Lusiani & Princes (2024),
+  Rojas et al. (2025): ISO/IEC 25010 as a validated multi-characteristic
+  framework for Functional Suitability, Performance Efficiency, Compatibility,
+  Usability, and Reliability.
+
+--------------------------------------------------------------------------------
+CATEGORY E: LIMITATIONS, EDGE CASES & KNOWN GAPS
+--------------------------------------------------------------------------------
+
+Q13. Why is the mobile app Android-only when your app.json has iOS config and
+     Appendix L mentions TestFlight?
+ANSWER:
+- Our target deployment and evaluation scope in Mati City is Android 8.0+
+  because Android dominates local smartphone usage among diners, riders, and
+  MSME owners. While React Native/Expo supports iOS (and app.json retains iOS
+  metadata), building and distributing an installable iOS IPA requires a paid
+  Apple Developer Program membership ($99/year), which was outside our
+  capstone budget/scope—listed under Recommendations for future release.
+
+Q14. What are the remaining technical limitations you observed in the current
+     system before full commercial launch?
+ANSWER (Shows mature engineering judgment):
+1. Closed-App Push Notifications: `profiles.expo_push_token` and
+   `remote_push_queue` are ready in the database, and in-app Realtime/local
+   notifications work, but a dedicated push-sender Edge Function still needs
+   to be deployed for background/killed-app push delivery.
+2. Server-Side Order Pricing RPC: Currently `createOrder()` computes totals
+   client-side; moving final price/fee computation into a PostgreSQL RPC is
+   recommended before large-scale commercial launch.
+3. No Video Uploads in Social Feed: Text and photo posts are supported; video
+   uploads are deferred to future work.
+4. No Automated AI/NLP Off-Topic Flagger: Untagged posts are blocked at
+   submission, while off-topic/abusive content relies on user/store reports
+   and System Admin moderation.
+
+
+================================================================================
+PART 3: 60-SECOND DEFENSE CHEAT SHEET (MEMORIZE THESE FACTS)
+================================================================================
+- Target Locale: City of Mati, Davao Oriental (26 barangays).
+- 5 User Roles: Guest, Registered Customer, Store Admin (Owner/Manager/Staff),
+  Delivery Rider, System Admin.
+- Tech Stack: Expo (SDK 57) + React Native 0.86 + TypeScript + NativeWind +
+  Supabase (PostgreSQL + PostGIS + Auth + RLS + Realtime + Storage + 2 Edge
+  Functions: `paymongo-checkout`, `send-application-status-email`).
+- Maps/Routing: Leaflet 1.9.4 + OpenStreetMap + OSRM (with local corridor
+  fallback; external Google Maps only for turn-by-turn handoff).
+- Delivery Fee Formula: P35 base + P10/km, capped at P145; 6 km default radius
+  (12 km coastal).
+- Verified Check-In: GPS <= 100 m + Counter QR scan; 120 m exit geofence for
+  post-dine-in dish ratings.
+- Order Statuses (7): placed -> accepted -> preparing -> ready_for_pickup ->
+  out_for_delivery -> delivered | cancelled.
+- ISO/IEC 25010 Evaluation (N = 17):
+  Regular Users (n=3): 4.88 | Guest Users (n=2): 4.92 | Store Admins (n=5): 4.88
+  Delivery Riders (n=5): 4.96 | System Admins (n=2): 4.92.
+
+GOLDEN DEFENSE RULE:
+Never invent features or claim code exists when it doesn't. If a panelist asks
+about a limitation (e.g., N=17, Android-only, no video upload, no AI moderation,
+or Ch. III diagram differences), acknowledge it directly, explain the engineering
+trade-off, and point to your Recommendations/next steps.
+================================================================================
