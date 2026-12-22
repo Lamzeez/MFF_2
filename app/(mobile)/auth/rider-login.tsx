@@ -18,6 +18,7 @@ import { authMessage } from "../../../services/auth";
 import { getSupabaseClient } from "../../../lib/supabase/client";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 import { DriverPageIntro } from "../../../components/ui/DriverPageIntro";
+import { useWebEnterSubmit } from "../../../lib/use-web-enter-submit";
 
 const riderBackdrop = require("../../../assets/rider-bg.jpg");
 const mffLogo = require("../../../assets/logo.jpg");
@@ -50,6 +51,17 @@ export default function RiderLoginScreen() {
   const [successModalMessage, setSuccessModalMessage] = useState("Welcome back! Opening Courier Portal...");
   const isSubmittingLoginRef = useRef(false);
   const navigatedAfterLoginRef = useRef(false);
+
+  useWebEnterSubmit(
+    () => {
+      if (mode === "login") {
+        void handleLogin();
+      } else {
+        void handleSecondaryAction();
+      }
+    },
+    loading || showSuccessModal
+  );
 
   const setErrorMessage = useCallback(
     (msg: string | null) => {
@@ -365,6 +377,7 @@ export default function RiderLoginScreen() {
                             onChangeText={setRiderEmail}
                             placeholder="rider@example.com"
                             accessibilityLabel="Courier email"
+                            onSubmitEditing={mode === "login" ? handleLogin : handleSecondaryAction}
                             className="w-full bg-gray-50 border border-gray-200 rounded-lg pl-9 pr-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white"
                             placeholderTextColor="#9CA3AF"
                             keyboardType="email-address"

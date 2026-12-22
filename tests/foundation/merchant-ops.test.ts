@@ -164,6 +164,11 @@ test("Phase 91: Pending subscription payments older than 15 mins are automatical
     payment_method: null,
     paymongo_checkout_session_id: "cs_123",
     paymongo_payment_id: null,
+    payment_reference_number: null,
+    proof_image_url: null,
+    reviewed_by: null,
+    reviewed_at: null,
+    rejection_reason: null,
     billing_cycle_start: "2026-12-03T11:00:00.000Z",
     billing_cycle_end: "2027-01-03T11:00:00.000Z",
     created_at: "2026-12-03T11:30:00.000Z",
@@ -175,9 +180,15 @@ test("Phase 91: Pending subscription payments older than 15 mins are automatical
   const oldPending = mkInvoice({ created_at: "2026-12-03T11:40:00.000Z" });
   const freshPending = mkInvoice({ id: "inv-2", created_at: "2026-12-03T11:52:00.000Z" });
   const paid = mkInvoice({ id: "inv-3", status: "paid", created_at: "2026-12-01T10:00:00.000Z" });
+  const manualInstapayPending = mkInvoice({
+    id: "inv-4",
+    payment_reference_number: "9012345678901",
+    created_at: "2026-12-03T10:00:00.000Z",
+  });
 
   assert.equal(isSubscriptionInvoiceExpiredPending(oldPending, nowMs), true);
   assert.equal(isSubscriptionInvoiceExpiredPending(freshPending, nowMs), false);
+  assert.equal(isSubscriptionInvoiceExpiredPending(manualInstapayPending, nowMs), false);
 
   const normalized = normalizeSubscriptionInvoices([oldPending, freshPending, paid], nowMs);
   assert.equal(normalized[0].status, "cancelled");
@@ -292,9 +303,9 @@ test("Phase 92: Merchant Portal enforces true fixed-height containers, dropdown 
   assert.equal(floatingModalSrc.includes("backdropUpper"), true);
   assert.equal(floatingModalSrc.includes("justifyContent: \"center\""), true);
 
-  // PayMongo checkout formats 401/key error clearly and uses merchant session bearer
-  assert.equal(paymongoSvcSrc.includes("PAYMONGO_SECRET_KEY"), true);
-  assert.equal(paymongoSvcSrc.includes("buildGatewayHeaders"), true);
+  // Manual InstaPay QR subscription service exposes recipient account and submission/review RPCs
+  assert.equal(paymongoSvcSrc.includes("PLATFORM_INSTAPAY_ACCOUNT"), true);
+  assert.equal(paymongoSvcSrc.includes("submitManualSubscriptionPayment"), true);
 
   // Reusable dropdown filter wired across all Merchant Portal views
   assert.equal(dropdownSrc.includes("export function MerchantFilterDropdown"), true);

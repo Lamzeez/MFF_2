@@ -17,6 +17,7 @@ import { authMessage } from "../../../services/auth";
 import { getSupabaseClient } from "../../../lib/supabase/client";
 import { fetchMerchantMembershipStatus } from "../../../services/merchant-registration";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+import { useWebEnterSubmit } from "../../../lib/use-web-enter-submit";
 
 const merchantBackdrop = require("../../../assets/merchant-bg.jpg");
 const mffLogo = require("../../../assets/logo.jpg");
@@ -36,6 +37,13 @@ export default function StoreLogin() {
   const [successTarget, setSuccessTarget] = useState<"/(web)/dashboard" | "/(web)/auth/verification">("/(web)/dashboard");
   const isSubmittingLoginRef = useRef(false);
   const navigatedAfterLoginRef = useRef(false);
+
+  useWebEnterSubmit(
+    () => {
+      void handleSignIn();
+    },
+    loading || showSuccessModal
+  );
 
   useEffect(() => {
     let active = true;
@@ -236,6 +244,7 @@ export default function StoreLogin() {
                           onChangeText={setEmail}
                           placeholder="merchant@example.com"
                           accessibilityLabel="Store merchant email"
+                          onSubmitEditing={handleSignIn}
                           className="w-full bg-gray-50 border border-gray-200 rounded-lg pl-9 pr-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white"
                           placeholderTextColor="#9CA3AF"
                           keyboardType="email-address"

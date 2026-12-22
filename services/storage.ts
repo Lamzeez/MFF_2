@@ -400,3 +400,22 @@ export async function uploadCourierDocument(
     errorLabel: docType === "license" ? "driver's license" : "vehicle registration document",
   });
 }
+
+/**
+ * Uploads a Store Admin subscription payment receipt screenshot.
+ */
+export async function uploadSubscriptionPaymentProof(
+  fileOrUri: Blob | string,
+  storeId: string,
+  options?: {
+    mimeType?: string;
+    base64?: string;
+  }
+): Promise<UploadResult> {
+  const safeStoreId = storeId.replace(/[^a-zA-Z0-9_-]/g, "") || "store";
+  return uploadMerchantAsset(fileOrUri, `subscription-proofs/${safeStoreId}`, {
+    mimeType: options?.mimeType,
+    base64: options?.base64,
+    errorLabel: "payment receipt",
+  });
+}

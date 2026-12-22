@@ -315,10 +315,13 @@ export function validateTableCapacityInput(raw: string): {
  * Checks whether a pending subscription payment invoice has exceeded the 15-minute checkout timeout.
  */
 export function isSubscriptionInvoiceExpiredPending(
-  invoice: Pick<StoreSubscriptionInvoice, "status" | "created_at">,
+  invoice: Pick<StoreSubscriptionInvoice, "status" | "created_at"> & {
+    payment_reference_number?: string | null;
+  },
   nowMs: number = Date.now()
 ): boolean {
   if (invoice.status !== "pending") return false;
+  if (invoice.payment_reference_number) return false;
   const createdMs = Date.parse(invoice.created_at);
   if (Number.isNaN(createdMs)) return false;
   return nowMs - createdMs >= SUBSCRIPTION_PENDING_TIMEOUT_MS;

@@ -173,9 +173,8 @@ test("Store Admin dashboard is native-safe for Android APK (tabs, layout height,
   assert.equal(qrModalSrc.includes("Share.share"), true);
 
   const billingSrc = read("app/(web)/dashboard/billing.tsx");
-  assert.equal(billingSrc.includes("AppState.addEventListener"), true);
-  assert.equal(billingSrc.includes("pendingNativeSessionIdRef"), true);
-  assert.equal(billingSrc.includes("handleVerifyPaymentRef"), true);
+  assert.equal(billingSrc.includes("GcashSubscriptionModal"), true);
+  assert.equal(billingSrc.includes("Pay via InstaPay QR"), true);
 });
 
 test("No indirect/dynamic require() of react-native or expo modules remains (prevents Hermes unknownModuleError crash)", () => {

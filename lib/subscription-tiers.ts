@@ -43,7 +43,7 @@ export const SUBSCRIPTION_TIERS: readonly SubscriptionTierDefinition[] = [
     name: "Standard",
     pricePhp: 299,
     periodLabel: "/month",
-    headerBgHex: "#155EEF",
+    headerBgHex: "#A16207",
     badgeText: "Popular for active Mati eateries",
     maxMenuItems: 40,
     maxGalleryPhotos: 10,

@@ -2,6 +2,7 @@ import { formatReservationDate } from "./reservation-dates";
 import { formatReservationNoteDisplay } from "./merchant-ops";
 import type { StoreSubscriptionSummary } from "./subscription-tiers";
 import type { LiveOrder } from "../services/orders";
+import type { StoreSubscriptionInvoice } from "../services/paymongo";
 import type { ReservationRow } from "../services/reservations";
 import type { MerchantNotificationItem } from "../components/merchant/MerchantNotificationsModal";
 
@@ -90,6 +91,7 @@ export interface BuildMerchantNotificationsInput {
     | "endDateLabel"
     | "daysRemaining"
   >;
+  subscriptionInvoices?: StoreSubscriptionInvoice[];
 }
 
 /**
@@ -101,6 +103,7 @@ export function buildMerchantNotifications({
   pendingRemittanceOrders,
   pendingRemittanceTotal,
   subscriptionSummary,
+  subscriptionInvoices = [],
 }: BuildMerchantNotificationsInput): MerchantNotificationItem[] {
   const list: MerchantNotificationItem[] = [];
 
@@ -122,6 +125,49 @@ export function buildMerchantNotifications({
       actionTab: "billing",
       actionLabel: "Open Billing & Plans",
     });
+  }
+
+  for (const inv of subscriptionInvoices) {
+    if (!inv.payment_reference_number) continue;
+    const tierLabel = inv.tier.toUpperCase();
+    const refLabel = `Ref #${inv.payment_reference_number}`;
+    if (inv.status === "paid") {
+      list.push({
+        id: `sub-paid-${inv.id}-${inv.updated_at}`,
+        category: "billing",
+        title: "Subscription Approved",
+        body: `Your ${tierLabel} Plan payment (${refLabel}) is approved. Your plan is now active.`,
+        timestamp: inv.reviewed_at || inv.updated_at || inv.created_at,
+        actionTab: "billing",
+        actionLabel: "Open Billing",
+      });
+    } else if (inv.status === "resubmission_requested") {
+      list.push({
+        id: `sub-resub-${inv.id}-${inv.updated_at}`,
+        category: "billing",
+        title: "Resubmission Requested",
+        body: `${tierLabel} Plan (${refLabel}): ${
+          inv.rejection_reason || "Fix your Reference Number or Receipt Screenshot."
+        }`,
+        timestamp: inv.reviewed_at || inv.updated_at || inv.created_at,
+        priority: "warning",
+        actionTab: "billing",
+        actionLabel: "Resubmit Payment",
+      });
+    } else if (inv.status === "rejected") {
+      list.push({
+        id: `sub-rejected-${inv.id}-${inv.updated_at}`,
+        category: "billing",
+        title: "Subscription Payment Rejected",
+        body: `${tierLabel} Plan (${refLabel}): ${
+          inv.rejection_reason || "Payment could not be verified."
+        }`,
+        timestamp: inv.reviewed_at || inv.updated_at || inv.created_at,
+        priority: "warning",
+        actionTab: "billing",
+        actionLabel: "Open Billing",
+      });
+    }
   }
 
   for (const order of orders) {

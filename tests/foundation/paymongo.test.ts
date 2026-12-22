@@ -3,67 +3,84 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  createStoreSubscriptionCheckout,
-  verifyStoreSubscriptionPayment,
+  PLATFORM_INSTAPAY_ACCOUNT,
+  submitManualSubscriptionPayment,
   fetchStoreSubscriptionInvoices,
+  fetchAdminSubscriptionPayments,
+  reviewManualSubscriptionPayment,
 } from "../../services/paymongo";
 
-test("services/paymongo.ts exports required integration methods", () => {
-  assert.equal(typeof createStoreSubscriptionCheckout, "function");
-  assert.equal(typeof verifyStoreSubscriptionPayment, "function");
+test("services/paymongo.ts exports required manual InstaPay QR subscription methods", () => {
+  assert.equal(PLATFORM_INSTAPAY_ACCOUNT.accountName, "Dennis Dave Lamoste");
+  assert.equal(PLATFORM_INSTAPAY_ACCOUNT.phoneNumber, "09510472553");
+  assert.equal(typeof submitManualSubscriptionPayment, "function");
   assert.equal(typeof fetchStoreSubscriptionInvoices, "function");
+  assert.equal(typeof fetchAdminSubscriptionPayments, "function");
+  assert.equal(typeof reviewManualSubscriptionPayment, "function");
 });
 
-test("paymongo-checkout Edge Function exists and implements create and verify actions", () => {
-  const functionPath = path.resolve(
-    process.cwd(),
-    "supabase/functions/paymongo-checkout/index.ts"
-  );
-  assert.equal(fs.existsSync(functionPath), true, "Edge function file must exist");
-  const source = fs.readFileSync(functionPath, "utf-8");
+test("submitManualSubscriptionPayment validates reference number and proof screenshot before RPC", async () => {
+  const shortRef = await submitManualSubscriptionPayment({
+    storeId: "store-1",
+    tier: "standard",
+    referenceNumber: "123",
+    proofUrl: "https://example.com/proof.jpg",
+  });
+  assert.equal(shortRef.success, false);
 
-  // Verifies CORS, PayMongo API endpoints, and Deno Secret Key access
-  assert.equal(source.includes("PAYMONGO_SECRET_KEY"), true);
-  assert.equal(source.includes("https://api.paymongo.com/v1/checkout_sessions"), true);
-  assert.equal(source.includes("Access-Control-Allow-Origin"), true);
-  assert.equal(source.includes("record_subscription_checkout_intent"), true);
-  assert.equal(source.includes("confirm_subscription_payment"), true);
-  assert.equal(source.includes('payload.action === "create"'), true);
-  assert.equal(source.includes('payload.action === "verify"'), true);
-  assert.equal(source.includes('"qrph"'), true, "Must include qrph for MariBank and banking QR payments");
-  assert.equal(
-    source.includes("checkout_session.payment.paid"),
-    true,
-    "Must support PayMongo webhook events"
-  );
+  const missingProof = await submitManualSubscriptionPayment({
+    storeId: "store-1",
+    tier: "standard",
+    referenceNumber: "9012345678901",
+    proofUrl: "   ",
+  });
+  assert.equal(missingProof.success, false);
 });
 
-test("Store billing dashboard integrates PayMongo checkout, payment verification, and invoice ledger", () => {
-  const billingPath = path.resolve(
+test("InstaPay QR subscription migration and QR asset exist", () => {
+  const migrationPath = path.resolve(
     process.cwd(),
-    "app/(web)/dashboard/billing.tsx"
+    "supabase/migrations/20261221000100_instapay_qr_subscription_terms.sql"
   );
+  const qrAssetPath = path.resolve(process.cwd(), "assets/platform-gcash-qr.jpg");
+  assert.equal(fs.existsSync(migrationPath), true, "InstaPay QR migration must exist");
+  assert.equal(fs.existsSync(qrAssetPath), true, "Platform InstaPay QR asset must exist");
+
+  const sql = fs.readFileSync(migrationPath, "utf-8");
+  assert.equal(sql.includes("submit_manual_subscription_payment"), true);
+  assert.equal(sql.includes("review_manual_subscription_payment"), true);
+  assert.equal(sql.includes("get_admin_subscription_payments"), true);
+  assert.equal(sql.includes("payment_reference_number"), true);
+  assert.equal(sql.includes("proof_image_url"), true);
+});
+
+test("Store billing dashboard integrates GcashSubscriptionModal and invoice ledger", () => {
+  const billingPath = path.resolve(process.cwd(), "app/(web)/dashboard/billing.tsx");
   assert.equal(fs.existsSync(billingPath), true, "billing.tsx must exist");
   const source = fs.readFileSync(billingPath, "utf-8");
 
-  // Integration assertions
-  assert.equal(source.includes("createStoreSubscriptionCheckout"), true);
-  assert.equal(source.includes("verifyStoreSubscriptionPayment"), true);
+  assert.equal(source.includes("GcashSubscriptionModal"), true);
   assert.equal(source.includes("fetchStoreSubscriptionInvoices"), true);
   assert.equal(source.includes("ActionSuccessModal"), true);
   assert.equal(source.includes("SubscriptionConfirmModal"), true);
-  assert.equal(source.includes("Pay with PayMongo"), true);
+  assert.equal(source.includes("Pay via InstaPay QR"), true);
   assert.equal(source.includes(">History<"), true);
-  assert.equal(source.includes("Verifying PayMongo Payment..."), true);
-  assert.equal(source.includes("formatPaymentMethodLabel"), true);
-  assert.equal(source.includes("mff_pending_paymongo_session"), true);
+  assert.equal(source.includes("Pending Verification"), true);
+});
+
+test("System Admin moderation integrates Subscriptions InstaPay QR verification tab", () => {
+  const moderationPath = path.resolve(process.cwd(), "app/(web)/system-admin/moderation.tsx");
+  assert.equal(fs.existsSync(moderationPath), true, "moderation.tsx must exist");
+  const source = fs.readFileSync(moderationPath, "utf-8");
+
+  assert.equal(source.includes("fetchAdminSubscriptionPayments"), true);
+  assert.equal(source.includes("reviewManualSubscriptionPayment"), true);
+  assert.equal(source.includes("Approve & Activate"), true);
+  assert.equal(source.includes("View Receipt"), true);
 });
 
 test("Store merchant dashboard layout enforces persistent tab recovery across page refreshes", () => {
-  const layoutPath = path.resolve(
-    process.cwd(),
-    "app/(web)/dashboard/_layout.tsx"
-  );
+  const layoutPath = path.resolve(process.cwd(), "app/(web)/dashboard/_layout.tsx");
   assert.equal(fs.existsSync(layoutPath), true);
   const source = fs.readFileSync(layoutPath, "utf-8");
 
@@ -72,17 +89,19 @@ test("Store merchant dashboard layout enforces persistent tab recovery across pa
   assert.equal(source.includes("handleSelectTab"), true);
 });
 
-test("SubscriptionConfirmModal component exists and adheres to strict confirmation contract", () => {
-  const modalPath = path.resolve(
+test("GcashSubscriptionModal and SubscriptionConfirmModal exist with InstaPay QR labels and backdrop close", () => {
+  const gcashModalPath = path.resolve(process.cwd(), "components/ui/GcashSubscriptionModal.tsx");
+  const confirmModalPath = path.resolve(
     process.cwd(),
     "components/ui/SubscriptionConfirmModal.tsx"
   );
-  assert.equal(fs.existsSync(modalPath), true, "SubscriptionConfirmModal.tsx must exist");
-  const source = fs.readFileSync(modalPath, "utf-8");
+  assert.equal(fs.existsSync(gcashModalPath), true, "GcashSubscriptionModal.tsx must exist");
+  assert.equal(fs.existsSync(confirmModalPath), true, "SubscriptionConfirmModal.tsx must exist");
 
-  assert.equal(source.includes("SubscriptionConfirmModal"), true);
-  assert.equal(source.includes("targetTier"), true);
-  assert.equal(source.includes("Important Notice"), true);
-  assert.equal(source.includes("onConfirm"), true);
-  assert.equal(source.includes("onCancel"), true);
+  const gcashSource = fs.readFileSync(gcashModalPath, "utf-8");
+  assert.equal(gcashSource.includes("InstaPay QR"), true);
+  assert.equal(gcashSource.includes("Reference Number"), true);
+  assert.equal(gcashSource.includes("Receipt Screenshot"), true);
+  assert.equal(gcashSource.includes("stopPropagation"), true);
+  assert.equal(gcashSource.includes("getSubscriptionTierTheme"), true);
 });

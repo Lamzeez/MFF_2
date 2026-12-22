@@ -23,6 +23,7 @@ import {
 import type { AuthPortalScope } from "../types/auth";
 import { getAuthProbeClient } from "../lib/supabase/client";
 import { fetchMerchantMembershipStatus } from "../services/merchant-registration";
+import { useWebEnterSubmit } from "../lib/use-web-enter-submit";
 
 const mffLogo = require("../assets/logo.jpg");
 
@@ -70,6 +71,17 @@ export default function CentralLoginScreen() {
 
   const submittingRef = useRef(false);
   const navigatedRef = useRef(false);
+
+  useWebEnterSubmit(
+    () => {
+      if (mode === "login") {
+        void handleSignIn();
+      } else {
+        void handleRecovery();
+      }
+    },
+    loading || Boolean(errorMessage)
+  );
 
   const getSession = useCallback(
     (scope: AuthPortalScope) => {
@@ -400,6 +412,7 @@ export default function CentralLoginScreen() {
                         onChangeText={setEmail}
                         placeholder="you@example.com"
                         accessibilityLabel="Email address"
+                        onSubmitEditing={mode === "login" ? handleSignIn : handleRecovery}
                         className="w-full bg-[#F8FAFC] border border-gray-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410]"
                         placeholderTextColor="#9CA3AF"
                         keyboardType="email-address"

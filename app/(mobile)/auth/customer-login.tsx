@@ -16,6 +16,7 @@ import { useSession } from "../../../context/SessionContext";
 import { authMessage } from "../../../services/auth";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 import { FloatingErrorModal } from "../../../components/ui/FloatingErrorModal";
+import { useWebEnterSubmit } from "../../../lib/use-web-enter-submit";
 
 const customerBackdrop = require("../../../assets/customer-bg.jpg");
 const mffLogo = require("../../../assets/logo.jpg");
@@ -46,6 +47,13 @@ export default function CustomerLoginScreen() {
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const isSubmittingLoginRef = useRef(false);
   const navigatedAfterLoginRef = useRef(false);
+
+  useWebEnterSubmit(
+    () => {
+      void handleAuthAction();
+    },
+    loading || showSuccessModal || Boolean(errorMessage)
+  );
 
   useEffect(() => {
     if (
@@ -285,6 +293,7 @@ export default function CustomerLoginScreen() {
                             onChangeText={setEmail}
                             placeholder="foodie@example.com"
                             accessibilityLabel="Customer email"
+                            onSubmitEditing={handleLogin}
                             className="w-full bg-gray-50 border border-gray-200 rounded-lg pl-9 pr-3 py-2.5 text-xs text-gray-900 focus:border-[#EA5410] focus:bg-white"
                             placeholderTextColor="#9CA3AF"
                             keyboardType="email-address"

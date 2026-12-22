@@ -28,6 +28,11 @@ import {
   type SupportQueueItem,
 } from "../../../services/admin";
 import { fetchAdminModerationReportsWithStatus } from "../../../services/community";
+import {
+  fetchAdminSubscriptionPayments,
+  subscribeToAdminSubscriptionPayments,
+  type AdminSubscriptionPaymentItem,
+} from "../../../services/paymongo";
 import { isAdminNavItemActive } from "../../../lib/admin-report";
 import { canAccessSystemAdmin } from "../../../lib/platform-policy";
 import { LogoutConfirmModal } from "../../../components/ui/LogoutConfirmModal";
@@ -86,6 +91,7 @@ export default function SystemAdminLayout() {
   const [codReviewRequests, setCodReviewRequests] = useState<CodReinstatementRequest[]>([]);
   const [supportCounts, setSupportCounts] = useState<SupportCounts | null>(null);
   const [supportOpenCases, setSupportOpenCases] = useState<SupportQueueItem[]>([]);
+  const [subscriptionPayments, setSubscriptionPayments] = useState<AdminSubscriptionPaymentItem[]>([]);
   const [moderationPendingCounts, setModerationPendingCounts] = useState<{
     community: number;
     remittance: number;
@@ -141,6 +147,7 @@ export default function SystemAdminLayout() {
       setCodReviewRequests([]);
       setSupportCounts(null);
       setSupportOpenCases([]);
+      setSubscriptionPayments([]);
       setModerationPendingCounts({ community: 0, remittance: 0 });
       return;
     }
@@ -155,6 +162,7 @@ export default function SystemAdminLayout() {
         supportQueueRes,
         communityRes,
         remittanceRes,
+        subPaymentsRes,
       ] = await Promise.all([
         fetchAdminStoreApplicationsWithStatus(),
         fetchAdminRiderApplicationsWithStatus(),
@@ -165,6 +173,7 @@ export default function SystemAdminLayout() {
         fetchAdminSupportQueue(20),
         fetchAdminModerationReportsWithStatus(),
         fetchAdminRemittanceReportsWithStatus(),
+        fetchAdminSubscriptionPayments().catch(() => [] as AdminSubscriptionPaymentItem[]),
       ]);
       setPendingStores(storesRes.data || []);
       setPendingRiders(ridersRes.data || []);
@@ -173,6 +182,7 @@ export default function SystemAdminLayout() {
       setCodReviewRequests(codRes.data || []);
       setSupportCounts(supportCountsRes.data || null);
       setSupportOpenCases(supportQueueRes.data || []);
+      setSubscriptionPayments(subPaymentsRes || []);
       setModerationPendingCounts({
         community: (communityRes.reports || []).filter((r) => r.status === "pending").length,
         remittance: (remittanceRes.data || []).filter((r) => r.status === "pending").length,
@@ -197,11 +207,15 @@ export default function SystemAdminLayout() {
     const unsubSupportCases = subscribeToAdminSupportCases(() => {
       void loadPendingApplications();
     });
+    const unsubSubscriptionPayments = subscribeToAdminSubscriptionPayments(() => {
+      void loadPendingApplications();
+    });
     return () => {
       unsubStores();
       unsubUsers();
       unsubCodReviews();
       unsubSupportCases();
+      unsubSubscriptionPayments();
     };
   }, [isAdminUnlocked, loadPendingApplications]);
 
@@ -375,10 +389,38 @@ export default function SystemAdminLayout() {
       createdAt: item.created_at,
     }));
 
-    return [...storeEventNotifs, ...riderEventNotifs, ...storeFallbackNotifs, ...riderFallbackNotifs, ...codReviewNotifs, ...supportCaseNotifs].sort(
+    const subscriptionNotifs = subscriptionPayments
+      .filter((p) => p.status === "pending")
+      .map((p) => ({
+        id: `subscription-${p.id}`,
+        entityId: p.id,
+        kind: "subscription" as const,
+        isPending: true,
+        title: "Subscription Payment Submitted",
+        message: `${p.store_name} submitted InstaPay Ref #${p.payment_reference_number || "N/A"} for ${p.tier.toUpperCase()} Plan (₱${Number(p.amount).toFixed(2)}).`,
+        createdAt: p.created_at,
+      }));
+
+    return [
+      ...storeEventNotifs,
+      ...riderEventNotifs,
+      ...storeFallbackNotifs,
+      ...riderFallbackNotifs,
+      ...codReviewNotifs,
+      ...supportCaseNotifs,
+      ...subscriptionNotifs,
+    ].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [pendingStores, pendingRiders, storeApplicationEvents, riderApplicationEvents, codReviewRequests, supportOpenCases]);
+  }, [
+    pendingStores,
+    pendingRiders,
+    storeApplicationEvents,
+    riderApplicationEvents,
+    codReviewRequests,
+    supportOpenCases,
+    subscriptionPayments,
+  ]);
 
   const unreadCount = useMemo(
     () => adminNotifications.filter((n) => n.isPending && !readNotifIds[n.id]).length,
@@ -390,19 +432,36 @@ export default function SystemAdminLayout() {
     [codReviewRequests]
   );
 
+  const pendingSubscriptionCount = useMemo(
+    () => subscriptionPayments.filter((p) => p.status === "pending").length,
+    [subscriptionPayments]
+  );
+
   const moderationTotalPending = useMemo(
     () =>
       pendingCodReviewCount +
+      pendingSubscriptionCount +
       moderationPendingCounts.community +
       moderationPendingCounts.remittance +
       (supportCounts?.support_open ?? supportOpenCases.length),
-    [pendingCodReviewCount, moderationPendingCounts, supportCounts, supportOpenCases.length]
+    [
+      pendingCodReviewCount,
+      pendingSubscriptionCount,
+      moderationPendingCounts,
+      supportCounts,
+      supportOpenCases.length,
+    ]
   );
 
   const applicationsUnreadCount = useMemo(
     () =>
       adminNotifications.filter(
-        (n) => n.kind !== "cod" && n.kind !== "support" && n.isPending && !readNotifIds[n.id]
+        (n) =>
+          n.kind !== "cod" &&
+          n.kind !== "support" &&
+          n.kind !== "subscription" &&
+          n.isPending &&
+          !readNotifIds[n.id]
       ).length,
     [adminNotifications, readNotifIds]
   );
@@ -707,7 +766,9 @@ export default function SystemAdminLayout() {
                               ? `/(web)/system-admin/approvals/rider/${notif.entityId}`
                               : notif.kind === "support"
                                 ? "/(web)/system-admin/moderation?scope=support"
-                                : "/(web)/system-admin/moderation?scope=cod"
+                                : notif.kind === "subscription"
+                                  ? "/(web)/system-admin/moderation?scope=subscriptions"
+                                  : "/(web)/system-admin/moderation?scope=cod"
                         );
                       }}
                       className={`w-full px-5 py-3.5 border-b border-gray-100 flex-row items-start gap-3 cursor-pointer ${
@@ -734,7 +795,9 @@ export default function SystemAdminLayout() {
                                 ? "storefront-outline"
                                 : notif.kind === "rider"
                                   ? "bicycle-outline"
-                                  : "cash-outline"
+                                  : notif.kind === "subscription"
+                                    ? "card-outline"
+                                    : "cash-outline"
                             }
                             size={16}
                             color={isRead ? "#6B7280" : "#EA5410"}

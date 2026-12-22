@@ -1,8 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  AppState,
-  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -10,7 +8,6 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams } from "expo-router";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
 import { subscribeMerchantTabRefresh } from "../../../lib/merchant-tab-refresh";
@@ -21,13 +18,13 @@ import {
   type LiveStoreProfile,
 } from "../../../services/catalog";
 import {
-  createStoreSubscriptionCheckout,
-  verifyStoreSubscriptionPayment,
   fetchStoreSubscriptionInvoices,
+  subscribeToStoreSubscriptionPayments,
   type StoreSubscriptionInvoice,
 } from "../../../services/paymongo";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 import { SubscriptionConfirmModal } from "../../../components/ui/SubscriptionConfirmModal";
+import { GcashSubscriptionModal } from "../../../components/ui/GcashSubscriptionModal";
 import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
 import {
   SUBSCRIPTION_TIERS,
@@ -45,11 +42,12 @@ import type { StoreSubscriptionTier } from "../../../types/restaurant";
 
 type HistoryFilter = "all" | "paid" | "pending" | "cancelled";
 
-function formatPaymentMethodLabel(method: string | null | undefined, isPaid: boolean): string {
+function formatPaymentMethodLabel(method: string | null | undefined, _isPaid: boolean): string {
   if (!method) {
-    return isPaid ? "Online Gateway" : "Online";
+    return "InstaPay QR";
   }
   const clean = method.toLowerCase();
+  if (clean === "instapay" || clean === "qrph" || clean === "qr_ph") return "InstaPay QR";
   if (clean === "gcash") return "GCash";
   if (clean === "paymaya" || clean === "maya") return "Maya";
   if (clean === "grab_pay" || clean === "grabpay") return "GrabPay";
@@ -60,27 +58,10 @@ function formatPaymentMethodLabel(method: string | null | undefined, isPaid: boo
 }
 
 export default function StoreBilling() {
-  const searchParams = useLocalSearchParams<{ payment?: string; session_id?: string }>();
   const { identity } = useSession("merchant");
   const { showError, showSuccess } = usePrompt();
 
-  const getPendingPayMongoTier = (): StoreSubscriptionTier | null => {
-    if (Platform.OS === "web" && typeof window !== "undefined") {
-      try {
-        const pending =
-          window.sessionStorage.getItem("mff_pending_paymongo_tier") ||
-          window.localStorage.getItem("mff_pending_paymongo_tier");
-        if (pending === "standard" || pending === "commercial" || pending === "basic") {
-          return pending;
-        }
-      } catch {}
-    }
-    return null;
-  };
-
   const getOptimisticTier = (): StoreSubscriptionTier | null => {
-    const pending = getPendingPayMongoTier();
-    if (pending) return pending;
     if (Platform.OS === "web" && typeof window !== "undefined") {
       try {
         const cached =
@@ -103,11 +84,6 @@ export default function StoreBilling() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === "object" && parsed.id) {
-            const pending = getPendingPayMongoTier();
-            if (pending) {
-              parsed.subscription_tier = pending;
-              parsed.subscription_status = "active";
-            }
             return parsed as LiveStoreProfile;
           }
         }
@@ -124,14 +100,10 @@ export default function StoreBilling() {
   const [refreshingBilling, setRefreshingBilling] = useState(false);
   const [updatingTier, setUpdatingTier] = useState<StoreSubscriptionTier | null>(null);
   const [confirmingTier, setConfirmingTier] = useState<(typeof SUBSCRIPTION_TIERS)[number] | null>(null);
-  const [verifyingPayment, setVerifyingPayment] = useState(false);
+  const [gcashPaymentTier, setGcashPaymentTier] = useState<(typeof SUBSCRIPTION_TIERS)[number] | null>(null);
   const [showPaymentSuccessModal, setShowPaymentSuccessModal] = useState(false);
   const [paymentSuccessMessage, setPaymentSuccessMessage] = useState("");
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
-
-  const processedSessionRef = useRef<string | null>(null);
-  const pendingNativeSessionIdRef = useRef<string | null>(null);
-  const handleVerifyPaymentRef = useRef<(sessionId: string) => Promise<void>>(async () => {});
 
   const navigateMerchantTab = (tab: MerchantTabKey) => {
     emitMerchantNavigateTab(tab);
@@ -165,9 +137,8 @@ export default function StoreBilling() {
         ]);
 
         if (fetchedStore) {
-          const pendingTier = getPendingPayMongoTier();
-          const targetTier = pendingTier || normalizeSubscriptionTier(fetchedStore.subscription_tier);
-          const targetStatus = pendingTier ? "active" : fetchedStore.subscription_status;
+          const targetTier = normalizeSubscriptionTier(fetchedStore.subscription_tier);
+          const targetStatus = fetchedStore.subscription_status;
 
           const mergedStore: LiveStoreProfile = {
             ...fetchedStore,
@@ -197,52 +168,6 @@ export default function StoreBilling() {
           }
         }
         setInvoices(storeInvoices || []);
-
-        // Auto-reconcile only still-valid (<15m) pending invoices
-        const pendingInvoices = (storeInvoices || []).filter(
-          (inv) => inv.status === "pending" && inv.paymongo_checkout_session_id
-        );
-        if (pendingInvoices.length > 0) {
-          const latestPending = pendingInvoices[0];
-          const pendingSessionId = latestPending.paymongo_checkout_session_id!;
-          verifyStoreSubscriptionPayment(pendingSessionId)
-            .then((res) => {
-              if (res.success && res.status === "paid") {
-                if (processedSessionRef.current !== pendingSessionId) {
-                  processedSessionRef.current = pendingSessionId;
-                  const confirmedTier =
-                    res.data?.store_subscription_tier ||
-                    latestPending.tier ||
-                    "Selected";
-                  const method = formatPaymentMethodLabel(res.paymentMethod, true);
-                  setPaymentSuccessMessage(
-                    `₱${res.data?.amount || latestPending.amount || 0} via ${method} confirmed. Your store is now active on the ${String(confirmedTier).toUpperCase()} Plan.`
-                  );
-                  setShowPaymentSuccessModal(true);
-                }
-                void Promise.all([
-                  fetchStoreById(targetStoreId),
-                  fetchStoreSubscriptionInvoices(targetStoreId),
-                ]).then(([freshStore, freshInvoices]) => {
-                  if (freshStore) {
-                    const freshTier = normalizeSubscriptionTier(freshStore.subscription_tier);
-                    setStoreProfile(freshStore);
-                    setOptimisticTier(freshTier);
-                    emitStoreSubscriptionUpdated({
-                      storeId: targetStoreId,
-                      subscriptionTier: freshTier,
-                      subscriptionStatus: freshStore.subscription_status,
-                      trialStartedAt: freshStore.trial_started_at ?? null,
-                      trialEndsAt: freshStore.trial_ends_at ?? null,
-                      subscribedAt: freshStore.subscribed_at ?? null,
-                    });
-                  }
-                  if (freshInvoices) setInvoices(freshInvoices);
-                });
-              }
-            })
-            .catch(() => {});
-        }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Could not load store billing details.";
         showError("Billing Error", msg);
@@ -262,174 +187,38 @@ export default function StoreBilling() {
     return subscribeMerchantTabRefresh("billing", () => loadBillingData(true));
   }, [loadBillingData]);
 
-  // Handle PayMongo return callbacks (?payment=success or ?payment=cancelled)
   useEffect(() => {
-    let paymentStatus = searchParams.payment;
-    let sessionId = searchParams.session_id;
-
-    if (Platform.OS === "web" && typeof window !== "undefined") {
-      try {
-        const urlParams = new URLSearchParams(window.location.search);
-        if (!paymentStatus && urlParams.has("payment")) {
-          paymentStatus = urlParams.get("payment") || undefined;
-        }
-        if (!sessionId && urlParams.has("session_id")) {
-          sessionId = urlParams.get("session_id") || undefined;
-        }
-        if (!sessionId) {
-          sessionId =
-            window.sessionStorage.getItem("mff_pending_paymongo_session") ||
-            window.localStorage.getItem("mff_pending_paymongo_session") ||
-            undefined;
-        }
-      } catch {}
-    }
-
-    if (paymentStatus === "success" && !sessionId && invoices.length > 0) {
-      const pendingInv = invoices.find(
-        (inv) => inv.status === "pending" && inv.paymongo_checkout_session_id
-      );
-      if (pendingInv?.paymongo_checkout_session_id) {
-        sessionId = pendingInv.paymongo_checkout_session_id;
-      } else {
-        const latestPaidInv = invoices.find(
-          (inv) => inv.status === "paid" && inv.paymongo_checkout_session_id
-        );
-        if (
-          latestPaidInv?.paymongo_checkout_session_id &&
-          processedSessionRef.current !== latestPaidInv.paymongo_checkout_session_id
-        ) {
-          processedSessionRef.current = latestPaidInv.paymongo_checkout_session_id;
-          const method = formatPaymentMethodLabel(latestPaidInv.payment_method, true);
-          const paidTier = latestPaidInv.tier || storeProfile?.subscription_tier || "Selected";
-          setPaymentSuccessMessage(
-            `₱${latestPaidInv.amount || 0} via ${method} confirmed. Your store is now active on the ${String(paidTier).toUpperCase()} Plan.`
-          );
-          setShowPaymentSuccessModal(true);
-          return;
-        }
-      }
-    }
-
-    if (paymentStatus === "success" && sessionId && processedSessionRef.current !== sessionId) {
-      processedSessionRef.current = sessionId;
-      if (Platform.OS === "web" && typeof window !== "undefined") {
-        window.sessionStorage.removeItem("mff_pending_paymongo_session");
-        window.localStorage.removeItem("mff_pending_paymongo_session");
-      }
-      void handleVerifyPayment(sessionId);
-    } else if (paymentStatus === "cancelled") {
-      if (Platform.OS === "web" && typeof window !== "undefined") {
-        window.sessionStorage.removeItem("mff_pending_paymongo_session");
-        window.localStorage.removeItem("mff_pending_paymongo_session");
-        window.sessionStorage.removeItem("mff_pending_paymongo_tier");
-        window.localStorage.removeItem("mff_pending_paymongo_tier");
-        try {
-          window.history.replaceState(null, "", "/dashboard/billing");
-        } catch {}
-      }
-      showError("Checkout Cancelled", "No charges were made to your account.");
+    if (!storeId) return;
+    return subscribeToStoreSubscriptionPayments(storeId, () => {
       void loadBillingData(true);
-    }
-  }, [searchParams.payment, searchParams.session_id, invoices]);
-
-  // On native Android/iOS, PayMongo opens in the system browser and returns via AppState focus.
-  // Automatically verify any pending checkout session as soon as the merchant returns to the app.
-  useEffect(() => {
-    if (Platform.OS === "web") return;
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      if (nextState !== "active") return;
-      const pendingId = pendingNativeSessionIdRef.current;
-      if (pendingId && processedSessionRef.current !== pendingId) {
-        pendingNativeSessionIdRef.current = null;
-        processedSessionRef.current = pendingId;
-        void handleVerifyPaymentRef.current(pendingId);
-      }
     });
-    return () => {
-      subscription.remove();
-    };
-  }, []);
-
-  const handleVerifyPayment = async (sessionId: string) => {
-    setVerifyingPayment(true);
-    try {
-      const res = await verifyStoreSubscriptionPayment(sessionId);
-      if (res.success && res.status === "paid") {
-        const confirmedTier = res.data?.store_subscription_tier || optimisticTier || "Selected";
-        const normalizedConfirmedTier = normalizeSubscriptionTier(confirmedTier);
-        if (res.data?.store_subscription_tier) {
-          setOptimisticTier(normalizedConfirmedTier);
-          if (Platform.OS === "web" && typeof window !== "undefined") {
-            try {
-              window.sessionStorage.setItem("mff_store_active_plan", res.data.store_subscription_tier);
-              window.localStorage.setItem("mff_store_active_plan", res.data.store_subscription_tier);
-              window.sessionStorage.removeItem("mff_pending_paymongo_tier");
-              window.localStorage.removeItem("mff_pending_paymongo_tier");
-              const existingRaw =
-                window.sessionStorage.getItem("mff_cached_store_profile") ||
-                window.localStorage.getItem("mff_cached_store_profile");
-              if (existingRaw) {
-                const parsed = JSON.parse(existingRaw);
-                parsed.subscription_tier = res.data.store_subscription_tier;
-                parsed.subscription_status = "active";
-                if (
-                  normalizedConfirmedTier === "standard" ||
-                  normalizedConfirmedTier === "commercial"
-                ) {
-                  parsed.delivery_enabled = true;
-                }
-                window.sessionStorage.setItem("mff_cached_store_profile", JSON.stringify(parsed));
-                window.localStorage.setItem("mff_cached_store_profile", JSON.stringify(parsed));
-              }
-              window.history.replaceState(null, "", "/dashboard/billing");
-            } catch {}
-          }
-        }
-        const resolvedStoreId = storeId || storeProfile?.id || null;
-        if (resolvedStoreId) {
-          emitStoreSubscriptionUpdated({
-            storeId: resolvedStoreId,
-            subscriptionTier: normalizedConfirmedTier,
-            subscriptionStatus: "active",
-            subscribedAt: new Date().toISOString(),
-          });
-        }
-        const method = formatPaymentMethodLabel(res.paymentMethod, true);
-        setPaymentSuccessMessage(
-          `₱${res.data?.amount || 0} via ${method} confirmed. Your store is now active on the ${confirmedTier.toUpperCase()} Plan.`
-        );
-        setShowPaymentSuccessModal(true);
-        await loadBillingData(true);
-      } else {
-        if (Platform.OS === "web" && typeof window !== "undefined") {
-          window.sessionStorage.removeItem("mff_pending_paymongo_tier");
-          window.localStorage.removeItem("mff_pending_paymongo_tier");
-        }
-        showError("Payment Incomplete", res.error || "Payment was not completed. Please start a new transaction.");
-        void loadBillingData(true);
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Could not verify payment status.";
-      showError("Verification Error", msg);
-    } finally {
-      setVerifyingPayment(false);
-    }
-  };
-  handleVerifyPaymentRef.current = handleVerifyPayment;
+  }, [storeId, loadBillingData]);
 
   const latestPaidInvoice = useMemo(
     () => invoices.find((inv) => inv.status === "paid") ?? null,
     [invoices]
   );
 
+  const pendingSubscriptionInvoice = useMemo(
+    () =>
+      invoices.find(
+        (inv) => inv.status === "pending" && Boolean(inv.payment_reference_number)
+      ) ?? null,
+    [invoices]
+  );
+
+  const resubmissionRequestedInvoice = useMemo(
+    () =>
+      !pendingSubscriptionInvoice
+        ? invoices.find((inv) => inv.status === "resubmission_requested") ?? null
+        : null,
+    [invoices, pendingSubscriptionInvoice]
+  );
+
   const subscriptionSummary = useMemo(() => {
-    const pendingTier = getPendingPayMongoTier();
-    const effectiveTier =
-      pendingTier || optimisticTier || storeProfile?.subscription_tier || undefined;
-    const effectiveStatus = pendingTier
-      ? "active"
-      : storeProfile?.subscription_status || (optimisticTier ? "active" : undefined);
+    const effectiveTier = optimisticTier || storeProfile?.subscription_tier || undefined;
+    const effectiveStatus =
+      storeProfile?.subscription_status || (optimisticTier ? "active" : undefined);
 
     return resolveStoreSubscriptionSummary({
       subscriptionTier: effectiveTier,
@@ -446,7 +235,11 @@ export default function StoreBilling() {
     if (historyFilter === "all") return invoices;
     if (historyFilter === "cancelled") {
       return invoices.filter(
-        (inv) => inv.status === "cancelled" || inv.status === "expired" || inv.status === "failed"
+        (inv) =>
+          inv.status === "cancelled" ||
+          inv.status === "expired" ||
+          inv.status === "failed" ||
+          inv.status === "rejected"
       );
     }
     return invoices.filter((inv) => inv.status === historyFilter);
@@ -496,52 +289,10 @@ export default function StoreBilling() {
       return;
     }
 
-    try {
-      const successUrl =
-        Platform.OS === "web" && typeof window !== "undefined"
-          ? `${window.location.origin}/dashboard/billing?payment=success`
-          : undefined;
-      const cancelUrl =
-        Platform.OS === "web" && typeof window !== "undefined"
-          ? `${window.location.origin}/dashboard/billing?payment=cancelled`
-          : undefined;
-
-      const checkoutRes = await createStoreSubscriptionCheckout({
-        storeId,
-        storeName: storeProfile?.name || "Your Store",
-        tier,
-        successUrl,
-        cancelUrl,
-      });
-
-      if (checkoutRes.success && checkoutRes.checkoutUrl) {
-        if (Platform.OS === "web" && typeof window !== "undefined") {
-          window.sessionStorage.setItem("mff_pending_paymongo_tier", tier);
-          window.localStorage.setItem("mff_pending_paymongo_tier", tier);
-          if (checkoutRes.sessionId) {
-            window.sessionStorage.setItem("mff_pending_paymongo_session", checkoutRes.sessionId);
-            window.localStorage.setItem("mff_pending_paymongo_session", checkoutRes.sessionId);
-          }
-          window.location.href = checkoutRes.checkoutUrl;
-        } else {
-          if (checkoutRes.sessionId) {
-            pendingNativeSessionIdRef.current = checkoutRes.sessionId;
-          }
-          setConfirmingTier(null);
-          setUpdatingTier(null);
-          await Linking.openURL(checkoutRes.checkoutUrl);
-        }
-      } else {
-        setConfirmingTier(null);
-        setUpdatingTier(null);
-        showError("Checkout Error", checkoutRes.error || "Failed to start PayMongo checkout.");
-      }
-    } catch (err: unknown) {
-      setConfirmingTier(null);
-      setUpdatingTier(null);
-      const msg = err instanceof Error ? err.message : "Payment gateway connection error.";
-      showError("Gateway Error", msg);
-    }
+    setConfirmingTier(null);
+    setUpdatingTier(null);
+    const tierDef = SUBSCRIPTION_TIERS.find((t) => t.id === tier) || null;
+    if (tierDef) setGcashPaymentTier(tierDef);
   };
 
   const storeName = storeProfile?.name || "Your Store";
@@ -585,15 +336,49 @@ export default function StoreBilling() {
         </Text>
       </View>
 
-      {/* PayMongo Payment Verifying State */}
-      {verifyingPayment && (
-        <View className="bg-white border border-gray-200 rounded-xl p-4 mb-5 flex-row items-center gap-3">
-          <ActivityIndicator size="small" color="#EA5410" />
+      {/* Pending InstaPay QR Verification Banner */}
+      {pendingSubscriptionInvoice ? (
+        <View className="rounded-xl px-4 py-3 mb-5 border bg-amber-50 border-amber-200 flex-row items-start gap-2.5">
+          <Ionicons
+            name="time-outline"
+            size={18}
+            color="#B45309"
+            style={{ marginTop: 1 }}
+          />
           <View className="flex-1">
-            <Text className="text-sm font-bold text-gray-900">Verifying PayMongo Payment...</Text>
+            <Text className="text-xs font-bold text-amber-900">
+              Pending Verification: {pendingSubscriptionInvoice.tier.toUpperCase()} Plan
+            </Text>
+            <Text className="text-xs text-amber-800 mt-0.5 leading-5">
+              Your InstaPay QR payment of ₱{Number(pendingSubscriptionInvoice.amount).toFixed(2)}{" "}
+              (Ref #{pendingSubscriptionInvoice.payment_reference_number}) waits for System Admin
+              review. Your plan starts after approval.
+            </Text>
           </View>
         </View>
-      )}
+      ) : null}
+
+      {/* Resubmission Requested Banner */}
+      {resubmissionRequestedInvoice ? (
+        <View className="rounded-xl px-4 py-3 mb-5 border bg-amber-50 border-amber-200 flex-row items-start gap-2.5">
+          <Ionicons
+            name="refresh-outline"
+            size={18}
+            color="#B45309"
+            style={{ marginTop: 1 }}
+          />
+          <View className="flex-1">
+            <Text className="text-xs font-bold text-amber-900">
+              Resubmission Requested: {resubmissionRequestedInvoice.tier.toUpperCase()} Plan
+            </Text>
+            <Text className="text-xs text-amber-800 mt-0.5 leading-5">
+              {resubmissionRequestedInvoice.rejection_reason ||
+                "Fix your payment details and submit a new Receipt Screenshot."}{" "}
+              Select the plan below to resubmit your Reference Number and Receipt Screenshot.
+            </Text>
+          </View>
+        </View>
+      ) : null}
 
       {/* 7-Day Expiration / Grace Period Warning */}
       {(subscriptionSummary.isExpiringSoon ||
@@ -804,33 +589,78 @@ export default function StoreBilling() {
                 </View>
 
                 <View className="px-4 pb-4 pt-1">
-                  <Pressable
-                    disabled={loadingBilling || Boolean(updatingTier) || isActiveAndCurrent || !storeId}
-                    onPress={() => setConfirmingTier(tier)}
-                    style={
-                      isActiveAndCurrent
-                        ? undefined
-                        : { backgroundColor: tierTheme.actionButtonBgHex }
-                    }
-                    className={`h-9 rounded-lg items-center justify-center flex-row gap-1.5 cursor-pointer ${
-                      isActiveAndCurrent ? "bg-gray-100 border border-gray-200" : ""
-                    }`}
-                  >
-                    {isSubmittingThis ? <ActivityIndicator size="small" color="white" /> : null}
-                    <Text
-                      className={`text-xs font-bold ${
-                        isActiveAndCurrent ? "text-gray-500" : "text-white"
-                      }`}
-                    >
-                      {isSubmittingThis
-                        ? "Connecting..."
-                        : isActiveAndCurrent
-                          ? "Current Plan"
-                          : isFreeTrialCurrent && tier.id === "basic"
-                            ? "Active (Free Trial)"
-                            : `Pay with PayMongo · ₱${tier.pricePhp}`}
-                    </Text>
-                  </Pressable>
+                  {(() => {
+                    const isPaidTierBlockedByPending =
+                      Boolean(pendingSubscriptionInvoice) &&
+                      !(tier.id === "basic" && subscriptionSummary.isTrialActive);
+                    const isPendingThisTier =
+                      pendingSubscriptionInvoice?.tier?.toLowerCase() === tier.id;
+                    const isDisabled =
+                      loadingBilling ||
+                      Boolean(updatingTier) ||
+                      isActiveAndCurrent ||
+                      isPaidTierBlockedByPending ||
+                      !storeId;
+
+                    return (
+                      <Pressable
+                        disabled={isDisabled}
+                        onPress={() => {
+                          if (pendingSubscriptionInvoice) {
+                            showError(
+                              "Pending Subscription",
+                              `You already have a pending ${pendingSubscriptionInvoice.tier.toUpperCase()} Plan payment (Ref #${pendingSubscriptionInvoice.payment_reference_number}). Wait for System Admin review.`
+                            );
+                            return;
+                          }
+                          if (tier.id === "basic" && subscriptionSummary.isTrialActive) {
+                            setConfirmingTier(tier);
+                          } else {
+                            setGcashPaymentTier(tier);
+                          }
+                        }}
+                        style={
+                          isActiveAndCurrent || isPaidTierBlockedByPending
+                            ? undefined
+                            : { backgroundColor: tierTheme.actionButtonBgHex }
+                        }
+                        className={`h-9 rounded-lg items-center justify-center flex-row gap-1.5 cursor-pointer ${
+                          isActiveAndCurrent
+                            ? "bg-gray-100 border border-gray-200"
+                            : isPaidTierBlockedByPending
+                              ? isPendingThisTier
+                                ? "bg-amber-50 border border-amber-200"
+                                : "bg-gray-100 border border-gray-200"
+                              : ""
+                        }`}
+                      >
+                        {isSubmittingThis ? <ActivityIndicator size="small" color="white" /> : null}
+                        <Text
+                          className={`text-xs font-bold ${
+                            isActiveAndCurrent
+                              ? "text-gray-500"
+                              : isPaidTierBlockedByPending
+                                ? isPendingThisTier
+                                  ? "text-amber-800"
+                                  : "text-gray-400"
+                                : "text-white"
+                          }`}
+                        >
+                          {isSubmittingThis
+                            ? "Updating..."
+                            : isActiveAndCurrent
+                              ? "Current Plan"
+                              : isPendingThisTier
+                                ? "Pending Verification"
+                                : isPaidTierBlockedByPending
+                                  ? "Awaiting Verification"
+                                  : isFreeTrialCurrent && tier.id === "basic"
+                                    ? "Active (Free Trial)"
+                                    : `Pay via InstaPay QR · ₱${tier.pricePhp}`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })()}
                 </View>
               </View>
             );
@@ -885,7 +715,9 @@ export default function StoreBilling() {
                 });
                 const isPaid = inv.status === "paid";
                 const isPending = inv.status === "pending";
-                const isCancelled = !isPaid && !isPending;
+                const isResubmission = inv.status === "resubmission_requested";
+                const isRejected = inv.status === "rejected";
+                const isCancelled = !isPaid && !isPending && !isResubmission && !isRejected;
                 const methodStr = formatPaymentMethodLabel(inv.payment_method, isPaid);
 
                 return (
@@ -904,29 +736,41 @@ export default function StoreBilling() {
                               ? "text-emerald-700"
                               : isPending
                                 ? "text-amber-700"
-                                : "text-gray-500"
+                                : isResubmission
+                                  ? "text-indigo-700"
+                                  : isRejected
+                                    ? "text-red-700"
+                                    : "text-gray-500"
                           }`}
                         >
-                          {isPaid ? "Paid" : isPending ? "Pending" : "Cancelled"}
+                          {isPaid
+                            ? "Paid"
+                            : isPending
+                              ? "Pending Verification"
+                              : isResubmission
+                                ? "Resubmission Requested"
+                                : isRejected
+                                  ? "Rejected"
+                                  : "Cancelled"}
                         </Text>
-                        {isPending && inv.paymongo_checkout_session_id ? (
-                          <Pressable
-                            disabled={verifyingPayment}
-                            onPress={() => void handleVerifyPayment(inv.paymongo_checkout_session_id!)}
-                            className="px-2 py-0.5 rounded bg-white hover:bg-gray-100 border border-gray-200 cursor-pointer"
-                          >
-                            <Text className="text-[10px] font-semibold text-gray-700">
-                              Verify
-                            </Text>
-                          </Pressable>
-                        ) : null}
                         <Text className="text-[11px] text-gray-500">via {methodStr}</Text>
+                        {inv.payment_reference_number ? (
+                          <Text className="text-[11px] font-semibold text-gray-700">
+                            · Ref #{inv.payment_reference_number}
+                          </Text>
+                        ) : null}
                       </View>
 
                       <Text className="text-[11px] text-gray-500 mt-1">
-                        {isCancelled
-                          ? "Expired after 15 mins. Start a new payment."
-                          : `${new Date(inv.billing_cycle_start).toLocaleDateString("en-PH", { month: "short", day: "numeric" })} - ${new Date(inv.billing_cycle_end).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}`}
+                        {isResubmission
+                          ? `Action needed: ${inv.rejection_reason || "Fix your Reference Number or Receipt Screenshot."}`
+                          : isRejected
+                            ? `Rejected: ${inv.rejection_reason || "Submit a valid receipt."}`
+                            : isCancelled
+                              ? "Payment did not complete."
+                              : isPending
+                                ? "Waiting for System Admin review."
+                              : `${new Date(inv.billing_cycle_start).toLocaleDateString("en-PH", { month: "short", day: "numeric" })} - ${new Date(inv.billing_cycle_end).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}`}
                       </Text>
                     </View>
 
@@ -959,9 +803,28 @@ export default function StoreBilling() {
         }}
       />
 
+      <GcashSubscriptionModal
+        visible={Boolean(gcashPaymentTier)}
+        targetTier={gcashPaymentTier}
+        storeId={storeId}
+        onClose={() => setGcashPaymentTier(null)}
+        onSubmitted={(invoice) => {
+          const tierLabel = (invoice?.tier || gcashPaymentTier?.name || "Selected").toUpperCase();
+          const refText = invoice?.payment_reference_number
+            ? ` (Ref #${invoice.payment_reference_number})`
+            : "";
+          setGcashPaymentTier(null);
+          setPaymentSuccessMessage(
+            `Your InstaPay QR payment proof${refText} for the ${tierLabel} Plan is submitted. It waits for System Admin review.`
+          );
+          setShowPaymentSuccessModal(true);
+          void loadBillingData(true);
+        }}
+      />
+
       <ActionSuccessModal
         visible={showPaymentSuccessModal}
-        title="Subscription Confirmed"
+        title="Payment Proof Submitted"
         message={paymentSuccessMessage}
         buttonLabel="OK"
         icon="checkmark-circle"
@@ -969,11 +832,6 @@ export default function StoreBilling() {
         iconBgColor="#ECFDF5"
         onClose={() => {
           setShowPaymentSuccessModal(false);
-          if (Platform.OS === "web" && typeof window !== "undefined") {
-            try {
-              window.history.replaceState(null, "", "/dashboard/billing");
-            } catch {}
-          }
         }}
       />
     </View>

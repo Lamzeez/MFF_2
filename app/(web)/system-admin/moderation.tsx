@@ -1,12 +1,19 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, Pressable, ScrollView, ActivityIndicator, Image, TextInput } from "react-native";
+import { View, Text, Pressable, ScrollView, ActivityIndicator, Image, TextInput, Modal } from "react-native";
 import { FontAwesome6, Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams } from "expo-router";
+import { usePrompt } from "../../../context/PromptContext";
 import {
   fetchAdminModerationReportsWithStatus,
   moderateReportedPost,
   ModerationReport,
 } from "../../../services/community";
+import {
+  fetchAdminSubscriptionPayments,
+  reviewManualSubscriptionPayment,
+  subscribeToAdminSubscriptionPayments,
+  type AdminSubscriptionPaymentItem,
+} from "../../../services/paymongo";
 import {
   fetchAdminRemittanceReportsWithStatus,
   fetchAdminSupportCaseDetail,
@@ -31,7 +38,7 @@ import { NotificationBanner, type BannerMessage } from "../../../components/ui/N
 import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 
-type ModerationScope = "community" | "remittance" | "cod" | "support";
+type ModerationScope = "community" | "remittance" | "cod" | "support" | "subscriptions";
 
 type ModerationConfirmState =
   | {
@@ -53,6 +60,11 @@ type ModerationConfirmState =
       scope: "support";
       caseId: string;
       compId: string | null;
+    }
+  | {
+      scope: "subscriptions";
+      payment: AdminSubscriptionPaymentItem;
+      action: "approve";
     };
 
 const SUPPORT_CASE_TYPE_LABELS: Record<string, string> = {
@@ -84,16 +96,88 @@ function formatCodSubmittedAt(value: string): string {
   });
 }
 
+function renderModerationTableHeader(primaryLabel: string, secondaryLabel: string) {
+  return (
+    <View className="hidden lg:flex flex-row items-center bg-gray-50/90 px-5 py-3 border-b border-gray-200 gap-4">
+      <Text className="flex-1 min-w-[220px] font-bold text-[11px] text-gray-400 uppercase tracking-wider">
+        {primaryLabel}
+      </Text>
+      <Text className="w-[240px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
+        {secondaryLabel}
+      </Text>
+      <Text className="w-[110px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
+        Status
+      </Text>
+      <Text className="w-[100px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider">
+        Submitted
+      </Text>
+      <Text className="w-[115px] shrink-0 font-bold text-[11px] text-gray-400 uppercase tracking-wider text-right">
+        Actions
+      </Text>
+    </View>
+  );
+}
+
+function renderModerationReviewCell(
+  accessibilityLabel: string,
+  onPress: () => void,
+  disabled?: boolean
+) {
+  return (
+    <View className="w-full lg:w-[115px] lg:shrink-0 flex-row items-center gap-1.5 lg:justify-end">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        disabled={disabled}
+        onPress={(e) => {
+          e.stopPropagation?.();
+          onPress();
+        }}
+        className="h-8 px-2.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 flex-row items-center justify-center gap-1 cursor-pointer"
+      >
+        <Ionicons name="eye-outline" size={12} color="#374151" />
+        <Text className="text-[11px] font-semibold text-gray-700">Review</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 export default function ModerationPage() {
   const { scope: scopeParam } = useLocalSearchParams<{ scope?: string }>();
+  const { showError } = usePrompt();
   const [activeScope, setActiveScope] = useState<ModerationScope>(
-    scopeParam === "remittance" || scopeParam === "cod" || scopeParam === "support"
+    scopeParam === "remittance" ||
+      scopeParam === "cod" ||
+      scopeParam === "support" ||
+      scopeParam === "subscriptions"
       ? scopeParam
       : "community"
   );
   const [supportCases, setSupportCases] = useState<SupportQueueItem[]>([]);
   const [selectedCase, setSelectedCase] = useState<SupportCaseDetail | null>(null);
+  const [selectedCommunityReport, setSelectedCommunityReport] = useState<ModerationReport | null>(null);
+  const [selectedCodRequest, setSelectedCodRequest] = useState<CodReinstatementRequest | null>(null);
+  const [selectedRemittanceReport, setSelectedRemittanceReport] =
+    useState<RiderRemittanceReportItem | null>(null);
+  const [selectedSubscriptionPayment, setSelectedSubscriptionPayment] =
+    useState<AdminSubscriptionPaymentItem | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+
+  const clearAllSelections = () => {
+    setSelectedCase(null);
+    setSelectedCommunityReport(null);
+    setSelectedCodRequest(null);
+    setSelectedRemittanceReport(null);
+    setSelectedSubscriptionPayment(null);
+  };
+
+  const hasActiveDetail = Boolean(
+    selectedCase ||
+      selectedCommunityReport ||
+      selectedCodRequest ||
+      selectedRemittanceReport ||
+      selectedSubscriptionPayment
+  );
   const [rulingNote, setRulingNote] = useState("");
   const [reportedFinding, setReportedFinding] = useState<"no_violation" | "minor" | "major">(
     "no_violation"
@@ -111,11 +195,17 @@ export default function ModerationPage() {
   const [remittanceReports, setRemittanceReports] = useState<RiderRemittanceReportItem[]>([]);
   const [codRequests, setCodRequests] = useState<CodReinstatementRequest[]>([]);
   const [supportHistory, setSupportHistory] = useState<SupportQueueItem[]>([]);
+  const [subscriptionPayments, setSubscriptionPayments] = useState<AdminSubscriptionPaymentItem[]>([]);
+  const [previewProofUrl, setPreviewProofUrl] = useState<string | null>(null);
+  const [rejectSubTarget, setRejectSubTarget] = useState<AdminSubscriptionPaymentItem | null>(null);
+  const [rejectSubMode, setRejectSubMode] = useState<"reject" | "request_resubmission">("reject");
+  const [rejectSubReason, setRejectSubReason] = useState("");
   const [scopeFilters, setScopeFilters] = useState<Record<ModerationScope, "pending" | "history">>({
     community: "pending",
     remittance: "pending",
     cod: "pending",
     support: "pending",
+    subscriptions: "pending",
   });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
@@ -129,13 +219,17 @@ export default function ModerationPage() {
   const loadReports = async (showLoading = true) => {
     if (showLoading) setIsLoading(true);
     try {
-      const [communityRes, remittanceRes, codRes, supportRes, supportHistoryRes] = await Promise.all([
-        fetchAdminModerationReportsWithStatus(),
-        fetchAdminRemittanceReportsWithStatus(),
-        fetchCodReinstatementRequests(),
-        fetchAdminSupportQueue(100),
-        fetchAdminSupportHistory(100),
-      ]);
+      const [communityRes, remittanceRes, codRes, supportRes, supportHistoryRes, subPaymentsRes] =
+        await Promise.all([
+          fetchAdminModerationReportsWithStatus(),
+          fetchAdminRemittanceReportsWithStatus(),
+          fetchCodReinstatementRequests(),
+          fetchAdminSupportQueue(100),
+          fetchAdminSupportHistory(100),
+          fetchAdminSubscriptionPayments().catch(() => [] as AdminSubscriptionPaymentItem[]),
+        ]);
+
+      setSubscriptionPayments(subPaymentsRes || []);
 
       if (communityRes.error) {
         setReports([]);
@@ -220,10 +314,11 @@ export default function ModerationPage() {
       scopeParam === "remittance" ||
       scopeParam === "cod" ||
       scopeParam === "community" ||
-      scopeParam === "support"
+      scopeParam === "support" ||
+      scopeParam === "subscriptions"
     ) {
       setActiveScope(scopeParam);
-      setSelectedCase(null);
+      clearAllSelections();
     }
   }, [scopeParam]);
 
@@ -235,9 +330,13 @@ export default function ModerationPage() {
     const unsubscribeSupport = subscribeToAdminSupportCases(() => {
       void loadReports(false);
     });
+    const unsubscribeSubscriptions = subscribeToAdminSubscriptionPayments(() => {
+      void loadReports(false);
+    });
     return () => {
       unsubscribe();
       unsubscribeSupport();
+      unsubscribeSubscriptions();
     };
   }, []);
 
@@ -317,6 +416,34 @@ export default function ModerationPage() {
       return;
     }
 
+    if (confirmState.scope === "subscriptions") {
+      const { payment } = confirmState;
+      setActionInProgress(payment.id);
+      try {
+        const res = await reviewManualSubscriptionPayment({
+          paymentId: payment.id,
+          decision: "approve",
+        });
+        setConfirmState(null);
+        if (!res.success) {
+          setBanner({
+            type: "error",
+            message: res.error || "Failed to approve subscription payment.",
+          });
+          return;
+        }
+        await loadReports(false);
+        setSelectedSubscriptionPayment(null);
+        setSuccessPrompt({
+          title: "Subscription Activated",
+          message: `${payment.store_name} is now active on the ${payment.tier.toUpperCase()} Plan.`,
+        });
+      } finally {
+        setActionInProgress(null);
+      }
+      return;
+    }
+
     if (confirmState.scope === "cod") {
       const { request, action } = confirmState;
       setActionInProgress(request.id);
@@ -341,6 +468,7 @@ export default function ModerationPage() {
               : r
           )
         );
+        setSelectedCodRequest(null);
         setResolvedCount((c) => c + 1);
         setSuccessPrompt({
           title: action === "approve" ? "COD Delivery Restored" : "Review Declined",
@@ -382,6 +510,7 @@ export default function ModerationPage() {
               : r
           )
         );
+        setSelectedRemittanceReport(null);
         setResolvedCount((c) => c + 1);
         setSuccessPrompt({
           title:
@@ -431,6 +560,7 @@ export default function ModerationPage() {
         setResolvedCount((c) => c + 1);
       }
       setConfirmState(null);
+      setSelectedCommunityReport(null);
       setSuccessPrompt({
         title:
           action === "delete"
@@ -492,6 +622,12 @@ export default function ModerationPage() {
   const visibleSupportCases =
     scopeFilters.support === "pending" ? supportCases : supportHistory;
 
+  const pendingSubscriptions = subscriptionPayments.filter((p) => p.status === "pending");
+  const visibleSubscriptions =
+    scopeFilters.subscriptions === "pending"
+      ? pendingSubscriptions
+      : subscriptionPayments.filter((p) => p.status !== "pending");
+
   const activeScopeFilter = scopeFilters[activeScope];
   const activeScopePendingCount =
     activeScope === "community"
@@ -500,7 +636,9 @@ export default function ModerationPage() {
         ? pendingRemittanceReports.length
         : activeScope === "cod"
           ? pendingCodRequests.length
-          : supportCases.length;
+          : activeScope === "subscriptions"
+            ? pendingSubscriptions.length
+            : supportCases.length;
   const activeScopeHistoryCount =
     activeScope === "community"
       ? reports.length - pendingCommunityReports.length
@@ -508,7 +646,50 @@ export default function ModerationPage() {
         ? remittanceReports.length - pendingRemittanceReports.length
         : activeScope === "cod"
           ? codRequests.length - pendingCodRequests.length
-          : supportHistory.length;
+          : activeScope === "subscriptions"
+            ? subscriptionPayments.length - pendingSubscriptions.length
+            : supportHistory.length;
+
+  const handleRejectSubscription = async () => {
+    if (!rejectSubTarget) return;
+    const reason = rejectSubReason.trim();
+    if (reason.length < 5) {
+      showError(
+        "Reason Required",
+        "Enter at least 5 characters explaining what to fix or reupload."
+      );
+      return;
+    }
+    setActionInProgress(rejectSubTarget.id);
+    try {
+      const res = await reviewManualSubscriptionPayment({
+        paymentId: rejectSubTarget.id,
+        decision: rejectSubMode,
+        rejectionReason: reason,
+      });
+      if (!res.success) {
+        showError(
+          rejectSubMode === "request_resubmission" ? "Request Failed" : "Rejection Failed",
+          res.error || "Cannot complete the subscription review."
+        );
+        return;
+      }
+      const targetName = rejectSubTarget.store_name;
+      const wasResubmission = rejectSubMode === "request_resubmission";
+      setRejectSubTarget(null);
+      setRejectSubReason("");
+      setSelectedSubscriptionPayment(null);
+      await loadReports(false);
+      setSuccessPrompt({
+        title: wasResubmission ? "Resubmission Requested" : "Payment Rejected",
+        message: wasResubmission
+          ? `${targetName} was notified to fix and resubmit their payment proof.`
+          : `Rejected InstaPay QR payment submission for ${targetName}.`,
+      });
+    } finally {
+      setActionInProgress(null);
+    }
+  };
 
   const renderSupportDetail = () => {
     if (!selectedCase) return null;
@@ -918,6 +1099,459 @@ export default function ModerationPage() {
     );
   };
 
+  const renderCommunityDetail = () => {
+    if (!selectedCommunityReport) return null;
+    const report = selectedCommunityReport;
+    const isPending = report.status === "pending";
+    return (
+      <View className="gap-4 pb-8">
+        <Pressable
+          onPress={() => setSelectedCommunityReport(null)}
+          className="self-start flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 cursor-pointer"
+        >
+          <Ionicons name="arrow-back" size={14} color="#374151" />
+          <Text className="text-xs font-bold text-gray-700">Back to Moderation</Text>
+        </Pressable>
+
+        <View className="bg-white p-5 rounded-2xl border border-gray-200/80 gap-4">
+          <View className="flex-row items-center justify-between gap-2 flex-wrap">
+            <View className="flex-row items-center gap-2 flex-wrap">
+              <View className="px-2.5 py-0.5 rounded-full bg-rose-100 border border-rose-200">
+                <Text className="text-[10px] font-bold uppercase text-rose-800">{report.reason}</Text>
+              </View>
+              <View
+                className={`px-2 py-0.5 rounded-full border ${
+                  isPending
+                    ? "bg-amber-50 border-amber-200"
+                    : report.status === "resolved"
+                      ? "bg-emerald-50 border-emerald-200"
+                      : "bg-gray-100 border-gray-200"
+                }`}
+              >
+                <Text
+                  className={`text-[10px] font-bold uppercase ${
+                    isPending
+                      ? "text-amber-700"
+                      : report.status === "resolved"
+                        ? "text-emerald-700"
+                        : "text-gray-700"
+                  }`}
+                >
+                  {report.status}
+                </Text>
+              </View>
+            </View>
+            <Text className="text-gray-400 text-[11px] font-medium">
+              {new Date(report.createdAt).toLocaleString()}
+            </Text>
+          </View>
+
+          <View className="gap-1.5">
+            <Text className="text-sm font-bold text-gray-900">
+              Author: <Text className="text-[#EA5410]">{report.postAuthor}</Text>
+            </Text>
+            <View className="bg-gray-50 p-3.5 rounded-xl border border-gray-100">
+              <Text className="text-xs text-gray-700 leading-relaxed italic">
+                "{report.postContent}"
+              </Text>
+            </View>
+            <Text className="text-[11px] text-gray-500 mt-1">
+              Reported by: {report.reporterName || "Community Member"}
+              {report.details ? ` — ${report.details}` : ""}
+            </Text>
+          </View>
+
+          {isPending ? (
+            <View className="flex-row flex-wrap gap-2 pt-3 border-t border-gray-100">
+              <Pressable
+                disabled={actionInProgress === report.id}
+                onPress={() =>
+                  setConfirmState({ scope: "community", reportId: report.id, action: "delete" })
+                }
+                className="px-4 py-2.5 bg-rose-600 rounded-xl hover:bg-rose-700 cursor-pointer"
+              >
+                <Text className="text-white font-semibold text-xs">Delete Post</Text>
+              </Pressable>
+              <Pressable
+                disabled={actionInProgress === report.id}
+                onPress={() =>
+                  setConfirmState({ scope: "community", reportId: report.id, action: "hide" })
+                }
+                className="px-4 py-2.5 bg-amber-600 rounded-xl hover:bg-amber-700 cursor-pointer"
+              >
+                <Text className="text-white font-semibold text-xs">Hide Post</Text>
+              </Pressable>
+              <Pressable
+                disabled={actionInProgress === report.id}
+                onPress={() =>
+                  setConfirmState({ scope: "community", reportId: report.id, action: "dismiss" })
+                }
+                className="px-4 py-2.5 bg-gray-100 rounded-xl hover:bg-gray-200 border border-gray-200 cursor-pointer"
+              >
+                <Text className="text-gray-700 font-semibold text-xs">Dismiss</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View className="pt-3 border-t border-gray-100">
+              <Text className="text-xs text-gray-600">
+                Status: <Text className="font-bold text-gray-900">{report.status}</Text>
+                {report.actionTaken ? ` · Action: ${report.actionTaken}` : ""}
+              </Text>
+            </View>
+          )}
+        </View>
+      </View>
+    );
+  };
+
+  const renderCodDetail = () => {
+    if (!selectedCodRequest) return null;
+    const request = selectedCodRequest;
+    const pausedUntilLabel = formatCodPauseDate(request.cod_suspended_until);
+    const isPending = request.status === "pending";
+    return (
+      <View className="gap-4 pb-8">
+        <Pressable
+          onPress={() => setSelectedCodRequest(null)}
+          className="self-start flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 cursor-pointer"
+        >
+          <Ionicons name="arrow-back" size={14} color="#374151" />
+          <Text className="text-xs font-bold text-gray-700">Back to Moderation</Text>
+        </Pressable>
+
+        <View className="bg-white p-5 rounded-2xl border border-gray-200/80 gap-3.5">
+          <View className="flex-row items-center justify-between gap-2 flex-wrap">
+            <View className="flex-row items-center gap-2 flex-wrap">
+              <View
+                className={`px-2.5 py-0.5 rounded-full border ${
+                  isPending
+                    ? "bg-orange-100 border-orange-200"
+                    : request.status === "approved"
+                      ? "bg-emerald-100 border-emerald-200"
+                      : "bg-rose-100 border-rose-200"
+                }`}
+              >
+                <Text
+                  className={`text-[10px] font-bold uppercase ${
+                    isPending
+                      ? "text-orange-800"
+                      : request.status === "approved"
+                        ? "text-emerald-800"
+                        : "text-rose-800"
+                  }`}
+                >
+                  {isPending ? "Pending" : request.status}
+                </Text>
+              </View>
+              <Text className="text-sm font-bold text-gray-900">
+                {request.display_name || "Customer"}
+              </Text>
+            </View>
+            <Text className="text-gray-400 text-[11px] font-medium">
+              {formatCodSubmittedAt(request.created_at)}
+            </Text>
+          </View>
+
+          <Text className="text-xs text-gray-600">
+            {request.contact_phone || "No phone"} · {request.cod_strikes} strike
+            {request.cod_strikes === 1 ? "" : "s"}
+            {pausedUntilLabel ? ` · Paused until ${pausedUntilLabel}` : ""}
+          </Text>
+
+          <View className="bg-gray-50 p-3.5 rounded-xl border border-gray-100">
+            <Text className="text-xs text-gray-700 leading-relaxed italic">"{request.message}"</Text>
+          </View>
+
+          {request.admin_note ? (
+            <Text className="text-xs text-gray-600">Admin note: {request.admin_note}</Text>
+          ) : null}
+
+          {isPending ? (
+            <View className="flex-row flex-wrap gap-2 pt-3 border-t border-gray-100">
+              <Pressable
+                disabled={actionInProgress === request.id}
+                onPress={() => setConfirmState({ scope: "cod", request, action: "approve" })}
+                className="px-4 py-2.5 bg-emerald-600 rounded-xl hover:bg-emerald-700 cursor-pointer"
+              >
+                <Text className="text-white font-semibold text-xs">Approve &amp; Restore</Text>
+              </Pressable>
+              <Pressable
+                disabled={actionInProgress === request.id}
+                onPress={() => setConfirmState({ scope: "cod", request, action: "reject" })}
+                className="px-4 py-2.5 bg-white rounded-xl hover:bg-rose-50 border border-rose-200 cursor-pointer"
+              >
+                <Text className="text-rose-700 font-semibold text-xs">Decline</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Text className="text-xs text-gray-500 pt-2 border-t border-gray-100">
+              {request.resolved_at
+                ? `Resolved ${formatCodSubmittedAt(request.resolved_at)}`
+                : "Resolved"}
+            </Text>
+          )}
+        </View>
+      </View>
+    );
+  };
+
+  const renderRemittanceDetail = () => {
+    if (!selectedRemittanceReport) return null;
+    const rep = selectedRemittanceReport;
+    const isPending = rep.status === "pending";
+    return (
+      <View className="gap-4 pb-8">
+        <Pressable
+          onPress={() => setSelectedRemittanceReport(null)}
+          className="self-start flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 cursor-pointer"
+        >
+          <Ionicons name="arrow-back" size={14} color="#374151" />
+          <Text className="text-xs font-bold text-gray-700">Back to Moderation</Text>
+        </Pressable>
+
+        <View className="bg-white p-5 rounded-2xl border border-gray-200/80 gap-3.5">
+          <View className="flex-row items-center justify-between gap-2 flex-wrap">
+            <View className="flex-row items-center gap-2 flex-wrap">
+              <View
+                className={`px-2.5 py-0.5 rounded-full border ${
+                  isPending
+                    ? "bg-rose-100 border-rose-200"
+                    : rep.status === "resolved"
+                      ? "bg-emerald-100 border-emerald-200"
+                      : "bg-gray-100 border-gray-200"
+                }`}
+              >
+                <Text
+                  className={`text-[10px] font-bold uppercase ${
+                    isPending
+                      ? "text-rose-800"
+                      : rep.status === "resolved"
+                        ? "text-emerald-800"
+                        : "text-gray-700"
+                  }`}
+                >
+                  {isPending ? "Unremitted Cash" : rep.status}
+                </Text>
+              </View>
+              <Text className="text-sm font-bold text-gray-900">{rep.order_number}</Text>
+              <Text className="text-sm font-extrabold text-[#EA5410]">
+                ₱{(rep.amount_centavos / 100).toFixed(2)}
+              </Text>
+            </View>
+            <Text className="text-gray-400 text-[11px] font-medium">
+              {new Date(rep.created_at).toLocaleString()}
+            </Text>
+          </View>
+
+          <Text className="text-xs font-bold text-gray-900">
+            Store: <Text className="text-[#EA5410]">{rep.store_name}</Text> · Rider:{" "}
+            <Text className="text-gray-800">{rep.rider_name}</Text>
+            {rep.rider_email ? ` (${rep.rider_email})` : ""}
+          </Text>
+
+          <View className="bg-gray-50 p-3.5 rounded-xl border border-gray-100">
+            <Text className="text-xs font-semibold text-gray-800">{rep.reason}</Text>
+            {rep.details ? (
+              <Text className="text-xs text-gray-600 mt-1.5 leading-relaxed">{rep.details}</Text>
+            ) : null}
+          </View>
+
+          {isPending ? (
+            <View className="flex-row flex-wrap gap-2 pt-3 border-t border-gray-100">
+              <Pressable
+                disabled={actionInProgress === rep.id || !rep.rider_id}
+                onPress={() =>
+                  setConfirmState({ scope: "remittance", report: rep, action: "suspend_rider" })
+                }
+                className="px-4 py-2.5 bg-rose-600 rounded-xl hover:bg-rose-700 cursor-pointer"
+              >
+                <Text className="text-white font-semibold text-xs">Suspend Rider</Text>
+              </Pressable>
+              <Pressable
+                disabled={actionInProgress === rep.id}
+                onPress={() =>
+                  setConfirmState({ scope: "remittance", report: rep, action: "mark_settled" })
+                }
+                className="px-4 py-2.5 bg-emerald-600 rounded-xl hover:bg-emerald-700 cursor-pointer"
+              >
+                <Text className="text-white font-semibold text-xs">Mark Cash Settled</Text>
+              </Pressable>
+              <Pressable
+                disabled={actionInProgress === rep.id}
+                onPress={() =>
+                  setConfirmState({ scope: "remittance", report: rep, action: "dismiss" })
+                }
+                className="px-4 py-2.5 bg-gray-100 rounded-xl hover:bg-gray-200 border border-gray-200 cursor-pointer"
+              >
+                <Text className="text-gray-700 font-semibold text-xs">Dismiss</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View className="pt-3 border-t border-gray-100">
+              <Text className="text-xs text-gray-600">
+                Status: <Text className="font-bold text-gray-900">{rep.status}</Text>
+                {rep.admin_action ? ` · Action: ${rep.admin_action.replace(/_/g, " ")}` : ""}
+                {rep.resolved_at ? ` · ${new Date(rep.resolved_at).toLocaleDateString()}` : ""}
+              </Text>
+              {rep.admin_notes ? (
+                <Text className="text-xs text-gray-600 mt-1">Note: {rep.admin_notes}</Text>
+              ) : null}
+            </View>
+          )}
+        </View>
+      </View>
+    );
+  };
+
+  const renderSubscriptionDetail = () => {
+    if (!selectedSubscriptionPayment) return null;
+    const payment = selectedSubscriptionPayment;
+    const isPending = payment.status === "pending";
+    const isPaid = payment.status === "paid";
+    const isRejected = payment.status === "rejected";
+    const isResubmission = payment.status === "resubmission_requested";
+    const isBusy = actionInProgress === payment.id;
+
+    return (
+      <View className="gap-4 pb-8">
+        <Pressable
+          onPress={() => setSelectedSubscriptionPayment(null)}
+          className="self-start flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 cursor-pointer"
+        >
+          <Ionicons name="arrow-back" size={14} color="#374151" />
+          <Text className="text-xs font-bold text-gray-700">Back to Moderation</Text>
+        </Pressable>
+
+        <View className="bg-white p-5 rounded-2xl border border-gray-200/80 gap-4">
+          <View className="flex-row items-start justify-between gap-3 flex-wrap">
+            <View className="flex-1 min-w-[200px]">
+              <View className="flex-row items-center gap-2 flex-wrap">
+                <Text className="text-base font-extrabold text-gray-900">
+                  {payment.store_name}
+                </Text>
+                <View
+                  className={`px-2 py-0.5 rounded-full ${
+                    isPaid
+                      ? "bg-emerald-50 border border-emerald-200"
+                      : isPending
+                        ? "bg-amber-50 border border-amber-200"
+                        : isResubmission
+                          ? "bg-indigo-50 border border-indigo-200"
+                          : isRejected
+                            ? "bg-red-50 border border-red-200"
+                            : "bg-gray-100 border border-gray-200"
+                  }`}
+                >
+                  <Text
+                    className={`text-[10px] font-bold uppercase ${
+                      isPaid
+                        ? "text-emerald-700"
+                        : isPending
+                          ? "text-amber-700"
+                          : isResubmission
+                            ? "text-indigo-700"
+                            : isRejected
+                              ? "text-red-700"
+                              : "text-gray-600"
+                    }`}
+                  >
+                    {isResubmission ? "Resubmission Requested" : payment.status}
+                  </Text>
+                </View>
+              </View>
+              <Text className="text-xs text-gray-500 mt-1">
+                {payment.tier.toUpperCase()} Plan · ₱{Number(payment.amount).toFixed(2)} ·{" "}
+                {payment.store_barangay || "Mati City"}
+              </Text>
+              <Text className="text-xs font-bold text-gray-800 mt-2">
+                Ref #:{" "}
+                <Text className="text-[#007DFE]">
+                  {payment.payment_reference_number || "N/A"}
+                </Text>
+              </Text>
+              <Text className="text-[11px] text-gray-400 mt-1">
+                Submitted {formatCodSubmittedAt(payment.created_at)}
+              </Text>
+              {(isRejected || isResubmission) && payment.rejection_reason ? (
+                <Text
+                  className={`text-xs font-semibold mt-2 ${
+                    isResubmission ? "text-amber-700" : "text-red-600"
+                  }`}
+                >
+                  {isResubmission ? "Requested changes: " : "Rejection reason: "}
+                  {payment.rejection_reason}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          {payment.proof_image_url ? (
+            <Pressable
+              onPress={() => setPreviewProofUrl(payment.proof_image_url)}
+              className="border border-gray-200 rounded-xl overflow-hidden bg-gray-50 items-center p-2"
+            >
+              <Image
+                source={{ uri: payment.proof_image_url }}
+                style={{ width: "100%", height: 320, borderRadius: 8 }}
+                resizeMode="contain"
+              />
+              <Text className="text-xs font-bold text-[#007DFE] py-1.5">View Receipt</Text>
+            </Pressable>
+          ) : null}
+
+          {isPending ? (
+            <View className="flex-row flex-wrap items-center gap-2.5 pt-3 border-t border-gray-100">
+              <Pressable
+                disabled={isBusy}
+                onPress={() =>
+                  setConfirmState({
+                    scope: "subscriptions",
+                    payment,
+                    action: "approve",
+                  })
+                }
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 flex-row items-center gap-1.5 cursor-pointer"
+              >
+                {isBusy ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Ionicons name="checkmark-circle-outline" size={14} color="#FFFFFF" />
+                )}
+                <Text className="text-xs font-bold text-white">Approve &amp; Activate</Text>
+              </Pressable>
+
+              <Pressable
+                disabled={isBusy}
+                onPress={() => {
+                  setRejectSubMode("request_resubmission");
+                  setRejectSubTarget(payment);
+                  setRejectSubReason("");
+                }}
+                className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 flex-row items-center gap-1.5 cursor-pointer"
+              >
+                <Ionicons name="refresh-outline" size={14} color="#92400E" />
+                <Text className="text-xs font-bold text-amber-800">Request Resubmission</Text>
+              </Pressable>
+
+              <Pressable
+                disabled={isBusy}
+                onPress={() => {
+                  setRejectSubMode("reject");
+                  setRejectSubTarget(payment);
+                  setRejectSubReason("");
+                }}
+                className="px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 flex-row items-center gap-1.5 cursor-pointer"
+              >
+                <Ionicons name="close-circle-outline" size={14} color="#DC2626" />
+                <Text className="text-xs font-bold text-red-700">Reject</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      </View>
+    );
+  };
+
   return (
     <View className="flex-1 p-4 lg:p-6 w-full max-w-6xl self-center">
       {/* Header */}
@@ -965,7 +1599,10 @@ export default function ModerationPage() {
       {/* Moderation Scope Switcher */}
       <View className="flex-row items-center gap-1.5 bg-gray-100 p-1 rounded-xl self-start mb-4">
         <Pressable
-          onPress={() => setActiveScope("community")}
+          onPress={() => {
+            setActiveScope("community");
+            clearAllSelections();
+          }}
           className={`px-3.5 py-2 rounded-lg flex-row items-center gap-1.5 cursor-pointer ${
             activeScope === "community" ? "bg-white shadow-2xs" : "bg-transparent"
           }`}
@@ -985,7 +1622,10 @@ export default function ModerationPage() {
         </Pressable>
 
         <Pressable
-          onPress={() => setActiveScope("remittance")}
+          onPress={() => {
+            setActiveScope("remittance");
+            clearAllSelections();
+          }}
           className={`px-3.5 py-2 rounded-lg flex-row items-center gap-1.5 cursor-pointer ${
             activeScope === "remittance" ? "bg-white shadow-2xs" : "bg-transparent"
           }`}
@@ -1005,7 +1645,10 @@ export default function ModerationPage() {
         </Pressable>
 
         <Pressable
-          onPress={() => setActiveScope("cod")}
+          onPress={() => {
+            setActiveScope("cod");
+            clearAllSelections();
+          }}
           className={`px-3.5 py-2 rounded-lg flex-row items-center gap-1.5 cursor-pointer ${
             activeScope === "cod" ? "bg-white shadow-2xs" : "bg-transparent"
           }`}
@@ -1027,7 +1670,7 @@ export default function ModerationPage() {
         <Pressable
           onPress={() => {
             setActiveScope("support");
-            setSelectedCase(null);
+            clearAllSelections();
           }}
           className={`px-3.5 py-2 rounded-lg flex-row items-center gap-1.5 cursor-pointer ${
             activeScope === "support" ? "bg-white shadow-2xs" : "bg-transparent"
@@ -1046,10 +1689,33 @@ export default function ModerationPage() {
             Support Cases ({supportCases.length})
           </Text>
         </Pressable>
+
+        <Pressable
+          onPress={() => {
+            setActiveScope("subscriptions");
+            clearAllSelections();
+          }}
+          className={`px-3.5 py-2 rounded-lg flex-row items-center gap-1.5 cursor-pointer ${
+            activeScope === "subscriptions" ? "bg-white shadow-2xs" : "bg-transparent"
+          }`}
+        >
+          <Ionicons
+            name="card-outline"
+            size={13}
+            color={activeScope === "subscriptions" ? "#EA5410" : "#6B7280"}
+          />
+          <Text
+            className={`text-xs font-bold ${
+              activeScope === "subscriptions" ? "text-[#EA5410]" : "text-gray-600"
+            }`}
+          >
+            Subscriptions ({pendingSubscriptions.length})
+          </Text>
+        </Pressable>
       </View>
 
       {/* Unified Pending/History Sub-Filter across all tabs */}
-      {!selectedCase ? (
+      {!hasActiveDetail ? (
         <View className="flex-row items-center gap-1 bg-gray-100 p-1 rounded-xl self-start mb-4">
           <Pressable
             onPress={() =>
@@ -1086,9 +1752,17 @@ export default function ModerationPage() {
         </View>
       ) : null}
 
-      {/* Reports List */}
+      {/* Reports List / Detail View */}
       {selectedCase ? (
         renderSupportDetail()
+      ) : selectedCommunityReport ? (
+        renderCommunityDetail()
+      ) : selectedCodRequest ? (
+        renderCodDetail()
+      ) : selectedRemittanceReport ? (
+        renderRemittanceDetail()
+      ) : selectedSubscriptionPayment ? (
+        renderSubscriptionDetail()
       ) : loadingDetail ? (
         <View className="py-14 items-center justify-center">
           <ActivityIndicator size="small" color="#EA5410" />
@@ -1119,97 +1793,71 @@ export default function ModerationPage() {
               </Text>
             </View>
           ) : (
-            <View className="gap-3.5 pb-6">
-              {visibleCodRequests.map((request) => {
+            <View className="bg-white rounded-2xl border border-gray-200/80 shadow-2xs overflow-hidden mb-6">
+              {renderModerationTableHeader("Customer & Contact", "Strikes & Message")}
+              {visibleCodRequests.map((request, index) => {
+                const isLast = index === visibleCodRequests.length - 1;
                 const pausedUntilLabel = formatCodPauseDate(request.cod_suspended_until);
                 const isPending = request.status === "pending";
+                const isApproved = request.status === "approved";
                 return (
-                  <View
+                  <Pressable
                     key={request.id}
-                    className="bg-white p-4 lg:p-5 rounded-2xl shadow-2xs border border-gray-200/80"
+                    accessibilityLabel={`View ${request.display_name || "Customer"} COD request`}
+                    onPress={() => setSelectedCodRequest(request)}
+                    className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-gray-50/70 transition-colors cursor-pointer ${
+                      isLast ? "" : "border-b border-gray-100"
+                    }`}
                   >
-                    <View className="flex-row items-center justify-between gap-2 flex-wrap mb-2">
-                      <View className="flex-row items-center gap-2 flex-wrap">
-                        <View
-                          className={`px-2.5 py-0.5 rounded-full border ${
-                            isPending
-                              ? "bg-orange-100 border-orange-200"
-                              : request.status === "approved"
-                                ? "bg-emerald-100 border-emerald-200"
-                                : "bg-rose-100 border-rose-200"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[10px] font-bold uppercase ${
-                              isPending
-                                ? "text-orange-800"
-                                : request.status === "approved"
-                                  ? "text-emerald-800"
-                                  : "text-rose-800"
-                            }`}
-                          >
-                            {isPending ? "Pending" : request.status}
-                          </Text>
-                        </View>
-                        <Text className="text-xs font-bold text-gray-900">
+                    <View className="flex-1 min-w-[220px] flex-row items-center gap-3">
+                      <View className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-100 items-center justify-center shrink-0">
+                        <Ionicons name="shield-checkmark-outline" size={18} color="#EA5410" />
+                      </View>
+                      <View className="flex-1 min-w-0">
+                        <Text className="text-sm font-bold text-gray-900" numberOfLines={1}>
                           {request.display_name || "Customer"}
                         </Text>
+                        <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                          {request.contact_phone || "No phone"}
+                        </Text>
                       </View>
-                      <Text className="text-gray-400 text-[11px] font-medium">
-                        {formatCodSubmittedAt(request.created_at)}
-                      </Text>
                     </View>
 
-                    <Text className="text-xs text-gray-600">
-                      {request.contact_phone || "No phone"} · {request.cod_strikes} strike
-                      {request.cod_strikes === 1 ? "" : "s"}
-                      {pausedUntilLabel ? ` · Paused until ${pausedUntilLabel}` : ""}
-                    </Text>
-
-                    <View className="bg-gray-50 p-3 rounded-xl border border-gray-100 mt-2">
-                      <Text className="text-xs text-gray-700 leading-relaxed italic">
+                    <View className="w-full lg:w-[240px] lg:shrink-0">
+                      <Text className="text-xs font-semibold text-gray-800" numberOfLines={1}>
+                        {request.cod_strikes} strike{request.cod_strikes === 1 ? "" : "s"}
+                        {pausedUntilLabel ? ` · Paused until ${pausedUntilLabel}` : ""}
+                      </Text>
+                      <Text className="text-[11px] text-gray-500 mt-0.5 italic" numberOfLines={1}>
                         "{request.message}"
                       </Text>
                     </View>
 
-                    {request.admin_note ? (
-                      <Text className="text-[11px] text-gray-500 mt-2">
-                        Admin note: {request.admin_note}
-                      </Text>
-                    ) : null}
-
-                    {isPending ? (
-                      <View className="flex-row flex-wrap gap-2 mt-4 pt-3 border-t border-gray-100">
-                        <Pressable
-                          disabled={actionInProgress === request.id}
-                          onPress={() =>
-                            setConfirmState({ scope: "cod", request, action: "approve" })
-                          }
-                          className="px-3.5 py-2 bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors cursor-pointer"
+                    <View className="lg:w-[110px] lg:shrink-0">
+                      <View
+                        className={`self-start px-2.5 py-0.5 rounded-full ${
+                          isPending ? "bg-amber-50" : isApproved ? "bg-emerald-50" : "bg-rose-50"
+                        }`}
+                      >
+                        <Text
+                          className={`text-[9px] font-bold uppercase tracking-wider ${
+                            isPending ? "text-amber-700" : isApproved ? "text-emerald-700" : "text-rose-700"
+                          }`}
                         >
-                          <Text className="text-white font-semibold text-xs">
-                            Approve & Restore
-                          </Text>
-                        </Pressable>
-
-                        <Pressable
-                          disabled={actionInProgress === request.id}
-                          onPress={() =>
-                            setConfirmState({ scope: "cod", request, action: "reject" })
-                          }
-                          className="px-3.5 py-2 bg-white rounded-lg hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
-                        >
-                          <Text className="text-rose-700 font-semibold text-xs">Decline</Text>
-                        </Pressable>
+                          {isPending ? "Pending" : request.status}
+                        </Text>
                       </View>
-                    ) : (
-                      <Text className="text-[11px] text-gray-400 font-medium mt-3">
-                        {request.resolved_at
-                          ? `Resolved ${formatCodSubmittedAt(request.resolved_at)}`
-                          : "Resolved"}
-                      </Text>
+                    </View>
+
+                    <Text className="lg:w-[100px] lg:shrink-0 text-gray-500 text-[11px] tabular-nums">
+                      {formatCodSubmittedAt(request.created_at)}
+                    </Text>
+
+                    {renderModerationReviewCell(
+                      `Review ${request.display_name || "Customer"} COD request`,
+                      () => setSelectedCodRequest(request)
                     )}
-                  </View>
+                  </Pressable>
                 );
               })}
             </View>
@@ -1234,111 +1882,171 @@ export default function ModerationPage() {
               </Text>
             </View>
           ) : (
-            <View className="gap-3.5 pb-6">
-              {visibleRemittanceReports.map((rep) => {
+            <View className="bg-white rounded-2xl border border-gray-200/80 shadow-2xs overflow-hidden mb-6">
+              {renderModerationTableHeader("Order & Store", "Rider & Reason")}
+              {visibleRemittanceReports.map((rep, index) => {
+                const isLast = index === visibleRemittanceReports.length - 1;
                 const isPending = rep.status === "pending";
+                const isResolved = rep.status === "resolved";
                 return (
-                <View
-                  key={rep.id}
-                  className="bg-white p-4 lg:p-5 rounded-2xl shadow-2xs border border-gray-200/80"
-                >
-                  <View className="flex-row items-center justify-between gap-2 flex-wrap mb-2">
-                    <View className="flex-row items-center gap-2 flex-wrap">
+                  <Pressable
+                    key={rep.id}
+                    accessibilityLabel={`View ${rep.order_number} cash report`}
+                    onPress={() => setSelectedRemittanceReport(rep)}
+                    className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-gray-50/70 transition-colors cursor-pointer ${
+                      isLast ? "" : "border-b border-gray-100"
+                    }`}
+                  >
+                    <View className="flex-1 min-w-[220px] flex-row items-center gap-3">
+                      <View className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-100 items-center justify-center shrink-0">
+                        <Ionicons name="wallet-outline" size={18} color="#BE123C" />
+                      </View>
+                      <View className="flex-1 min-w-0">
+                        <Text className="text-sm font-bold text-gray-900" numberOfLines={1}>
+                          {rep.order_number} · ₱{(rep.amount_centavos / 100).toFixed(2)}
+                        </Text>
+                        <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                          Store: {rep.store_name}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View className="w-full lg:w-[240px] lg:shrink-0">
+                      <Text className="text-xs font-semibold text-gray-800" numberOfLines={1}>
+                        Rider: {rep.rider_name}
+                      </Text>
+                      <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                        {rep.reason}
+                      </Text>
+                    </View>
+
+                    <View className="lg:w-[110px] lg:shrink-0">
                       <View
-                        className={`px-2.5 py-0.5 rounded-full border ${
-                          isPending
-                            ? "bg-rose-100 border-rose-200"
-                            : rep.status === "resolved"
-                              ? "bg-emerald-100 border-emerald-200"
-                              : "bg-gray-100 border-gray-200"
+                        className={`self-start px-2.5 py-0.5 rounded-full ${
+                          isPending ? "bg-rose-50" : isResolved ? "bg-emerald-50" : "bg-gray-100"
                         }`}
                       >
                         <Text
-                          className={`text-[10px] font-bold uppercase ${
-                            isPending
-                              ? "text-rose-800"
-                              : rep.status === "resolved"
-                                ? "text-emerald-800"
-                                : "text-gray-700"
+                          className={`text-[9px] font-bold uppercase tracking-wider ${
+                            isPending ? "text-rose-700" : isResolved ? "text-emerald-700" : "text-gray-700"
                           }`}
                         >
-                          {isPending ? "Unremitted Cash" : rep.status}
+                          {isPending ? "Unremitted" : rep.status}
                         </Text>
                       </View>
-                      <Text className="text-xs font-bold text-gray-900">{rep.order_number}</Text>
-                      <Text className="text-xs font-extrabold text-[#EA5410]">
-                        ₱{(rep.amount_centavos / 100).toFixed(2)}
+                    </View>
+
+                    <Text className="lg:w-[100px] lg:shrink-0 text-gray-500 text-[11px] tabular-nums">
+                      {formatCodSubmittedAt(rep.created_at)}
+                    </Text>
+
+                    {renderModerationReviewCell(
+                      `Review ${rep.order_number} cash report`,
+                      () => setSelectedRemittanceReport(rep)
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+          )
+        ) : activeScope === "subscriptions" ? (
+          visibleSubscriptions.length === 0 ? (
+            <View className="bg-white p-12 rounded-2xl border border-gray-200/80 items-center justify-center shadow-2xs">
+              <Ionicons
+                name={scopeFilters.subscriptions === "pending" ? "checkmark-done-circle-outline" : "time-outline"}
+                size={32}
+                color="#047857"
+              />
+              <Text className="text-gray-900 font-bold text-sm mt-2.5">
+                {scopeFilters.subscriptions === "pending"
+                  ? "No Pending Subscription Payments"
+                  : "No Past Subscription Payments"}
+              </Text>
+              <Text className="text-gray-400 text-[11px] mt-1 text-center max-w-xs">
+                {scopeFilters.subscriptions === "pending"
+                  ? "Store Admin InstaPay QR receipt submissions appear here for verification."
+                  : "Approved and rejected subscription payments appear here."}
+              </Text>
+            </View>
+          ) : (
+            <View className="bg-white rounded-2xl border border-gray-200/80 shadow-2xs overflow-hidden mb-6">
+              {renderModerationTableHeader("Store & Plan", "Reference")}
+              {visibleSubscriptions.map((payment, index) => {
+                const isLast = index === visibleSubscriptions.length - 1;
+                const isPending = payment.status === "pending";
+                const isPaid = payment.status === "paid";
+                const isRejected = payment.status === "rejected";
+                const isResubmission = payment.status === "resubmission_requested";
+
+                return (
+                  <Pressable
+                    key={payment.id}
+                    accessibilityLabel={`View ${payment.store_name} subscription`}
+                    onPress={() => setSelectedSubscriptionPayment(payment)}
+                    className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-gray-50/70 transition-colors cursor-pointer ${
+                      isLast ? "" : "border-b border-gray-100"
+                    }`}
+                  >
+                    <View className="flex-1 min-w-[220px] flex-row items-center gap-3">
+                      <View className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 items-center justify-center shrink-0">
+                        <Ionicons name="card-outline" size={18} color="#007DFE" />
+                      </View>
+                      <View className="flex-1 min-w-0">
+                        <Text className="text-sm font-bold text-gray-900" numberOfLines={1}>
+                          {payment.store_name}
+                        </Text>
+                        <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                          {payment.tier.toUpperCase()} Plan · ₱{Number(payment.amount).toFixed(2)}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View className="w-full lg:w-[240px] lg:shrink-0">
+                      <Text className="text-xs font-semibold text-[#007DFE]" numberOfLines={1}>
+                        Ref #: {payment.payment_reference_number || "N/A"}
+                      </Text>
+                      <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                        InstaPay QR
                       </Text>
                     </View>
-                    <Text className="text-gray-400 text-[11px] font-medium">
-                      {new Date(rep.created_at).toLocaleDateString()}{" "}
-                      {new Date(rep.created_at).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
+
+                    <View className="lg:w-[110px] lg:shrink-0">
+                      <View
+                        className={`self-start px-2.5 py-0.5 rounded-full ${
+                          isPaid
+                            ? "bg-emerald-50"
+                            : isPending || isResubmission
+                              ? "bg-amber-50"
+                              : isRejected
+                                ? "bg-red-50"
+                                : "bg-gray-100"
+                        }`}
+                      >
+                        <Text
+                          className={`text-[9px] font-bold uppercase tracking-wider ${
+                            isPaid
+                              ? "text-emerald-700"
+                              : isPending || isResubmission
+                                ? "text-amber-700"
+                                : isRejected
+                                  ? "text-red-700"
+                                  : "text-gray-600"
+                          }`}
+                        >
+                          {payment.status.replace(/_/g, " ")}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text className="lg:w-[100px] lg:shrink-0 text-gray-500 text-[11px] tabular-nums">
+                      {formatCodSubmittedAt(payment.created_at)}
                     </Text>
-                  </View>
 
-                  <Text className="text-xs font-bold text-gray-900">
-                    Store: <Text className="text-[#EA5410]">{rep.store_name}</Text> · Rider:{" "}
-                    <Text className="text-gray-800">{rep.rider_name}</Text>
-                    {rep.rider_email ? ` (${rep.rider_email})` : ""}
-                  </Text>
-
-                  <View className="bg-gray-50 p-3 rounded-xl border border-gray-100 mt-2">
-                    <Text className="text-xs font-semibold text-gray-800">{rep.reason}</Text>
-                    {rep.details ? (
-                      <Text className="text-xs text-gray-600 mt-1 leading-relaxed">
-                        {rep.details}
-                      </Text>
-                    ) : null}
-                  </View>
-
-                  {isPending ? (
-                  <View className="flex-row flex-wrap gap-2 mt-4 pt-3 border-t border-gray-100">
-                    <Pressable
-                      disabled={actionInProgress === rep.id || !rep.rider_id}
-                      onPress={() =>
-                        setConfirmState({ scope: "remittance", report: rep, action: "suspend_rider" })
-                      }
-                      className="px-3.5 py-2 bg-rose-600 rounded-lg hover:bg-rose-700 transition-colors cursor-pointer"
-                    >
-                      <Text className="text-white font-semibold text-xs">Suspend Rider</Text>
-                    </Pressable>
-
-                    <Pressable
-                      disabled={actionInProgress === rep.id}
-                      onPress={() =>
-                        setConfirmState({ scope: "remittance", report: rep, action: "mark_settled" })
-                      }
-                      className="px-3.5 py-2 bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors cursor-pointer"
-                    >
-                      <Text className="text-white font-semibold text-xs">Mark Cash Settled</Text>
-                    </Pressable>
-
-                    <Pressable
-                      disabled={actionInProgress === rep.id}
-                      onPress={() =>
-                        setConfirmState({ scope: "remittance", report: rep, action: "dismiss" })
-                      }
-                      className="px-3.5 py-2 bg-gray-100 rounded-lg hover:bg-gray-200 border border-gray-200 transition-colors cursor-pointer"
-                    >
-                      <Text className="text-gray-700 font-semibold text-xs">Dismiss</Text>
-                    </Pressable>
-                  </View>
-                  ) : (
-                  <View className="mt-3 pt-3 border-t border-gray-100">
-                    <Text className="text-[11px] text-gray-500">
-                      Status: <Text className="font-semibold text-gray-700">{rep.status}</Text>
-                      {rep.admin_action ? ` · Action: ${rep.admin_action.replace(/_/g, " ")}` : ""}
-                      {rep.resolved_at ? ` · ${new Date(rep.resolved_at).toLocaleDateString()}` : ""}
-                    </Text>
-                    {rep.admin_notes ? (
-                      <Text className="text-[11px] text-gray-600 mt-1">Note: {rep.admin_notes}</Text>
-                    ) : null}
-                  </View>
-                  )}
-                </View>
+                    {renderModerationReviewCell(
+                      `Review ${payment.store_name} subscription`,
+                      () => setSelectedSubscriptionPayment(payment)
+                    )}
+                  </Pressable>
                 );
               })}
             </View>
@@ -1361,69 +2069,73 @@ export default function ModerationPage() {
               </Text>
             </View>
           ) : (
-            <View className="gap-3.5 pb-6">
-              {visibleSupportCases.map((item) => (
-                <View
-                  key={item.id}
-                  className="bg-white p-4 lg:p-5 rounded-2xl shadow-2xs border border-gray-200/80"
-                >
-                  <View className="flex-row items-center justify-between gap-2 flex-wrap mb-2">
-                    <View className="flex-row items-center gap-2 flex-wrap">
-                      <View className="px-2.5 py-0.5 rounded-full bg-orange-100 border border-orange-200">
-                        <Text className="text-[10px] font-bold uppercase text-orange-800">
+            <View className="bg-white rounded-2xl border border-gray-200/80 shadow-2xs overflow-hidden mb-6">
+              {renderModerationTableHeader("Case & Parties", "Reason & Details")}
+              {visibleSupportCases.map((item, index) => {
+                const isLast = index === visibleSupportCases.length - 1;
+                const refSummary =
+                  item.order_number ||
+                  (item.reservation_number
+                    ? `${item.reservation_number} · Party of ${item.party_size ?? "—"}`
+                    : "No order");
+                return (
+                  <Pressable
+                    key={item.id}
+                    accessibilityLabel={`View support case ${refSummary}`}
+                    disabled={loadingDetail}
+                    onPress={() => void openSupportCaseDetail(item)}
+                    className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-gray-50/70 transition-colors cursor-pointer ${
+                      isLast ? "" : "border-b border-gray-100"
+                    }`}
+                  >
+                    <View className="flex-1 min-w-[220px] flex-row items-center gap-3">
+                      <View className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-100 items-center justify-center shrink-0">
+                        <Ionicons name="headset-outline" size={18} color="#EA5410" />
+                      </View>
+                      <View className="flex-1 min-w-0">
+                        <Text className="text-sm font-bold text-gray-900" numberOfLines={1}>
+                          {item.opened_by_name || "Reporter"} →{" "}
+                          {item.against_user_name || item.store_name || "Reported party"}
+                        </Text>
+                        <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                          {refSummary}
+                          {item.amount_centavos !== null ? ` · ${formatSupportPesos(item.amount_centavos)}` : ""}
+                          {item.compensation_status
+                            ? ` · ${(NO_SHOW_COMPENSATION_STATUS_LABELS as Record<string, string>)[item.compensation_status] || item.compensation_status}`
+                            : ""}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View className="w-full lg:w-[240px] lg:shrink-0">
+                      <Text className="text-xs font-semibold text-gray-800" numberOfLines={1}>
+                        {item.reason_category}
+                      </Text>
+                      <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                        {item.details}
+                      </Text>
+                    </View>
+
+                    <View className="lg:w-[110px] lg:shrink-0">
+                      <View className="self-start px-2.5 py-0.5 rounded-full bg-orange-50">
+                        <Text className="text-[9px] font-bold uppercase tracking-wider text-orange-700" numberOfLines={1}>
                           {SUPPORT_CASE_TYPE_LABELS[item.case_type] || item.case_type}
                         </Text>
                       </View>
-                      <Text className="text-xs font-bold text-gray-900">
-                        {item.order_number ||
-                          (item.reservation_number
-                            ? `${item.reservation_number} · ${item.reservation_date || ""} ${item.reservation_time || ""} · Party of ${item.party_size ?? "—"}`
-                            : "No order")}
-                      </Text>
-                      {item.amount_centavos !== null ? (
-                        <Text className="text-xs font-extrabold text-[#EA5410]">
-                          {formatSupportPesos(item.amount_centavos)}
-                        </Text>
-                      ) : null}
-                      {item.compensation_status ? (
-                        <Text className="text-[11px] text-gray-500">
-                          Fee: {(NO_SHOW_COMPENSATION_STATUS_LABELS as Record<string, string>)[item.compensation_status] || item.compensation_status}
-                        </Text>
-                      ) : null}
                     </View>
-                    <Text className="text-gray-400 text-[11px] font-medium">
-                      {new Date(item.created_at).toLocaleDateString()}
-                    </Text>
-                  </View>
 
-                  <Text className="text-xs font-bold text-gray-900">
-                    {item.opened_by_name || "Reporter"}
-                    <Text className="font-semibold text-gray-500">
-                      {" → "}
-                      {item.against_user_name || item.store_name || "Reported party"}
+                    <Text className="lg:w-[100px] lg:shrink-0 text-gray-500 text-[11px] tabular-nums">
+                      {formatCodSubmittedAt(item.created_at)}
                     </Text>
-                  </Text>
-                  <Text className="text-[11px] font-semibold text-gray-600 mt-0.5">
-                    {item.reason_category}
-                  </Text>
-                  <View className="bg-gray-50 p-3 rounded-xl border border-gray-100 mt-2">
-                    <Text className="text-xs text-gray-600 leading-relaxed" numberOfLines={3}>
-                      {item.details}
-                    </Text>
-                  </View>
 
-                  <View className="mt-3 pt-3 border-t border-gray-100">
-                    <Pressable
-                      disabled={loadingDetail}
-                      onPress={() => void openSupportCaseDetail(item)}
-                      className="self-start px-3.5 py-2 bg-[#EA5410] hover:bg-[#D04508] rounded-lg flex-row items-center gap-1.5 cursor-pointer"
-                    >
-                      <Ionicons name="search-outline" size={13} color="#FFFFFF" />
-                      <Text className="text-xs font-bold text-white">View evidence &amp; rule</Text>
-                    </Pressable>
-                  </View>
-                </View>
-              ))}
+                    {renderModerationReviewCell(
+                      `Review support case ${refSummary}`,
+                      () => void openSupportCaseDetail(item),
+                      loadingDetail
+                    )}
+                  </Pressable>
+                );
+              })}
             </View>
           )
         ) : visibleCommunityReports.length === 0 ? (
@@ -1443,104 +2155,70 @@ export default function ModerationPage() {
             </Text>
           </View>
         ) : (
-          <View className="gap-3.5 pb-6">
-            {visibleCommunityReports.map((report) => {
+          <View className="bg-white rounded-2xl border border-gray-200/80 shadow-2xs overflow-hidden mb-6">
+            {renderModerationTableHeader("Author & Content", "Reason & Reporter")}
+            {visibleCommunityReports.map((report, index) => {
+              const isLast = index === visibleCommunityReports.length - 1;
               const isPending = report.status === "pending";
+              const isResolved = report.status === "resolved";
               return (
-              <View
-                key={report.id}
-                className="bg-white p-4 lg:p-5 rounded-2xl shadow-2xs border border-gray-200/80 flex-col lg:flex-row gap-4"
-              >
-                <View className="flex-1 justify-between">
-                  <View>
-                    <View className="flex-row items-center gap-2 mb-1.5 flex-wrap">
-                      <View className="px-2.5 py-0.5 rounded-full bg-rose-100 border border-rose-200">
-                        <Text className="text-[10px] font-bold uppercase text-rose-800">
-                          {report.reason}
-                        </Text>
-                      </View>
-                      {!isPending ? (
-                        <View
-                          className={`px-2 py-0.5 rounded-full border ${
-                            report.status === "resolved"
-                              ? "bg-emerald-50 border-emerald-200"
-                              : "bg-gray-100 border-gray-200"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[10px] font-bold uppercase ${
-                              report.status === "resolved" ? "text-emerald-700" : "text-gray-700"
-                            }`}
-                          >
-                            {report.status}
-                          </Text>
-                        </View>
-                      ) : null}
-                      <Text className="text-gray-400 text-[11px] font-medium">
-                        • {new Date(report.createdAt).toLocaleDateString()}{" "}
-                        {new Date(report.createdAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </Text>
+                <Pressable
+                  key={report.id}
+                  accessibilityLabel={`View report on ${report.postAuthor}`}
+                  onPress={() => setSelectedCommunityReport(report)}
+                  className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-gray-50/70 transition-colors cursor-pointer ${
+                    isLast ? "" : "border-b border-gray-100"
+                  }`}
+                >
+                  <View className="flex-1 min-w-[220px] flex-row items-center gap-3">
+                    <View className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-100 items-center justify-center shrink-0">
+                      <Ionicons name="flag-outline" size={18} color="#BE123C" />
                     </View>
-
-                    <Text className="text-sm font-bold text-gray-900 mb-1.5">
-                      Author: <Text className="text-[#EA5410]">{report.postAuthor}</Text>
-                    </Text>
-                    <View className="bg-gray-50 p-3 rounded-xl border border-gray-100 mb-2">
-                      <Text className="text-xs text-gray-700 leading-relaxed italic">
+                    <View className="flex-1 min-w-0">
+                      <Text className="text-sm font-bold text-gray-900" numberOfLines={1}>
+                        {report.postAuthor}
+                      </Text>
+                      <Text className="text-[11px] text-gray-500 mt-0.5 italic" numberOfLines={1}>
                         "{report.postContent}"
                       </Text>
                     </View>
-                    <Text className="text-[11px] text-gray-400 font-medium">
-                      Reported by: {report.reporterName || "Community Member"}
-                      {report.details ? ` (${report.details})` : ""}
+                  </View>
+
+                  <View className="w-full lg:w-[240px] lg:shrink-0">
+                    <Text className="text-xs font-semibold text-gray-800" numberOfLines={1}>
+                      {report.reason}
+                    </Text>
+                    <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                      By {report.reporterName || "Community Member"}
+                      {report.details ? ` · ${report.details}` : ""}
                     </Text>
                   </View>
 
-                  {isPending ? (
-                  <View className="flex-row flex-wrap gap-2 mt-4 pt-3 border-t border-gray-100">
-                    <Pressable
-                      disabled={actionInProgress === report.id}
-                      onPress={() =>
-                        setConfirmState({ scope: "community", reportId: report.id, action: "delete" })
-                      }
-                      className="px-3.5 py-2 bg-rose-600 rounded-lg hover:bg-rose-700 active:bg-rose-800 transition-colors flex-1 md:flex-none items-center shadow-2xs"
+                  <View className="lg:w-[110px] lg:shrink-0">
+                    <View
+                      className={`self-start px-2.5 py-0.5 rounded-full ${
+                        isPending ? "bg-amber-50" : isResolved ? "bg-emerald-50" : "bg-gray-100"
+                      }`}
                     >
-                      <Text className="text-white font-semibold text-xs">Delete Post</Text>
-                    </Pressable>
-
-                    <Pressable
-                      disabled={actionInProgress === report.id}
-                      onPress={() =>
-                        setConfirmState({ scope: "community", reportId: report.id, action: "hide" })
-                      }
-                      className="px-3.5 py-2 bg-amber-600 rounded-lg hover:bg-amber-700 active:bg-amber-800 transition-colors flex-1 md:flex-none items-center shadow-2xs"
-                    >
-                      <Text className="text-white font-semibold text-xs">Hide Post</Text>
-                    </Pressable>
-
-                    <Pressable
-                      disabled={actionInProgress === report.id}
-                      onPress={() =>
-                        setConfirmState({ scope: "community", reportId: report.id, action: "dismiss" })
-                      }
-                      className="px-3.5 py-2 bg-gray-100 rounded-lg hover:bg-gray-200 active:bg-gray-300 transition-colors flex-1 md:flex-none items-center border border-gray-200"
-                    >
-                      <Text className="text-gray-700 font-semibold text-xs">Dismiss</Text>
-                    </Pressable>
+                      <Text
+                        className={`text-[9px] font-bold uppercase tracking-wider ${
+                          isPending ? "text-amber-700" : isResolved ? "text-emerald-700" : "text-gray-700"
+                        }`}
+                      >
+                        {isPending ? "Pending" : report.status}
+                      </Text>
+                    </View>
                   </View>
-                  ) : (
-                  <View className="mt-3 pt-3 border-t border-gray-100">
-                    <Text className="text-[11px] text-gray-500">
-                      Status: <Text className="font-semibold text-gray-700">{report.status}</Text>
-                      {report.actionTaken ? ` · Action: ${report.actionTaken}` : ""}
-                    </Text>
-                  </View>
+
+                  <Text className="lg:w-[100px] lg:shrink-0 text-gray-500 text-[11px] tabular-nums">
+                    {formatCodSubmittedAt(report.createdAt)}
+                  </Text>
+
+                  {renderModerationReviewCell(
+                    `Review report on ${report.postAuthor}`,
+                    () => setSelectedCommunityReport(report)
                   )}
-                </View>
-              </View>
+                </Pressable>
               );
             })}
           </View>
@@ -1551,7 +2229,9 @@ export default function ModerationPage() {
       <AdminConfirmModal
         visible={Boolean(confirmState)}
         title={
-          confirmState?.scope === "support"
+          confirmState?.scope === "subscriptions"
+            ? "Approve & Activate Subscription"
+            : confirmState?.scope === "support"
             ? "Rule on Support Case"
             : confirmState?.scope === "cod"
             ? confirmState.action === "approve"
@@ -1570,7 +2250,9 @@ export default function ModerationPage() {
                   : "Dismiss Report"
         }
         message={
-          confirmState?.scope === "support"
+          confirmState?.scope === "subscriptions"
+            ? `Confirm that you received ₱${Number(confirmState.payment.amount).toFixed(2)} (Ref #${confirmState.payment.payment_reference_number || "N/A"}) via InstaPay QR. This activates ${confirmState.payment.store_name} on the ${confirmState.payment.tier.toUpperCase()} Plan.`
+            : confirmState?.scope === "support"
             ? `Record this ruling? Reported: ${reportedFinding} · Reporter: ${reporterFinding}${confirmState.compId ? ` · Trip fee: ${compDecision}` : ""}${reverseStrike ? " · COD strike reversed" : ""}. Each party is notified only of their own outcome.`
             : confirmState?.scope === "cod"
             ? confirmState.action === "approve"
@@ -1600,7 +2282,9 @@ export default function ModerationPage() {
                   : "Are you sure you want to dismiss this moderation report?"
         }
         confirmLabel={
-          confirmState?.scope === "support"
+          confirmState?.scope === "subscriptions"
+            ? "Approve & Activate"
+            : confirmState?.scope === "support"
             ? "Confirm Ruling"
             : confirmState?.scope === "cod"
             ? confirmState.action === "approve"
@@ -1624,13 +2308,16 @@ export default function ModerationPage() {
           (confirmState?.scope === "cod" && confirmState.action === "reject")
             ? "danger"
             : (confirmState?.scope === "remittance" && confirmState.action === "mark_settled") ||
-                (confirmState?.scope === "cod" && confirmState.action === "approve")
+                (confirmState?.scope === "cod" && confirmState.action === "approve") ||
+                confirmState?.scope === "subscriptions"
               ? "success"
               : "primary"
         }
         iconFont={confirmState?.scope === "support" ? "fa6" : "ionicons"}
         icon={
-          confirmState?.scope === "support"
+          confirmState?.scope === "subscriptions"
+            ? "checkmark-circle-outline"
+            : confirmState?.scope === "support"
             ? "headset"
             : confirmState?.scope === "cod"
             ? confirmState.action === "approve"
@@ -1651,7 +2338,9 @@ export default function ModerationPage() {
         loading={Boolean(
           confirmState &&
             actionInProgress ===
-              (confirmState.scope === "support"
+              (confirmState.scope === "subscriptions"
+                ? confirmState.payment.id
+                : confirmState.scope === "support"
                 ? confirmState.caseId
                 : confirmState.scope === "remittance"
                   ? confirmState.report.id
@@ -1662,6 +2351,96 @@ export default function ModerationPage() {
         onCancel={() => setConfirmState(null)}
         onConfirm={handleConfirmAction}
       />
+
+      {/* Receipt Screenshot Zoom Modal */}
+      <Modal
+        visible={Boolean(previewProofUrl)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewProofUrl(null)}
+      >
+        <View className="flex-1 bg-black/80 items-center justify-center p-4">
+          <View className="w-full max-w-lg bg-white rounded-2xl overflow-hidden">
+            <View className="px-4 py-3 border-b border-gray-100 flex-row items-center justify-between">
+              <Text className="text-sm font-bold text-gray-900">Receipt Screenshot</Text>
+              <Pressable onPress={() => setPreviewProofUrl(null)} className="p-1">
+                <Ionicons name="close" size={20} color="#374151" />
+              </Pressable>
+            </View>
+            {previewProofUrl ? (
+              <Image
+                source={{ uri: previewProofUrl }}
+                style={{ width: "100%", height: 480, backgroundColor: "#F8FAFC" }}
+                resizeMode="contain"
+              />
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Reject / Request Resubmission Subscription Payment Modal */}
+      <Modal
+        visible={Boolean(rejectSubTarget)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!actionInProgress) setRejectSubTarget(null);
+        }}
+      >
+        <View className="flex-1 bg-black/60 items-center justify-center p-4">
+          <View className="w-full max-w-md bg-white rounded-2xl p-5 border border-gray-200">
+            <Text className="text-base font-extrabold text-gray-900">
+              {rejectSubMode === "request_resubmission"
+                ? "Request Resubmission"
+                : "Reject Subscription Payment"}
+            </Text>
+            <Text className="text-xs text-gray-500 mt-1">
+              {rejectSubTarget
+                ? rejectSubMode === "request_resubmission"
+                  ? `Explain what ${rejectSubTarget.store_name} must fix or reupload (Ref #${rejectSubTarget.payment_reference_number || "N/A"}).`
+                  : `Provide a reason for rejecting ${rejectSubTarget.store_name}'s submission (Ref #${rejectSubTarget.payment_reference_number || "N/A"}).`
+                : ""}
+            </Text>
+            <TextInput
+              value={rejectSubReason}
+              onChangeText={setRejectSubReason}
+              placeholder={
+                rejectSubMode === "request_resubmission"
+                  ? "e.g. Reference Number has a typo / Receipt Screenshot is blurry"
+                  : "e.g. Reference number not found in InstaPay / wrong amount"
+              }
+              placeholderTextColor="#94A3B8"
+              multiline
+              numberOfLines={3}
+              className="mt-3 bg-gray-50 border border-gray-300 rounded-xl p-3 text-xs text-gray-900 min-h-[84px]"
+              textAlignVertical="top"
+            />
+            <View className="flex-row justify-end gap-2 mt-4">
+              <Pressable
+                disabled={Boolean(actionInProgress)}
+                onPress={() => setRejectSubTarget(null)}
+                className="px-4 py-2 rounded-xl border border-gray-300 bg-white"
+              >
+                <Text className="text-xs font-bold text-gray-700">Cancel</Text>
+              </Pressable>
+              <Pressable
+                disabled={Boolean(actionInProgress)}
+                onPress={() => void handleRejectSubscription()}
+                className={`px-4 py-2 rounded-xl flex-row items-center gap-1.5 ${
+                  rejectSubMode === "request_resubmission" ? "bg-amber-600" : "bg-red-600"
+                }`}
+              >
+                {actionInProgress ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
+                <Text className="text-xs font-bold text-white">
+                  {rejectSubMode === "request_resubmission"
+                    ? "Send Resubmission Request"
+                    : "Reject Payment"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <ActionSuccessModal
         visible={Boolean(successPrompt)}

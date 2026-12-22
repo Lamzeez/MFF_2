@@ -4,11 +4,15 @@ import { ActivityIndicator, BackHandler, Image, Modal, Platform, RefreshControl,
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
+import { usePrompt } from "../../../context/PromptContext";
 import { fetchMerchantMembershipStatus } from "../../../services/merchant-registration";
 import { fetchStoreById, fetchUserStoreId } from "../../../services/catalog";
 import { fetchStoreOrders, subscribeToOrders } from "../../../services/orders";
 import { fetchStoreReservations, subscribeToStoreReservations } from "../../../services/reservations";
-import { fetchStoreSubscriptionInvoices } from "../../../services/paymongo";
+import {
+  fetchStoreSubscriptionInvoices,
+  subscribeToStoreSubscriptionPayments,
+} from "../../../services/paymongo";
 import {
   canStoreAccessCommunity,
   normalizeSubscriptionTier,
@@ -17,6 +21,7 @@ import {
 import {
   emitMerchantNotificationFocus,
   emitMerchantUnreadNotifCount,
+  emitStoreSubscriptionUpdated,
   subscribeMerchantNavigateTab,
   subscribeMerchantNotificationsSnapshot,
   subscribeMerchantOpenNotifications,
@@ -143,6 +148,11 @@ const resolveActiveMerchantTab = (path: string): MerchantTab => {
 export default function StoreAdminLayout() {
   const pathname = usePathname();
   const router = useRouter();
+  const { showError } = usePrompt();
+  const [subUpdatePrompt, setSubUpdatePrompt] = useState<{ title: string; message: string } | null>(
+    null
+  );
+  const lastSubEventKeyRef = useRef<string | null>(null);
   const { status, identity, logoutToGuest } = useSession("merchant");
   const checkedUserIdRef = useRef<string | null>(null);
   const [approvalGate, setApprovalGate] = useState<
@@ -290,6 +300,7 @@ export default function StoreAdminLayout() {
           pendingRemittanceOrders,
           pendingRemittanceTotal,
           subscriptionSummary,
+          subscriptionInvoices: invoicesData,
         })
       );
     } catch {
@@ -310,11 +321,56 @@ export default function StoreAdminLayout() {
     const unsubReservations = subscribeToStoreReservations(merchantStoreId, () => {
       void loadMerchantNotifications();
     });
+    const unsubSubscriptionPayments = subscribeToStoreSubscriptionPayments(
+      merchantStoreId,
+      (event) => {
+        void loadMerchantNotifications();
+        triggerMerchantTabRefresh("billing");
+
+        const row = event.newRow;
+        if (event.eventType !== "UPDATE" || !row || !row.payment_reference_number) return;
+        const eventKey = `${row.id}:${row.status}:${row.updated_at}`;
+        if (lastSubEventKeyRef.current === eventKey) return;
+        lastSubEventKeyRef.current = eventKey;
+
+        const tierLabel = row.tier.toUpperCase();
+        const refLabel = `Ref #${row.payment_reference_number}`;
+
+        if (row.status === "paid") {
+          const normalizedTier = normalizeSubscriptionTier(row.tier);
+          emitStoreSubscriptionUpdated({
+            storeId: merchantStoreId,
+            subscriptionTier: normalizedTier,
+            subscriptionStatus: "active",
+            subscribedAt: row.reviewed_at || new Date().toISOString(),
+          });
+          setSubUpdatePrompt({
+            title: "Subscription Approved",
+            message: `Your ${tierLabel} Plan payment (${refLabel}) is approved. Your plan is now active.`,
+          });
+        } else if (row.status === "resubmission_requested") {
+          showError(
+            "Resubmission Requested",
+            `Your ${tierLabel} Plan payment (${refLabel}) needs an update: ${
+              row.rejection_reason || "Fix your Reference Number or Receipt Screenshot."
+            }`
+          );
+        } else if (row.status === "rejected") {
+          showError(
+            "Subscription Payment Rejected",
+            `Your ${tierLabel} Plan payment (${refLabel}) was rejected: ${
+              row.rejection_reason || "Payment could not be verified."
+            }`
+          );
+        }
+      }
+    );
     return () => {
       unsubOrders();
       unsubReservations();
+      unsubSubscriptionPayments();
     };
-  }, [merchantStoreId, loadMerchantNotifications]);
+  }, [merchantStoreId, loadMerchantNotifications, showError]);
 
   const unreadNotifCount = useMemo(
     () => merchantNotifications.filter((n) => !readNotifIds[n.id]).length,
@@ -1150,6 +1206,18 @@ export default function StoreAdminLayout() {
         buttonLabel="Continue"
         autoCloseMs={1500}
         onClose={handleLogoutSuccessClose}
+      />
+
+      {/* Subscription Approval Success Modal */}
+      <ActionSuccessModal
+        visible={Boolean(subUpdatePrompt)}
+        title={subUpdatePrompt?.title || "Subscription Updated"}
+        message={subUpdatePrompt?.message}
+        buttonLabel="OK"
+        icon="checkmark-circle"
+        iconColor="#059669"
+        iconBgColor="#ECFDF5"
+        onClose={() => setSubUpdatePrompt(null)}
       />
     </View>
   );

@@ -1425,8 +1425,13 @@ export type Database = {
           currency: string
           id: string
           payment_method: string | null
+          payment_reference_number: string | null
           paymongo_checkout_session_id: string | null
           paymongo_payment_id: string | null
+          proof_image_url: string | null
+          rejection_reason: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
           status: string
           store_id: string
           tier: string
@@ -1441,8 +1446,13 @@ export type Database = {
           currency?: string
           id?: string
           payment_method?: string | null
+          payment_reference_number?: string | null
           paymongo_checkout_session_id?: string | null
           paymongo_payment_id?: string | null
+          proof_image_url?: string | null
+          rejection_reason?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
           status?: string
           store_id: string
           tier: string
@@ -1456,8 +1466,13 @@ export type Database = {
           currency?: string
           id?: string
           payment_method?: string | null
+          payment_reference_number?: string | null
           paymongo_checkout_session_id?: string | null
           paymongo_payment_id?: string | null
+          proof_image_url?: string | null
+          rejection_reason?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
           status?: string
           store_id?: string
           tier?: string
@@ -2426,6 +2441,46 @@ export type Database = {
           p_payment_id?: string
           p_payment_method?: string
           p_session_id: string
+        }
+        Returns: Json
+      }
+      get_admin_subscription_payments: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          amount: number
+          billing_cycle_end: string
+          billing_cycle_start: string
+          created_at: string
+          currency: string
+          id: string
+          payment_method: string | null
+          payment_reference_number: string | null
+          proof_image_url: string | null
+          rejection_reason: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          status: string
+          store_barangay: string | null
+          store_id: string
+          store_name: string
+          tier: string
+          updated_at: string
+        }[]
+      }
+      review_manual_subscription_payment: {
+        Args: {
+          p_decision: string
+          p_payment_id: string
+          p_rejection_reason?: string
+        }
+        Returns: Json
+      }
+      submit_manual_subscription_payment: {
+        Args: {
+          p_proof_url: string
+          p_reference_number: string
+          p_store_id: string
+          p_tier: string
         }
         Returns: Json
       }
