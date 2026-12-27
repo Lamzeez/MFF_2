@@ -2,6 +2,7 @@ import type {
   StoreSubscriptionStatus,
   StoreSubscriptionTier,
 } from "../types/restaurant";
+import { PLATFORM_VAT_REGISTERED } from "./tax-policy";
 
 export interface SubscriptionTierDefinition {
   id: StoreSubscriptionTier;
@@ -373,4 +374,28 @@ export function canStoreViewCustomerReviews(tier?: string | null): boolean {
  */
 export function canStoreAccessCommunity(tier?: string | null): boolean {
   return normalizeSubscriptionTier(tier) === "commercial";
+}
+
+/**
+ * Computes subscription VAT status under RA 12023 based on PLATFORM_VAT_REGISTERED.
+ */
+export function calculateSubscriptionVatBreakdown(
+  pricePhp: number,
+  platformVatRegistered: boolean = PLATFORM_VAT_REGISTERED
+): {
+  grossCentavos: number;
+  vatCentavos: number;
+  netCentavos: number;
+  label: string;
+} {
+  const grossCentavos = Math.max(0, Math.round(pricePhp * 100));
+  const vatCentavos = platformVatRegistered ? Math.round((grossCentavos * 12) / 112) : 0;
+  return {
+    grossCentavos,
+    vatCentavos,
+    netCentavos: Math.max(0, grossCentavos - vatCentavos),
+    label: platformVatRegistered
+      ? "12% VAT-Inclusive (RA 12023)"
+      : "Non-VAT Operator (Exempt from 12% VAT)",
+  };
 }

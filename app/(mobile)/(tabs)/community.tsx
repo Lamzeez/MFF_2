@@ -21,6 +21,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useScrollToTopOnFocus } from "../../../hooks/useScrollToTopOnFocus";
 import * as ImagePicker from "expo-image-picker";
 import { useAuth } from "../../../context/AuthContext";
+import { useCart } from "../../../context/CartContext";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
 import { fetchUserVisits } from "../../../services/visits";
@@ -50,6 +51,7 @@ import { StoreTagAutofillInput } from "../../../components/community/StoreTagAut
 import { PostDetailModal } from "../../../components/community/PostDetailModal";
 import { CustomerPublicProfileModal } from "../../../components/community/CustomerPublicProfileModal";
 import { ExpandablePostText } from "../../../components/community/ExpandablePostText";
+import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
 import { DEFAULT_AVATAR, getCustomerProfile } from "../../../lib/customer-profile";
 import {
   type CommunityDishSearchOption,
@@ -104,6 +106,7 @@ function CircularAvatar({
 
 export default function MobileCommunityScreen() {
   const { isLoggedIn, user } = useAuth();
+  const { setIsCartOpen } = useCart();
   const { identity } = useSession();
   const { showError, showSuccess } = usePrompt();
   const router = useRouter();
@@ -1587,6 +1590,8 @@ export default function MobileCommunityScreen() {
           router.push("/(mobile)/auth/customer-register");
         }}
       />
+
+      <FloatingCartBar onPress={() => setIsCartOpen(true)} />
     </SafeAreaView>
   );
 }

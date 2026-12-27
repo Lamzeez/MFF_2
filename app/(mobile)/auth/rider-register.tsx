@@ -1236,6 +1236,27 @@ export default function RiderRegisterScreen() {
               </View>
             </View>
 
+            {/* Driver Earnings & Remittance Disclosure (DOLE Labor Advisory No. 14, s. 2021) */}
+            <View className="bg-emerald-50/70 border border-emerald-200 rounded-2xl px-4 py-3.5 mb-4">
+              <View className="flex-row items-center gap-2 mb-1.5">
+                <Ionicons name="wallet-outline" size={16} color="#047857" />
+                <Text className="text-xs font-extrabold text-emerald-900">
+                  Driver Earnings &amp; Remittance Rules
+                </Text>
+              </View>
+              <View className="gap-1">
+                <Text className="text-[11px] text-emerald-950 leading-4">
+                  • Keep 100% of the Delivery Fee. MFF takes ₱0.00 commission from your delivery fee.
+                </Text>
+                <Text className="text-[11px] text-emerald-950 leading-4">
+                  • Pay ₱0.00 upfront at the store. Stores release food against the confirmed order.
+                </Text>
+                <Text className="text-[11px] text-emerald-950 leading-4">
+                  • Remit collected food cash to the Store, and remit collected 3% Service Fees to MFF via InstaPay QR (8:00 PM – 11:59 PM daily or at ₱200.00).
+                </Text>
+              </View>
+            </View>
+
             {/* Checkbox Agreement */}
             <View className="bg-white border border-gray-200/90 rounded-2xl px-4 py-3.5 mb-5 shadow-2xs">
               <View className="flex-row items-start gap-3">

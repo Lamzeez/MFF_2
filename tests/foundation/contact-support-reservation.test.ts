@@ -83,6 +83,8 @@ test("shared Contact Support sheet offers bug/order/reservation intakes with opt
   assert.equal(sheet.includes("createContactSupportCase"), true);
   assert.equal(sheet.includes("uploadSupportEvidence"), true);
   assert.equal(sheet.includes("createCustomerReservationNoShowDispute"), true);
+  assert.equal(sheet.includes("Store did not confirm COD remittance"), true);
+  assert.equal(sheet.includes('opt.value !== "reservation_case"'), true);
 });
 
 test("every user role profile exposes Contact Support and refreshes overdue warnings", () => {

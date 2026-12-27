@@ -23,6 +23,12 @@ import {
 } from "../lib/orders-lifecycle";
 import { resolveStoreSubscriptionSummary } from "../lib/subscription-tiers";
 import { COD_STRIKE_LIMIT, formatCodPauseDate } from "../lib/cod-policy";
+import {
+  calculateLargeOrderHandlingCentavos,
+  calculateOrderTaxBreakdown,
+  calculatePlatformFeeBreakdown,
+  type StoreTaxClassification,
+} from "../lib/tax-policy";
 
 export interface CreateOrderPayload {
   storeId: string;
@@ -77,6 +83,14 @@ export interface LiveOrder {
   paymentMethod: "cod" | "gcash";
   subtotal: number;
   deliveryFee: number;
+  largeOrderFee?: number;
+  platformFee?: number;
+  platformFeeVat?: number;
+  platformFeeRemitted?: boolean;
+  taxClassification?: StoreTaxClassification;
+  vatAmount?: number;
+  netOfVat?: number;
+  percentageTaxMemo?: number;
   discount?: number;
   voucherCode?: string;
   voucherId?: string;
@@ -114,15 +128,19 @@ function generateHandshakePin(): string {
   return Math.floor(1000 + Math.random() * 9000).toString();
 }
 
+function centavosToPesos(value: number | null | undefined): number {
+  return Number(((Number(value) || 0) / 100).toFixed(2));
+}
+
 /** Map database row to LiveOrder presentation model */
 export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
   const items: LiveOrderItem[] = (row.order_items || []).map((item: any) => ({
     id: item.id,
     menuItemId: item.menu_item_id,
     name: item.item_name,
-    price: Math.round(item.price_centavos / 100),
+    price: centavosToPesos(item.price_centavos),
     quantity: item.quantity,
-    subtotal: Math.round(item.subtotal_centavos / 100),
+    subtotal: centavosToPesos(item.subtotal_centavos),
   }));
 
   const notesText = row.notes || "";
@@ -140,7 +158,7 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
   );
 
   // Extract discount and voucher from columns or fallback notes
-  let discountPesos = row.discount_centavos ? Math.round(row.discount_centavos / 100) : 0;
+  let discountPesos = row.discount_centavos ? centavosToPesos(row.discount_centavos) : 0;
   let voucherCode = row.voucher_code || undefined;
   if (!discountPesos && notesText.includes("[Promo:")) {
     const match = notesText.match(/\[Promo:\s*([A-Za-z0-9_-]+)\s*-₱([0-9.]+)\]/);
@@ -192,12 +210,21 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     status: row.status as OrderStatus,
     fulfillmentType: row.fulfillment_type as "delivery" | "pickup" | "dine_in",
     paymentMethod: row.payment_method as "cod" | "gcash",
-    subtotal: Math.round(row.subtotal_centavos / 100),
-    deliveryFee: Math.round(row.delivery_fee_centavos / 100),
+    subtotal: centavosToPesos(row.subtotal_centavos),
+    deliveryFee: centavosToPesos(row.delivery_fee_centavos),
+    largeOrderFee: centavosToPesos(row.large_order_fee_centavos),
+    platformFee: centavosToPesos(row.platform_fee_centavos),
+    platformFeeVat: centavosToPesos(row.platform_fee_vat_centavos),
+    platformFeeRemitted: Boolean(row.platform_fee_remitted),
+    taxClassification:
+      row.tax_classification_snapshot === "vat_registered" ? "vat_registered" : "non_vat",
+    vatAmount: centavosToPesos(row.vat_centavos),
+    netOfVat: centavosToPesos(row.net_of_vat_centavos ?? row.subtotal_centavos),
+    percentageTaxMemo: centavosToPesos(row.percentage_tax_memo_centavos),
     discount: discountPesos,
     voucherCode: voucherCode,
     voucherId: row.voucher_id || undefined,
-    total: Math.round((row.total_centavos ?? row.total_amount_centavos ?? 0) / 100),
+    total: centavosToPesos(row.total_centavos ?? row.total_amount_centavos),
     deliveryAddress: row.delivery_address,
     barangay: row.barangay,
     notes: visibleNotes,
@@ -257,18 +284,23 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
 
   let initialNotes = payload.notes || "";
 
+  let storeTaxClassification: string | null = null;
+  let storeTaxVerified = false;
+
   // 0. Live Store Open Status, Operating Hours, Delivery Serviceability, Distance Fee & Online Rider Guard
   if (payload.storeId) {
     try {
       const { data: storeInfo } = await client
         .from("stores")
         .select(
-          "is_open, operating_hours, subscription_tier, subscription_status, trial_started_at, trial_ends_at, subscribed_at, delivery_enabled, location, barangay, name"
+          "is_open, operating_hours, subscription_tier, subscription_status, trial_started_at, trial_ends_at, subscribed_at, delivery_enabled, location, barangay, name, tax_classification, tax_verified"
         )
         .eq("id", payload.storeId)
         .maybeSingle();
 
       if (storeInfo) {
+        storeTaxClassification = storeInfo.tax_classification ?? null;
+        storeTaxVerified = Boolean(storeInfo.tax_verified);
         const subSummary = resolveStoreSubscriptionSummary({
           subscriptionTier: storeInfo.subscription_tier,
           subscriptionStatus: storeInfo.subscription_status,
@@ -352,11 +384,27 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
     }
   }
 
-  const totalPesos = Math.max(0, subtotalPesos + deliveryFeePesos - discountPesos);
   const subtotalCentavos = Math.round(subtotalPesos * 100);
-  const deliveryFeeCentavos = Math.round(deliveryFeePesos * 100);
+  const largeOrderFeeCentavos = calculateLargeOrderHandlingCentavos(
+    subtotalCentavos,
+    payload.fulfillmentType
+  );
+  const deliveryFeeCentavos = Math.round(deliveryFeePesos * 100) + largeOrderFeeCentavos;
   const discountCentavos = Math.round(discountPesos * 100);
-  const totalCentavos = Math.round(totalPesos * 100);
+  const platformFeeBreakdown = calculatePlatformFeeBreakdown(subtotalCentavos);
+  const taxBreakdown = calculateOrderTaxBreakdown({
+    subtotalCentavos,
+    discountCentavos,
+    taxClassification: storeTaxClassification,
+    taxVerified: storeTaxVerified,
+  });
+  const totalCentavos = Math.max(
+    0,
+    subtotalCentavos +
+      deliveryFeeCentavos +
+      platformFeeBreakdown.platformFeeCentavos -
+      discountCentavos
+  );
 
   const dropoffCoords =
     payload.fulfillmentType === "delivery" && payload.customerCoordinates
@@ -383,6 +431,13 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
     delivery_fee_centavos: deliveryFeeCentavos,
     discount_centavos: discountCentavos,
     total_centavos: totalCentavos,
+    tax_classification_snapshot: taxBreakdown.effectiveClassification,
+    vat_centavos: taxBreakdown.vatCentavos,
+    net_of_vat_centavos: taxBreakdown.netOfVatCentavos,
+    percentage_tax_memo_centavos: taxBreakdown.percentageTaxMemoCentavos,
+    platform_fee_centavos: platformFeeBreakdown.platformFeeCentavos,
+    platform_fee_vat_centavos: platformFeeBreakdown.platformFeeVatCentavos,
+    large_order_fee_centavos: largeOrderFeeCentavos,
     delivery_address: safeDeliveryAddress,
     barangay: safeBarangay,
     customer_phone: payload.customerPhone || null,
@@ -411,7 +466,10 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
       orderError.message?.includes("voucher_code") ||
       orderError.message?.includes("voucher_id") ||
       orderError.message?.includes("customer_latitude") ||
-      orderError.message?.includes("customer_longitude")
+      orderError.message?.includes("customer_longitude") ||
+      orderError.message?.includes("tax_classification_snapshot") ||
+      orderError.message?.includes("platform_fee_centavos") ||
+      orderError.message?.includes("large_order_fee_centavos")
     ) {
       const missingVoucherCols =
         orderError.message?.includes("discount_centavos") ||
@@ -573,6 +631,14 @@ export async function reconcileAbandonedPlacedOrders(
   );
 }
 
+const isTransientDbError = (message?: string): boolean => {
+  const msg = (message || "").toLowerCase();
+  return (
+    msg.includes("statement timeout") ||
+    msg.includes("current transaction is aborted")
+  );
+};
+
 /**
  * Fetches all orders placed by the current authenticated customer and reconciles
  * any abandoned unaccepted orders (>12h).
@@ -582,11 +648,19 @@ export async function fetchCustomerOrders(): Promise<LiveOrder[]> {
   const user = (await client.auth.getUser()).data.user;
   if (!user) return [];
 
-  const { data, error } = await client
-    .from("orders")
-    .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
-    .eq("customer_id", user.id)
-    .order("created_at", { ascending: false });
+  const runQuery = () =>
+    client
+      .from("orders")
+      .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+      .eq("customer_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(100);
+
+  let { data, error } = await runQuery();
+  if (error && isTransientDbError(error.message)) {
+    await new Promise((r) => setTimeout(r, 350));
+    ({ data, error } = await runQuery());
+  }
 
   if (error) {
     throw new Error(`Could not load your orders: ${error.message}`);
@@ -601,11 +675,19 @@ export async function fetchCustomerOrders(): Promise<LiveOrder[]> {
  */
 export async function fetchStoreOrders(storeId: string): Promise<LiveOrder[]> {
   const client = getSupabaseClient("merchant");
-  const { data, error } = await client
-    .from("orders")
-    .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
-    .eq("store_id", storeId)
-    .order("created_at", { ascending: false });
+  const runQuery = () =>
+    client
+      .from("orders")
+      .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+      .eq("store_id", storeId)
+      .order("created_at", { ascending: false })
+      .limit(100);
+
+  let { data, error } = await runQuery();
+  if (error && isTransientDbError(error.message)) {
+    await new Promise((r) => setTimeout(r, 350));
+    ({ data, error } = await runQuery());
+  }
 
   if (error) {
     throw new Error(`Could not load store orders: ${error.message}`);
@@ -826,6 +908,36 @@ export async function updateOrderStatus(
   notes?: string
 ): Promise<void> {
   const client = getSupabaseClient(scope);
+  if (scope === "merchant" && status === "delivered") {
+    const { data: currentOrder, error: lookupError } = await client
+      .from("orders")
+      .select("fulfillment_type")
+      .eq("id", orderId)
+      .single();
+    if (lookupError) {
+      throw new Error(`Failed to verify order fulfillment type: ${lookupError.message}`);
+    }
+    if (currentOrder?.fulfillment_type === "delivery") {
+      throw new Error("Only the assigned driver can mark a delivery order as completed.");
+    }
+  }
+  if ((scope === "merchant" || scope === "customer") && status === "cancelled") {
+    const { data: currentOrder, error: lookupError } = await client
+      .from("orders")
+      .select("status")
+      .eq("id", orderId)
+      .single();
+    if (lookupError) {
+      throw new Error(`Failed to verify order status: ${lookupError.message}`);
+    }
+    if (currentOrder?.status !== "placed") {
+      throw new Error(
+        scope === "merchant"
+          ? "Orders cannot be declined or cancelled once accepted."
+          : "Orders cannot be cancelled once the store has accepted them."
+      );
+    }
+  }
   const updatePayload: {
     status?: Database["public"]["Enums"]["order_status"];
     notes?: string;
@@ -1425,6 +1537,8 @@ export interface CodSettlementOrder {
   riderName?: string;
   subtotal: number; // Food amount to remit to store
   deliveryFee: number; // Courier fee earned
+  platformFee?: number; // MFF platform fee collected in COD
+  platformFeeRemitted?: boolean;
   total: number; // Gross cash collected from customer
   isRemitted: boolean;
   createdAt: string;
@@ -1443,28 +1557,33 @@ export interface CodStoreSettlementGroup {
 
 export interface CodSettlementSummary {
   totalDeliveredOrders: number;
-  totalCashCollected: number; // Gross physical cash (Subtotals + Delivery Fees)
+  totalCashCollected: number; // Gross physical cash (Subtotals + Delivery Fees + Platform Fees)
   totalRiderFeesEarned: number; // Delivery fees kept by rider
   totalFoodSubtotalToRemit: number; // Total food cost owed to stores
   totalRemitted: number; // Food cost already confirmed/remitted
   totalPendingRemittance: number; // Food cost still pending remittance
+  totalPlatformFeesDue: number; // Total COD Platform Fees collected for MFF
+  totalPlatformFeesRemitted: number; // Platform Fees verified by System Admin
+  totalPlatformFeesPending: number; // Unremitted COD Platform Fees owed to MFF
   byStore: CodStoreSettlementGroup[];
   orders: CodSettlementOrder[];
 }
 
 /**
  * Calculates rolling 24/7 COD cash settlement breakdown for completed deliveries.
- * Separates physical cash collected, rider delivery fees, and merchant food payable.
+ * Separates physical cash collected, rider delivery fees, merchant food payable, and MFF platform fees.
  */
 export function calculateOrderNetStoreRemittance(order: {
   subtotal?: number;
   deliveryFee?: number;
+  platformFee?: number;
   total?: number;
 }): number {
   const fee = typeof order.deliveryFee === "number" ? order.deliveryFee : 35;
-  const subtotal = order.subtotal || Math.max(0, (order.total ?? 0) - fee);
-  const total = typeof order.total === "number" ? order.total : subtotal + fee;
-  return Math.max(0, total - fee);
+  const platformFee = typeof order.platformFee === "number" ? order.platformFee : 0;
+  const subtotal = order.subtotal || Math.max(0, (order.total ?? 0) - fee - platformFee);
+  const total = typeof order.total === "number" ? order.total : subtotal + fee + platformFee;
+  return Math.max(0, total - fee - platformFee);
 }
 
 export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummary {
@@ -1480,6 +1599,9 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
   let totalFoodSubtotalToRemit = 0;
   let totalRemitted = 0;
   let totalPendingRemittance = 0;
+  let totalPlatformFeesDue = 0;
+  let totalPlatformFeesRemitted = 0;
+  let totalPlatformFeesPending = 0;
 
   const storeMap: Record<
     string,
@@ -1495,23 +1617,33 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
 
   const settlementOrders: CodSettlementOrder[] = codDelivered.map((o) => {
     const fee = typeof o.deliveryFee === "number" ? o.deliveryFee : 35;
-    const grossSubtotal = o.subtotal || Math.max(0, o.total - fee);
-    const total = typeof o.total === "number" ? o.total : grossSubtotal + fee;
+    const platformFee = typeof o.platformFee === "number" ? o.platformFee : 0;
+    const grossSubtotal = o.subtotal || Math.max(0, o.total - fee - platformFee);
+    const total = typeof o.total === "number" ? o.total : grossSubtotal + fee + platformFee;
     const netToRemit = calculateOrderNetStoreRemittance({
       subtotal: grossSubtotal,
       deliveryFee: fee,
+      platformFee,
       total,
     });
     const isRemitted = Boolean(o.isRemitted);
+    const isPlatformFeeRemitted = Boolean(o.platformFeeRemitted);
 
     totalCashCollected += total;
     totalRiderFeesEarned += fee;
     totalFoodSubtotalToRemit += netToRemit;
+    totalPlatformFeesDue += platformFee;
 
     if (isRemitted) {
       totalRemitted += netToRemit;
     } else {
       totalPendingRemittance += netToRemit;
+    }
+
+    if (isPlatformFeeRemitted) {
+      totalPlatformFeesRemitted += platformFee;
+    } else {
+      totalPlatformFeesPending += platformFee;
     }
 
     const sId = o.storeId || "mati-store";
@@ -1543,6 +1675,8 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
       riderName: o.riderName,
       subtotal: netToRemit,
       deliveryFee: fee,
+      platformFee,
+      platformFeeRemitted: isPlatformFeeRemitted,
       total,
       isRemitted,
       createdAt: o.createdAt,
@@ -1557,11 +1691,14 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
 
   return {
     totalDeliveredOrders: codDelivered.length,
-    totalCashCollected,
-    totalRiderFeesEarned,
-    totalFoodSubtotalToRemit,
-    totalRemitted,
-    totalPendingRemittance,
+    totalCashCollected: Number(totalCashCollected.toFixed(2)),
+    totalRiderFeesEarned: Number(totalRiderFeesEarned.toFixed(2)),
+    totalFoodSubtotalToRemit: Number(totalFoodSubtotalToRemit.toFixed(2)),
+    totalRemitted: Number(totalRemitted.toFixed(2)),
+    totalPendingRemittance: Number(totalPendingRemittance.toFixed(2)),
+    totalPlatformFeesDue: Number(totalPlatformFeesDue.toFixed(2)),
+    totalPlatformFeesRemitted: Number(totalPlatformFeesRemitted.toFixed(2)),
+    totalPlatformFeesPending: Number(totalPlatformFeesPending.toFixed(2)),
     byStore,
     orders: settlementOrders,
   };

@@ -15,6 +15,11 @@ import {
   type AdminSubscriptionPaymentItem,
 } from "../../../services/paymongo";
 import {
+  fetchAdminRiderPlatformFeeRemittances,
+  reviewAdminRiderPlatformFeeRemittance,
+  type AdminRiderPlatformFeeRemittanceItem,
+} from "../../../services/rider-remittance";
+import {
   fetchAdminRemittanceReportsWithStatus,
   fetchAdminSupportCaseDetail,
   fetchAdminSupportHistory,
@@ -38,7 +43,13 @@ import { NotificationBanner, type BannerMessage } from "../../../components/ui/N
 import { AdminConfirmModal } from "../../../components/admin/AdminConfirmModal";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 
-type ModerationScope = "community" | "remittance" | "cod" | "support" | "subscriptions";
+type ModerationScope =
+  | "community"
+  | "remittance"
+  | "cod"
+  | "support"
+  | "subscriptions"
+  | "platform_fees";
 
 type ModerationConfirmState =
   | {
@@ -149,7 +160,8 @@ export default function ModerationPage() {
     scopeParam === "remittance" ||
       scopeParam === "cod" ||
       scopeParam === "support" ||
-      scopeParam === "subscriptions"
+      scopeParam === "subscriptions" ||
+      scopeParam === "platform_fees"
       ? scopeParam
       : "community"
   );
@@ -161,6 +173,11 @@ export default function ModerationPage() {
     useState<RiderRemittanceReportItem | null>(null);
   const [selectedSubscriptionPayment, setSelectedSubscriptionPayment] =
     useState<AdminSubscriptionPaymentItem | null>(null);
+  const [riderPlatformFeeRemittances, setRiderPlatformFeeRemittances] = useState<
+    AdminRiderPlatformFeeRemittanceItem[]
+  >([]);
+  const [selectedPlatformFeeRemittance, setSelectedPlatformFeeRemittance] =
+    useState<AdminRiderPlatformFeeRemittanceItem | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   const clearAllSelections = () => {
@@ -169,6 +186,7 @@ export default function ModerationPage() {
     setSelectedCodRequest(null);
     setSelectedRemittanceReport(null);
     setSelectedSubscriptionPayment(null);
+    setSelectedPlatformFeeRemittance(null);
   };
 
   const hasActiveDetail = Boolean(
@@ -176,7 +194,8 @@ export default function ModerationPage() {
       selectedCommunityReport ||
       selectedCodRequest ||
       selectedRemittanceReport ||
-      selectedSubscriptionPayment
+      selectedSubscriptionPayment ||
+      selectedPlatformFeeRemittance
   );
   const [rulingNote, setRulingNote] = useState("");
   const [reportedFinding, setReportedFinding] = useState<"no_violation" | "minor" | "major">(
@@ -206,6 +225,7 @@ export default function ModerationPage() {
     cod: "pending",
     support: "pending",
     subscriptions: "pending",
+    platform_fees: "pending",
   });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
@@ -219,7 +239,15 @@ export default function ModerationPage() {
   const loadReports = async (showLoading = true) => {
     if (showLoading) setIsLoading(true);
     try {
-      const [communityRes, remittanceRes, codRes, supportRes, supportHistoryRes, subPaymentsRes] =
+      const [
+        communityRes,
+        remittanceRes,
+        codRes,
+        supportRes,
+        supportHistoryRes,
+        subPaymentsRes,
+        riderFeeRemitRes,
+      ] =
         await Promise.all([
           fetchAdminModerationReportsWithStatus(),
           fetchAdminRemittanceReportsWithStatus(),
@@ -227,9 +255,13 @@ export default function ModerationPage() {
           fetchAdminSupportQueue(100),
           fetchAdminSupportHistory(100),
           fetchAdminSubscriptionPayments().catch(() => [] as AdminSubscriptionPaymentItem[]),
+          fetchAdminRiderPlatformFeeRemittances().catch(
+            () => [] as AdminRiderPlatformFeeRemittanceItem[]
+          ),
         ]);
 
       setSubscriptionPayments(subPaymentsRes || []);
+      setRiderPlatformFeeRemittances(riderFeeRemitRes || []);
 
       if (communityRes.error) {
         setReports([]);
@@ -628,6 +660,14 @@ export default function ModerationPage() {
       ? pendingSubscriptions
       : subscriptionPayments.filter((p) => p.status !== "pending");
 
+  const pendingPlatformFeeRemittances = riderPlatformFeeRemittances.filter(
+    (p) => p.status === "pending"
+  );
+  const visiblePlatformFeeRemittances =
+    scopeFilters.platform_fees === "pending"
+      ? pendingPlatformFeeRemittances
+      : riderPlatformFeeRemittances.filter((p) => p.status !== "pending");
+
   const activeScopeFilter = scopeFilters[activeScope];
   const activeScopePendingCount =
     activeScope === "community"
@@ -638,7 +678,9 @@ export default function ModerationPage() {
           ? pendingCodRequests.length
           : activeScope === "subscriptions"
             ? pendingSubscriptions.length
-            : supportCases.length;
+            : activeScope === "platform_fees"
+              ? pendingPlatformFeeRemittances.length
+              : supportCases.length;
   const activeScopeHistoryCount =
     activeScope === "community"
       ? reports.length - pendingCommunityReports.length
@@ -648,7 +690,9 @@ export default function ModerationPage() {
           ? codRequests.length - pendingCodRequests.length
           : activeScope === "subscriptions"
             ? subscriptionPayments.length - pendingSubscriptions.length
-            : supportHistory.length;
+            : activeScope === "platform_fees"
+              ? riderPlatformFeeRemittances.length - pendingPlatformFeeRemittances.length
+              : supportHistory.length;
 
   const handleRejectSubscription = async () => {
     if (!rejectSubTarget) return;
@@ -1712,6 +1756,29 @@ export default function ModerationPage() {
             Subscriptions ({pendingSubscriptions.length})
           </Text>
         </Pressable>
+
+        <Pressable
+          onPress={() => {
+            setActiveScope("platform_fees");
+            clearAllSelections();
+          }}
+          className={`px-3.5 py-2 rounded-lg flex-row items-center gap-1.5 cursor-pointer ${
+            activeScope === "platform_fees" ? "bg-white shadow-2xs" : "bg-transparent"
+          }`}
+        >
+          <Ionicons
+            name="bicycle-outline"
+            size={13}
+            color={activeScope === "platform_fees" ? "#EA5410" : "#6B7280"}
+          />
+          <Text
+            className={`text-xs font-bold ${
+              activeScope === "platform_fees" ? "text-[#EA5410]" : "text-gray-600"
+            }`}
+          >
+            Rider Service Fees ({pendingPlatformFeeRemittances.length})
+          </Text>
+        </Pressable>
       </View>
 
       {/* Unified Pending/History Sub-Filter across all tabs */}
@@ -1763,6 +1830,120 @@ export default function ModerationPage() {
         renderRemittanceDetail()
       ) : selectedSubscriptionPayment ? (
         renderSubscriptionDetail()
+      ) : selectedPlatformFeeRemittance ? (
+        <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
+          <Pressable
+            onPress={() => setSelectedPlatformFeeRemittance(null)}
+            className="flex-row items-center gap-1.5 self-start mb-4 px-3 py-1.5 rounded-lg bg-white border border-gray-200 cursor-pointer"
+          >
+            <Ionicons name="arrow-back" size={14} color="#374151" />
+            <Text className="text-xs font-semibold text-gray-700">Back to Rider Platform Fees</Text>
+          </Pressable>
+
+          <View className="bg-white rounded-2xl border border-gray-200 p-5 gap-4 mb-6">
+            <View className="flex-row items-center justify-between flex-wrap gap-2">
+              <View>
+                <Text className="text-base font-extrabold text-gray-900">
+                  {selectedPlatformFeeRemittance.rider_name}
+                </Text>
+                <Text className="text-xs text-gray-500 mt-0.5">
+                  Ref #: {selectedPlatformFeeRemittance.payment_reference_number} ·{" "}
+                  {selectedPlatformFeeRemittance.order_ids.length} order(s)
+                </Text>
+              </View>
+              <Text className="text-lg font-black text-[#007DFE]">
+                ₱{(selectedPlatformFeeRemittance.amount_centavos / 100).toFixed(2)}
+              </Text>
+            </View>
+
+            <View className="bg-gray-50 rounded-xl border border-gray-200 p-3 items-center">
+              <Image
+                source={{ uri: selectedPlatformFeeRemittance.proof_url }}
+                style={{ width: "100%", height: 280 }}
+                resizeMode="contain"
+              />
+            </View>
+
+            {selectedPlatformFeeRemittance.status === "pending" ? (
+              <View className="flex-row flex-wrap gap-2 pt-2 border-t border-gray-100">
+                <Pressable
+                  disabled={Boolean(actionInProgress)}
+                  onPress={async () => {
+                    setActionInProgress(selectedPlatformFeeRemittance.id);
+                    const res = await reviewAdminRiderPlatformFeeRemittance({
+                      remittanceId: selectedPlatformFeeRemittance.id,
+                      decision: "approved",
+                    });
+                    setActionInProgress(null);
+                    if (!res.success) {
+                      showError("Review Failed", res.error || "Cannot approve remittance.");
+                      return;
+                    }
+                    setSelectedPlatformFeeRemittance(null);
+                    setSuccessPrompt({
+                      title: "Remittance Approved",
+                      message: "Rider MFF Platform Fee balance has been cleared.",
+                    });
+                    void loadReports(false);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-600 cursor-pointer"
+                >
+                  <Text className="text-xs font-bold text-white">Approve &amp; Clear</Text>
+                </Pressable>
+                <Pressable
+                  disabled={Boolean(actionInProgress)}
+                  onPress={async () => {
+                    setActionInProgress(selectedPlatformFeeRemittance.id);
+                    const res = await reviewAdminRiderPlatformFeeRemittance({
+                      remittanceId: selectedPlatformFeeRemittance.id,
+                      decision: "resubmission_requested",
+                      adminNotes: "Please reupload a clearer InstaPay QR receipt.",
+                    });
+                    setActionInProgress(null);
+                    if (!res.success) {
+                      showError("Review Failed", res.error || "Cannot request resubmission.");
+                      return;
+                    }
+                    setSelectedPlatformFeeRemittance(null);
+                    setSuccessPrompt({
+                      title: "Resubmission Requested",
+                      message: "Rider has been asked to reupload the receipt.",
+                    });
+                    void loadReports(false);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-amber-600 cursor-pointer"
+                >
+                  <Text className="text-xs font-bold text-white">Request Resubmission</Text>
+                </Pressable>
+                <Pressable
+                  disabled={Boolean(actionInProgress)}
+                  onPress={async () => {
+                    setActionInProgress(selectedPlatformFeeRemittance.id);
+                    const res = await reviewAdminRiderPlatformFeeRemittance({
+                      remittanceId: selectedPlatformFeeRemittance.id,
+                      decision: "rejected",
+                      adminNotes: "Payment reference or amount did not match records.",
+                    });
+                    setActionInProgress(null);
+                    if (!res.success) {
+                      showError("Review Failed", res.error || "Cannot reject remittance.");
+                      return;
+                    }
+                    setSelectedPlatformFeeRemittance(null);
+                    setSuccessPrompt({
+                      title: "Remittance Rejected",
+                      message: "Rider remittance was rejected.",
+                    });
+                    void loadReports(false);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-red-600 cursor-pointer"
+                >
+                  <Text className="text-xs font-bold text-white">Reject</Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
+        </ScrollView>
       ) : loadingDetail ? (
         <View className="py-14 items-center justify-center">
           <ActivityIndicator size="small" color="#EA5410" />
@@ -2045,6 +2226,106 @@ export default function ModerationPage() {
                     {renderModerationReviewCell(
                       `Review ${payment.store_name} subscription`,
                       () => setSelectedSubscriptionPayment(payment)
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+          )
+        ) : activeScope === "platform_fees" ? (
+          visiblePlatformFeeRemittances.length === 0 ? (
+            <View className="bg-white p-12 rounded-2xl border border-gray-200/80 items-center justify-center shadow-2xs">
+              <Ionicons
+                name={scopeFilters.platform_fees === "pending" ? "checkmark-done-circle-outline" : "time-outline"}
+                size={32}
+                color="#047857"
+              />
+              <Text className="text-gray-900 font-bold text-sm mt-2.5">
+                {scopeFilters.platform_fees === "pending"
+                  ? "No Pending Rider Platform Fees"
+                  : "No Past Rider Platform Fees"}
+              </Text>
+              <Text className="text-gray-400 text-[11px] mt-1 text-center max-w-xs">
+                {scopeFilters.platform_fees === "pending"
+                  ? "Rider InstaPay QR platform fee remittances appear here for review."
+                  : "Approved and rejected rider platform fee remittances appear here."}
+              </Text>
+            </View>
+          ) : (
+            <View className="bg-white rounded-2xl border border-gray-200/80 shadow-2xs overflow-hidden mb-6">
+              {renderModerationTableHeader("Rider & Amount", "Reference")}
+              {visiblePlatformFeeRemittances.map((item, index) => {
+                const isLast = index === visiblePlatformFeeRemittances.length - 1;
+                const isPending = item.status === "pending";
+                const isApproved = item.status === "approved";
+                const isRejected = item.status === "rejected";
+                return (
+                  <Pressable
+                    key={item.id}
+                    accessibilityLabel={`View ${item.rider_name} platform fee remittance`}
+                    onPress={() => setSelectedPlatformFeeRemittance(item)}
+                    className={`flex-col lg:flex-row px-5 py-3.5 items-start lg:items-center gap-3 lg:gap-4 hover:bg-gray-50/70 transition-colors cursor-pointer ${
+                      isLast ? "" : "border-b border-gray-100"
+                    }`}
+                  >
+                    <View className="flex-1 min-w-[220px] flex-row items-center gap-3">
+                      <View className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 items-center justify-center shrink-0">
+                        <Ionicons name="bicycle-outline" size={18} color="#007DFE" />
+                      </View>
+                      <View className="flex-1 min-w-0">
+                        <Text className="text-sm font-bold text-gray-900" numberOfLines={1}>
+                          {item.rider_name}
+                        </Text>
+                        <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                          ₱{(item.amount_centavos / 100).toFixed(2)} · {item.order_ids.length} order(s)
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View className="w-full lg:w-[240px] lg:shrink-0">
+                      <Text className="text-xs font-semibold text-[#007DFE]" numberOfLines={1}>
+                        Ref #: {item.payment_reference_number}
+                      </Text>
+                      <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                        InstaPay QR
+                      </Text>
+                    </View>
+
+                    <View className="lg:w-[110px] lg:shrink-0">
+                      <View
+                        className={`self-start px-2.5 py-0.5 rounded-full ${
+                          isApproved
+                            ? "bg-emerald-50"
+                            : isPending || item.status === "resubmission_requested"
+                              ? "bg-amber-50"
+                              : isRejected
+                                ? "bg-red-50"
+                                : "bg-gray-100"
+                        }`}
+                      >
+                        <Text
+                          className={`text-[9px] font-bold uppercase tracking-wider ${
+                            isApproved
+                              ? "text-emerald-700"
+                              : isPending || item.status === "resubmission_requested"
+                                ? "text-amber-700"
+                                : isRejected
+                                  ? "text-red-700"
+                                  : "text-gray-600"
+                          }`}
+                        >
+                          {item.status.replace(/_/g, " ")}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text className="lg:w-[100px] lg:shrink-0 text-gray-500 text-[11px] tabular-nums">
+                      {formatCodSubmittedAt(item.created_at)}
+                    </Text>
+
+                    {renderModerationReviewCell(
+                      `Review ${item.rider_name} platform fee remittance`,
+                      () => setSelectedPlatformFeeRemittance(item)
                     )}
                   </Pressable>
                 );

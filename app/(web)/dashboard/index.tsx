@@ -386,23 +386,31 @@ export default function StoreDashboardOverview() {
     void loadDashboard();
 
     const unsubOrders = subscribeToOrders({ storeId: activeStoreId }, () => {
-      void fetchStoreOrders(activeStoreId).then((data) => {
-        if (active) {
-          const hasNewPlaced = data.some(
-            (o) => o.status === "placed" && !knownPlacedOrderIdsRef.current.has(o.id)
-          );
-          if (hasNewPlaced && chimeEnabledRef.current) {
-            playKitchenChimeAudio();
+      void fetchStoreOrders(activeStoreId)
+        .then((data) => {
+          if (active) {
+            const hasNewPlaced = data.some(
+              (o) => o.status === "placed" && !knownPlacedOrderIdsRef.current.has(o.id)
+            );
+            if (hasNewPlaced && chimeEnabledRef.current) {
+              playKitchenChimeAudio();
+            }
+            knownPlacedOrderIdsRef.current = new Set(
+              data.filter((o) => o.status === "placed").map((o) => o.id)
+            );
+            setOrders(data);
           }
-          knownPlacedOrderIdsRef.current = new Set(
-            data.filter((o) => o.status === "placed").map((o) => o.id)
-          );
-          setOrders(data);
-        }
-      });
-      void fetchMerchantStoreMetrics(activeStoreId).then((m) => {
-        if (active && m) setMetrics(m);
-      });
+        })
+        .catch((err) => {
+          console.warn("[dashboard] realtime orders refresh failed:", err);
+        });
+      void fetchMerchantStoreMetrics(activeStoreId)
+        .then((m) => {
+          if (active && m) setMetrics(m);
+        })
+        .catch((err) => {
+          console.warn("[dashboard] realtime metrics refresh failed:", err);
+        });
     });
 
     const unsubReservations = subscribeToStoreReservations(activeStoreId, () => {
@@ -770,7 +778,26 @@ export default function StoreDashboardOverview() {
   ) => {
     if (!storeId) return;
 
+    if (nextStatus === "delivered") {
+      const targetOrder = orders.find((o) => o.id === orderId);
+      if (targetOrder?.fulfillmentType === "delivery") {
+        showError(
+          "Driver Action Required",
+          "Only the assigned driver can mark a delivery order as completed."
+        );
+        return;
+      }
+    }
+
     if (nextStatus === "cancelled") {
+      const targetOrder = orders.find((o) => o.id === orderId);
+      if (targetOrder && targetOrder.status !== "placed") {
+        showError(
+          "Cannot Cancel Order",
+          "Orders cannot be declined or cancelled once accepted."
+        );
+        return;
+      }
       const rateLimit = evaluateCancellationRateLimit(
         loadActorCancellationTimestamps(`merchant:${storeId}`),
         Date.now()
@@ -928,23 +955,39 @@ export default function StoreDashboardOverview() {
     }
   };
 
-  const handleConfirmRemittance = async (orderId: string, foodAmount: number) => {
+  const handleConfirmRemittance = (
+    orderId: string,
+    foodAmount: number,
+    orderNumber?: string,
+    riderName?: string
+  ) => {
     if (!storeId) return;
-    setConfirmingRemittanceId(orderId);
-    try {
-      const label = store?.name || "Merchant";
-      await confirmCodRemittance(orderId, label, identity?.id ?? null);
-      showSuccess(
-        "Cash Settlement Recorded",
-        `₱${foodAmount.toFixed(2)} confirmed as received.`
-      );
-      const updated = await fetchStoreOrders(storeId);
-      setOrders(updated);
-    } catch (err: any) {
-      showError("Settlement Failed", err?.message || "Could not confirm cash settlement.");
-    } finally {
-      setConfirmingRemittanceId(null);
-    }
+    const orderLabel = orderNumber || orderId.slice(0, 8);
+    const riderLabel = riderName || "the assigned rider";
+    showPrompt({
+      title: "Confirm Cash Received?",
+      message: `Confirm that you received ₱${foodAmount.toFixed(2)} in COD cash from ${riderLabel} for order ${orderLabel}.`,
+      tone: "success",
+      actionLabel: "Confirm Cash",
+      cancelLabel: "Cancel",
+      onAction: async () => {
+        setConfirmingRemittanceId(orderId);
+        try {
+          const label = store?.name || "Merchant";
+          await confirmCodRemittance(orderId, label, identity?.id ?? null);
+          showSuccess(
+            "Cash Settlement Recorded",
+            `₱${foodAmount.toFixed(2)} confirmed as received.`
+          );
+          const updated = await fetchStoreOrders(storeId);
+          setOrders(updated);
+        } catch (err: any) {
+          showError("Settlement Failed", err?.message || "Could not confirm cash settlement.");
+        } finally {
+          setConfirmingRemittanceId(null);
+        }
+      },
+    });
   };
 
   const handleReportDriverRemittance = (order: LiveOrder, hoursSinceDelivery: number) => {
@@ -1729,7 +1772,7 @@ export default function StoreDashboardOverview() {
                         </View>
 
                         <Text className="font-bold text-[#EA5410] text-sm tabular-nums shrink-0">
-                          ₱{order.total.toFixed(2)}
+                          ₱{Math.max(0, order.subtotal - (order.discount ?? 0)).toFixed(2)}
                         </Text>
                       </View>
 
@@ -1913,18 +1956,7 @@ export default function StoreDashboardOverview() {
 
                     {order.status === "out_for_delivery" && (
                       <View className="flex-row items-center gap-2 mt-2.5">
-                        {order.isStoreSelfDelivery ? (
-                          <Pressable
-                            disabled={isProcessing}
-                            onPress={() => handleOrderStatusUpdate(order.id, "delivered")}
-                            className="flex-1 h-8 bg-emerald-600 hover:bg-emerald-700 px-3 rounded-lg flex-row items-center justify-center gap-1 cursor-pointer"
-                          >
-                            <Ionicons name="checkmark-done" size={13} color="white" />
-                            <Text className="text-[11px] font-bold text-white">
-                              Mark Delivered
-                            </Text>
-                          </Pressable>
-                        ) : order.fulfillmentType !== "pickup" ? (
+                        {order.fulfillmentType !== "pickup" ? (
                           <Pressable
                             disabled={isProcessing}
                             onPress={() => handleRebroadcast(order.id)}
@@ -1965,7 +1997,12 @@ export default function StoreDashboardOverview() {
                             <Pressable
                               disabled={confirmingRemittanceId === order.id}
                               onPress={() =>
-                                handleConfirmRemittance(order.id, netStoreCash)
+                                handleConfirmRemittance(
+                                  order.id,
+                                  netStoreCash,
+                                  order.orderNumber,
+                                  order.riderName
+                                )
                               }
                               className="flex-1 h-8 bg-[#EA5410] hover:bg-[#D04508] px-3 rounded-lg flex-row items-center justify-center gap-1 cursor-pointer"
                             >

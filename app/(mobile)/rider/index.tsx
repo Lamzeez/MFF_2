@@ -22,6 +22,11 @@ import * as ImagePicker from "expo-image-picker";
 import { ENFORCE_STRICT_PLATFORM_GUARDS, isDesktopDevice } from "../../../lib/platform-policy";
 import { callPhoneNumber, filterPhoneInput, sanitizePhoneNumber } from "../../../lib/phone";
 import { uploadCustomerProfilePhoto } from "../../../services/storage";
+import {
+  evaluateRiderPlatformFeeRemitEligibility,
+  RIDER_PLATFORM_FEE_CAP_CENTAVOS,
+} from "../../../lib/tax-policy";
+import { RiderPlatformFeeModal } from "../../../components/ui/RiderPlatformFeeModal";
 import { resolveUserAvatarUrl } from "../../../services/community";
 import { getCustomerProfile, saveCustomerProfile } from "../../../lib/customer-profile";
 import { getSupabaseClient } from "../../../lib/supabase/client";
@@ -441,6 +446,7 @@ export default function MobileRiderMode() {
 
   // Modal & action states
   const [showSettlementModal, setShowSettlementModal] = useState(false);
+  const [showPlatformFeeModal, setShowPlatformFeeModal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [reportingNoShow, setReportingNoShow] = useState(false);
   const [arrivedAtTimestamp, setArrivedAtTimestamp] = useState<number | null>(null);
@@ -1093,9 +1099,44 @@ export default function MobileRiderMode() {
     }
   };
 
-  const acceptJob = async (id: number | string) => {
+  const requestAcceptJob = (id: number | string, openTrackerOnSuccess: boolean = false) => {
     if (!isOnline) {
       showError("Courier Offline", "Turn on Online status before you accept an order.");
+      return;
+    }
+    if (activeJobId !== null) {
+      showError("Active Order in Progress", "Complete your active delivery before you accept another order.");
+      return;
+    }
+    const currentJob = availableJobs.find((j) => j.id === id);
+    if (!currentJob) return;
+
+    showPrompt({
+      title: "Accept Delivery Job?",
+      message: `Do you want to accept order ${currentJob.rawOrder?.orderNumber || `#${currentJob.id}`} from ${currentJob.restaurant}?`,
+      tone: "success",
+      actionLabel: "Accept Delivery",
+      cancelLabel: "Not Now",
+      onAction: () => {
+        setRoutePreviewOrder(null);
+        void acceptJob(id, openTrackerOnSuccess);
+      },
+    });
+  };
+
+  const acceptJob = async (id: number | string, openTrackerOnSuccess: boolean = false) => {
+    if (!isOnline) {
+      showError("Courier Offline", "Turn on Online status before you accept an order.");
+      return;
+    }
+    const unpaidPlatformFeeCentavos = Math.round(
+      (settlementData?.totalPlatformFeesPending || 0) * 100
+    );
+    if (unpaidPlatformFeeCentavos >= RIDER_PLATFORM_FEE_CAP_CENTAVOS) {
+      showError(
+        "Service Fee Remittance Required",
+        `Your unpaid Service Fees reached ₱${(unpaidPlatformFeeCentavos / 100).toFixed(2)}. Remit via InstaPay QR in Earnings before accepting new jobs.`
+      );
       return;
     }
     const currentJob = availableJobs.find((j) => j.id === id);
@@ -1130,6 +1171,9 @@ export default function MobileRiderMode() {
     setContactAttemptedAt(null);
     setNoShowReason("no_response");
     setLatestCustomerMessage(null);
+    if (openTrackerOnSuccess) {
+      setShowFullTracker(true);
+    }
     showSuccess("Order Accepted", `Go to ${currentJob.restaurant} for pickup.`);
   };
 
@@ -1985,13 +2029,27 @@ export default function MobileRiderMode() {
                 </Text>
               </View>
               <View className="flex-row justify-between items-center gap-2">
-                <Text className="text-[11px] text-gray-500 font-medium">Fee</Text>
-                <Text className="text-xs text-gray-800 font-semibold">{activeJob.deliveryFee}</Text>
+                <Text className="text-[11px] text-gray-500 font-medium">Your Earning (100% Fee)</Text>
+                <Text className="text-xs text-emerald-700 font-extrabold">{activeJob.deliveryFee}</Text>
               </View>
               <View className="flex-row justify-between items-center gap-2">
-                <Text className="text-[11px] text-gray-500 font-medium">COD</Text>
+                <Text className="text-[11px] text-gray-500 font-medium">Upfront Store Payment</Text>
+                <Text className="text-xs text-gray-700 font-semibold">₱0.00 (No advance)</Text>
+              </View>
+              <View className="flex-row justify-between items-center gap-2">
+                <Text className="text-[11px] text-gray-500 font-medium">Collect COD</Text>
                 <Text className="font-black text-[#EA5410] text-base">{activeJob.codAmount}</Text>
               </View>
+              {activeJob.rawOrder ? (
+                <View className="flex-row justify-between items-center gap-2 bg-gray-50 px-2.5 py-1.5 rounded-lg border border-gray-100">
+                  <Text className="text-[10px] text-gray-600 font-medium">
+                    To Store: ₱{Math.max(0, activeJob.rawOrder.subtotal - (activeJob.rawOrder.discount ?? 0)).toFixed(2)}
+                  </Text>
+                  <Text className="text-[10px] text-[#007DFE] font-semibold">
+                    Service Fee: ₱{(activeJob.rawOrder.platformFee ?? 0).toFixed(2)}
+                  </Text>
+                </View>
+              ) : null}
 
               <Pressable
                 onPress={() => setShowFullTracker(true)}
@@ -2127,13 +2185,27 @@ export default function MobileRiderMode() {
                         </Text>
                       </View>
                       <View className="flex-row justify-between items-center gap-2">
-                        <Text className="text-[11px] text-gray-500 font-medium">Fee</Text>
-                        <Text className="text-xs text-gray-800 font-semibold">{job.deliveryFee}</Text>
+                        <Text className="text-[11px] text-gray-500 font-medium">Your Earning (100% Fee)</Text>
+                        <Text className="text-xs text-emerald-700 font-extrabold">{job.deliveryFee}</Text>
                       </View>
                       <View className="flex-row justify-between items-center gap-2">
-                        <Text className="text-[11px] text-gray-500 font-medium">COD</Text>
+                        <Text className="text-[11px] text-gray-500 font-medium">Upfront Store Payment</Text>
+                        <Text className="text-xs text-gray-700 font-semibold">₱0.00 (No advance)</Text>
+                      </View>
+                      <View className="flex-row justify-between items-center gap-2">
+                        <Text className="text-[11px] text-gray-500 font-medium">Collect COD</Text>
                         <Text className="font-black text-[#EA5410] text-base">{job.codAmount}</Text>
                       </View>
+                      {job.rawOrder ? (
+                        <View className="flex-row justify-between items-center gap-2 bg-gray-50 px-2.5 py-1.5 rounded-lg border border-gray-100">
+                          <Text className="text-[10px] text-gray-600 font-medium">
+                            To Store: ₱{Math.max(0, job.rawOrder.subtotal - (job.rawOrder.discount ?? 0)).toFixed(2)}
+                          </Text>
+                          <Text className="text-[10px] text-[#007DFE] font-semibold">
+                            Service Fee: ₱{(job.rawOrder.platformFee ?? 0).toFixed(2)}
+                          </Text>
+                        </View>
+                      ) : null}
                       <View className="flex-row justify-between items-center gap-2">
                         <Text className="text-[11px] text-gray-500 font-medium">Route</Text>
                         <Text className="text-xs text-gray-800 font-semibold flex-1 text-right" numberOfLines={1}>
@@ -2149,19 +2221,18 @@ export default function MobileRiderMode() {
                         accessibilityRole="button"
                         accessibilityLabel={`Check store to customer route for order ${job.id}`}
                         accessibilityHint="Shows road route, distance, and ETA before accepting"
-                        className={`w-full py-3 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer ${
+                        className={`w-full py-3 px-3 rounded-xl flex-row items-center justify-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer ${
                           !job.rawOrder ? "opacity-50" : ""
                         }`}
                       >
                         <Ionicons name="navigate" size={16} color="#FB923C" />
-                        <Text className="flex-1 text-xs font-bold text-white" numberOfLines={1}>
+                        <Text className="text-xs font-bold text-white" numberOfLines={1}>
                           Check Route
                         </Text>
-                        <Ionicons name="chevron-forward" size={14} color="#FB923C" />
                       </Pressable>
 
                       <Pressable
-                        onPress={() => acceptJob(job.id)}
+                        onPress={() => requestAcceptJob(job.id)}
                         disabled={activeJobId !== null}
                         accessibilityRole="button"
                         accessibilityLabel={`Accept order ${job.id}`}
@@ -2380,6 +2451,59 @@ export default function MobileRiderMode() {
               </View>
             </View>
 
+            {(() => {
+              const todayKey = new Date().toDateString();
+              const todayOrders = completedOrders.filter(
+                (o) => new Date(o.updatedAt || o.createdAt).toDateString() === todayKey
+              );
+              const todayLargeOrderFees = todayOrders.reduce(
+                (sum, o) => sum + (o.largeOrderFee ?? 0),
+                0
+              );
+              const todayDistanceFees = Math.max(0, todayEarnings - todayLargeOrderFees);
+
+              return (
+                <View className="bg-emerald-50/60 border border-emerald-200/80 rounded-xl p-2.5 mb-3 gap-1">
+                  <View className="flex-row justify-between items-center">
+                    <Text className="text-[10px] font-bold uppercase tracking-wider text-emerald-900">
+                      Where Today's Earnings Came From
+                    </Text>
+                    <Text className="text-[10px] font-semibold text-emerald-700">
+                      100% kept by you
+                    </Text>
+                  </View>
+                  <View className="flex-row justify-between items-center">
+                    <Text className="text-[11px] text-gray-700">Distance Delivery Fees</Text>
+                    <Text className="text-[11px] font-bold text-gray-900 tabular-nums">
+                      ₱{todayDistanceFees.toFixed(2)}
+                    </Text>
+                  </View>
+                  {todayLargeOrderFees > 0 ? (
+                    <View className="flex-row justify-between items-center">
+                      <Text className="text-[11px] text-gray-700">Large-Order Handling</Text>
+                      <Text className="text-[11px] font-bold text-gray-900 tabular-nums">
+                        ₱{todayLargeOrderFees.toFixed(2)}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {todayOrders.length > 0 ? (
+                    <View className="pt-1 mt-0.5 border-t border-emerald-200/70 gap-0.5">
+                      {todayOrders.map((ord) => (
+                        <View key={ord.id} className="flex-row justify-between items-center">
+                          <Text className="text-[10px] text-gray-600 flex-1 mr-2" numberOfLines={1}>
+                            #{ord.orderNumber} · {ord.storeName}
+                          </Text>
+                          <Text className="text-[10px] font-bold text-emerald-700 tabular-nums">
+                            +₱{(typeof ord.deliveryFee === "number" ? ord.deliveryFee : 0).toFixed(2)}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })()}
+
             <View className="flex-row gap-2.5 pt-3 border-t border-gray-100 mb-3">
               <View className="flex-1 bg-gray-50 border border-gray-200 rounded-xl p-3">
                 <Text className="text-[11px] font-semibold text-gray-500">Cash on Hand</Text>
@@ -2389,7 +2513,7 @@ export default function MobileRiderMode() {
               </View>
 
               <View className="flex-1 bg-gray-50 border border-gray-200 rounded-xl p-3">
-                <Text className="text-[11px] font-semibold text-gray-500">Remittance Due</Text>
+                <Text className="text-[11px] font-semibold text-gray-500">Store Remit Due</Text>
                 <Text
                   className={`text-base font-black mt-0.5 tabular-nums ${
                     pendingRemittance > 0 ? "text-[#EA5410]" : "text-emerald-700"
@@ -2398,15 +2522,67 @@ export default function MobileRiderMode() {
                   ₱{pendingRemittance.toFixed(2)}
                 </Text>
               </View>
+
+              <View className="flex-1 bg-gray-50 border border-gray-200 rounded-xl p-3">
+                <Text className="text-[11px] font-semibold text-gray-500">Service Fee Due</Text>
+                <Text
+                  className={`text-base font-black mt-0.5 tabular-nums ${
+                    (settlementData?.totalPlatformFeesPending || 0) > 0
+                      ? "text-[#007DFE]"
+                      : "text-emerald-700"
+                  }`}
+                >
+                  ₱{(settlementData?.totalPlatformFeesPending || 0).toFixed(2)}
+                </Text>
+              </View>
             </View>
 
-            <Pressable
-              onPress={() => setShowSettlementModal(true)}
-              className="w-full py-2.5 bg-[#EA5410] active:bg-[#D04508] rounded-xl flex-row items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Ionicons name="receipt-outline" size={15} color="#FFFFFF" />
-              <Text className="text-xs font-bold text-white">COD Remittance</Text>
-            </Pressable>
+              {(() => {
+                const unpaidPlatformOrders = (settlementData?.orders || []).filter(
+                  (o) => !o.platformFeeRemitted && (o.platformFee ?? 0) > 0
+                );
+                const remitEligibility = evaluateRiderPlatformFeeRemitEligibility({
+                  unpaidOrders: unpaidPlatformOrders,
+                });
+                return (
+                  <>
+                    <View className="flex-row gap-2">
+                      <Pressable
+                        onPress={() => setShowSettlementModal(true)}
+                        className="flex-1 py-2.5 bg-[#EA5410] active:bg-[#D04508] rounded-xl flex-row items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Ionicons name="receipt-outline" size={15} color="#FFFFFF" />
+                        <Text className="text-xs font-bold text-white">Store COD</Text>
+                      </Pressable>
+                      <Pressable
+                        disabled={!remitEligibility.canRemit}
+                        onPress={() => setShowPlatformFeeModal(true)}
+                        className={`flex-1 py-2.5 rounded-xl flex-row items-center justify-center gap-1.5 ${
+                          remitEligibility.canRemit
+                            ? "bg-[#007DFE] active:opacity-90 cursor-pointer"
+                            : "bg-gray-200 cursor-not-allowed"
+                        }`}
+                      >
+                        <Ionicons
+                          name="qr-code-outline"
+                          size={15}
+                          color={remitEligibility.canRemit ? "#FFFFFF" : "#6B7280"}
+                        />
+                        <Text
+                          className={`text-xs font-bold ${
+                            remitEligibility.canRemit ? "text-white" : "text-gray-500"
+                          }`}
+                        >
+                          Remit Service Fee
+                        </Text>
+                      </Pressable>
+                    </View>
+                    <Text className="text-[10px] text-gray-500 mt-2">
+                      {remitEligibility.reasonLabel}
+                    </Text>
+                  </>
+                );
+              })()}
           </View>
 
           {/* No-Show Returns & Trip Fees */}
@@ -2538,111 +2714,8 @@ export default function MobileRiderMode() {
           </View>
 
           {/* Shift History & Take-Home Pay (Anchored Dropdown + Fixed Scrollable Container) */}
-          <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-5">
-            <View className="flex-row items-center justify-between gap-2 pb-3 border-b border-gray-100 mb-3">
-              <Text className="text-sm font-bold text-gray-900 flex-1" numberOfLines={1}>
-                Earnings History
-              </Text>
-              <MerchantFilterDropdown<ShiftPeriodFilter>
-                value={shiftTimeRange}
-                options={SHIFT_PERIOD_OPTIONS}
-                onChange={setShiftTimeRange}
-                minWidth={138}
-              />
-            </View>
-
-            <View className="flex-row gap-2 mb-4">
-              <View className="flex-1 bg-gray-50 border border-gray-200 p-2.5 rounded-xl">
-                <Text className="text-[10px] font-semibold text-gray-500">Take-Home Fees</Text>
-                <Text className="text-sm font-black text-emerald-700 mt-0.5 tabular-nums">
-                  ₱{shiftAnalytics.feesEarned.toFixed(2)}
-                </Text>
-              </View>
-
-              <View className="flex-1 bg-gray-50 border border-gray-200 p-2.5 rounded-xl">
-                <Text className="text-[10px] font-semibold text-gray-500">Completed drops</Text>
-                <Text className="text-sm font-black text-gray-900 mt-0.5 tabular-nums">
-                  {shiftAnalytics.tripsCount}
-                </Text>
-              </View>
-
-              <View className="flex-1 bg-gray-50 border border-gray-200 p-2.5 rounded-xl">
-                <Text className="text-[10px] font-semibold text-gray-500">Cash collected</Text>
-                <Text className="text-sm font-black text-gray-900 mt-0.5 tabular-nums">
-                  ₱{shiftAnalytics.cashTurnover.toFixed(0)}
-                </Text>
-              </View>
-            </View>
-
-            <View className="px-3 py-2.5 bg-gray-50 rounded-xl border border-gray-200 mb-4 gap-1">
-              <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
-                Food cash for stores ·{" "}
-                {SHIFT_PERIOD_OPTIONS.find((o) => o.value === shiftTimeRange)?.label || "Today"}
-              </Text>
-              <View className="flex-row justify-between items-center">
-                <Text className="text-[11px] text-gray-600">
-                  Already remitted:{" "}
-                  <Text className="font-bold text-emerald-700">
-                    ₱{shiftAnalytics.remittedFoodCash.toFixed(2)}
-                  </Text>
-                </Text>
-                {shiftAnalytics.pendingFoodCash > 0 ? (
-                  <Text className="text-[11px] font-bold text-[#EA5410]">
-                    Still due ₱{shiftAnalytics.pendingFoodCash.toFixed(2)}
-                  </Text>
-                ) : (
-                  <Text className="text-[11px] font-bold text-emerald-700">All settled</Text>
-                )}
-              </View>
-              <Text className="text-[10px] text-gray-500">
-                This is food money from customer orders. Give this money to the stores. Keep only
-                your delivery fees.
-              </Text>
-            </View>
-
-            <View style={{ height: 220 }}>
-              {shiftAnalytics.filteredOrders.length === 0 ? (
-                <View className="flex-1 items-center justify-center bg-gray-50 rounded-xl border border-gray-200 px-4">
-                  <Text className="text-xs font-semibold text-gray-500">
-                    No completed trips in this period.
-                  </Text>
-                </View>
-              ) : (
-                <ScrollView
-                  nestedScrollEnabled
-                  showsVerticalScrollIndicator={true}
-                  contentContainerStyle={{ gap: 8 }}
-                >
-                  {shiftAnalytics.filteredOrders.map((ord) => (
-                    <View
-                      key={ord.id}
-                      className="flex-row justify-between items-center p-2.5 bg-gray-50 border border-gray-200 rounded-xl"
-                    >
-                      <View className="flex-1 min-w-0 mr-2">
-                        <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
-                          {ord.storeName}
-                        </Text>
-                        <Text className="text-[11px] text-gray-500" numberOfLines={1}>
-                          #{ord.orderNumber} · {ord.barangay || "Mati City"}
-                        </Text>
-                      </View>
-                      <View className="items-end shrink-0">
-                        <Text className="text-xs font-bold text-emerald-700 tabular-nums">
-                          +₱{(typeof ord.deliveryFee === "number" ? ord.deliveryFee : 0).toFixed(2)}
-                        </Text>
-                        <Text className="text-[10px] font-semibold text-gray-500">
-                          {ord.isRemitted ? "Settled" : "Due"}
-                        </Text>
-                      </View>
-                    </View>
-                  ))}
-                </ScrollView>
-              )}
-            </View>
-          </View>
-
           {/* Restaurant Turnovers (Anchored Dropdown + Fixed Scrollable Container) */}
-          <View className="bg-white rounded-2xl p-4 border border-gray-200">
+          <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-5">
             <View className="flex-row items-center justify-between gap-2 pb-3 border-b border-gray-100 mb-3">
               <View className="flex-1 min-w-0">
                 <Text className="text-sm font-bold text-gray-900">Restaurant Turnovers</Text>
@@ -2721,6 +2794,143 @@ export default function MobileRiderMode() {
                       </View>
                     </View>
                   ))}
+                </ScrollView>
+              )}
+            </View>
+          </View>
+
+          {/* Earnings History (Anchored Dropdown + Fixed Scrollable Container) */}
+          <View className="bg-white rounded-2xl p-4 border border-gray-200">
+            <View className="flex-row items-center justify-between gap-2 pb-3 border-b border-gray-100 mb-3">
+              <Text className="text-sm font-bold text-gray-900 flex-1" numberOfLines={1}>
+                Earnings History
+              </Text>
+              <MerchantFilterDropdown<ShiftPeriodFilter>
+                value={shiftTimeRange}
+                options={SHIFT_PERIOD_OPTIONS}
+                onChange={setShiftTimeRange}
+                minWidth={138}
+              />
+            </View>
+
+            <View className="flex-row gap-2 mb-4">
+              <View className="flex-1 bg-gray-50 border border-gray-200 p-2.5 rounded-xl">
+                <Text className="text-[10px] font-semibold text-gray-500">Take-Home Fees</Text>
+                <Text className="text-sm font-black text-emerald-700 mt-0.5 tabular-nums">
+                  ₱{shiftAnalytics.feesEarned.toFixed(2)}
+                </Text>
+              </View>
+
+              <View className="flex-1 bg-gray-50 border border-gray-200 p-2.5 rounded-xl">
+                <Text className="text-[10px] font-semibold text-gray-500">Completed drops</Text>
+                <Text className="text-sm font-black text-gray-900 mt-0.5 tabular-nums">
+                  {shiftAnalytics.tripsCount}
+                </Text>
+              </View>
+
+              <View className="flex-1 bg-gray-50 border border-gray-200 p-2.5 rounded-xl">
+                <Text className="text-[10px] font-semibold text-gray-500">Cash collected</Text>
+                <Text className="text-sm font-black text-gray-900 mt-0.5 tabular-nums">
+                  ₱{shiftAnalytics.cashTurnover.toFixed(2)}
+                </Text>
+              </View>
+            </View>
+
+            <View className="px-3 py-2.5 bg-gray-50 rounded-xl border border-gray-200 mb-4 gap-1">
+              <Text className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                Food cash for stores ·{" "}
+                {SHIFT_PERIOD_OPTIONS.find((o) => o.value === shiftTimeRange)?.label || "Today"}
+              </Text>
+              <View className="flex-row justify-between items-center">
+                <Text className="text-[11px] text-gray-600">
+                  Already remitted:{" "}
+                  <Text className="font-bold text-emerald-700">
+                    ₱{shiftAnalytics.remittedFoodCash.toFixed(2)}
+                  </Text>
+                </Text>
+                {shiftAnalytics.pendingFoodCash > 0 ? (
+                  <Text className="text-[11px] font-bold text-[#EA5410]">
+                    Still due ₱{shiftAnalytics.pendingFoodCash.toFixed(2)}
+                  </Text>
+                ) : (
+                  <Text className="text-[11px] font-bold text-emerald-700">All settled</Text>
+                )}
+              </View>
+              <Text className="text-[10px] text-gray-500">
+                This is food money from customer orders. Give this money to the stores. Keep only
+                your delivery fees.
+              </Text>
+            </View>
+
+            <View style={{ height: 220 }}>
+              {shiftAnalytics.filteredOrders.length === 0 ? (
+                <View className="flex-1 items-center justify-center bg-gray-50 rounded-xl border border-gray-200 px-4">
+                  <Text className="text-xs font-semibold text-gray-500">
+                    No completed trips in this period.
+                  </Text>
+                </View>
+              ) : (
+                <ScrollView
+                  nestedScrollEnabled
+                  showsVerticalScrollIndicator={true}
+                  contentContainerStyle={{ gap: 8 }}
+                >
+                  {shiftAnalytics.filteredOrders.map((ord) => {
+                    const deliveryFee = typeof ord.deliveryFee === "number" ? ord.deliveryFee : 0;
+                    const largeOrderFee = ord.largeOrderFee ?? 0;
+                    const distanceFee = Math.max(0, deliveryFee - largeOrderFee);
+                    const storeFoodCash = Math.max(0, ord.subtotal - (ord.discount ?? 0));
+                    const serviceFee = ord.platformFee ?? 0;
+                    return (
+                      <View
+                        key={ord.id}
+                        className="p-2.5 bg-gray-50 border border-gray-200 rounded-xl gap-1"
+                      >
+                        <View className="flex-row justify-between items-center">
+                          <View className="flex-1 min-w-0 mr-2">
+                            <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                              #{ord.orderNumber} · {ord.storeName}
+                            </Text>
+                            <Text className="text-[10px] text-gray-500" numberOfLines={1}>
+                              {ord.barangay || "Mati City"} ·{" "}
+                              {new Date(ord.updatedAt || ord.createdAt).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </Text>
+                          </View>
+                          <Text className="text-xs font-extrabold text-emerald-700 tabular-nums shrink-0">
+                            +₱{deliveryFee.toFixed(2)}
+                          </Text>
+                        </View>
+
+                        <View className="flex-row flex-wrap gap-x-3 gap-y-0.5 pt-1 border-t border-gray-200/80">
+                          <Text className="text-[10px] text-gray-600">
+                            Distance Fee: ₱{distanceFee.toFixed(2)}
+                          </Text>
+                          {largeOrderFee > 0 ? (
+                            <Text className="text-[10px] text-emerald-700 font-semibold">
+                              Large-Order: ₱{largeOrderFee.toFixed(2)}
+                            </Text>
+                          ) : null}
+                          <Text className="text-[10px] text-gray-600">
+                            Collected: ₱{ord.total.toFixed(2)}
+                          </Text>
+                        </View>
+
+                        <View className="flex-row justify-between items-center">
+                          <Text className="text-[10px] font-semibold text-gray-700">
+                            Store: ₱{storeFoodCash.toFixed(2)} (
+                            {ord.isRemitted ? "Remitted" : "Due"})
+                          </Text>
+                          <Text className="text-[10px] font-semibold text-[#007DFE]">
+                            Service Fee: ₱{serviceFee.toFixed(2)} (
+                            {ord.platformFeeRemitted ? "Settled" : "Due"})
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  })}
                 </ScrollView>
               )}
             </View>
@@ -3238,15 +3448,18 @@ export default function MobileRiderMode() {
                         <Text className="text-[11px] text-gray-600 mb-1" numberOfLines={1}>
                           {ord.storeName} · {ord.customerName}
                         </Text>
-                        <View className="flex-row justify-between pt-1 border-t border-gray-200">
+                        <View className="flex-row justify-between pt-1 border-t border-gray-200 flex-wrap gap-1">
                           <Text className="text-[10px] text-gray-500">
                             Cash: ₱{ord.total.toFixed(2)}
                           </Text>
                           <Text className="text-[10px] font-bold text-emerald-700">
-                            Fee: ₱{ord.deliveryFee.toFixed(2)}
+                            Kept: +₱{ord.deliveryFee.toFixed(2)}
                           </Text>
                           <Text className="text-[10px] font-bold text-gray-800">
-                            Food: ₱{ord.subtotal.toFixed(2)}
+                            Store: ₱{ord.subtotal.toFixed(2)}
+                          </Text>
+                          <Text className="text-[10px] font-bold text-[#007DFE]">
+                            Service Fee: ₱{(ord.platformFee ?? 0).toFixed(2)}
                           </Text>
                         </View>
                       </View>
@@ -3584,6 +3797,41 @@ export default function MobileRiderMode() {
         role="customer"
         forceStoreToCustomer
         onClose={() => setRoutePreviewOrder(null)}
+        riderActions={
+          routePreviewOrder ? (
+            <Pressable
+              onPress={() => {
+                const matched = availableJobs.find(
+                  (j) => j.rawOrderId === routePreviewOrder.id || String(j.id) === String(routePreviewOrder.id)
+                );
+                if (matched) {
+                  requestAcceptJob(matched.id, true);
+                }
+              }}
+              disabled={activeJobId !== null}
+              accessibilityRole="button"
+              accessibilityLabel={`Accept delivery for order ${routePreviewOrder.orderNumber || routePreviewOrder.id}`}
+              className={`w-full py-3 rounded-xl flex-row items-center justify-center gap-2 ${
+                activeJobId !== null
+                  ? "bg-gray-200"
+                  : "bg-[#EA5410] active:bg-[#D04508] cursor-pointer"
+              }`}
+            >
+              <Ionicons
+                name="checkmark-circle"
+                size={16}
+                color={activeJobId !== null ? "#6B7280" : "#FFFFFF"}
+              />
+              <Text
+                className={`text-xs font-bold ${
+                  activeJobId !== null ? "text-gray-500" : "text-white"
+                }`}
+              >
+                {activeJobId !== null ? "Complete Active Order First" : "Accept Delivery"}
+              </Text>
+            </Pressable>
+          ) : null
+        }
       />
 
       <DeliveryTrackerModal
@@ -3608,6 +3856,23 @@ export default function MobileRiderMode() {
         onNext={() => setRiderTourStep((prev) => Math.min(RIDER_TOUR_STEPS.length - 1, prev + 1))}
         onPrev={() => setRiderTourStep((prev) => Math.max(0, prev - 1))}
         onFinish={handleFinishRiderTour}
+      />
+
+      <RiderPlatformFeeModal
+        visible={showPlatformFeeModal}
+        riderId={identity.id}
+        amountPesos={settlementData?.totalPlatformFeesPending || 0}
+        unpaidOrderIds={(settlementData?.orders || [])
+          .filter((o) => !o.platformFeeRemitted && (o.platformFee ?? 0) > 0)
+          .map((o) => o.orderId)}
+        onClose={() => setShowPlatformFeeModal(false)}
+        onSubmitted={() => {
+          setShowPlatformFeeModal(false);
+          showSuccess(
+            "Remittance Submitted",
+            "System Admin will verify your InstaPay QR receipt."
+          );
+        }}
       />
     </SafeAreaView>
   );

@@ -24,6 +24,7 @@ import {
 } from "../../services/merchant-registration";
 import { uploadSubscriptionPaymentProof } from "../../services/storage";
 import {
+  calculateSubscriptionVatBreakdown,
   getSubscriptionTierTheme,
   type SubscriptionTierDefinition,
 } from "../../lib/subscription-tiers";
@@ -322,6 +323,7 @@ export function GcashSubscriptionModal({
   if (!targetTier) return null;
 
   const tierTheme = getSubscriptionTierTheme(targetTier.id);
+  const vatSummary = calculateSubscriptionVatBreakdown(targetTier.pricePhp);
 
   return (
     <Modal
@@ -354,6 +356,12 @@ export function GcashSubscriptionModal({
               </Text>
               <Text className="text-lg font-extrabold text-white mt-0.5">
                 {targetTier.name} Plan · ₱{targetTier.pricePhp.toFixed(2)}
+              </Text>
+              <Text className="text-[11px] font-semibold text-white/85 mt-0.5">
+                {vatSummary.label}
+                {vatSummary.vatCentavos > 0
+                  ? ` (VAT: ₱${(vatSummary.vatCentavos / 100).toFixed(2)})`
+                  : ""}
               </Text>
             </View>
             <Pressable

@@ -22,6 +22,11 @@ import {
   type StoreApplicationHistoryItem,
 } from "../../../../services/admin";
 import { getStoreApprovalTheme } from "../../../../lib/status-tokens";
+import { getSupabaseClient } from "../../../../lib/supabase/client";
+import {
+  getStoreTaxClassificationLabel,
+  normalizeStoreTaxClassification,
+} from "../../../../lib/tax-policy";
 import {
   type BannerMessage,
 } from "../../../../components/ui/NotificationBanner";
@@ -486,6 +491,69 @@ export default function StoreApplicationReviewPage() {
                 <Text className="text-sm font-semibold text-gray-800 mt-0.5">
                   {displayHours || "Not specified"}
                 </Text>
+              </View>
+
+              <View className="pt-2 border-t border-gray-100">
+                <Text className="text-[10px] font-semibold text-gray-400 uppercase">
+                  BIR Tax Classification
+                </Text>
+                <Text className="text-xs font-bold text-gray-900 mt-0.5">
+                  {getStoreTaxClassificationLabel(
+                    normalizeStoreTaxClassification((store as any).tax_classification),
+                    Boolean((store as any).tax_verified)
+                  )}
+                </Text>
+                {(store as any).tax_tin ? (
+                  <Text className="text-[11px] text-gray-600 font-mono mt-0.5">
+                    TIN: {(store as any).tax_tin}
+                  </Text>
+                ) : null}
+                <View className="flex-row flex-wrap gap-2 mt-2">
+                  {(store as any).bir_cor_url ? (
+                    <Pressable
+                      onPress={() => openExternalUrl((store as any).bir_cor_url)}
+                      className="px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 cursor-pointer"
+                    >
+                      <Text className="text-[11px] font-bold text-blue-700">
+                        View BIR Form 2303
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  {normalizeStoreTaxClassification((store as any).tax_classification) ===
+                  "vat_registered" ? (
+                    <Pressable
+                      onPress={async () => {
+                        const nextVerified = !Boolean((store as any).tax_verified);
+                        const { error } = await getSupabaseClient("admin")
+                          .from("stores")
+                          .update({ tax_verified: nextVerified })
+                          .eq("id", store.id);
+                        if (!error) {
+                          setStore((prev) =>
+                            prev ? ({ ...prev, tax_verified: nextVerified } as any) : prev
+                          );
+                        }
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                        Boolean((store as any).tax_verified)
+                          ? "border-emerald-200 bg-emerald-50"
+                          : "border-orange-200 bg-orange-50"
+                      }`}
+                    >
+                      <Text
+                        className={`text-[11px] font-bold ${
+                          Boolean((store as any).tax_verified)
+                            ? "text-emerald-700"
+                            : "text-[#EA5410]"
+                        }`}
+                      >
+                        {Boolean((store as any).tax_verified)
+                          ? "VAT Verified ✓"
+                          : "Verify VAT Status"}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
           </ReviewMetaColumn>
 

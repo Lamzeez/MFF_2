@@ -21,6 +21,11 @@ import {
   type StoreRemittanceReport,
 } from "../../../services/orders";
 import { computeMerchantRevenueSummary } from "../../../lib/merchant-ops";
+import {
+  calculateMarketplaceWithholdingMemo,
+  getStoreTaxClassificationLabel,
+  normalizeStoreTaxClassification,
+} from "../../../lib/tax-policy";
 import { MerchantFilterDropdown } from "../../../components/merchant/MerchantFilterDropdown";
 
 type SettlementFilter = "all" | "pending" | "remitted";
@@ -277,6 +282,48 @@ export default function StoreRevenue() {
             Settled: ₱{settlementData.totalRemitted.toFixed(2)}
           </Text>
         </View>
+
+        {(() => {
+          const completedOrders = orders.filter((o) => o.status === "delivered");
+          const totalVatIncluded = completedOrders.reduce(
+            (sum, o) => sum + (o.vatAmount ?? 0),
+            0
+          );
+          const totalPercentTaxMemo = completedOrders.reduce(
+            (sum, o) => sum + (o.percentageTaxMemo ?? 0),
+            0
+          );
+          const netFoodBaseCentavos = completedOrders.reduce((sum, o) => {
+            const foodNetPesos = Math.max(0, o.subtotal - (o.discount ?? 0) - (o.vatAmount ?? 0));
+            return sum + Math.round(foodNetPesos * 100);
+          }, 0);
+          const cwt = calculateMarketplaceWithholdingMemo({
+            cumulativeAnnualNetRemittanceCentavos: netFoodBaseCentavos,
+          });
+          const storeTaxClass = normalizeStoreTaxClassification(storeProfile?.tax_classification);
+          const isVerifiedVat = storeTaxClass === "vat_registered" && Boolean(storeProfile?.tax_verified);
+
+          return (
+            <View className="flex-1 min-w-[200px] bg-white border border-gray-200 rounded-xl p-4">
+              <Text className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
+                BIR Tax &amp; CWT Memo
+              </Text>
+              <Text className="text-2xl font-bold text-gray-900 mt-1 tabular-nums">
+                ₱{(isVerifiedVat ? totalVatIncluded : totalPercentTaxMemo).toFixed(2)}
+              </Text>
+              <Text className="text-[11px] text-gray-500 mt-1" numberOfLines={2}>
+                {isVerifiedVat ? "12% VAT Included" : "Est. 3% Percentage Tax"} ·{" "}
+                {getStoreTaxClassificationLabel(storeTaxClass, Boolean(storeProfile?.tax_verified))}
+              </Text>
+              <Text className="text-[10px] text-gray-400 mt-1">
+                RR 5-2025 CWT (0.5%):{" "}
+                {cwt.exceedsThreshold
+                  ? `₱${(cwt.cwtMemoCentavos / 100).toFixed(2)}`
+                  : "Exempt (≤ ₱500k/yr)"}
+              </Text>
+            </View>
+          );
+        })()}
       </View>
 
       {/* Rider Cash Settlement (Fixed-Height Container + Dropdown Filter) */}
@@ -481,7 +528,7 @@ export default function StoreRevenue() {
                     </View>
 
                     <Text className="text-sm font-bold text-gray-900 tabular-nums shrink-0">
-                      ₱{Number(order.total || 0).toFixed(2)}
+                      ₱{Math.max(0, Number(order.subtotal || 0) - Number(order.discount || 0)).toFixed(2)}
                     </Text>
                   </View>
                 );

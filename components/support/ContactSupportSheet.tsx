@@ -50,11 +50,27 @@ const BUG_REASONS = [
   "Other problem",
 ];
 
+const RIDER_BUG_REASONS = [
+  "App freezes or crashes",
+  "GPS or route map issue",
+  "Earnings or Service Fee mismatch",
+  "Account problem",
+  "Other problem",
+];
+
 const ORDER_REASONS = [
   "Late delivery",
   "Wrong or missing items",
   "Food quality problem",
   "Rude staff or rider",
+  "Other problem",
+];
+
+const RIDER_ORDER_REASONS = [
+  "Store did not confirm COD remittance",
+  "Store delayed or refused order release",
+  "Customer no-show or unreachable",
+  "Delivery fee or Service Fee mismatch",
   "Other problem",
 ];
 
@@ -68,6 +84,12 @@ const ORDER_WHO_OPTIONS: { value: "store_conduct" | "rider_conduct" | "delivery_
   { value: "store_conduct", label: "Store" },
   { value: "rider_conduct", label: "Rider" },
   { value: "delivery_issue", label: "Delivery" },
+  { value: "other", label: "Other" },
+];
+
+const RIDER_ORDER_WHO_OPTIONS: { value: "store_conduct" | "delivery_issue" | "other"; label: string }[] = [
+  { value: "store_conduct", label: "Store" },
+  { value: "delivery_issue", label: "Customer / Drop-off" },
   { value: "other", label: "Other" },
 ];
 
@@ -130,7 +152,10 @@ export function ContactSupportSheet({
 
   useEffect(() => {
     if (!visible) return;
-    setIntakeType(preset?.intakeType ?? "bug_report");
+    const requestedType = preset?.intakeType ?? "bug_report";
+    setIntakeType(
+      scope === "rider" && requestedType === "reservation_case" ? "order_case" : requestedType
+    );
     setOrderWho("other");
     setOrderNumber(preset?.orderNumber ?? "");
     setReservationNumber(preset?.reservationNumber ?? disputeReservationNumber ?? "");
@@ -141,17 +166,27 @@ export function ContactSupportSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
+  const availableIntakeOptions =
+    scope === "rider"
+      ? INTAKE_OPTIONS.filter((opt) => opt.value !== "reservation_case")
+      : INTAKE_OPTIONS;
+
+  const activeOrderWhoOptions = scope === "rider" ? RIDER_ORDER_WHO_OPTIONS : ORDER_WHO_OPTIONS;
+
   const reservationReasons =
     scope === "merchant"
       ? ["Customer did not arrive", "Customer was rude", "Other problem"]
       : ["Store cancelled or declined", "Wrong date or time", "Other problem"];
 
+  const bugReasons = scope === "rider" ? RIDER_BUG_REASONS : BUG_REASONS;
+  const orderReasons = scope === "rider" ? RIDER_ORDER_REASONS : ORDER_REASONS;
+
   const activeReasons = isDispute
     ? Object.entries(DISPUTE_REASON_LABELS).map(([value, label]) => ({ value, label }))
     : (intakeType === "bug_report"
-        ? BUG_REASONS
+        ? bugReasons
         : intakeType === "order_case"
-          ? ORDER_REASONS
+          ? orderReasons
           : reservationReasons
       ).map((label) => ({ value: label, label }));
 
@@ -288,7 +323,7 @@ export function ContactSupportSheet({
               <>
                 <Text className="text-[11px] font-bold text-gray-700 mb-1.5">Type of inquiry</Text>
                 <View className="flex-row flex-wrap gap-1.5 mb-3">
-                  {INTAKE_OPTIONS.map((option) => {
+                  {availableIntakeOptions.map((option) => {
                     const selected = intakeType === option.value;
                     return (
                       <Pressable
@@ -325,7 +360,7 @@ export function ContactSupportSheet({
                     />
                     <Text className="text-[11px] font-bold text-gray-700 mb-1.5">Who caused the issue?</Text>
                     <View className="flex-row flex-wrap gap-1.5 mb-3">
-                      {ORDER_WHO_OPTIONS.map((option) => {
+                      {activeOrderWhoOptions.map((option) => {
                         const selected = orderWho === option.value;
                         return (
                           <Pressable

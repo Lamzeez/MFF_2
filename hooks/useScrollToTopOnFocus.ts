@@ -5,6 +5,10 @@ import type { FlatList, ScrollView, SectionList } from "react-native";
 type Scrollable = ScrollView | FlatList<any> | SectionList<any>;
 
 type ScrollToTopTarget = {
+  getScrollResponder?: () => {
+    scrollTo?: (options: { y: number; animated?: boolean }) => void;
+    scrollToOffset?: (options: { offset: number; animated?: boolean }) => void;
+  } | null;
   scrollToOffset?: (options: { offset: number; animated?: boolean }) => void;
   scrollTo?: (options: { y: number; animated?: boolean }) => void;
   // SectionList exposes only scrollToLocation (no scrollToOffset/scrollTo).
@@ -39,17 +43,23 @@ export function useScrollToTopOnFocus<T extends Scrollable>() {
         const target = ref.current as unknown as ScrollToTopTarget | null;
         if (!target) return;
         try {
-          if (typeof target.scrollToLocation === "function") {
+          const responder =
+            typeof target.getScrollResponder === "function" ? target.getScrollResponder() : null;
+          if (responder && typeof responder.scrollTo === "function") {
+            responder.scrollTo({ y: 0, animated: false });
+          } else if (responder && typeof responder.scrollToOffset === "function") {
+            responder.scrollToOffset({ offset: 0, animated: false });
+          } else if (typeof target.scrollToOffset === "function") {
+            target.scrollToOffset({ offset: 0, animated: false });
+          } else if (typeof target.scrollTo === "function") {
+            target.scrollTo({ y: 0, animated: false });
+          } else if (typeof target.scrollToLocation === "function") {
             target.scrollToLocation({
               sectionIndex: 0,
               itemIndex: 0,
               animated: false,
               viewOffset: 0,
             });
-          } else if (typeof target.scrollToOffset === "function") {
-            target.scrollToOffset({ offset: 0, animated: false });
-          } else {
-            target.scrollTo?.({ y: 0, animated: false });
           }
         } catch {
           // List not measured yet — the scheduled retries will land it.

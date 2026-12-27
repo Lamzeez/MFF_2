@@ -127,11 +127,27 @@ test("Phase 91: Merchant Gross Sales only counts completed (delivered) orders", 
 
   const summary = computeMerchantRevenueSummary(
     [
-      mkOrder({ id: "1", status: "placed", total: 500 }),
-      mkOrder({ id: "2", status: "preparing", total: 400 }),
-      mkOrder({ id: "3", status: "cancelled", total: 300 }),
-      mkOrder({ id: "4", status: "delivered", total: 250, fulfillmentType: "delivery" }),
-      mkOrder({ id: "5", status: "delivered", total: 150, fulfillmentType: "pickup" }),
+      mkOrder({ id: "1", status: "placed", subtotal: 500, total: 500 }),
+      mkOrder({ id: "2", status: "preparing", subtotal: 400, total: 400 }),
+      mkOrder({ id: "3", status: "cancelled", subtotal: 300, total: 300 }),
+      mkOrder({
+        id: "4",
+        status: "delivered",
+        subtotal: 250,
+        deliveryFee: 35,
+        platformFee: 7.5,
+        total: 292.5,
+        fulfillmentType: "delivery",
+      }),
+      mkOrder({
+        id: "5",
+        status: "delivered",
+        subtotal: 150,
+        deliveryFee: 0,
+        platformFee: 4.5,
+        total: 154.5,
+        fulfillmentType: "pickup",
+      }),
     ],
     now
   );

@@ -251,8 +251,10 @@ export function computeMerchantRevenueSummary(
   let pickupSales = 0;
 
   for (const order of completedOrders) {
-    const amount = Number.isFinite(order.total) ? order.total : 0;
-    allTimeGrossSales += amount;
+    const subtotal = Number.isFinite(order.subtotal) ? order.subtotal : 0;
+    const discount = Number.isFinite(order.discount) ? (order.discount ?? 0) : 0;
+    const amount = Math.max(0, Number((subtotal - discount).toFixed(2)));
+    allTimeGrossSales = Number((allTimeGrossSales + amount).toFixed(2));
 
     if (order.fulfillmentType === "pickup") {
       pickupSales += amount;
@@ -262,7 +264,7 @@ export function computeMerchantRevenueSummary(
 
     const completedRef = order.updatedAt || order.createdAt;
     if (completedRef && getMatiDayKey(completedRef) === todayKey) {
-      todayGrossSales += amount;
+      todayGrossSales = Number((todayGrossSales + amount).toFixed(2));
       todayCompletedOrders += 1;
     }
   }

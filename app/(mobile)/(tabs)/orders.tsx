@@ -16,11 +16,11 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { FontAwesome6, Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../../context/AuthContext";
+import { useCart } from "../../../context/CartContext";
 import { usePrompt } from "../../../context/PromptContext";
-import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useScrollToTopOnFocus } from "../../../hooks/useScrollToTopOnFocus";
 import {
-  createOrder,
   fetchCustomerOrders,
   isDeliveryUnclaimedEscalated,
   LiveOrder,
@@ -50,6 +50,10 @@ import {
   fetchOrderReviewsBatch,
   OrderReview,
 } from "../../../services/reviews";
+import { fetchLiveMenuItems, fetchLiveStores, type LiveStoreProfile } from "../../../services/catalog";
+import { buildOrderAgainRecommendations } from "../../../lib/order-again";
+import { OrderAgainModal } from "../../../components/orders/OrderAgainModal";
+import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
 import { DishRatingModal } from "../../../components/reviews/DishRatingModal";
 import {
   createCustomerNoShowDispute,
@@ -72,6 +76,7 @@ import {
   getReservationCancelPolicy,
   getReservationFilterCounts,
   isOrderActiveStatus,
+  isStoreDeclinedOrder,
   matchesReservationFilter,
   ReservationFilterKey,
 } from "../../../lib/orders-lifecycle";
@@ -101,7 +106,7 @@ const isConnectionError = (err: unknown): boolean => {
   );
 };
 
-type CustomerOrderFilter = "all" | "active" | "completed" | "cancelled";
+type CustomerOrderFilter = "all" | "active" | "completed" | "declined" | "cancelled";
 
 const NO_SHOW_DISPUTE_REASON_LABELS: Record<CustomerNoShowDisputeReason, string> = {
   i_was_present: "I was present",
@@ -136,8 +141,20 @@ const SUPPORT_REPORT_REASON_OPTIONS: Record<SupportReportType, readonly string[]
   ],
 };
 
+const promptedCompletedOrdersGlobal = new Set<string>();
+
 export default function MobileOrdersScreen() {
+  const isScreenFocusedRef = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      isScreenFocusedRef.current = true;
+      return () => {
+        isScreenFocusedRef.current = false;
+      };
+    }, [])
+  );
   const { isLoggedIn, user } = useAuth();
+  const { items: cartItems, storeName: cartStoreName, addItem, clearCart, setIsCartOpen } = useCart();
   const { showError, showSuccess, showPrompt } = usePrompt();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -145,7 +162,12 @@ export default function MobileOrdersScreen() {
   // overlap support sheet actions on devices reporting a 0 bottom inset.
   const bottomInset = insets.bottom > 0 ? insets.bottom : Platform.OS === "android" ? 24 : 12;
   const supportScrollRef = useRef<ScrollView>(null);
-  const params = useLocalSearchParams<{ tab?: string; from?: string; ts?: string }>();
+  const params = useLocalSearchParams<{
+    tab?: string;
+    from?: string;
+    ts?: string;
+    trackOrderId?: string;
+  }>();
 
   const [activeTab, setActiveTab] = useState<"deliveries" | "reservations">(
     params.tab === "reservations" ? "reservations" : "deliveries"
@@ -153,6 +175,12 @@ export default function MobileOrdersScreen() {
   const [orderFilter, setOrderFilter] = useState<CustomerOrderFilter>("all");
   const [bookingFilter, setBookingFilter] = useState<ReservationFilterKey>("all");
   const [liveOrders, setLiveOrders] = useState<LiveOrder[]>([]);
+  const [liveStores, setLiveStores] = useState<LiveStoreProfile[]>([]);
+  const [liveMenuItems, setLiveMenuItems] = useState<FoodItem[]>([]);
+  const [hasJustCompletedOrder, setHasJustCompletedOrder] = useState(false);
+  const [isOrderAgainDismissed, setIsOrderAgainDismissed] = useState(false);
+  const [dismissedRepeatIds, setDismissedRepeatIds] = useState<Set<string>>(() => new Set());
+  const [dismissedExploreIds, setDismissedExploreIds] = useState<Set<string>>(() => new Set());
   const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
   const trackingOrder = useMemo(
     () => liveOrders.find((o) => o.id === trackingOrderId) || null,
@@ -173,12 +201,24 @@ export default function MobileOrdersScreen() {
   const [latestMessages, setLatestMessages] = useState<Record<string, QuickDispatchMessage>>({});
   const [selectedRatingOrder, setSelectedRatingOrder] = useState<LiveOrder | null>(null);
   const [showRatingModal, setShowRatingModal] = useState(false);
+  const [showOrderAgainModal, setShowOrderAgainModal] = useState(false);
   // Dine-in orders rate each dish (per-item) instead of store/rider.
   const [dishRatingQueue, setDishRatingQueue] = useState<FoodItem[]>([]);
   const [dishRatingStoreId, setDishRatingStoreId] = useState<string>("");
-  const advanceDishRatingQueue = useCallback(() => {
-    setDishRatingQueue((prev) => prev.slice(1));
+  const triggerOrderAgainPopup = useCallback(() => {
+    setTimeout(() => {
+      setShowOrderAgainModal(true);
+    }, 180);
   }, []);
+  const advanceDishRatingQueue = useCallback(() => {
+    setDishRatingQueue((prev) => {
+      const next = prev.slice(1);
+      if (prev.length > 0 && next.length === 0) {
+        triggerOrderAgainPopup();
+      }
+      return next;
+    });
+  }, [triggerOrderAgainPopup]);
   const [orderReviews, setOrderReviews] = useState<Record<string, OrderReview>>({});
   // Support cases (no-show disputes + driver/store reports), latest per order
   const [supportCasesByOrder, setSupportCasesByOrder] = useState<Record<string, SupportCase>>({});
@@ -197,6 +237,8 @@ export default function MobileOrdersScreen() {
   const [supportDetails, setSupportDetails] = useState<string>("");
   const [submittingSupport, setSubmittingSupport] = useState(false);
   const autoPromptedOrdersRef = useRef<Set<string>>(new Set());
+  const previousOrderStatusRef = useRef<Map<string, LiveOrder["status"]>>(new Map());
+  const hasSeededOrderStatusesRef = useRef(false);
 
 
   useEffect(() => {
@@ -205,10 +247,42 @@ export default function MobileOrdersScreen() {
     } else if (params.tab === "deliveries") {
       setActiveTab("deliveries");
     }
-  }, [params.tab, params.ts]);
+    if (params.trackOrderId) {
+      setActiveTab("deliveries");
+      setTrackingOrderId(params.trackOrderId);
+      void loadLiveOrders();
+    }
+  }, [params.tab, params.trackOrderId, params.ts]);
 
   // Tick every 1 second when any accepted order or approved booking is inside its 5-minute cancel grace window;
   // otherwise refresh every minute for expiration and stale-order timers.
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    fetchLiveStores()
+      .then((stores) => setLiveStores(stores))
+      .catch(() => {});
+    fetchLiveMenuItems()
+      .then((items) => setLiveMenuItems(items))
+      .catch(() => {});
+  }, [isLoggedIn]);
+
+  const orderAgainRecs = useMemo(() => {
+    const hasCompletedOrder = liveOrders.some((o) => o.status === "delivered");
+    if (!hasCompletedOrder) return { repeat: null, explore: null, exploreDishes: [] };
+    const consent = Boolean(
+      (user as { personalization_consent?: boolean } | null)?.personalization_consent ?? true
+    );
+    return buildOrderAgainRecommendations({
+      orders: liveOrders,
+      reviewsByOrderId: orderReviews,
+      stores: liveStores,
+      menuItems: liveMenuItems,
+      personalizationConsent: consent,
+      dismissedOrderIds: dismissedRepeatIds,
+      dismissedExploreStoreIds: dismissedExploreIds,
+    });
+  }, [liveOrders, orderReviews, liveStores, liveMenuItems, user, dismissedRepeatIds, dismissedExploreIds]);
+
   const hasActiveCancelGraceWindow = useMemo(() => {
     const orderInGrace = liveOrders.some(
       (o) => getCustomerCancelPolicy(o.status, o.updatedAt, nowTick).mode === "pre_prep"
@@ -253,6 +327,26 @@ export default function MobileOrdersScreen() {
         })
         .catch(() => {});
 
+      // Detect only orders that newly transitioned into "delivered" during this active session
+      const newlyDeliveredIds = new Set<string>();
+      if (hasSeededOrderStatusesRef.current) {
+        for (const order of data) {
+          const prevStatus = previousOrderStatusRef.current.get(order.id);
+          if (prevStatus && prevStatus !== "delivered" && order.status === "delivered") {
+            newlyDeliveredIds.add(order.id);
+          }
+          if (!prevStatus && order.status === "placed") {
+            setHasJustCompletedOrder(false);
+          }
+        }
+      }
+      const nextStatusMap = new Map<string, LiveOrder["status"]>();
+      for (const order of data) {
+        nextStatusMap.set(order.id, order.status);
+      }
+      previousOrderStatusRef.current = nextStatusMap;
+      hasSeededOrderStatusesRef.current = true;
+
       // Fetch reviews for delivered orders in a single batched query (zero N+1)
       const deliveredOrders = data.filter((o) => o.status === "delivered");
       if (deliveredOrders.length > 0) {
@@ -261,37 +355,55 @@ export default function MobileOrdersScreen() {
             if (Object.keys(batchedReviews).length > 0) {
               setOrderReviews((prev) => ({ ...prev, ...batchedReviews }));
             }
+            const newlyDelivered = deliveredOrders.filter((d) => newlyDeliveredIds.has(d.id));
+            if (newlyDelivered.length === 0) return;
+            setHasJustCompletedOrder(true);
+            setIsOrderAgainDismissed(false);
+
             // Dine-in orders prompt per-dish ratings (skipping dishes the
             // customer already rated) instead of the store/rider modal.
             const myDishRatings = await fetchCustomerMenuItemRatings().catch(() => []);
             const ratedMenuItemIds = new Set(myDishRatings.map((r) => r.menuItemId));
-            for (const d of deliveredOrders) {
-              if (batchedReviews[d.id] || autoPromptedOrdersRef.current.has(d.id)) continue;
+            for (const d of newlyDelivered) {
+              if (
+                !isScreenFocusedRef.current ||
+                batchedReviews[d.id] ||
+                autoPromptedOrdersRef.current.has(d.id) ||
+                promptedCompletedOrdersGlobal.has(d.id)
+              ) {
+                continue;
+              }
               autoPromptedOrdersRef.current.add(d.id);
+              promptedCompletedOrdersGlobal.add(d.id);
+              setTrackingOrderId(d.id);
               if (d.fulfillmentType === "dine_in") {
                 const unratedItems = d.items.filter(
                   (item) => item.menuItemId && !ratedMenuItemIds.has(item.menuItemId)
                 );
                 if (unratedItems.length === 0) continue;
                 setDishRatingStoreId(d.storeId);
-                setDishRatingQueue(
-                  unratedItems.map((item, idx) => ({
-                    id: idx + 1,
-                    menuItemId: item.menuItemId ?? undefined,
-                    name: item.name,
-                    store: d.storeName,
-                    storeId: d.storeId,
-                    price: item.price,
-                    available: true,
-                    category: "",
-                    rating: "",
-                    deliveryTime: "",
-                  }))
-                );
+                setTimeout(() => {
+                  setDishRatingQueue(
+                    unratedItems.map((item, idx) => ({
+                      id: idx + 1,
+                      menuItemId: item.menuItemId ?? undefined,
+                      name: item.name,
+                      store: d.storeName,
+                      storeId: d.storeId,
+                      price: item.price,
+                      available: true,
+                      category: "",
+                      rating: "",
+                      deliveryTime: "",
+                    }))
+                  );
+                }, 650);
                 break;
               }
-              setSelectedRatingOrder(d);
-              setShowRatingModal(true);
+              setTimeout(() => {
+                setSelectedRatingOrder(d);
+                setShowRatingModal(true);
+              }, 650);
               break;
             }
           })
@@ -444,7 +556,10 @@ export default function MobileOrdersScreen() {
       all: liveOrders.length,
       active: liveOrders.filter((order) => isOrderActiveStatus(order.status)).length,
       completed: liveOrders.filter((order) => order.status === "delivered").length,
-      cancelled: liveOrders.filter((order) => order.status === "cancelled").length,
+      declined: liveOrders.filter((order) => isStoreDeclinedOrder(order)).length,
+      cancelled: liveOrders.filter(
+        (order) => order.status === "cancelled" && !isStoreDeclinedOrder(order)
+      ).length,
     }),
     [liveOrders]
   );
@@ -453,20 +568,29 @@ export default function MobileOrdersScreen() {
     if (orderFilter === "all") return liveOrders;
     if (orderFilter === "active") return liveOrders.filter((order) => isOrderActiveStatus(order.status));
     if (orderFilter === "completed") return liveOrders.filter((order) => order.status === "delivered");
-    return liveOrders.filter((order) => order.status === "cancelled");
+    if (orderFilter === "declined") return liveOrders.filter((order) => isStoreDeclinedOrder(order));
+    return liveOrders.filter(
+      (order) => order.status === "cancelled" && !isStoreDeclinedOrder(order)
+    );
   }, [liveOrders, orderFilter]);
 
-  // Split filtered orders into Active, Completed, and Cancelled cleanly
+  // Split filtered orders into Active, Completed, Declined, and Cancelled cleanly
   const orderSections = useMemo(() => {
     const active = filteredOrders.filter((o) => isOrderActiveStatus(o.status));
     const completed = filteredOrders.filter((o) => o.status === "delivered");
-    const cancelled = filteredOrders.filter((o) => o.status === "cancelled");
+    const declined = filteredOrders.filter((o) => isStoreDeclinedOrder(o));
+    const cancelled = filteredOrders.filter(
+      (o) => o.status === "cancelled" && !isStoreDeclinedOrder(o)
+    );
     const sections: Array<{ title: string; data: LiveOrder[] }> = [];
     if (active.length > 0) {
       sections.push({ title: `Active Orders (${active.length})`, data: active });
     }
     if (completed.length > 0) {
       sections.push({ title: `Completed (${completed.length})`, data: completed });
+    }
+    if (declined.length > 0) {
+      sections.push({ title: `Declined (${declined.length})`, data: declined });
     }
     if (cancelled.length > 0) {
       sections.push({ title: `Cancelled (${cancelled.length})`, data: cancelled });
@@ -543,7 +667,7 @@ export default function MobileOrdersScreen() {
     };
   }, [liveReservations, bookingFilter, nowTick]);
 
-  // 1-Tap Re-order with strict store UUID validation and floating prompt confirmation
+  // Load past order items into the Basket sheet so the customer can edit items and review totals
   const handleReorder = (order: LiveOrder) => {
     if (!isUuid(order.storeId)) {
       showError("Store Unavailable", "Could not identify the restaurant for this past order.");
@@ -554,49 +678,58 @@ export default function MobileOrdersScreen() {
       return;
     }
 
-    const itemsSummary = order.items.map((i) => `${i.quantity}x ${i.name}`).join(", ");
-    showPrompt({
-      title: `Re-order from ${order.storeName}?`,
-      message: `${itemsSummary} · Total ₱${order.total.toFixed(2)} (COD) to ${order.deliveryAddress}, Brgy. ${order.barangay}.`,
-      tone: "success",
-      actionLabel: "Place Order",
-      cancelLabel: "Not Now",
-      onAction: async () => {
-        setReorderingOrderId(order.id);
-        try {
-          const newOrder = await createOrder({
-            storeId: order.storeId,
-            items: order.items.map((i) => ({
-              menuItemId: i.menuItemId || undefined,
-              name: i.name,
-              price: i.price,
-              quantity: i.quantity,
-            })),
-            fulfillmentType: order.fulfillmentType || "delivery",
-            paymentMethod: "cod",
-            deliveryAddress: order.deliveryAddress,
-            barangay: order.barangay,
-            notes: order.notes,
-            customerCoordinates:
-              typeof order.customerLatitude === "number" &&
-              typeof order.customerLongitude === "number"
-                ? { latitude: order.customerLatitude, longitude: order.customerLongitude }
-                : undefined,
-          });
-          await loadLiveOrders();
-          showSuccess(
-            "Re-order Placed",
-            `Order #${newOrder.orderNumber} has been sent to ${order.storeName}. Handshake PIN: ${newOrder.handshakePin}.`
+    const loadItemsIntoBasket = () => {
+      setReorderingOrderId(order.id);
+      try {
+        clearCart();
+        order.items.forEach((item, idx) => {
+          const seed = item.menuItemId || `${item.name}-${idx}`;
+          let hash = 0;
+          for (let i = 0; i < seed.length; i += 1) {
+            hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+          }
+          const numericId = Math.abs(hash) || idx + 1;
+          addItem(
+            {
+              id: numericId,
+              menuItemId: item.menuItemId ?? undefined,
+              name: item.name,
+              store: order.storeName,
+              storeId: order.storeId,
+              price: item.price,
+              available: true,
+              category: "",
+              rating: "",
+              deliveryTime: "",
+            },
+            Math.max(1, item.quantity),
+            idx === 0
           );
-        } catch (err: unknown) {
-          const message =
-            err instanceof Error ? err.message : "Could not place your re-order right now.";
-          showError("Re-order Failed", message);
-        } finally {
-          setReorderingOrderId(null);
-        }
-      },
-    });
+        });
+        setShowOrderAgainModal(false);
+        setIsCartOpen(true);
+      } finally {
+        setReorderingOrderId(null);
+      }
+    };
+
+    if (
+      cartItems.length > 0 &&
+      cartStoreName &&
+      cartStoreName !== order.storeName
+    ) {
+      showPrompt({
+        title: "Replace Current Basket?",
+        message: `Your basket has items from ${cartStoreName}. Replace them with items from ${order.storeName}?`,
+        tone: "error",
+        actionLabel: "Replace Basket",
+        cancelLabel: "Not Now",
+        onAction: loadItemsIntoBasket,
+      });
+      return;
+    }
+
+    loadItemsIntoBasket();
   };
 
   // Customer cancels a pre-prep order (placed anytime; accepted within 5-minute grace window)
@@ -852,7 +985,11 @@ export default function MobileOrdersScreen() {
 
   const renderMinimalOrderItem = (order: LiveOrder) => {
     const restaurantTitle = order.storeName || "Restaurant";
-    const orderStatusLabel = getDeliveryTrackerStatusLabel(order.status);
+    const isStoreDeclined = isStoreDeclinedOrder(order);
+    const orderStatusLabel = isStoreDeclined
+      ? "Declined by Store"
+      : getDeliveryTrackerStatusLabel(order.status);
+    const cancelPolicy = getCustomerCancelPolicy(order.status, order.updatedAt, nowTick);
     const createdAt = new Date(order.createdAt);
     const dateLabel = Number.isNaN(createdAt.getTime())
       ? ""
@@ -937,6 +1074,25 @@ export default function MobileOrdersScreen() {
             </Text>
             <Ionicons name="chevron-forward" size={14} color="#FB923C" />
           </Pressable>
+
+          {cancelPolicy.canDirectCancel ? (
+            <Pressable
+              disabled={cancellingOrderId === order.id}
+              onPress={() => handleCancelOrder(order)}
+              accessibilityRole="button"
+              accessibilityLabel={`Cancel order ${order.orderNumber || order.id}`}
+              className="w-full py-2.5 px-3 rounded-xl flex-row items-center justify-center gap-1.5 bg-rose-50 border border-rose-200 active:bg-rose-100 cursor-pointer"
+            >
+              {cancellingOrderId === order.id ? (
+                <ActivityIndicator size="small" color="#DC2626" />
+              ) : (
+                <Ionicons name="close-circle-outline" size={14} color="#DC2626" />
+              )}
+              <Text className="text-xs font-bold text-rose-700">
+                {cancellingOrderId === order.id ? "Cancelling..." : "Cancel Order"}
+              </Text>
+            </Pressable>
+          ) : null}
 
           {isCustomerNoShow && !showDisputeCase ? (
             <Pressable
@@ -1522,7 +1678,7 @@ export default function MobileOrdersScreen() {
               className="mt-2.5"
               contentContainerStyle={{ gap: 6, paddingRight: 8 }}
             >
-              {(["all", "active", "completed", "cancelled"] as CustomerOrderFilter[]).map((chipKey) => {
+              {(["all", "active", "completed", "declined", "cancelled"] as CustomerOrderFilter[]).map((chipKey) => {
                 const isSelected = orderFilter === chipKey;
                 const label =
                   chipKey === "all"
@@ -1531,6 +1687,8 @@ export default function MobileOrdersScreen() {
                     ? "Active"
                     : chipKey === "completed"
                     ? "Completed"
+                    : chipKey === "declined"
+                    ? "Declined"
                     : "Cancelled";
                 return (
                   <Pressable
@@ -1621,6 +1779,137 @@ export default function MobileOrdersScreen() {
           sections={orderSections}
           keyExtractor={(item) => item.id}
           renderItem={renderOrderItem}
+          ListHeaderComponent={
+            hasJustCompletedOrder &&
+            !isOrderAgainDismissed &&
+            (orderAgainRecs.repeat || orderAgainRecs.exploreDishes.length > 0 || orderAgainRecs.explore) ? (
+              <View className="w-full max-w-3xl self-center px-4 pt-3 pb-1">
+                <View className="bg-white border border-orange-200 rounded-2xl p-3.5 shadow-2xs">
+                  <View className="flex-row items-center justify-between gap-2 mb-2.5">
+                    <View className="flex-row items-center gap-1.5">
+                      <Ionicons name="refresh-circle" size={17} color="#EA5410" />
+                      <Text className="text-xs font-extrabold text-gray-900">
+                        Order Again?
+                      </Text>
+                    </View>
+                    <Pressable
+                      hitSlop={8}
+                      accessibilityLabel="Dismiss Order Again recommendations"
+                      onPress={() => setIsOrderAgainDismissed(true)}
+                    >
+                      <Ionicons name="close" size={15} color="#9CA3AF" />
+                    </Pressable>
+                  </View>
+
+                  <View className="flex-col sm:flex-row gap-2.5">
+                    {orderAgainRecs.repeat ? (
+                      <View className="sm:flex-1 bg-orange-50/50 border border-orange-100 rounded-xl p-3 justify-between">
+                        <View>
+                          <Text className="text-[10px] font-extrabold text-[#EA5410] uppercase">
+                            Order the same
+                          </Text>
+                          <Text className="text-xs font-bold text-gray-900 mt-0.5" numberOfLines={1}>
+                            {orderAgainRecs.repeat.order.storeName}
+                          </Text>
+                          <Text className="text-[11px] text-gray-600 mt-0.5" numberOfLines={1}>
+                            {orderAgainRecs.repeat.order.items
+                              .map((i) => `${i.quantity}x ${i.name}`)
+                              .join(", ")}
+                          </Text>
+                          <View className="self-start mt-1.5 px-2 py-0.5 rounded-full bg-white border border-orange-200">
+                            <Text className="text-[9px] font-bold text-[#EA5410]" numberOfLines={1}>
+                              {orderAgainRecs.repeat.reasonLabel}
+                            </Text>
+                          </View>
+                        </View>
+                        <Pressable
+                          disabled={reorderingOrderId === orderAgainRecs.repeat.order.id}
+                          onPress={() => handleReorder(orderAgainRecs.repeat!.order)}
+                          className="mt-2.5 h-8 px-2.5 rounded-lg bg-[#EA5410] flex-row items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Ionicons name="bag-add-outline" size={13} color="#FFFFFF" />
+                          <Text className="text-[11px] font-bold text-white">Order Again</Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                    {orderAgainRecs.exploreDishes.length > 0 ? (
+                      <View className="sm:flex-1 bg-gray-50 border border-gray-200 rounded-xl p-3 justify-between">
+                        <View>
+                          <View className="flex-row items-center gap-1 mb-1.5">
+                            <Ionicons name="sparkles-outline" size={11} color="#047857" />
+                            <Text className="text-[10px] font-extrabold text-emerald-700 uppercase">
+                              Try something new
+                            </Text>
+                          </View>
+                          <View className="gap-1.5">
+                            {orderAgainRecs.exploreDishes.map((rec) => (
+                              <Pressable
+                                key={rec.dish.menuItemId || `${rec.storeId}-${rec.dish.name}`}
+                                onPress={() =>
+                                  router.push({
+                                    pathname: "/(mobile)/store/[id]",
+                                    params: { id: rec.storeId },
+                                  })
+                                }
+                                className="bg-white border border-gray-200 rounded-lg px-2 py-1.5 flex-row items-center justify-between gap-2 active:bg-gray-50 cursor-pointer"
+                              >
+                                <View className="flex-1 min-w-0">
+                                  <Text className="text-[11px] font-bold text-gray-900" numberOfLines={1}>
+                                    {rec.dish.name} · ₱{rec.dish.price.toFixed(0)}
+                                  </Text>
+                                  <Text className="text-[10px] text-gray-500" numberOfLines={1}>
+                                    {rec.storeName} · {rec.reasonLabel}
+                                  </Text>
+                                </View>
+                                <Text className="text-[10px] font-bold text-[#EA5410] shrink-0">
+                                  View Store
+                                </Text>
+                              </Pressable>
+                            ))}
+                          </View>
+                        </View>
+                      </View>
+                    ) : orderAgainRecs.explore ? (
+                      <View className="flex-1 bg-gray-50 border border-gray-200 rounded-xl p-2.5 justify-between">
+                        <View>
+                          <View className="flex-row items-center gap-1">
+                            <Ionicons name="sparkles-outline" size={11} color="#047857" />
+                            <Text className="text-[10px] font-extrabold text-emerald-700 uppercase">
+                              Try something new
+                            </Text>
+                          </View>
+                          <Text className="text-xs font-bold text-gray-900 mt-0.5" numberOfLines={1}>
+                            {orderAgainRecs.explore.store.name}
+                          </Text>
+                          <Text className="text-[11px] text-gray-600 mt-0.5" numberOfLines={1}>
+                            {orderAgainRecs.explore.topDishName || "Popular local spot"}
+                          </Text>
+                          <View className="self-start mt-1.5 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200">
+                            <Text className="text-[9px] font-bold text-emerald-700" numberOfLines={1}>
+                              {orderAgainRecs.explore.reasonLabel}
+                            </Text>
+                          </View>
+                        </View>
+                        <Pressable
+                          onPress={() =>
+                            router.push({
+                              pathname: "/(mobile)/store/[id]",
+                              params: { id: orderAgainRecs.explore!.store.id },
+                            })
+                          }
+                          className="mt-2.5 h-8 px-2.5 rounded-lg bg-gray-900 flex-row items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Ionicons name="storefront-outline" size={12} color="#FFFFFF" />
+                          <Text className="text-[11px] font-bold text-white">Explore Store</Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              </View>
+            ) : null
+          }
           renderSectionHeader={({ section: { title } }) => (
             <View className="w-full max-w-3xl self-center px-4 pt-4 pb-2 bg-[#F8FAFC]">
               <Text className="text-xs font-black text-gray-500 uppercase tracking-wider">
@@ -1751,39 +2040,6 @@ export default function MobileOrdersScreen() {
           }}
         />
       )}
-
-      {selectedRatingOrder && (
-        <PostDeliveryRatingModal
-          visible={showRatingModal}
-          onClose={() => {
-            setShowRatingModal(false);
-            setSelectedRatingOrder(null);
-          }}
-          orderId={selectedRatingOrder.id}
-          orderNumber={selectedRatingOrder.orderNumber}
-          storeId={selectedRatingOrder.storeId}
-          storeName={selectedRatingOrder.storeName}
-          riderId={selectedRatingOrder.riderId}
-          riderName={selectedRatingOrder.riderName}
-          orderItems={selectedRatingOrder.items}
-          onReviewSubmitted={(review) => {
-            setOrderReviews((prev) => ({ ...prev, [selectedRatingOrder.id]: review }));
-          }}
-        />
-      )}
-
-      {/* Dine-in per-dish rating queue (advances on rate or skip) */}
-      <DishRatingModal
-        visible={dishRatingQueue.length > 0}
-        dish={dishRatingQueue[0] ?? null}
-        storeId={dishRatingStoreId}
-        isLoggedIn={isLoggedIn}
-        canRate={Boolean(dishRatingQueue[0]?.menuItemId)}
-        currentUserId={user?.id}
-        onClose={advanceDishRatingQueue}
-        onRequireLogin={() => {}}
-        onRatingUpdated={advanceDishRatingQueue}
-      />
 
       <ContactSupportSheet
         visible={disputeReservationTarget !== null}
@@ -1985,6 +2241,64 @@ export default function MobileOrdersScreen() {
           trackingOrder && latestMessages[trackingOrder.id] ? [latestMessages[trackingOrder.id]] : []
         }
       />
+
+      {selectedRatingOrder && (
+        <PostDeliveryRatingModal
+          visible={showRatingModal}
+          onClose={() => {
+            setShowRatingModal(false);
+            setSelectedRatingOrder(null);
+            if (
+              orderAgainRecs.repeat ||
+              orderAgainRecs.exploreDishes.length > 0 ||
+              orderAgainRecs.explore
+            ) {
+              triggerOrderAgainPopup();
+            }
+          }}
+          orderId={selectedRatingOrder.id}
+          orderNumber={selectedRatingOrder.orderNumber}
+          storeId={selectedRatingOrder.storeId}
+          storeName={selectedRatingOrder.storeName}
+          riderId={selectedRatingOrder.riderId}
+          riderName={selectedRatingOrder.riderName}
+          orderItems={selectedRatingOrder.items}
+          suppressSuccessPrompt
+          onReviewSubmitted={(review) => {
+            setOrderReviews((prev) => ({ ...prev, [selectedRatingOrder.id]: review }));
+          }}
+        />
+      )}
+
+      <OrderAgainModal
+        visible={showOrderAgainModal}
+        onClose={() => setShowOrderAgainModal(false)}
+        recommendations={orderAgainRecs}
+        reorderingOrderId={reorderingOrderId}
+        onOrderAgain={(order) => handleReorder(order)}
+        onExploreStore={(storeId) => {
+          setShowOrderAgainModal(false);
+          router.push({
+            pathname: "/(mobile)/store/[id]",
+            params: { id: storeId },
+          });
+        }}
+      />
+
+      {/* Dine-in per-dish rating queue (advances on rate or skip) */}
+      <DishRatingModal
+        visible={dishRatingQueue.length > 0}
+        dish={dishRatingQueue[0] ?? null}
+        storeId={dishRatingStoreId}
+        isLoggedIn={isLoggedIn}
+        canRate={Boolean(dishRatingQueue[0]?.menuItemId)}
+        currentUserId={user?.id}
+        onClose={advanceDishRatingQueue}
+        onRequireLogin={() => {}}
+        onRatingUpdated={advanceDishRatingQueue}
+      />
+
+      <FloatingCartBar onPress={() => setIsCartOpen(true)} />
     </SafeAreaView>
   );
 }

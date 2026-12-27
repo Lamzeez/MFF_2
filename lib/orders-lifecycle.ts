@@ -387,49 +387,47 @@ export function getReservationFilterCounts(
 /**
  * Determines customer cancellation capability by order lifecycle stage:
  * - placed: direct cancellation while awaiting kitchen acceptance
- * - accepted: 5-minute grace window after store acceptance (before kitchen moves to preparing)
- * - accepted (>5 mins): direct cancel locked; customer must call store
- * - preparing: kitchen is already cooking; direct customer to call the store
+/**
+ * Checks whether a cancelled order was explicitly declined by the Store Admin.
+ */
+export function isStoreDeclinedOrder(order: {
+  status: string;
+  notes?: string | null;
+}): boolean {
+  return (
+    order.status === "cancelled" &&
+    typeof order.notes === "string" &&
+    order.notes.includes("[Store Declined:")
+  );
+}
+
+/**
+ * Determines customer cancellation capability for an order:
+ * - placed: direct cancellation anytime until the store accepts
+ * - accepted / preparing: direct cancel locked once accepted; customer must call store
  */
 export function getCustomerCancelPolicy(
   status: OrderStatus | string,
-  updatedAt?: string | null,
-  nowMs: number = Date.now()
+  _updatedAt?: string | null,
+  _nowMs: number = Date.now()
 ): CustomerCancelPolicy {
   if (status === "placed") {
     return {
       mode: "direct",
       canDirectCancel: true,
       remainingMs: null,
-      hint: "Awaiting store kitchen acceptance",
+      hint: "Awaiting store acceptance · Cancel anytime",
     };
   }
-  if (status === "accepted") {
-    const remainingMs = getGraceWindowRemainingMs(updatedAt, nowMs);
-    if (remainingMs !== null && remainingMs <= 0) {
-      return {
-        mode: "grace_expired",
-        canDirectCancel: false,
-        remainingMs: 0,
-        hint: "5-min cancel window ended · Call store to request changes",
-      };
-    }
-    return {
-      mode: "pre_prep",
-      canDirectCancel: true,
-      remainingMs,
-      hint:
-        remainingMs !== null
-          ? `Accepted · ${formatRemainingGraceLabel(remainingMs)} left to cancel`
-          : "Accepted · 5-min cancel window active",
-    };
-  }
-  if (status === "preparing") {
+  if (status === "accepted" || status === "preparing") {
     return {
       mode: "call_store",
       canDirectCancel: false,
       remainingMs: null,
-      hint: "Kitchen is already preparing · Call store to request changes",
+      hint:
+        status === "accepted"
+          ? "Store accepted · Direct cancellation locked"
+          : "Kitchen is already preparing · Call store to request changes",
     };
   }
   return {

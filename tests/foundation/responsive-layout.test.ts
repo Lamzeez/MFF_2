@@ -1683,8 +1683,8 @@ test("Phase 86: merchant auto-expiration, customer drop-off GPS pin, pickup UI, 
   // 3. Customer cancellation policy across order statuses
   assert.equal(getCustomerCancelPolicy("placed").mode, "direct");
   assert.equal(getCustomerCancelPolicy("placed").canDirectCancel, true);
-  assert.equal(getCustomerCancelPolicy("accepted").mode, "pre_prep");
-  assert.equal(getCustomerCancelPolicy("accepted").canDirectCancel, true);
+  assert.equal(getCustomerCancelPolicy("accepted").mode, "call_store");
+  assert.equal(getCustomerCancelPolicy("accepted").canDirectCancel, false);
   assert.equal(getCustomerCancelPolicy("preparing").mode, "call_store");
   assert.equal(getCustomerCancelPolicy("preparing").canDirectCancel, false);
   assert.equal(getCustomerCancelPolicy("ready_for_pickup").mode, "none");
@@ -1791,24 +1791,15 @@ test("Phase 87: table booking filters, 5-minute cancel grace countermeasures, an
   assert.equal(matchesReservationFilter(bookings[3], "expired", nowDate), true);
   assert.equal(matchesReservationFilter(bookings[4], "cancelled", nowDate), true);
 
-  // 2. Order 5-minute post-acceptance cancellation grace window
-  const acceptedWithinGrace = getCustomerCancelPolicy(
+  // 2. Order cancellation locked once store accepts
+  const acceptedLocked = getCustomerCancelPolicy(
     "accepted",
     "2026-11-30T09:57:00+08:00",
     nowMs
   );
-  assert.equal(acceptedWithinGrace.mode, "pre_prep");
-  assert.equal(acceptedWithinGrace.canDirectCancel, true);
-  assert.equal(acceptedWithinGrace.remainingMs, 120000);
-
-  const acceptedAfterGrace = getCustomerCancelPolicy(
-    "accepted",
-    "2026-11-30T09:54:00+08:00",
-    nowMs
-  );
-  assert.equal(acceptedAfterGrace.mode, "grace_expired");
-  assert.equal(acceptedAfterGrace.canDirectCancel, false);
-  assert.equal(acceptedAfterGrace.remainingMs, 0);
+  assert.equal(acceptedLocked.mode, "call_store");
+  assert.equal(acceptedLocked.canDirectCancel, false);
+  assert.equal(acceptedLocked.remainingMs, null);
 
   // 3. Table Booking 5-minute post-approval cancellation grace window
   const pendingPolicy = getReservationCancelPolicy(bookings[0], nowMs);

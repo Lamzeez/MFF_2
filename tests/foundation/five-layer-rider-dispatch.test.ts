@@ -101,7 +101,7 @@ test("Layers 1-5: Migration, rider heartbeat, checkout guards, early dispatch, a
   const merchantSrc = read("app/(web)/dashboard/index.tsx");
   assert.equal(merchantSrc.includes("startStoreSelfDelivery"), true);
   assert.equal(merchantSrc.includes("Store Delivery"), true);
-  assert.equal(merchantSrc.includes("Mark Delivered"), true);
+  assert.equal(merchantSrc.includes("Mark Delivered"), false);
 
   const customerOrdersSrc = read("app/(mobile)/(tabs)/orders.tsx");
   assert.equal(customerOrdersSrc.includes("switchOrderToPickup"), true);

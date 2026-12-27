@@ -292,6 +292,9 @@ export default function StoreRegister() {
   // Verification document & optional storefront cover photo
   const [documentAsset, setDocumentAsset] = useState<PickedDocument | null>(null);
   const [storefrontPhotoAsset, setStorefrontPhotoAsset] = useState<PickedDocument | null>(null);
+  const [taxClassification, setTaxClassification] = useState<"non_vat" | "vat_registered">("non_vat");
+  const [taxTin, setTaxTin] = useState("");
+  const [birCorAsset, setBirCorAsset] = useState<PickedDocument | null>(null);
   const [existingPermitUrl, setExistingPermitUrl] = useState<string | null>(null);
   const [existingCoverUrl, setExistingCoverUrl] = useState<string | null>(null);
   const [resubmitStoreId, setResubmitStoreId] = useState<string | null>(null);
@@ -1027,6 +1030,80 @@ export default function StoreRegister() {
     }
   };
 
+  const handlePickBirCor = async () => {
+    setBanner(null);
+
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/jpeg,image/png,image/webp";
+      input.onchange = (e: Event) => {
+        const target = e.target as HTMLInputElement | null;
+        const file = target?.files?.[0];
+        if (!file) return;
+        const fileErr = validateVerificationDocumentFile({
+          mimeType: file.type,
+          sizeBytes: file.size,
+        });
+        if (fileErr) {
+          setBanner({ type: "error", message: fileErr });
+          return;
+        }
+        const previewUri =
+          typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+            ? URL.createObjectURL(file)
+            : "";
+        setBirCorAsset({
+          blobOrUri: file,
+          previewUri,
+          fileName: file.name || "bir-form-2303.jpg",
+          mimeType: file.type || "image/jpeg",
+          sizeBytes: file.size,
+        });
+      };
+      input.click();
+      return;
+    }
+
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setBanner({
+          type: "error",
+          message: "Allow photo library access to upload your BIR Form 2303.",
+        });
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.85,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const picked = result.assets[0];
+      const nativeMime = picked.mimeType || "image/jpeg";
+      const fileErr = validateVerificationDocumentFile({
+        mimeType: nativeMime,
+        sizeBytes: typeof picked.fileSize === "number" ? picked.fileSize : undefined,
+      });
+      if (fileErr) {
+        setBanner({ type: "error", message: fileErr });
+        return;
+      }
+      setBirCorAsset({
+        blobOrUri: picked.uri,
+        previewUri: picked.uri,
+        fileName: picked.fileName || "bir-form-2303.jpg",
+        mimeType: nativeMime,
+        sizeBytes: picked.fileSize,
+      });
+    } catch {
+      setBanner({
+        type: "error",
+        message: "Could not open your photo library. Try again.",
+      });
+    }
+  };
+
   const handlePickStorefrontPhoto = async () => {
     setBanner(null);
 
@@ -1134,6 +1211,9 @@ export default function StoreRegister() {
     if (!documentAsset) {
       throw new Error("Upload your Business Permit photo to continue.");
     }
+    if (taxClassification === "vat_registered" && !birCorAsset) {
+      throw new Error("Upload your BIR Form 2303 (COR) to register as VAT-Registered.");
+    }
 
     const uploadRes = await uploadStoreVerificationDocument(
       documentAsset.blobOrUri,
@@ -1145,6 +1225,19 @@ export default function StoreRegister() {
       throw new Error(
         uploadRes.error || "Could not upload Business Permit photo. Please retry."
       );
+    }
+
+    let uploadedBirCorUrl: string | null = null;
+    if (birCorAsset) {
+      const corRes = await uploadStoreVerificationDocument(
+        birCorAsset.blobOrUri,
+        userId,
+        { mimeType: birCorAsset.mimeType }
+      );
+      if (!corRes.publicUrl) {
+        throw new Error(corRes.error || "Could not upload BIR Form 2303. Retry.");
+      }
+      uploadedBirCorUrl = corRes.publicUrl;
     }
 
     let uploadedCoverUrl: string | null = null;
@@ -1177,6 +1270,9 @@ export default function StoreRegister() {
       longitude,
       verificationDocumentUrl: uploadRes.publicUrl,
       coverImageUrl: uploadedCoverUrl,
+      taxClassification,
+      taxTin: taxTin.trim() || null,
+      birCorUrl: uploadedBirCorUrl,
     });
 
     clearMerchantRegistrationDraft();
@@ -2398,6 +2494,91 @@ export default function StoreRegister() {
                       )}
                     </Pressable>
                     <FieldErrorText message={getVisibleError("document")} />
+                  </View>
+
+                  <View className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 gap-3">
+                    <View>
+                      <Text className="text-[11px] font-semibold text-gray-700">
+                        BIR Tax Classification
+                      </Text>
+                      <Text className="text-[10px] text-gray-500 mt-0.5">
+                        Small karenderias below PHP 3M annual sales keep Non-VAT. VAT-Registered stores upload BIR Form 2303.
+                      </Text>
+                      <View className="flex-row gap-2 mt-2">
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => setTaxClassification("non_vat")}
+                          className={`flex-1 py-2 px-3 rounded-lg border ${
+                            taxClassification === "non_vat"
+                              ? "bg-orange-50 border-[#EA5410]"
+                              : "bg-white border-gray-200"
+                          }`}
+                        >
+                          <Text
+                            className={`text-[11px] font-bold text-center ${
+                              taxClassification === "non_vat" ? "text-[#EA5410]" : "text-gray-700"
+                            }`}
+                          >
+                            Non-VAT (Default)
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => setTaxClassification("vat_registered")}
+                          className={`flex-1 py-2 px-3 rounded-lg border ${
+                            taxClassification === "vat_registered"
+                              ? "bg-orange-50 border-[#EA5410]"
+                              : "bg-white border-gray-200"
+                          }`}
+                        >
+                          <Text
+                            className={`text-[11px] font-bold text-center ${
+                              taxClassification === "vat_registered"
+                                ? "text-[#EA5410]"
+                                : "text-gray-700"
+                            }`}
+                          >
+                            VAT-Registered (12%)
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    <View>
+                      <Text className="text-[11px] font-semibold text-gray-700 mb-1">
+                        BIR TIN (Optional for Non-VAT)
+                      </Text>
+                      <TextInput
+                        value={taxTin}
+                        onChangeText={setTaxTin}
+                        placeholder="000-000-000-000"
+                        placeholderTextColor="#9CA3AF"
+                        className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-900"
+                      />
+                    </View>
+
+                    {taxClassification === "vat_registered" ? (
+                      <View>
+                        <Text className="text-[11px] font-semibold text-gray-700 mb-1.5">
+                          BIR Form 2303 (Certificate of Registration) *
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={handlePickBirCor}
+                          className={`w-full rounded-xl border-2 border-dashed p-3.5 items-center justify-center ${
+                            birCorAsset
+                              ? "bg-emerald-50 border-emerald-300"
+                              : "bg-white border-gray-300 hover:bg-gray-100"
+                          }`}
+                        >
+                          <Text className="text-xs font-semibold text-gray-700">
+                            {birCorAsset
+                              ? `Selected: ${birCorAsset.fileName}`
+                              : "Upload BIR Form 2303 photo (JPEG, PNG, WebP)"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
                   </View>
 
                   <View>

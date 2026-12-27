@@ -477,6 +477,9 @@ export async function submitMerchantStoreApplication(payload: {
   longitude: number | null;
   verificationDocumentUrl: string | null;
   coverImageUrl?: string | null;
+  taxClassification?: "non_vat" | "vat_registered";
+  taxTin?: string | null;
+  birCorUrl?: string | null;
 }): Promise<StoreApplicationResult> {
   const cleanCategories = normalizeStoreCategories(payload.categories);
   const effectiveCategories = cleanCategories.length > 0 ? cleanCategories : [STORE_CUISINE_OPTIONS[0]];
@@ -522,7 +525,32 @@ export async function submitMerchantStoreApplication(payload: {
     throw new Error(error?.message || "Could not submit your store application.");
   }
 
-  return data as unknown as StoreApplicationResult;
+  const result = data as unknown as StoreApplicationResult;
+  if (
+    result?.id &&
+    (payload.taxClassification || payload.taxTin || payload.birCorUrl)
+  ) {
+    const validCorUrl =
+      payload.birCorUrl && storageUrlPattern.test(payload.birCorUrl)
+        ? payload.birCorUrl
+        : null;
+    try {
+      await client
+        .from("stores")
+        .update({
+          tax_classification:
+            payload.taxClassification === "vat_registered" ? "vat_registered" : "non_vat",
+          tax_tin: payload.taxTin?.trim() || null,
+          bir_cor_url: validCorUrl,
+          tax_verified: false,
+        })
+        .eq("id", result.id);
+    } catch {
+      // Non-blocking if remote schema is not yet migrated
+    }
+  }
+
+  return result;
 }
 
 export interface MerchantMembershipSummary {
@@ -594,6 +622,9 @@ export async function resubmitMerchantStoreApplication(payload: {
   longitude: number | null;
   verificationDocumentUrl: string | null;
   coverImageUrl?: string | null;
+  taxClassification?: "non_vat" | "vat_registered";
+  taxTin?: string | null;
+  birCorUrl?: string | null;
 }): Promise<StoreApplicationResult> {
   const cleanCategories = normalizeStoreCategories(payload.categories);
   const effectiveCategories =

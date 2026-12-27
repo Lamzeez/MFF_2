@@ -686,8 +686,16 @@ export type Database = {
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
           subtotal_centavos: number
+          tax_classification_snapshot: string
           total_centavos: number
           updated_at: string
+          vat_centavos: number
+          net_of_vat_centavos: number
+          percentage_tax_memo_centavos: number
+          platform_fee_centavos: number
+          platform_fee_vat_centavos: number
+          large_order_fee_centavos: number
+          platform_fee_remitted: boolean
           voucher_code: string | null
           voucher_id: string | null
         }
@@ -735,8 +743,16 @@ export type Database = {
           store_name_snapshot?: string | null
           store_phone_snapshot?: string | null
           subtotal_centavos: number
+          tax_classification_snapshot?: string
           total_centavos: number
           updated_at?: string
+          vat_centavos?: number
+          net_of_vat_centavos?: number
+          percentage_tax_memo_centavos?: number
+          platform_fee_centavos?: number
+          platform_fee_vat_centavos?: number
+          large_order_fee_centavos?: number
+          platform_fee_remitted?: boolean
           voucher_code?: string | null
           voucher_id?: string | null
         }
@@ -783,8 +799,16 @@ export type Database = {
           store_name_snapshot?: string | null
           store_phone_snapshot?: string | null
           subtotal_centavos?: number
+          tax_classification_snapshot?: string
           total_centavos?: number
           updated_at?: string
+          vat_centavos?: number
+          net_of_vat_centavos?: number
+          percentage_tax_memo_centavos?: number
+          platform_fee_centavos?: number
+          platform_fee_vat_centavos?: number
+          large_order_fee_centavos?: number
+          platform_fee_remitted?: boolean
           voucher_code?: string | null
           voucher_id?: string | null
         }
@@ -1240,6 +1264,52 @@ export type Database = {
           },
         ]
       }
+      rider_platform_fee_remittances: {
+        Row: {
+          admin_notes: string | null
+          amount_centavos: number
+          created_at: string
+          id: string
+          order_ids: string[]
+          payment_reference_number: string
+          proof_url: string
+          reviewed_at: string | null
+          reviewed_by: string | null
+          rider_id: string
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          admin_notes?: string | null
+          amount_centavos: number
+          created_at?: string
+          id?: string
+          order_ids?: string[]
+          payment_reference_number: string
+          proof_url: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          rider_id: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          admin_notes?: string | null
+          amount_centavos?: number
+          created_at?: string
+          id?: string
+          order_ids?: string[]
+          payment_reference_number?: string
+          proof_url?: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          rider_id?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       rider_remittance_reports: {
         Row: {
           admin_action: string | null
@@ -1436,6 +1506,7 @@ export type Database = {
           store_id: string
           tier: string
           updated_at: string
+          vat_centavos?: number
         }
         ComputedFields: never
         Insert: {
@@ -1457,6 +1528,7 @@ export type Database = {
           store_id: string
           tier: string
           updated_at?: string
+          vat_centavos?: number
         }
         Update: {
           amount?: number
@@ -1477,6 +1549,7 @@ export type Database = {
           store_id?: string
           tier?: string
           updated_at?: string
+          vat_centavos?: number
         }
         Relationships: [
           {
@@ -1574,6 +1647,10 @@ export type Database = {
           subscription_status: string
           subscription_tier: string
           table_capacity: number
+          tax_classification: string
+          tax_tin: string | null
+          tax_verified: boolean
+          bir_cor_url: string | null
           trial_ends_at: string | null
           trial_started_at: string | null
           updated_at: string
@@ -1611,6 +1688,10 @@ export type Database = {
           subscription_status?: string
           subscription_tier?: string
           table_capacity?: number
+          tax_classification?: string
+          tax_tin?: string | null
+          tax_verified?: boolean
+          bir_cor_url?: string | null
           trial_ends_at?: string | null
           trial_started_at?: string | null
           updated_at?: string
@@ -1647,6 +1728,10 @@ export type Database = {
           subscription_status?: string
           subscription_tier?: string
           table_capacity?: number
+          tax_classification?: string
+          tax_tin?: string | null
+          tax_verified?: boolean
+          bir_cor_url?: string | null
           trial_ends_at?: string | null
           trial_started_at?: string | null
           updated_at?: string
@@ -2039,8 +2124,16 @@ export type Database = {
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
           subtotal_centavos: number
+          tax_classification_snapshot: string
           total_centavos: number
           updated_at: string
+          vat_centavos: number
+          net_of_vat_centavos: number
+          percentage_tax_memo_centavos: number
+          platform_fee_centavos: number
+          platform_fee_vat_centavos: number
+          large_order_fee_centavos: number
+          platform_fee_remitted: boolean
           voucher_code: string | null
           voucher_id: string | null
         }
@@ -2367,8 +2460,16 @@ export type Database = {
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
           subtotal_centavos: number
+          tax_classification_snapshot: string
           total_centavos: number
           updated_at: string
+          vat_centavos: number
+          net_of_vat_centavos: number
+          percentage_tax_memo_centavos: number
+          platform_fee_centavos: number
+          platform_fee_vat_centavos: number
+          large_order_fee_centavos: number
+          platform_fee_remitted: boolean
           voucher_code: string | null
           voucher_id: string | null
         }
@@ -2424,8 +2525,16 @@ export type Database = {
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
           subtotal_centavos: number
+          tax_classification_snapshot: string
           total_centavos: number
           updated_at: string
+          vat_centavos: number
+          net_of_vat_centavos: number
+          percentage_tax_memo_centavos: number
+          platform_fee_centavos: number
+          platform_fee_vat_centavos: number
+          large_order_fee_centavos: number
+          platform_fee_remitted: boolean
           voucher_code: string | null
           voucher_id: string | null
         }
@@ -2472,6 +2581,14 @@ export type Database = {
           p_decision: string
           p_payment_id: string
           p_rejection_reason?: string
+        }
+        Returns: Json
+      }
+      review_rider_platform_fee_remittance: {
+        Args: {
+          p_admin_notes?: string
+          p_decision: string
+          p_remittance_id: string
         }
         Returns: Json
       }
@@ -2651,8 +2768,16 @@ export type Database = {
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
           subtotal_centavos: number
+          tax_classification_snapshot: string
           total_centavos: number
           updated_at: string
+          vat_centavos: number
+          net_of_vat_centavos: number
+          percentage_tax_memo_centavos: number
+          platform_fee_centavos: number
+          platform_fee_vat_centavos: number
+          large_order_fee_centavos: number
+          platform_fee_remitted: boolean
           voucher_code: string | null
           voucher_id: string | null
         }
@@ -2825,8 +2950,16 @@ export type Database = {
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
           subtotal_centavos: number
+          tax_classification_snapshot: string
           total_centavos: number
           updated_at: string
+          vat_centavos: number
+          net_of_vat_centavos: number
+          percentage_tax_memo_centavos: number
+          platform_fee_centavos: number
+          platform_fee_vat_centavos: number
+          large_order_fee_centavos: number
+          platform_fee_remitted: boolean
           voucher_code: string | null
           voucher_id: string | null
         }
@@ -2908,8 +3041,16 @@ export type Database = {
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
           subtotal_centavos: number
+          tax_classification_snapshot: string
           total_centavos: number
           updated_at: string
+          vat_centavos: number
+          net_of_vat_centavos: number
+          percentage_tax_memo_centavos: number
+          platform_fee_centavos: number
+          platform_fee_vat_centavos: number
+          large_order_fee_centavos: number
+          platform_fee_remitted: boolean
           voucher_code: string | null
           voucher_id: string | null
         }
@@ -2990,8 +3131,16 @@ export type Database = {
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
           subtotal_centavos: number
+          tax_classification_snapshot: string
           total_centavos: number
           updated_at: string
+          vat_centavos: number
+          net_of_vat_centavos: number
+          percentage_tax_memo_centavos: number
+          platform_fee_centavos: number
+          platform_fee_vat_centavos: number
+          large_order_fee_centavos: number
+          platform_fee_remitted: boolean
           voucher_code: string | null
           voucher_id: string | null
         }

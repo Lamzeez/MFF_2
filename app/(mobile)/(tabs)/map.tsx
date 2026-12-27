@@ -686,15 +686,14 @@ export default function MobileMapScreen() {
       });
 
       setShowCheckoutModal(false);
-
-      setTimeout(() => {
-        showSuccess(
-          "Order Placed",
-          `Order #${createdOrder.orderNumber} has been received. Handshake PIN: ${createdOrder.handshakePin}.`,
-          "View Orders",
-          () => router.push("/(mobile)/(tabs)/orders")
-        );
-      }, 180);
+      router.push({
+        pathname: "/(mobile)/(tabs)/orders",
+        params: {
+          tab: "deliveries",
+          trackOrderId: createdOrder.id,
+          ts: String(Date.now()),
+        },
+      });
       return true;
     } catch (err: unknown) {
       const message =

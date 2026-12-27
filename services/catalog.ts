@@ -88,6 +88,10 @@ export interface LiveStoreProfile extends RestaurantProfile {
   no_show_food_policy?: string;
   checkin_qr_token?: string | null;
   checkin_qr_generated_at?: string | null;
+  tax_classification?: "non_vat" | "vat_registered";
+  tax_tin?: string | null;
+  bir_cor_url?: string | null;
+  tax_verified?: boolean;
 }
 
 const STORE_IMAGES: Record<string, string> = {
@@ -214,6 +218,13 @@ export function mapStoreToProfile(
       (store as { no_show_food_policy?: unknown }).no_show_food_policy === "driver_keeps_small_orders"
         ? "driver_keeps_small_orders"
         : "dispose_after_photo",
+    tax_classification:
+      (store as { tax_classification?: unknown }).tax_classification === "vat_registered"
+        ? "vat_registered"
+        : "non_vat",
+    tax_tin: ((store as { tax_tin?: unknown }).tax_tin as string | null) ?? null,
+    bir_cor_url: ((store as { bir_cor_url?: unknown }).bir_cor_url as string | null) ?? null,
+    tax_verified: Boolean((store as { tax_verified?: unknown }).tax_verified),
     emoji,
     description: store.description,
     reviews: reviewsCount,

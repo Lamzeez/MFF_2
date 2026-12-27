@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Tabs, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../../context/AuthContext";
+import { useCart } from "../../../context/CartContext";
+import { usePrompt } from "../../../context/PromptContext";
 import { useSession } from "../../../context/SessionContext";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppState, View, Platform, useWindowDimensions } from "react-native";
@@ -18,15 +20,24 @@ import {
   fetchActiveDineInVisits,
   isWithinStoreRadiusMeters,
 } from "../../../services/visits";
-import { fetchCustomerOrders, subscribeToOrders, type LiveOrder } from "../../../services/orders";
+import { createOrder, fetchCustomerOrders, subscribeToOrders, type LiveOrder } from "../../../services/orders";
+import { fetchLiveStores } from "../../../services/catalog";
+import { MATI_BARANGAYS } from "../../../mock/barangays";
 import { isOrderActiveStatus } from "../../../lib/orders-lifecycle";
+
+const isUuid = (val?: string | null): val is string =>
+  typeof val === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 import { fetchOrderReview } from "../../../services/reviews";
 import { PostDeliveryRatingModal } from "../../../components/orders/PostDeliveryRatingModal";
+import { CheckoutSheet, type CheckoutConfirmedPayload } from "../../../components/checkout/CheckoutSheet";
 
 export default function MobileTabsLayout() {
   const { width } = useWindowDimensions();
   const router = useRouter();
   const { isLoggedIn, user } = useAuth();
+  const { isCartOpen, setIsCartOpen } = useCart();
+  const { showError, showSuccess } = usePrompt();
   const { identity } = useSession();
   const insets = useSafeAreaInsets();
   const [dineInPromptOrder, setDineInPromptOrder] = useState<LiveOrder | null>(null);
@@ -406,6 +417,81 @@ export default function MobileTabsLayout() {
         }}
       />
     ) : null}
+
+    <CheckoutSheet
+      visible={isCartOpen}
+      onClose={() => setIsCartOpen(false)}
+      dish={null}
+      barangays={MATI_BARANGAYS}
+      onConfirmOrder={async (orderPayload: CheckoutConfirmedPayload) => {
+        let targetStoreId =
+          (orderPayload.storeId && isUuid(orderPayload.storeId) ? orderPayload.storeId : null) ||
+          (orderPayload.dish?.storeId && isUuid(orderPayload.dish.storeId)
+            ? orderPayload.dish.storeId
+            : null);
+        const targetStoreName = orderPayload.storeName || orderPayload.dish?.store || "";
+        if (!targetStoreId && targetStoreName) {
+          const liveStores = await fetchLiveStores().catch(() => []);
+          const normalized = targetStoreName.toLowerCase().trim();
+          const match = liveStores.find(
+            (r) =>
+              (r.name && r.name.toLowerCase().trim() === normalized) ||
+              (r.name && r.name.toLowerCase().includes(normalized))
+          );
+          targetStoreId = match?.id && isUuid(match.id) ? match.id : null;
+        }
+        if (!targetStoreId) {
+          showError("Order Error", "Could not identify the store for this order.");
+          return false;
+        }
+
+        const itemsToOrder =
+          orderPayload.items && orderPayload.items.length > 0
+            ? orderPayload.items
+            : [
+                {
+                  menuItemId: orderPayload.dish?.menuItemId,
+                  name: orderPayload.dish?.name || "Menu Item",
+                  price: orderPayload.dish?.price || orderPayload.total,
+                  quantity: orderPayload.qty || 1,
+                },
+              ];
+
+        try {
+          const createdOrder = await createOrder({
+            storeId: targetStoreId,
+            items: itemsToOrder,
+            fulfillmentType: orderPayload.fulfillment,
+            paymentMethod: "cod",
+            deliveryAddress:
+              orderPayload.address.trim() ||
+              (orderPayload.fulfillment === "pickup" ? "Store Counter Pickup" : "Mati City"),
+            barangay: orderPayload.barangay,
+            notes: orderPayload.notes,
+            voucherCode: orderPayload.voucherCode,
+            voucherId: orderPayload.voucherId,
+            discount: orderPayload.discount,
+            customerCoordinates: orderPayload.customerCoordinates,
+          });
+
+          setIsCartOpen(false);
+          router.push({
+            pathname: "/(mobile)/(tabs)/orders",
+            params: {
+              tab: "deliveries",
+              trackOrderId: createdOrder.id,
+              ts: String(Date.now()),
+            },
+          });
+          return true;
+        } catch (err: unknown) {
+          const message =
+            err instanceof Error ? err.message : "Could not place order. Please try again.";
+          showError("Order Failed", message);
+          return false;
+        }
+      }}
+    />
     </>
   );
 }

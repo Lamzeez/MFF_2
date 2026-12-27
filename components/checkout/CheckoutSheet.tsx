@@ -35,6 +35,12 @@ import { fetchOnlineRidersSummary, type OnlineRidersSummary } from "../../servic
 import { getSavedAddresses, persistAddresses, SavedAddress } from "../../lib/saved-addresses";
 import { fetchUserAddresses } from "../../services/addresses";
 import { resolveStoreSubscriptionSummary } from "../../lib/subscription-tiers";
+import {
+  calculateLargeOrderHandlingCentavos,
+  calculateOrderTaxBreakdown,
+  calculatePlatformFeeBreakdown,
+  type StoreTaxClassification,
+} from "../../lib/tax-policy";
 import { getSupabaseClient } from "../../lib/supabase/client";
 import {
   MATI_BARANGAY_CENTROIDS,
@@ -194,6 +200,10 @@ export function CheckoutSheet({
     barangay?: string;
     coords: GeoCoordinates;
   } | null>(null);
+  const [storeTaxInfo, setStoreTaxInfo] = useState<{
+    classification: StoreTaxClassification;
+    verified: boolean;
+  }>({ classification: "non_vat", verified: false });
   const [onlineRidersSummary, setOnlineRidersSummary] = useState<OnlineRidersSummary | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -250,7 +260,7 @@ export function CheckoutSheet({
           client
             .from("stores")
             .select(
-              "name, is_open, operating_hours, subscription_tier, subscription_status, trial_started_at, trial_ends_at, subscribed_at, delivery_enabled, vouchers_enabled, barangay, location"
+              "name, is_open, operating_hours, subscription_tier, subscription_status, trial_started_at, trial_ends_at, subscribed_at, delivery_enabled, vouchers_enabled, barangay, location, tax_classification, tax_verified"
             )
             .eq("id", targetStoreId)
             .maybeSingle(),
@@ -274,6 +284,13 @@ export function CheckoutSheet({
           name: data.name || "Mati Store",
           barangay: data.barangay || undefined,
           coords: parsedCoords,
+        });
+        setStoreTaxInfo({
+          classification:
+            (data as any).tax_classification === "vat_registered"
+              ? "vat_registered"
+              : "non_vat",
+          verified: Boolean((data as any).tax_verified),
         });
 
         const deliveryAllowed = data.delivery_enabled !== false;
@@ -420,7 +437,7 @@ export function CheckoutSheet({
     deliveryServiceability && !deliveryServiceability.isServiceable
   );
   const canUseDelivery =
-    storeDeliveryEnabled && codEligibility.eligible && !noRidersOnline && !outsideDeliveryRadius;
+    storeDeliveryEnabled && codEligibility.eligible && !noRidersOnline;
 
   // COD recovery notice: always visible while paused, not only on the delivery tile.
   const codPauseDateLabel = formatCodPauseDate(codEligibility.suspendedUntil);
@@ -522,19 +539,35 @@ export function CheckoutSheet({
   useEffect(() => {
     if (
       fulfillment === "delivery" &&
-      (!codEligibility.eligible || outsideDeliveryRadius || noRidersOnline)
+      (!codEligibility.eligible || noRidersOnline)
     ) {
       setFulfillment("pickup");
     }
-  }, [fulfillment, codEligibility.eligible, outsideDeliveryRadius, noRidersOnline]);
+  }, [fulfillment, codEligibility.eligible, noRidersOnline]);
 
-  const deliveryFee = fulfillment === "delivery" ? deliveryFeeBreakdown.totalFee : 0;
+  const subtotalCentavos = Math.round(foodSubtotal * 100);
+  const largeOrderHandlingPesos = Number(
+    (calculateLargeOrderHandlingCentavos(subtotalCentavos, fulfillment) / 100).toFixed(2)
+  );
+  const baseDeliveryFee = fulfillment === "delivery" ? deliveryFeeBreakdown.totalFee : 0;
+  const deliveryFee = baseDeliveryFee + largeOrderHandlingPesos;
   const discount =
     fulfillment === "delivery" && appliedVoucher
       ? calculateVoucherDiscount(appliedVoucher, foodSubtotal, deliveryFee)
       : 0;
-  // Multi-item checkout formula: (Food Subtotal + Delivery Fee - Discount = Total)
-  const total = Math.max(0, foodSubtotal + deliveryFee - discount);
+  const platformFeeBreakdown = calculatePlatformFeeBreakdown(subtotalCentavos);
+  const platformFeePesos = Number((platformFeeBreakdown.platformFeeCentavos / 100).toFixed(2));
+  const taxBreakdown = calculateOrderTaxBreakdown({
+    subtotalCentavos,
+    discountCentavos: Math.round(discount * 100),
+    taxClassification: storeTaxInfo.classification,
+    taxVerified: storeTaxInfo.verified,
+  });
+  const vatIncludedPesos = Number((taxBreakdown.vatCentavos / 100).toFixed(2));
+  // Multi-item checkout formula: (Food Subtotal + Delivery Fee + Platform Fee - Discount = Total)
+  const total = Number(
+    Math.max(0, foodSubtotal + deliveryFee + platformFeePesos - discount).toFixed(2)
+  );
 
   // Auto-remove voucher if basket subtotal drops below required min_spend
   useEffect(() => {
@@ -992,14 +1025,6 @@ export function CheckoutSheet({
                         );
                         return;
                       }
-                      if (outsideDeliveryRadius) {
-                        showError(
-                          "Outside Delivery Zone",
-                          deliveryServiceability?.notice ||
-                            "This address is outside this store's delivery radius. Choose Self-Pickup."
-                        );
-                        return;
-                      }
                       if (noRidersOnline) {
                         showError(
                           "No Riders Online",
@@ -1047,8 +1072,6 @@ export function CheckoutSheet({
                           ? "COD paused"
                           : !storeDeliveryEnabled
                           ? "Pickup only"
-                          : outsideDeliveryRadius
-                          ? "Outside radius"
                           : noRidersOnline
                           ? "No riders online"
                           : `Rider (₱${deliveryFeeBreakdown.totalFee})`}
@@ -1144,19 +1167,12 @@ export function CheckoutSheet({
                   </Pressable>
                 </View>
 
-                {/* Live Rider Availability / Radius / Distance Fee Info Banner */}
+                {/* Live Rider Availability / Distance Fee Info Banner */}
                 {isStoreClosed ? null : noRidersOnline ? (
                   <View className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 mb-2.5 flex-row items-center gap-2">
                     <Ionicons name="alert-circle-outline" size={14} color="#B45309" />
                     <Text className="text-[11px] font-semibold text-amber-900 flex-1">
                       No riders online — Pickup & Dine-In available.
-                    </Text>
-                  </View>
-                ) : outsideDeliveryRadius ? (
-                  <View className="bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 mb-3 flex-row items-center gap-2">
-                    <Ionicons name="location-outline" size={15} color="#BE123C" />
-                    <Text className="text-[11px] font-semibold text-rose-900 flex-1">
-                      {deliveryServiceability?.notice}
                     </Text>
                   </View>
                 ) : fulfillment === "delivery" && storeDeliveryEnabled ? (
@@ -1176,153 +1192,6 @@ export function CheckoutSheet({
                     </Text>
                   </View>
                 ) : null}
-
-                {/* Promo Code Input & Instant Validation (Delivery Only + Store Opt-In) */}
-                {fulfillment !== "delivery" ? null : !storeVouchersEnabled ? (
-                  <View className="mb-4 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 flex-row items-center gap-2">
-                    <Ionicons name="pricetag-outline" size={14} color="#9CA3AF" />
-                    <Text className="text-[11px] font-medium text-gray-500 flex-1">
-                      This store does not participate in promo vouchers.
-                    </Text>
-                  </View>
-                ) : (
-                <View className="mb-4">
-                  <View className="flex-row items-center justify-between mb-2">
-                    <View className="flex-row items-center gap-1">
-                      <Ionicons name="pricetag" size={12} color="#EA5410" />
-                      <Text className="text-[11px] font-bold text-gray-700">Promo Code / Voucher</Text>
-                    </View>
-                    {appliedVoucher && (
-                      <Text className="text-[9px] font-black text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-full border border-emerald-200">
-                        APPLIED
-                      </Text>
-                    )}
-                  </View>
-
-                  {/* One-Tap Suggestion Chips */}
-                  {!appliedVoucher && (
-                    <View className="flex-row flex-wrap gap-2 mb-2.5">
-                      <Pressable
-                        onPress={() => handleApplyPromoCode("MATIFIRST")}
-                        className="bg-red-50/40 border border-red-400 px-2.5 py-1 rounded-md flex-row items-center gap-1 active:bg-red-50"
-                      >
-                        <Text className="text-[10px] font-black text-[#EA5410]">🏷️ MATIFIRST</Text>
-                        <Text className="text-[9px] font-bold text-gray-600">(Free Delivery)</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => handleApplyPromoCode("MATI50")}
-                        className="bg-red-50/40 border border-red-400 px-2.5 py-1 rounded-md flex-row items-center gap-1 active:bg-red-50"
-                      >
-                        <Text className="text-[10px] font-black text-gray-800">🏷️ MATI50</Text>
-                        <Text className="text-[9px] font-bold text-gray-600">(₱50 Off)</Text>
-                      </Pressable>
-                    </View>
-                  )}
-
-                  {/* Input and Action Button */}
-                  <View className="flex-row items-center gap-2">
-                    <TextInput
-                      placeholder="Enter promo code (e.g. MATIFIRST)"
-                      value={promoCodeInput}
-                      onChangeText={(text) => {
-                        setPromoCodeInput(text.toUpperCase());
-                        if (voucherError) setVoucherError(null);
-                      }}
-                      autoCapitalize="characters"
-                      editable={!appliedVoucher && !isValidatingVoucher}
-                      className={`flex-1 bg-gray-50 border rounded-xl px-3 py-2 text-xs font-black tracking-wider ${
-                        appliedVoucher
-                          ? "border-emerald-300 bg-emerald-50/50 text-emerald-900"
-                          : voucherError
-                          ? "border-red-300 text-gray-900"
-                          : "border-gray-200 text-gray-900"
-                      }`}
-                      placeholderTextColor="#9CA3AF"
-                    />
-
-                    {appliedVoucher ? (
-                      <Pressable
-                        onPress={handleRemovePromoCode}
-                        className="px-3 py-2 bg-red-50 border border-red-200 rounded-xl flex-row items-center gap-1 active:bg-red-100"
-                      >
-                        <Ionicons name="close-circle" size={14} color="#DC2626" />
-                        <Text className="text-xs font-bold text-red-600">Remove</Text>
-                      </Pressable>
-                    ) : (
-                      <Pressable
-                        onPress={() => handleApplyPromoCode()}
-                        disabled={isValidatingVoucher || !promoCodeInput.trim()}
-                        className={`px-3 py-2 rounded-xl flex-row items-center justify-center min-w-[60px] ${
-                          !promoCodeInput.trim() || isValidatingVoucher
-                            ? "bg-gray-200"
-                            : "bg-[#EA5410] active:opacity-90"
-                        }`}
-                      >
-                        {isValidatingVoucher ? (
-                          <ActivityIndicator size="small" color="#EA5410" />
-                        ) : (
-                          <Text
-                            className={`text-xs font-black ${
-                              !promoCodeInput.trim() ? "text-gray-400" : "text-white"
-                            }`}
-                          >
-                            Apply
-                          </Text>
-                        )}
-                      </Pressable>
-                    )}
-                  </View>
-
-                  {/* Instant Feedback Notice */}
-                  {voucherSuccess && (
-                    <View className="flex-row items-center gap-1 mt-1.5 bg-emerald-50 border border-emerald-200 p-2 rounded-lg">
-                      <Ionicons name="checkmark-circle" size={13} color="#059669" />
-                      <Text className="text-[11px] font-bold text-emerald-800 flex-1">{voucherSuccess}</Text>
-                    </View>
-                  )}
-                  {voucherError && (
-                    <View className="flex-row items-center gap-1 mt-1.5 bg-red-50 border border-red-200 p-2 rounded-lg">
-                      <Ionicons name="alert-circle" size={13} color="#DC2626" />
-                      <Text className="text-[11px] font-bold text-red-700 flex-1">{voucherError}</Text>
-                    </View>
-                  )}
-                </View>
-                )}
-
-                {/* Checkout Summary */}
-                <View className="bg-gray-50 border border-gray-200 p-3.5 rounded-xl mb-4">
-                  <View className="flex-row justify-between mb-1.5">
-                    <Text className="text-xs text-gray-600 font-medium">
-                      Subtotal ({effectiveTotalCount} {effectiveTotalCount > 1 ? "items" : "item"})
-                    </Text>
-                    <Text className="text-xs font-bold text-gray-900">₱{foodSubtotal}.00</Text>
-                  </View>
-                  {fulfillment === "delivery" ? (
-                    <View className="flex-row justify-between mb-1.5">
-                      <Text className="text-xs text-gray-600 font-medium">Delivery Fee</Text>
-                      <Text className="text-xs font-bold text-gray-900">
-                        {deliveryFee === 0 ? "FREE" : `₱${deliveryFee}.00`}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {discount > 0 && (
-                    <View className="flex-row justify-between mb-1.5 bg-emerald-50/80 px-2 py-1 rounded-lg border border-emerald-200 items-center">
-                      <View className="flex-row items-center gap-1">
-                        <Ionicons name="gift-outline" size={12} color="#059669" />
-                        <Text className="text-[11px] font-black text-emerald-800">
-                          Discount ({appliedVoucher?.code})
-                        </Text>
-                      </View>
-                      <Text className="text-xs font-black text-emerald-700">-₱{discount}.00</Text>
-                    </View>
-                  )}
-                  <View className="flex-row justify-between pt-2.5 border-t border-gray-200 items-center">
-                    <Text className="text-xs font-black text-gray-900 uppercase tracking-wider">
-                      Total
-                    </Text>
-                    <Text className="text-base font-black text-[#EA5410]">₱{total}.00</Text>
-                  </View>
-                </View>
 
                 {storeClosedNotice && (
                   <View className="bg-red-50 border border-red-200 px-3 py-2.5 rounded-xl mb-3.5 flex-row items-center gap-2">
@@ -1365,9 +1234,26 @@ export function CheckoutSheet({
                     {/* Pillar 2: 1-Tap Saved Mati Delivery Addresses Chips */}
                     {savedAddresses.length > 0 && (
                       <View className="mb-3">
-                        <View className="flex-row items-center gap-1 mb-1.5">
-                          <Ionicons name="location" size={13} color="#EA5410" />
-                          <Text className="text-xs font-bold text-gray-700">1-Tap Saved Mati Address</Text>
+                        <View className="flex-row items-center justify-between gap-2 mb-1.5">
+                          <View className="flex-row items-center gap-1">
+                            <Ionicons name="location" size={13} color="#EA5410" />
+                            <Text className="text-xs font-bold text-gray-700">1-Tap Saved Mati Address</Text>
+                          </View>
+                          <Pressable
+                            onPress={() => {
+                              handleDismiss();
+                              router.push({
+                                pathname: "/(mobile)/(tabs)/profile",
+                                params: { openNewAddress: "1", ts: String(Date.now()) },
+                              });
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 flex-row items-center gap-1 active:opacity-80 cursor-pointer"
+                          >
+                            <Ionicons name="add" size={13} color="#EA5410" />
+                            <Text className="text-[11px] font-bold text-[#EA5410]">
+                              Add New Delivery Address
+                            </Text>
+                          </Pressable>
                         </View>
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-row">
                           <View className="flex-row items-center gap-1.5">
@@ -1411,26 +1297,61 @@ export function CheckoutSheet({
                       </View>
                     )}
 
-                    {/* Delivery Barangay Autofill Input */}
-                    <BarangayAutofillInput
-                      value={selectedBarangay}
-                      onSelectBarangay={setSelectedBarangay}
-                      label="Delivery Barangay *"
-                      placeholder="Type to search official Mati barangay..."
-                      containerClassName="mb-2.5"
-                    />
+                    {savedAddresses.length > 0 ? (
+                      <>
+                        {/* Read-only text display for saved delivery address */}
+                        <Text className="text-xs font-bold text-gray-700 mb-1">
+                          Delivery Barangay
+                        </Text>
+                        <View className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 mb-2.5 flex-row items-center gap-2">
+                          <Ionicons name="location-outline" size={15} color="#6B7280" />
+                          <Text className="text-xs font-semibold text-gray-900 flex-1">
+                            {selectedBarangay || "Select a saved address above"}
+                          </Text>
+                        </View>
 
-                    {/* Delivery Landmark / Street */}
-                    <Text className="text-xs font-bold text-gray-700 mb-1">
-                      Street / Landmark Description *
-                    </Text>
-                    <TextInput
-                      placeholder="e.g. Near Baywalk Pavilion, blue gate, Purok 3"
-                      value={address}
-                      onChangeText={setAddress}
-                      className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-900 mb-2.5 font-medium"
-                      placeholderTextColor="#9CA3AF"
-                    />
+                        <Text className="text-xs font-bold text-gray-700 mb-1">
+                          Street / Landmark Description
+                        </Text>
+                        <View className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 mb-2.5">
+                          <Text className="text-xs font-medium text-gray-900">
+                            {address || "No street or landmark set"}
+                          </Text>
+                        </View>
+                      </>
+                    ) : (
+                      <>
+                        {/* Delivery Barangay Autofill Input */}
+                        <BarangayAutofillInput
+                          value={selectedBarangay}
+                          onSelectBarangay={setSelectedBarangay}
+                          label="Delivery Barangay *"
+                          placeholder="Type to search official Mati barangay..."
+                          containerClassName="mb-2.5"
+                        />
+
+                        {/* Delivery Landmark / Street */}
+                        <Text className="text-xs font-bold text-gray-700 mb-1">
+                          Street / Landmark Description *
+                        </Text>
+                        <TextInput
+                          placeholder="e.g. Near Baywalk Pavilion, blue gate, Purok 3"
+                          value={address}
+                          onChangeText={setAddress}
+                          className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs mb-2.5 font-medium text-gray-900"
+                          placeholderTextColor="#9CA3AF"
+                        />
+                      </>
+                    )}
+
+                    {outsideDeliveryRadius ? (
+                      <View className="bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 mb-2.5 flex-row items-center gap-2">
+                        <Ionicons name="location-outline" size={15} color="#BE123C" />
+                        <Text className="text-[11px] font-semibold text-rose-900 flex-1">
+                          {deliveryServiceability?.notice}
+                        </Text>
+                      </View>
+                    ) : null}
 
                   </>
                 ) : (
@@ -1473,6 +1394,180 @@ export function CheckoutSheet({
                   className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-900 mb-3 font-medium"
                   placeholderTextColor="#9CA3AF"
                 />
+
+                {/* Promo Code Input & Instant Validation (Delivery Only + Store Opt-In) */}
+                {fulfillment !== "delivery" ? null : !storeVouchersEnabled ? (
+                  <View className="mb-3 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 flex-row items-center gap-2">
+                    <Ionicons name="pricetag-outline" size={14} color="#9CA3AF" />
+                    <Text className="text-[11px] font-medium text-gray-500 flex-1">
+                      This store does not participate in promo vouchers.
+                    </Text>
+                  </View>
+                ) : (
+                  <View className="mb-3">
+                    <View className="flex-row items-center justify-between mb-2">
+                      <View className="flex-row items-center gap-1">
+                        <Ionicons name="pricetag" size={12} color="#EA5410" />
+                        <Text className="text-[11px] font-bold text-gray-700">Promo Code</Text>
+                      </View>
+                      {appliedVoucher && (
+                        <Text className="text-[9px] font-black text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-full border border-emerald-200">
+                          APPLIED
+                        </Text>
+                      )}
+                    </View>
+
+                    {/* One-Tap Suggestion Chips */}
+                    {!appliedVoucher && (
+                      <View className="flex-row flex-wrap gap-2 mb-2.5">
+                        <Pressable
+                          onPress={() => handleApplyPromoCode("MATIFIRST")}
+                          className="bg-red-50/40 border border-red-400 px-2.5 py-1 rounded-md flex-row items-center gap-1 active:bg-red-50"
+                        >
+                          <Text className="text-[10px] font-black text-[#EA5410]">🏷️ MATIFIRST</Text>
+                          <Text className="text-[9px] font-bold text-gray-600">(Free Delivery)</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => handleApplyPromoCode("MATI50")}
+                          className="bg-red-50/40 border border-red-400 px-2.5 py-1 rounded-md flex-row items-center gap-1 active:bg-red-50"
+                        >
+                          <Text className="text-[10px] font-black text-gray-800">🏷️ MATI50</Text>
+                          <Text className="text-[9px] font-bold text-gray-600">(₱50 Off)</Text>
+                        </Pressable>
+                      </View>
+                    )}
+
+                    {/* Input and Action Button */}
+                    <View className="flex-row items-center gap-2">
+                      <TextInput
+                        placeholder="Enter promo code (e.g. MATIFIRST)"
+                        value={promoCodeInput}
+                        onChangeText={(text) => {
+                          setPromoCodeInput(text.toUpperCase());
+                          if (voucherError) setVoucherError(null);
+                        }}
+                        autoCapitalize="characters"
+                        editable={!appliedVoucher && !isValidatingVoucher}
+                        className={`flex-1 bg-gray-50 border rounded-xl px-3 py-2 text-xs font-black tracking-wider ${
+                          appliedVoucher
+                            ? "border-emerald-300 bg-emerald-50/50 text-emerald-900"
+                            : voucherError
+                            ? "border-red-300 text-gray-900"
+                            : "border-gray-200 text-gray-900"
+                        }`}
+                        placeholderTextColor="#9CA3AF"
+                      />
+
+                      {appliedVoucher ? (
+                        <Pressable
+                          onPress={handleRemovePromoCode}
+                          className="px-3 py-2 bg-red-50 border border-red-200 rounded-xl flex-row items-center gap-1 active:bg-red-100"
+                        >
+                          <Ionicons name="close-circle" size={14} color="#DC2626" />
+                          <Text className="text-xs font-bold text-red-600">Remove</Text>
+                        </Pressable>
+                      ) : (
+                        <Pressable
+                          onPress={() => handleApplyPromoCode()}
+                          disabled={isValidatingVoucher || !promoCodeInput.trim()}
+                          className={`px-3 py-2 rounded-xl flex-row items-center justify-center min-w-[60px] ${
+                            !promoCodeInput.trim() || isValidatingVoucher
+                              ? "bg-gray-200"
+                              : "bg-[#EA5410] active:opacity-90"
+                          }`}
+                        >
+                          {isValidatingVoucher ? (
+                            <ActivityIndicator size="small" color="#EA5410" />
+                          ) : (
+                            <Text
+                              className={`text-xs font-black ${
+                                !promoCodeInput.trim() ? "text-gray-400" : "text-white"
+                              }`}
+                            >
+                              Apply
+                            </Text>
+                          )}
+                        </Pressable>
+                      )}
+                    </View>
+
+                    {/* Instant Feedback Notice */}
+                    {voucherSuccess && (
+                      <View className="flex-row items-center gap-1 mt-1.5 bg-emerald-50 border border-emerald-200 p-2 rounded-lg">
+                        <Ionicons name="checkmark-circle" size={13} color="#059669" />
+                        <Text className="text-[11px] font-bold text-emerald-800 flex-1">{voucherSuccess}</Text>
+                      </View>
+                    )}
+                    {voucherError && (
+                      <View className="flex-row items-center gap-1 mt-1.5 bg-red-50 border border-red-200 p-2 rounded-lg">
+                        <Ionicons name="alert-circle" size={13} color="#DC2626" />
+                        <Text className="text-[11px] font-bold text-red-700 flex-1">{voucherError}</Text>
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {/* Checkout Summary */}
+                <View className="bg-gray-50 border border-gray-200 p-3.5 rounded-xl mb-3">
+                  <View className="flex-row justify-between mb-1.5">
+                    <Text className="text-xs text-gray-600 font-medium">
+                      Subtotal ({effectiveTotalCount} {effectiveTotalCount > 1 ? "items" : "item"})
+                    </Text>
+                    <Text className="text-xs font-bold text-gray-900 tabular-nums">₱{foodSubtotal.toFixed(2)}</Text>
+                  </View>
+                  <View className="flex-row justify-between mb-1.5">
+                    <Text className="text-xs text-gray-600 font-medium">
+                      {taxBreakdown.effectiveClassification === "vat_registered"
+                        ? "Tax (12% VAT Included)"
+                        : "Tax (Non-VAT Store)"}
+                    </Text>
+                    <Text className="text-xs font-bold text-gray-900 tabular-nums">
+                      {taxBreakdown.effectiveClassification === "vat_registered"
+                        ? `₱${vatIncludedPesos.toFixed(2)}`
+                        : "₱0.00"}
+                    </Text>
+                  </View>
+                  <View className="flex-row justify-between mb-1.5">
+                    <Text className="text-xs text-gray-600 font-medium">
+                      Service Fee
+                    </Text>
+                    <Text className="text-xs font-bold text-gray-900 tabular-nums">
+                      ₱{platformFeePesos.toFixed(2)}
+                    </Text>
+                  </View>
+                  {fulfillment === "delivery" ? (
+                    <View className="mb-1.5">
+                      <View className="flex-row justify-between">
+                        <Text className="text-xs text-gray-600 font-medium">Delivery Fee</Text>
+                        <Text className="text-xs font-bold text-gray-900 tabular-nums">
+                          {deliveryFee === 0 ? "FREE" : `₱${deliveryFee.toFixed(2)}`}
+                        </Text>
+                      </View>
+                      {largeOrderHandlingPesos > 0 ? (
+                        <Text className="text-[10px] text-gray-500 mt-0.5">
+                          Includes ₱{largeOrderHandlingPesos.toFixed(2)} large-order rider handling (100% to rider)
+                        </Text>
+                      ) : null}
+                    </View>
+                  ) : null}
+                  {discount > 0 && (
+                    <View className="flex-row justify-between mb-1.5 bg-emerald-50/80 px-2 py-1 rounded-lg border border-emerald-200 items-center">
+                      <View className="flex-row items-center gap-1">
+                        <Ionicons name="gift-outline" size={12} color="#059669" />
+                        <Text className="text-[11px] font-black text-emerald-800">
+                          Discount ({appliedVoucher?.code})
+                        </Text>
+                      </View>
+                      <Text className="text-xs font-black text-emerald-700">-₱{discount}.00</Text>
+                    </View>
+                  )}
+                  <View className="flex-row justify-between pt-2.5 border-t border-gray-200 items-center">
+                    <Text className="text-xs font-black text-gray-900 uppercase tracking-wider">
+                      Total
+                    </Text>
+                    <Text className="text-base font-black text-[#EA5410]">₱{total.toFixed(2)}</Text>
+                  </View>
+                </View>
 
                 {/* Payment Reminder Box or Suspended Notice */}
                 {!codEligibility.eligible ? (
@@ -1547,11 +1642,15 @@ export function CheckoutSheet({
 
                 <Pressable
                   onPress={() => void handleSubmit(handleDismiss)}
-                  disabled={isSubmitting || (!codEligibility.eligible && fulfillment === "delivery")}
+                  disabled={
+                    isSubmitting ||
+                    (fulfillment === "delivery" && (!codEligibility.eligible || outsideDeliveryRadius))
+                  }
                   accessibilityRole="button"
                   accessibilityLabel="Place order"
                   className={`flex-[2] py-3 rounded-xl flex-row items-center justify-center gap-1.5 shadow-xs ${
-                    isSubmitting || (!codEligibility.eligible && fulfillment === "delivery")
+                    isSubmitting ||
+                    (fulfillment === "delivery" && (!codEligibility.eligible || outsideDeliveryRadius))
                       ? "bg-gray-300 opacity-60"
                       : "bg-[#EA5410] active:opacity-95"
                   }`}

@@ -30,6 +30,7 @@ interface PostDeliveryRatingModalProps {
   riderName?: string;
   orderItems?: Array<{ menuItemId?: string | null; name: string; quantity?: number }>;
   onReviewSubmitted?: (review: OrderReview) => void;
+  suppressSuccessPrompt?: boolean;
 }
 
 export function PostDeliveryRatingModal({
@@ -43,6 +44,7 @@ export function PostDeliveryRatingModal({
   riderName,
   orderItems,
   onReviewSubmitted,
+  suppressSuccessPrompt = false,
 }: PostDeliveryRatingModalProps) {
   const { showError, showSuccess } = usePrompt();
   const [foodRating, setFoodRating] = useState<number>(5);
@@ -114,14 +116,16 @@ export function PostDeliveryRatingModal({
         onReviewSubmitted(review);
       }
       onClose();
-      setTimeout(() => {
-        showSuccess(
-          "Review Submitted",
-          postToCommunity
-            ? "Your review has been saved and shared to the Mati Foodie Community Feed."
-            : "Your review has been submitted successfully."
-        );
-      }, 180);
+      if (!suppressSuccessPrompt) {
+        setTimeout(() => {
+          showSuccess(
+            "Review Submitted",
+            postToCommunity
+              ? "Your review has been saved and shared to the Mati Foodie Community Feed."
+              : "Your review has been submitted successfully."
+          );
+        }, 180);
+      }
     } catch (err: unknown) {
       console.error("[PostDeliveryRatingModal] Submission failed:", err);
       const message =

@@ -292,6 +292,21 @@ export function DeliveryTrackerModal({
   const isCancelled = order?.status === "cancelled";
   const isDelivered = order?.status === "delivered";
   const isTerminalStatus = Boolean(isCancelled || isDelivered);
+  const trackerScrollRef = useRef<ScrollView | null>(null);
+
+  useEffect(() => {
+    if (!visible || !isDelivered) return;
+    const rafId = requestAnimationFrame(() => {
+      trackerScrollRef.current?.scrollTo({ y: 0, animated: true });
+    });
+    const timer = setTimeout(() => {
+      trackerScrollRef.current?.scrollTo({ y: 0, animated: true });
+    }, 120);
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(timer);
+    };
+  }, [visible, isDelivered, order?.id]);
 
   // Once an order is delivered, keep every plotted participant frozen at the
   // last captured position. Live GPS updates must not alter completed snapshots.
@@ -778,6 +793,7 @@ export function DeliveryTrackerModal({
         </View>
 
         <ScrollView
+          ref={trackerScrollRef}
           className="flex-1"
           contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 14 }}
           showsVerticalScrollIndicator={false}
@@ -964,7 +980,7 @@ export function DeliveryTrackerModal({
               </View>
             </View>
 
-            {role === "rider" && riderActions ? (
+            {(role === "rider" || forceStoreToCustomer) && riderActions ? (
               <View className="bg-white rounded-2xl border border-gray-200 p-4 gap-3">
                 <Text className="text-xs font-black text-gray-900 uppercase tracking-wider">
                   Driver Actions
@@ -1241,7 +1257,34 @@ export function DeliveryTrackerModal({
                     </Text>
                   </View>
                   <View className="flex-row justify-between">
-                    <Text className="text-xs font-semibold text-gray-500">Delivery Fee</Text>
+                    <Text className="text-xs font-semibold text-gray-500">
+                      {order.taxClassification === "vat_registered"
+                        ? "Tax (12% VAT Included)"
+                        : "Tax (Non-VAT Store)"}
+                    </Text>
+                    <Text className="text-xs font-semibold text-gray-700 tabular-nums">
+                      {order.taxClassification === "vat_registered"
+                        ? `₱${(order.vatAmount ?? 0).toFixed(2)}`
+                        : "₱0.00"}
+                    </Text>
+                  </View>
+                  {(order.platformFee ?? 0) > 0 ? (
+                    <View className="flex-row justify-between">
+                      <Text className="text-xs font-semibold text-gray-500">
+                        Service Fee
+                      </Text>
+                      <Text className="text-xs font-semibold text-gray-700 tabular-nums">
+                        ₱{(order.platformFee ?? 0).toFixed(2)}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View className="flex-row justify-between">
+                    <Text className="text-xs font-semibold text-gray-500">
+                      Delivery Fee
+                      {(order.largeOrderFee ?? 0) > 0
+                        ? ` (incl. ₱${(order.largeOrderFee ?? 0).toFixed(2)} large-order)`
+                        : ""}
+                    </Text>
                     <Text className="text-xs font-semibold text-gray-700 tabular-nums">
                       ₱{order.deliveryFee.toFixed(2)}
                     </Text>

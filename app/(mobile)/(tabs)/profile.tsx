@@ -18,9 +18,10 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FontAwesome6, Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useScrollToTopOnFocus } from "../../../hooks/useScrollToTopOnFocus";
 import { useAuth } from "../../../context/AuthContext";
+import { useCart } from "../../../context/CartContext";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
 import { AccountForm } from "../../../components/auth/AccountForm";
@@ -42,6 +43,7 @@ import {
 } from "../../../lib/customer-profile";
 import { uploadCustomerProfilePhoto } from "../../../services/storage";
 import { NotificationsSheet } from "../../../components/notifications/NotificationsSheet";
+import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
 import {
   AppNotification,
   fetchNotifications,
@@ -143,9 +145,11 @@ const REGISTERED_MEMBER_PERKS: RegisteredPerk[] = [
 
 export default function MobileCustomerProfileScreen() {
   const { isLoggedIn, user, recovering, logoutToGuest } = useAuth();
+  const { setIsCartOpen } = useCart();
   const { updateProfile, identity } = useSession();
   const { showError, showSuccess, showPrompt } = usePrompt();
   const router = useRouter();
+  const { openNewAddress, ts } = useLocalSearchParams<{ openNewAddress?: string; ts?: string }>();
 
   const [personalizationEnabled, setPersonalizationEnabled] = useState(
     identity?.profile?.personalization_consent ?? true
@@ -558,6 +562,12 @@ export default function MobileCustomerProfileScreen() {
     setShowFullscreenMap(false);
     setShowAddCustomAddress(true);
   };
+
+  useEffect(() => {
+    if (isLoggedIn && openNewAddress === "1") {
+      handleOpenAddAddress();
+    }
+  }, [isLoggedIn, openNewAddress, ts]);
 
   const handleOpenEditAddress = (addr: SavedAddress) => {
     setEditingAddressId(addr.id);
@@ -2017,6 +2027,8 @@ export default function MobileCustomerProfileScreen() {
         closeButtonLabel="Close"
         onClose={() => setShowTermsModal(false)}
       />
+
+      <FloatingCartBar onPress={() => setIsCartOpen(true)} />
     </SafeAreaView>
   );
 }
