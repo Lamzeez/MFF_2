@@ -176,3 +176,22 @@ test("calculateCodSettlement filters out non-delivered and non-COD orders", () =
   assert.equal(settlement.totalRiderFeesEarned, 35);
   assert.equal(settlement.totalFoodSubtotalToRemit, 180);
 });
+
+test("calculateCodSettlement includes InstaPay QR on Delivery orders in 3-way split", () => {
+  const deliveredQr = createMockLiveOrder({
+    id: "ord-del-qr",
+    status: "delivered",
+    paymentMethod: "instapay_qr",
+    subtotal: 200,
+    deliveryFee: 35,
+    platformFee: 6,
+    total: 241,
+  });
+
+  const settlement = calculateCodSettlement([deliveredQr]);
+  assert.equal(settlement.totalDeliveredOrders, 1);
+  assert.equal(settlement.totalCashCollected, 241);
+  assert.equal(settlement.totalRiderFeesEarned, 35);
+  assert.equal(settlement.totalFoodSubtotalToRemit, 200);
+  assert.equal(settlement.totalPlatformFeesDue, 6);
+});

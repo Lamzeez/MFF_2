@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   View,
   Text,
@@ -31,6 +31,7 @@ import {
   type CodEligibilityStatus,
 } from "../../services/orders";
 import { formatCodPauseDate } from "../../lib/cod-policy";
+import { hasActiveStoreQrCheckIn } from "../../services/visits";
 import { fetchOnlineRidersSummary, type OnlineRidersSummary } from "../../services/rider-availability";
 import { getSavedAddresses, persistAddresses, SavedAddress } from "../../lib/saved-addresses";
 import { fetchUserAddresses } from "../../services/addresses";
@@ -113,12 +114,57 @@ export function CheckoutSheet({
   const [step, setStep] = useState<1 | 2>(1);
   const [singleDishQty, setSingleDishQty] = useState(1);
   const [fulfillment, setFulfillment] = useState<"delivery" | "pickup" | "dine_in">("delivery");
+  const [hasActiveQrCheckIn, setHasActiveQrCheckIn] = useState(false);
+  const [checkingQrCheckIn, setCheckingQrCheckIn] = useState(false);
+  const userPickedFulfillmentRef = useRef(false);
 
   useEffect(() => {
-    if (!visible || !defaultFulfillment) return;
-    if (defaultFulfillment === "dine_in" && !personalizationEnabled) return;
+    const targetStoreId = cartStoreId || dish?.storeId;
+    if (!visible) {
+      userPickedFulfillmentRef.current = false;
+      setHasActiveQrCheckIn(false);
+      setCheckingQrCheckIn(false);
+      return;
+    }
+    if (!targetStoreId) {
+      setHasActiveQrCheckIn(false);
+      setCheckingQrCheckIn(false);
+      return;
+    }
+    let cancelled = false;
+    setCheckingQrCheckIn(true);
+    hasActiveStoreQrCheckIn(targetStoreId)
+      .then((checkedIn) => {
+        if (!cancelled) {
+          setHasActiveQrCheckIn(checkedIn);
+          if (checkedIn && personalizationEnabled && !userPickedFulfillmentRef.current) {
+            setFulfillment("dine_in");
+          } else if (!checkedIn) {
+            setFulfillment((prev) => (prev === "dine_in" ? "delivery" : prev));
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setHasActiveQrCheckIn(false);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingQrCheckIn(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, cartStoreId, dish?.storeId, personalizationEnabled]);
+
+  useEffect(() => {
+    if (!visible || userPickedFulfillmentRef.current) return;
+    if (hasActiveQrCheckIn && personalizationEnabled) {
+      setFulfillment("dine_in");
+      return;
+    }
+    if (!defaultFulfillment) return;
+    if (defaultFulfillment === "dine_in" && (!personalizationEnabled || !hasActiveQrCheckIn)) return;
     setFulfillment(defaultFulfillment);
-  }, [visible, defaultFulfillment, personalizationEnabled]);
+  }, [visible, defaultFulfillment, personalizationEnabled, hasActiveQrCheckIn]);
   const [selectedBarangay, setSelectedBarangay] = useState("Central (City Proper/Poblacion)");
   const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
@@ -296,7 +342,7 @@ export function CheckoutSheet({
         const deliveryAllowed = data.delivery_enabled !== false;
         setStoreDeliveryEnabled(deliveryAllowed);
         if (!deliveryAllowed || (riderSummary.verified && riderSummary.onlineCount === 0)) {
-          setFulfillment("pickup");
+          setFulfillment((prev) => (prev === "delivery" ? "pickup" : prev));
         }
         const subSummary = resolveStoreSubscriptionSummary({
           subscriptionTier: data.subscription_tier,
@@ -360,7 +406,7 @@ export function CheckoutSheet({
       checkCustomerCodEligibility(identity.id).then((res) => {
         setCodEligibility(res);
         if (!res.eligible) {
-          setFulfillment("pickup");
+          setFulfillment((prev) => (prev === "delivery" ? "pickup" : prev));
         }
       });
       // Prepopulate saved default address & barangay from customer profile if available
@@ -704,6 +750,13 @@ export function CheckoutSheet({
       );
       return;
     }
+    if (fulfillment === "dine_in" && !hasActiveQrCheckIn) {
+      showError(
+        "Scan Store QR Required",
+        "Scan the store's Check-In QR code at the restaurant to unlock Dine-In ordering."
+      );
+      return;
+    }
     if (fulfillment === "delivery" && !hasSavedDeliveryAddress) {
       onClose();
       router.push("/(mobile)/(tabs)/profile");
@@ -726,6 +779,13 @@ export function CheckoutSheet({
       showError(
         "Personalization Required",
         "Dine-In ordering is part of Personalization so your dish ratings can improve your recommendations. Enable Personalization in your Profile, then choose Dine-In again."
+      );
+      return;
+    }
+    if (fulfillment === "dine_in" && !hasActiveQrCheckIn) {
+      showError(
+        "Scan Store QR Required",
+        "Scan the store's Check-In QR code at the restaurant to unlock Dine-In ordering."
       );
       return;
     }
@@ -1032,6 +1092,7 @@ export function CheckoutSheet({
                         );
                         return;
                       }
+                      userPickedFulfillmentRef.current = true;
                       setFulfillment("delivery");
                     }}
                     className={`flex-1 p-2 rounded-xl border flex-row items-center gap-2 ${
@@ -1082,7 +1143,10 @@ export function CheckoutSheet({
                   <Pressable
                     disabled={isStoreClosed}
                     onPress={() => {
-                      if (!isStoreClosed) setFulfillment("pickup");
+                      if (!isStoreClosed) {
+                        userPickedFulfillmentRef.current = true;
+                        setFulfillment("pickup");
+                      }
                     }}
                     className={`flex-1 px-2 py-2 rounded-xl border flex-row items-center gap-1.5 ${
                       isStoreClosed
@@ -1121,16 +1185,23 @@ export function CheckoutSheet({
                   </Pressable>
 
                   <Pressable
-                    disabled={isStoreClosed || !personalizationEnabled}
+                    disabled={isStoreClosed || !personalizationEnabled || !hasActiveQrCheckIn}
                     onPress={() => {
-                      if (!isStoreClosed && personalizationEnabled) setFulfillment("dine_in");
+                      if (!isStoreClosed && personalizationEnabled && hasActiveQrCheckIn) {
+                        userPickedFulfillmentRef.current = true;
+                        setFulfillment("dine_in");
+                      }
                     }}
                     accessibilityRole="button"
                     accessibilityLabel={
-                      personalizationEnabled ? "Dine-In" : "Dine-In requires Personalization"
+                      !personalizationEnabled
+                        ? "Dine-In requires Personalization"
+                        : !hasActiveQrCheckIn
+                          ? "Dine-In requires scanning store Check-In QR"
+                          : "Dine-In"
                     }
                     className={`flex-1 p-2 rounded-xl border flex-row items-center gap-2 ${
-                      isStoreClosed || !personalizationEnabled
+                      isStoreClosed || !personalizationEnabled || !hasActiveQrCheckIn
                         ? "bg-gray-100 border-gray-200 opacity-50"
                         : fulfillment === "dine_in"
                         ? "bg-orange-50/80 border-[#EA5410]"
@@ -1139,19 +1210,27 @@ export function CheckoutSheet({
                   >
                     <View
                       className={`w-7 h-7 rounded-lg items-center justify-center ${
-                        !isStoreClosed && personalizationEnabled && fulfillment === "dine_in" ? "bg-orange-100" : "bg-gray-100"
+                        !isStoreClosed && personalizationEnabled && hasActiveQrCheckIn && fulfillment === "dine_in"
+                          ? "bg-orange-100"
+                          : "bg-gray-100"
                       }`}
                     >
                       <Ionicons
                         name="restaurant"
                         size={15}
-                        color={!isStoreClosed && personalizationEnabled && fulfillment === "dine_in" ? "#EA5410" : "#6B7280"}
+                        color={
+                          !isStoreClosed && personalizationEnabled && hasActiveQrCheckIn && fulfillment === "dine_in"
+                            ? "#EA5410"
+                            : "#6B7280"
+                        }
                       />
                     </View>
                     <View className="flex-1">
                       <Text
                         className={`text-xs font-black ${
-                          !isStoreClosed && personalizationEnabled && fulfillment === "dine_in" ? "text-gray-900" : "text-gray-700"
+                          !isStoreClosed && personalizationEnabled && hasActiveQrCheckIn && fulfillment === "dine_in"
+                            ? "text-gray-900"
+                            : "text-gray-700"
                         }`}
                       >
                         Dine-In
@@ -1160,8 +1239,12 @@ export function CheckoutSheet({
                         {isStoreClosed
                           ? "Unavailable"
                           : !personalizationEnabled
-                          ? "Enable Personalization"
-                          : "Eat at store"}
+                            ? "Enable Personalization"
+                            : checkingQrCheckIn
+                              ? "Checking check-in..."
+                              : !hasActiveQrCheckIn
+                                ? "Scan store QR first"
+                                : "Eat at store"}
                       </Text>
                     </View>
                   </Pressable>
@@ -1587,7 +1670,7 @@ export function CheckoutSheet({
                       </Text>
                       <Text className="text-[10px] text-amber-800 leading-snug mt-0.5">
                         {fulfillment === "delivery"
-                          ? `Please prepare exact cash of ₱${total}.00 for the rider upon arrival.`
+                          ? `Prepare ₱${total}.00 in cash. You can also ask the rider to pay via InstaPay QR when your order arrives.`
                           : fulfillment === "pickup"
                           ? `Please prepare ₱${total}.00 when picking up your order at the store counter.`
                           : `Please prepare ₱${total}.00 when dining in at the store.`}
@@ -1641,7 +1724,24 @@ export function CheckoutSheet({
                 </Pressable>
 
                 <Pressable
-                  onPress={() => void handleSubmit(handleDismiss)}
+                  onPress={() => {
+                    const orderTypeLabel =
+                      fulfillment === "dine_in"
+                        ? "dine-in"
+                        : fulfillment === "pickup"
+                          ? "pickup"
+                          : "delivery";
+                    showPrompt({
+                      title: "Confirm Your Order?",
+                      message: `Place your ${orderTypeLabel} order with ${effectiveStoreName} for ₱${total}? You can cancel only before the store accepts it.`,
+                      tone: "success",
+                      actionLabel: "Place Order",
+                      cancelLabel: "Go Back",
+                      onAction: () => {
+                        void handleSubmit(handleDismiss);
+                      },
+                    });
+                  }}
                   disabled={
                     isSubmitting ||
                     (fulfillment === "delivery" && (!codEligibility.eligible || outsideDeliveryRadius))

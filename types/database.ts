@@ -645,6 +645,7 @@ export type Database = {
       orders: {
         Row: {
           accepted_at: string | null
+          arrived_at: string | null
           barangay: string
           cancelled_at: string | null
           cod_remitted: boolean
@@ -671,6 +672,8 @@ export type Database = {
           order_number: string
           out_for_delivery_at: string | null
           payment_method: string
+          payment_proof_url: string | null
+          payment_reference_number: string | null
           pod_image_url: string | null
           pod_timestamp: string | null
           preparing_at: string | null
@@ -685,6 +688,11 @@ export type Database = {
           store_longitude_snapshot: number | null
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
+          store_remit_method: string | null
+          store_remit_proof_url: string | null
+          store_remit_reference: string | null
+          store_remit_revision_note: string | null
+          store_remit_submitted_at: string | null
           subtotal_centavos: number
           tax_classification_snapshot: string
           total_centavos: number
@@ -702,6 +710,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           accepted_at?: string | null
+          arrived_at?: string | null
           barangay: string
           cancelled_at?: string | null
           cod_remitted?: boolean
@@ -728,6 +737,8 @@ export type Database = {
           order_number?: string
           out_for_delivery_at?: string | null
           payment_method?: string
+          payment_proof_url?: string | null
+          payment_reference_number?: string | null
           pod_image_url?: string | null
           pod_timestamp?: string | null
           preparing_at?: string | null
@@ -758,6 +769,7 @@ export type Database = {
         }
         Update: {
           accepted_at?: string | null
+          arrived_at?: string | null
           barangay?: string
           cancelled_at?: string | null
           cod_remitted?: boolean
@@ -784,6 +796,8 @@ export type Database = {
           order_number?: string
           out_for_delivery_at?: string | null
           payment_method?: string
+          payment_proof_url?: string | null
+          payment_reference_number?: string | null
           pod_image_url?: string | null
           pod_timestamp?: string | null
           preparing_at?: string | null
@@ -916,6 +930,7 @@ export type Database = {
           default_barangay: string | null
           delivery_address: string | null
           display_name: string
+          driver_instapay_qr_url: string | null
           expo_push_token: string | null
           id: string
           onboarding_completed_tours: NonNullable<Json>
@@ -933,6 +948,7 @@ export type Database = {
           default_barangay?: string | null
           delivery_address?: string | null
           display_name?: string
+          driver_instapay_qr_url?: string | null
           expo_push_token?: string | null
           id: string
           onboarding_completed_tours?: NonNullable<Json>
@@ -949,6 +965,7 @@ export type Database = {
           default_barangay?: string | null
           delivery_address?: string | null
           display_name?: string
+          driver_instapay_qr_url?: string | null
           expo_push_token?: string | null
           id?: string
           onboarding_completed_tours?: NonNullable<Json>
@@ -1643,6 +1660,7 @@ export type Database = {
           revision_note: string | null
           revision_requested_at: string | null
           slug: string
+          store_instapay_qr_url: string | null
           subscribed_at: string | null
           subscription_status: string
           subscription_tier: string
@@ -1684,6 +1702,7 @@ export type Database = {
           revision_note?: string | null
           revision_requested_at?: string | null
           slug: string
+          store_instapay_qr_url?: string | null
           subscribed_at?: string | null
           subscription_status?: string
           subscription_tier?: string
@@ -1724,6 +1743,7 @@ export type Database = {
           revision_note?: string | null
           revision_requested_at?: string | null
           slug?: string
+          store_instapay_qr_url?: string | null
           subscribed_at?: string | null
           subscription_status?: string
           subscription_tier?: string
@@ -2083,6 +2103,7 @@ export type Database = {
         Args: { p_order_id: string }
         Returns: {
           accepted_at: string | null
+          arrived_at: string | null
           barangay: string
           cancelled_at: string | null
           cod_remitted: boolean
@@ -2109,6 +2130,8 @@ export type Database = {
           order_number: string
           out_for_delivery_at: string | null
           payment_method: string
+          payment_proof_url: string | null
+          payment_reference_number: string | null
           pod_image_url: string | null
           pod_timestamp: string | null
           preparing_at: string | null
@@ -2123,6 +2146,11 @@ export type Database = {
           store_longitude_snapshot: number | null
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
+          store_remit_method: string | null
+          store_remit_proof_url: string | null
+          store_remit_reference: string | null
+          store_remit_revision_note: string | null
+          store_remit_submitted_at: string | null
           subtotal_centavos: number
           tax_classification_snapshot: string
           total_centavos: number
@@ -2419,6 +2447,7 @@ export type Database = {
         Args: { p_order_id: string }
         Returns: {
           accepted_at: string | null
+          arrived_at: string | null
           barangay: string
           cancelled_at: string | null
           cod_remitted: boolean
@@ -2445,6 +2474,8 @@ export type Database = {
           order_number: string
           out_for_delivery_at: string | null
           payment_method: string
+          payment_proof_url: string | null
+          payment_reference_number: string | null
           pod_image_url: string | null
           pod_timestamp: string | null
           preparing_at: string | null
@@ -2459,6 +2490,11 @@ export type Database = {
           store_longitude_snapshot: number | null
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
+          store_remit_method: string | null
+          store_remit_proof_url: string | null
+          store_remit_reference: string | null
+          store_remit_revision_note: string | null
+          store_remit_submitted_at: string | null
           subtotal_centavos: number
           tax_classification_snapshot: string
           total_centavos: number
@@ -2484,6 +2520,7 @@ export type Database = {
         Args: { p_order_id: string; p_pin: string }
         Returns: {
           accepted_at: string | null
+          arrived_at: string | null
           barangay: string
           cancelled_at: string | null
           cod_remitted: boolean
@@ -2510,6 +2547,8 @@ export type Database = {
           order_number: string
           out_for_delivery_at: string | null
           payment_method: string
+          payment_proof_url: string | null
+          payment_reference_number: string | null
           pod_image_url: string | null
           pod_timestamp: string | null
           preparing_at: string | null
@@ -2524,6 +2563,11 @@ export type Database = {
           store_longitude_snapshot: number | null
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
+          store_remit_method: string | null
+          store_remit_proof_url: string | null
+          store_remit_reference: string | null
+          store_remit_revision_note: string | null
+          store_remit_submitted_at: string | null
           subtotal_centavos: number
           tax_classification_snapshot: string
           total_centavos: number
@@ -2727,6 +2771,7 @@ export type Database = {
         Args: { p_order_id: string; p_reason?: string }
         Returns: {
           accepted_at: string | null
+          arrived_at: string | null
           barangay: string
           cancelled_at: string | null
           cod_remitted: boolean
@@ -2753,6 +2798,8 @@ export type Database = {
           order_number: string
           out_for_delivery_at: string | null
           payment_method: string
+          payment_proof_url: string | null
+          payment_reference_number: string | null
           pod_image_url: string | null
           pod_timestamp: string | null
           preparing_at: string | null
@@ -2767,6 +2814,11 @@ export type Database = {
           store_longitude_snapshot: number | null
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
+          store_remit_method: string | null
+          store_remit_proof_url: string | null
+          store_remit_reference: string | null
+          store_remit_revision_note: string | null
+          store_remit_submitted_at: string | null
           subtotal_centavos: number
           tax_classification_snapshot: string
           total_centavos: number
@@ -2909,6 +2961,7 @@ export type Database = {
         Args: { p_order_id: string }
         Returns: {
           accepted_at: string | null
+          arrived_at: string | null
           barangay: string
           cancelled_at: string | null
           cod_remitted: boolean
@@ -2935,6 +2988,8 @@ export type Database = {
           order_number: string
           out_for_delivery_at: string | null
           payment_method: string
+          payment_proof_url: string | null
+          payment_reference_number: string | null
           pod_image_url: string | null
           pod_timestamp: string | null
           preparing_at: string | null
@@ -2949,6 +3004,11 @@ export type Database = {
           store_longitude_snapshot: number | null
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
+          store_remit_method: string | null
+          store_remit_proof_url: string | null
+          store_remit_reference: string | null
+          store_remit_revision_note: string | null
+          store_remit_submitted_at: string | null
           subtotal_centavos: number
           tax_classification_snapshot: string
           total_centavos: number
@@ -3000,6 +3060,7 @@ export type Database = {
         Args: { p_order_id: string }
         Returns: {
           accepted_at: string | null
+          arrived_at: string | null
           barangay: string
           cancelled_at: string | null
           cod_remitted: boolean
@@ -3026,6 +3087,8 @@ export type Database = {
           order_number: string
           out_for_delivery_at: string | null
           payment_method: string
+          payment_proof_url: string | null
+          payment_reference_number: string | null
           pod_image_url: string | null
           pod_timestamp: string | null
           preparing_at: string | null
@@ -3040,6 +3103,11 @@ export type Database = {
           store_longitude_snapshot: number | null
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
+          store_remit_method: string | null
+          store_remit_proof_url: string | null
+          store_remit_reference: string | null
+          store_remit_revision_note: string | null
+          store_remit_submitted_at: string | null
           subtotal_centavos: number
           tax_classification_snapshot: string
           total_centavos: number
@@ -3090,6 +3158,7 @@ export type Database = {
         Args: { p_order_id: string }
         Returns: {
           accepted_at: string | null
+          arrived_at: string | null
           barangay: string
           cancelled_at: string | null
           cod_remitted: boolean
@@ -3116,6 +3185,8 @@ export type Database = {
           order_number: string
           out_for_delivery_at: string | null
           payment_method: string
+          payment_proof_url: string | null
+          payment_reference_number: string | null
           pod_image_url: string | null
           pod_timestamp: string | null
           preparing_at: string | null
@@ -3130,6 +3201,11 @@ export type Database = {
           store_longitude_snapshot: number | null
           store_name_snapshot: string | null
           store_phone_snapshot: string | null
+          store_remit_method: string | null
+          store_remit_proof_url: string | null
+          store_remit_reference: string | null
+          store_remit_revision_note: string | null
+          store_remit_submitted_at: string | null
           subtotal_centavos: number
           tax_classification_snapshot: string
           total_centavos: number

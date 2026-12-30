@@ -18,7 +18,7 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { type Href, useRouter } from "expo-router";
 import {
   ENFORCE_STRICT_PLATFORM_GUARDS,
@@ -47,15 +47,15 @@ const colors = {
 };
 
 const quickCategories = [
-  { name: "Meals", filter: "Meals", icon: "restaurant-outline" as const },
-  { name: "Seafood & Grill", filter: "Seafood", icon: "fish-outline" as const },
-  { name: "BBQ & Street Eats", filter: "BBQ & Grill", icon: "flame-outline" as const },
-  { name: "Merienda", filter: "Merienda", icon: "fast-food-outline" as const },
-  { name: "Beverages", filter: "Beverages", icon: "cafe-outline" as const },
-  { name: "Halal", filter: "Halal", icon: "checkmark-circle-outline" as const },
-  { name: "Non-Halal", filter: "Non-Halal", icon: "restaurant-outline" as const },
-  { name: "Salad", filter: "Salad", icon: "leaf-outline" as const },
-  { name: "Meat", filter: "Meat", icon: "nutrition-outline" as const },
+  { name: "Meals", filter: "Meals", icon: "silverware-fork-knife" as const },
+  { name: "Seafood & Grill", filter: "Seafood", icon: "fish" as const },
+  { name: "BBQ & Street Eats", filter: "BBQ & Grill", icon: "grill" as const },
+  { name: "Merienda", filter: "Merienda", icon: "food-croissant" as const },
+  { name: "Beverages", filter: "Beverages", icon: "cup-outline" as const },
+  { name: "Halal", filter: "Halal", icon: "food-halal" as const },
+  { name: "Non-Halal", filter: "Non-Halal", icon: "pig-variant-outline" as const },
+  { name: "Salad", filter: "Salad", icon: "bowl-mix-outline" as const },
+  { name: "Meat", filter: "Meat", icon: "food-steak" as const },
 ] as const;
 
 const highlights = [
@@ -515,7 +515,7 @@ export default function LandingPage() {
                       style={[s.categoryChip, { paddingVertical: 6, paddingHorizontal: 10 }]}
                     >
                       <View style={s.categoryIconBadge}>
-                        <Ionicons name={cat.icon} size={13} color={colors.primary} />
+                        <MaterialCommunityIcons name={cat.icon} size={14} color={colors.primary} />
                       </View>
                       <Text style={[s.categoryChipText, { fontSize: 11.5 }]}>{cat.name}</Text>
                     </TouchableOpacity>
@@ -532,7 +532,7 @@ export default function LandingPage() {
                       style={s.categoryChip}
                     >
                       <View style={s.categoryIconBadge}>
-                        <Ionicons name={cat.icon} size={15} color={colors.primary} />
+                        <MaterialCommunityIcons name={cat.icon} size={16} color={colors.primary} />
                       </View>
                       <Text style={s.categoryChipText}>{cat.name}</Text>
                     </TouchableOpacity>
@@ -686,7 +686,12 @@ export default function LandingPage() {
               </TouchableOpacity>
 
               <View style={s.modalIconWrap}>
-                <Ionicons name="phone-portrait-outline" size={28} color={colors.primary} />
+                <Image
+                  source={require("../../assets/logo.jpg")}
+                  style={{ width: 44, height: 44, borderRadius: 14 }}
+                  resizeMode="cover"
+                  accessibilityLabel="Mati FoodFinder logo"
+                />
               </View>
 
               <Text style={s.modalTitle}>Get Mati FoodFinder on Android</Text>
@@ -711,6 +716,37 @@ export default function LandingPage() {
                 <Text style={s.qrLabel}>Scan QR Code or press Download App</Text>
                 <Text style={s.qrSublabel}>
                   Scan with your Android camera or phone QR scanner, or tap Download App below.
+                </Text>
+              </View>
+
+              <View
+                style={{
+                  width: "100%",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
+                  borderRadius: 12,
+                  backgroundColor: "#F8FAFC",
+                  borderWidth: 1,
+                  borderColor: "#E2E8F0",
+                  marginBottom: 14,
+                }}
+              >
+                <Ionicons name="logo-apple" size={16} color="#475569" />
+                <Text
+                  style={{
+                    flex: 1,
+                    fontSize: 12,
+                    lineHeight: 17,
+                    fontWeight: "600",
+                    color: "#475569",
+                  }}
+                >
+                  {ENFORCE_STRICT_PLATFORM_GUARDS
+                    ? "iOS version coming soon. Only the Android APK is available right now."
+                    : "iOS version coming soon. On iPhone or iPad, tap Browse Directly in Browser below."}
                 </Text>
               </View>
 

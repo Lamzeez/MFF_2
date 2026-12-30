@@ -7,6 +7,10 @@ export const CATEGORIES = [
   "BBQ & Grill",
   "Merienda",
   "Beverages",
+  "Halal",
+  "Non-Halal",
+  "Salad",
+  "Meat",
 ] as const;
 
 export const MATI_RESTAURANTS_DATA: Record<string, RestaurantProfile> = {

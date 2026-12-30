@@ -29,6 +29,7 @@ import {
 import {
   uploadStoreCoverPhoto,
   uploadStoreGalleryPhoto,
+  uploadStoreInstapayQr,
   uploadStoreProfilePhoto,
 } from "../../../services/storage";
 import {
@@ -111,6 +112,7 @@ type StoreProfileSnapshot = {
   noShowFoodPolicy: "dispose_after_photo" | "driver_keeps_small_orders";
   logoUrl: string | null;
   coverImageUrl: string | null;
+  storeInstapayQrUrl: string | null;
   galleryUrls: string[];
 };
 
@@ -172,8 +174,10 @@ export default function StoreProfile() {
   const [phone, setPhone] = useState("");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [coverImageUrl, setCoverImageUrl] = useState<string | null>(null);
+  const [storeInstapayQrUrl, setStoreInstapayQrUrl] = useState<string | null>(null);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [uploadingStoreQr, setUploadingStoreQr] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<StoreProfileFieldErrors & { addressText?: string }>({});
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -236,6 +240,7 @@ export default function StoreProfile() {
           const nextPhone = store.phone ? filterPhoneInput(store.phone) : "";
           const nextLogoUrl = store.logo_url || store.logoUrl || null;
           const nextCoverUrl = store.cover_image_url || store.imageUrl || null;
+          const nextStoreQrUrl = store.store_instapay_qr_url ?? null;
           const nextBarangay =
             store.barangay && STORE_BARANGAY_OPTIONS.includes(store.barangay as any)
               ? store.barangay
@@ -299,6 +304,7 @@ export default function StoreProfile() {
           if (nextPhone) setPhone(nextPhone);
           setLogoUrl(nextLogoUrl);
           setCoverImageUrl(nextCoverUrl);
+          setStoreInstapayQrUrl(nextStoreQrUrl);
           const nextGalleryUrls = Array.isArray(store.gallery_urls) ? store.gallery_urls : [];
           setGalleryUrls(nextGalleryUrls);
           setBarangay(nextBarangay);
@@ -341,6 +347,7 @@ export default function StoreProfile() {
             noShowFoodPolicy: nextNoShowFoodPolicy,
             logoUrl: nextLogoUrl,
             coverImageUrl: nextCoverUrl,
+            storeInstapayQrUrl: nextStoreQrUrl,
             galleryUrls: nextGalleryUrls,
           });
         }
@@ -666,6 +673,7 @@ export default function StoreProfile() {
       vouchersEnabled !== savedSnapshot.vouchersEnabled ||
       logoUrl !== savedSnapshot.logoUrl ||
       coverImageUrl !== savedSnapshot.coverImageUrl ||
+      storeInstapayQrUrl !== savedSnapshot.storeInstapayQrUrl ||
       galleryUrls.length !== savedSnapshot.galleryUrls.length ||
       galleryUrls.some((url, idx) => url !== savedSnapshot.galleryUrls[idx])
     );
@@ -687,6 +695,7 @@ export default function StoreProfile() {
     vouchersEnabled,
     logoUrl,
     coverImageUrl,
+    storeInstapayQrUrl,
     galleryUrls,
   ]);
 
@@ -741,6 +750,7 @@ export default function StoreProfile() {
       setNoShowFoodPolicy(savedSnapshot.noShowFoodPolicy);
       setLogoUrl(savedSnapshot.logoUrl);
       setCoverImageUrl(savedSnapshot.coverImageUrl);
+      setStoreInstapayQrUrl(savedSnapshot.storeInstapayQrUrl);
       setGalleryUrls(savedSnapshot.galleryUrls);
     }
     setFieldErrors({});
@@ -924,6 +934,7 @@ export default function StoreProfile() {
       operating_hours,
       logo_url: logoUrl ?? null,
       cover_image_url: coverImageUrl ?? null,
+      store_instapay_qr_url: storeInstapayQrUrl ?? null,
       gallery_urls: galleryUrls,
       table_capacity: capacityValidation.value,
       reservations_enabled: reservationsEnabled,
@@ -953,6 +964,7 @@ export default function StoreProfile() {
         noShowFoodPolicy,
         logoUrl,
         coverImageUrl,
+        storeInstapayQrUrl,
         galleryUrls: [...galleryUrls],
       };
       setStoreName(nextSnapshot.storeName);
@@ -1901,8 +1913,74 @@ export default function StoreProfile() {
               </View>
             </View>
           )}
+
+      {/* Store InstaPay QR Code (for Rider -> Store food remittance) */}
+      {!loading && storeId ? (
+        <View className="mt-6 pt-5 border-t border-gray-100">
+          <View className="flex-row items-center gap-2 mb-1">
+            <Ionicons name="qr-code-outline" size={16} color="#1D4ED8" />
+            <Text className="text-xs font-bold text-gray-900">
+              Store InstaPay QR Code (Optional)
+            </Text>
+          </View>
+          <Text className="text-[11px] text-gray-500 mb-3 leading-4">
+            Riders can scan this QR code to remit your food sales instead of paying cash at the counter.
+          </Text>
+          {isEditing ? (
+            <ImageUploadDropzone
+              title="Upload Store InstaPay QR Code"
+              subtitle="PNG, JPG, or WebP up to 5MB"
+              previewUrl={storeInstapayQrUrl}
+              variant="compact"
+              disabled={uploadingStoreQr}
+              uploading={uploadingStoreQr}
+              onSelectAsset={async (asset) => {
+                if (!storeId) return;
+                setUploadingStoreQr(true);
+                try {
+                  const res = await uploadStoreInstapayQr(asset.blobOrUri, storeId, {
+                    mimeType: asset.mimeType || "image/jpeg",
+                    base64: asset.base64,
+                  });
+                  if (res.publicUrl) {
+                    setStoreInstapayQrUrl(res.publicUrl);
+                    showSuccess(
+                      "Store QR Uploaded",
+                      "Click Save Changes to publish your Store InstaPay QR."
+                    );
+                  } else {
+                    showError("Upload Failed", res.error || "Could not upload Store InstaPay QR.");
+                  }
+                } finally {
+                  setUploadingStoreQr(false);
+                }
+              }}
+              onRemoveAsset={() => setStoreInstapayQrUrl(null)}
+              onValidationError={(msg) => showError("Store QR Error", msg)}
+            />
+          ) : storeInstapayQrUrl ? (
+            <View className="bg-gray-50 border border-gray-200 rounded-xl p-4 items-center gap-2">
+              <Image
+                source={{ uri: storeInstapayQrUrl }}
+                className="w-40 h-40 rounded-xl bg-white border border-gray-200"
+                resizeMode="contain"
+              />
+              <Text className="text-[11px] text-gray-500">
+                Click Edit at the top to change or remove your Store InstaPay QR.
+              </Text>
+            </View>
+          ) : (
+            <View className="bg-gray-50 border border-dashed border-gray-200 rounded-xl py-4 px-3 items-center">
+              <Text className="text-xs font-semibold text-gray-600">
+                No Store InstaPay QR uploaded yet
+              </Text>
+              <Text className="text-[11px] text-gray-400 mt-1">
+                Click Edit at the top to upload one.
+              </Text>
+            </View>
+          )}
         </View>
-      </View>
+      ) : null}
 
       {/* Store Check-In QR Code (Once-per-month regeneration, linked to pinned map location) */}
       {!loading && storeId ? (
@@ -2020,7 +2098,7 @@ export default function StoreProfile() {
           };
 
           return (
-            <View className="bg-white rounded-2xl border border-gray-200 p-5 mb-6">
+            <View className="mt-6 pt-5 border-t border-gray-100">
               <View className="flex-row items-start justify-between gap-3 mb-3">
                 <View className="flex-1 min-w-0">
                   <View className="flex-row items-center gap-2">
@@ -2149,6 +2227,8 @@ export default function StoreProfile() {
           );
         })()
       ) : null}
+        </View>
+      </View>
 
       {/* Customer Reviews & Reputation */}
       <StoreReviewsSection

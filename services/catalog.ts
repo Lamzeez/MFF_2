@@ -13,6 +13,10 @@ export const CATEGORIES = [
   "BBQ & Grill",
   "Merienda",
   "Beverages",
+  "Halal",
+  "Non-Halal",
+  "Salad",
+  "Meat",
 ] as const;
 
 /** Menu item categories (standardized across stores & items). */
@@ -22,6 +26,10 @@ export const MENU_ITEM_CATEGORIES = [
   "BBQ & Grill",
   "Merienda",
   "Beverages",
+  "Halal",
+  "Non-Halal",
+  "Salad",
+  "Meat",
 ] as const;
 
 /**
@@ -74,6 +82,7 @@ export interface LiveStoreProfile extends RestaurantProfile {
   isOpen: boolean;
   cover_image_url?: string;
   logo_url?: string;
+  store_instapay_qr_url?: string | null;
   gallery_urls?: string[];
   operating_hours?: string;
   subscription_tier?: string;
@@ -245,6 +254,7 @@ export function mapStoreToProfile(
     isGracePeriod,
     cover_image_url: store.cover_image_url || undefined,
     logo_url: store.logo_url || undefined,
+    store_instapay_qr_url: (store as any).store_instapay_qr_url ?? null,
     gallery_urls: Array.isArray((store as { gallery_urls?: unknown }).gallery_urls)
       ? ((store as { gallery_urls?: string[] }).gallery_urls || [])
       : [],
@@ -537,6 +547,7 @@ export async function updateStoreProfile(
     operating_hours?: string;
     cover_image_url?: string | null;
     logo_url?: string | null;
+    store_instapay_qr_url?: string | null;
     gallery_urls?: string[];
     table_capacity?: number;
     reservations_enabled?: boolean;

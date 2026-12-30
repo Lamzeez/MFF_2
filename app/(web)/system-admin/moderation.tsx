@@ -17,6 +17,7 @@ import {
 import {
   fetchAdminRiderPlatformFeeRemittances,
   reviewAdminRiderPlatformFeeRemittance,
+  subscribeToAdminRiderPlatformFeeRemittances,
   type AdminRiderPlatformFeeRemittanceItem,
 } from "../../../services/rider-remittance";
 import {
@@ -365,10 +366,14 @@ export default function ModerationPage() {
     const unsubscribeSubscriptions = subscribeToAdminSubscriptionPayments(() => {
       void loadReports(false);
     });
+    const unsubscribePlatformFees = subscribeToAdminRiderPlatformFeeRemittances(() => {
+      void loadReports(false);
+    });
     return () => {
       unsubscribe();
       unsubscribeSupport();
       unsubscribeSubscriptions();
+      unsubscribePlatformFees();
     };
   }, []);
 
@@ -1623,7 +1628,12 @@ export default function ModerationPage() {
             </View>
           </View>
           <Text className="text-xl font-bold text-rose-600">
-            {reports.length + remittanceReports.length + pendingCodRequests.length + supportCases.length}
+            {reports.length +
+              remittanceReports.length +
+              pendingCodRequests.length +
+              supportCases.length +
+              pendingSubscriptions.length +
+              pendingPlatformFeeRemittances.length}
           </Text>
         </View>
 
@@ -1641,7 +1651,7 @@ export default function ModerationPage() {
       </View>
 
       {/* Moderation Scope Switcher */}
-      <View className="flex-row items-center gap-1.5 bg-gray-100 p-1 rounded-xl self-start mb-4">
+      <View className="flex-row flex-wrap items-center gap-1.5 bg-gray-100 p-1.5 rounded-xl w-full lg:w-auto lg:self-start mb-4">
         <Pressable
           onPress={() => {
             setActiveScope("community");
@@ -1990,7 +2000,7 @@ export default function ModerationPage() {
                       isLast ? "" : "border-b border-gray-100"
                     }`}
                   >
-                    <View className="flex-1 min-w-[220px] flex-row items-center gap-3">
+                    <View className="w-full lg:w-auto lg:flex-1 min-w-0 flex-row items-center gap-3">
                       <View className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-100 items-center justify-center shrink-0">
                         <Ionicons name="shield-checkmark-outline" size={18} color="#EA5410" />
                       </View>
@@ -2078,7 +2088,7 @@ export default function ModerationPage() {
                       isLast ? "" : "border-b border-gray-100"
                     }`}
                   >
-                    <View className="flex-1 min-w-[220px] flex-row items-center gap-3">
+                    <View className="w-full lg:w-auto lg:flex-1 min-w-0 flex-row items-center gap-3">
                       <View className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-100 items-center justify-center shrink-0">
                         <Ionicons name="wallet-outline" size={18} color="#BE123C" />
                       </View>
@@ -2168,7 +2178,7 @@ export default function ModerationPage() {
                       isLast ? "" : "border-b border-gray-100"
                     }`}
                   >
-                    <View className="flex-1 min-w-[220px] flex-row items-center gap-3">
+                    <View className="w-full lg:w-auto lg:flex-1 min-w-0 flex-row items-center gap-3">
                       <View className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 items-center justify-center shrink-0">
                         <Ionicons name="card-outline" size={18} color="#007DFE" />
                       </View>
@@ -2268,7 +2278,7 @@ export default function ModerationPage() {
                       isLast ? "" : "border-b border-gray-100"
                     }`}
                   >
-                    <View className="flex-1 min-w-[220px] flex-row items-center gap-3">
+                    <View className="w-full lg:w-auto lg:flex-1 min-w-0 flex-row items-center gap-3">
                       <View className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 items-center justify-center shrink-0">
                         <Ionicons name="bicycle-outline" size={18} color="#007DFE" />
                       </View>
@@ -2369,7 +2379,7 @@ export default function ModerationPage() {
                       isLast ? "" : "border-b border-gray-100"
                     }`}
                   >
-                    <View className="flex-1 min-w-[220px] flex-row items-center gap-3">
+                    <View className="w-full lg:w-auto lg:flex-1 min-w-0 flex-row items-center gap-3">
                       <View className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-100 items-center justify-center shrink-0">
                         <Ionicons name="headset-outline" size={18} color="#EA5410" />
                       </View>

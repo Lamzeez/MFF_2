@@ -161,3 +161,32 @@ export async function reviewAdminRiderPlatformFeeRemittance(params: {
     };
   }
 }
+
+export function subscribeToAdminRiderPlatformFeeRemittances(onChange: () => void): () => void {
+  try {
+    const client = getSupabaseClient("admin");
+    const channelName = `admin-platform-fee-remit-${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
+    const channel = client
+      .channel(channelName)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "rider_platform_fee_remittances",
+        },
+        () => {
+          onChange();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  } catch {
+    return () => {};
+  }
+}

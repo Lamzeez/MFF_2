@@ -47,6 +47,7 @@ import {
   StoreDetailedRatingSummary,
 } from "../../../services/reviews";
 import { createOrder } from "../../../services/orders";
+import { hasActiveStoreQrCheckIn } from "../../../services/visits";
 import { createReservation as createBackendReservation } from "../../../services/reservations";
 import { callPhoneNumber } from "../../../lib/phone";
 import { FloatingCartBar } from "../../../components/cart/FloatingCartBar";
@@ -102,6 +103,26 @@ export default function StoreProfileScreen() {
   const galleryFlatListRef = useRef<FlatList<string> | null>(null);
   const [purchasedMenuItemIds, setPurchasedMenuItemIds] = useState<Set<string>>(new Set());
   const [myDishRatings, setMyDishRatings] = useState<Record<string, number>>({});
+  const [isCheckedInAtStore, setIsCheckedInAtStore] = useState(false);
+
+  useEffect(() => {
+    const targetStoreId = store?.id || (params.id && params.id !== "undefined" ? String(params.id) : "");
+    if (!isLoggedIn || !targetStoreId) {
+      setIsCheckedInAtStore(false);
+      return;
+    }
+    let cancelled = false;
+    hasActiveStoreQrCheckIn(targetStoreId)
+      .then((checkedIn) => {
+        if (!cancelled) setIsCheckedInAtStore(checkedIn);
+      })
+      .catch(() => {
+        if (!cancelled) setIsCheckedInAtStore(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoggedIn, store?.id, params.id]);
 
   // Customization Modal State for Dishes
   const [customizingDish, setCustomizingDish] = useState<FoodItem | null>(null);
@@ -385,14 +406,16 @@ export default function StoreProfileScreen() {
       });
 
       setShowCheckoutSheet(false);
-      setTimeout(() => {
-        showSuccess(
-          "Order Placed",
-          `Order #${created.orderNumber} has been sent to ${store?.name || "the restaurant"}. Handshake PIN: ${created.handshakePin}.`,
-          "Track Order",
-          () => router.push("/(mobile)/(tabs)/orders")
-        );
-      }, 180);
+      router.push({
+        pathname: "/(mobile)/(tabs)/orders",
+        params: {
+          tab: "deliveries",
+          trackOrderId: created.id,
+          orderPlaced: "1",
+          orderNumber: created.orderNumber,
+          ts: String(Date.now()),
+        },
+      });
       return true;
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Could not complete order.";
@@ -728,6 +751,22 @@ export default function StoreProfileScreen() {
               </Pressable>
             </View>
           </View>
+
+          {params.defaultFulfillment === "dine_in" || isCheckedInAtStore ? (
+            <View className="mx-3.5 mt-3 p-3 rounded-2xl bg-emerald-50 border border-emerald-200 flex-row items-center gap-2.5">
+              <View className="w-8 h-8 rounded-xl bg-emerald-100 items-center justify-center shrink-0">
+                <Ionicons name="restaurant" size={16} color="#059669" />
+              </View>
+              <View className="flex-1 min-w-0">
+                <Text className="text-xs font-extrabold text-emerald-900">
+                  Checked In · Dine-In Unlocked
+                </Text>
+                <Text className="text-[11px] text-emerald-700 mt-0.5">
+                  Add items to your basket to place your Dine-In order.
+                </Text>
+              </View>
+            </View>
+          ) : null}
 
           {/* 2b. STORE GALLERY PREVIEW (Plan-Capped) */}
           {(() => {
@@ -1328,7 +1367,9 @@ export default function StoreProfileScreen() {
         onClose={() => setShowCheckoutSheet(false)}
         dish={checkoutDish}
         barangays={MATI_BARANGAYS}
-        defaultFulfillment={params.defaultFulfillment === "dine_in" ? "dine_in" : undefined}
+        defaultFulfillment={
+          params.defaultFulfillment === "dine_in" || isCheckedInAtStore ? "dine_in" : undefined
+        }
         onConfirmOrder={handlePlaceOrder}
       />
 

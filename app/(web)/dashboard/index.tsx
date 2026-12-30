@@ -965,10 +965,10 @@ export default function StoreDashboardOverview() {
     const orderLabel = orderNumber || orderId.slice(0, 8);
     const riderLabel = riderName || "the assigned rider";
     showPrompt({
-      title: "Confirm Cash Received?",
-      message: `Confirm that you received ₱${foodAmount.toFixed(2)} in COD cash from ${riderLabel} for order ${orderLabel}.`,
+      title: "Confirm Remittance Received?",
+      message: `Confirm that you received ₱${foodAmount.toFixed(2)} from ${riderLabel} for order ${orderLabel}.`,
       tone: "success",
-      actionLabel: "Confirm Cash",
+      actionLabel: "Confirm Remittance",
       cancelLabel: "Cancel",
       onAction: async () => {
         setConfirmingRemittanceId(orderId);
@@ -976,13 +976,13 @@ export default function StoreDashboardOverview() {
           const label = store?.name || "Merchant";
           await confirmCodRemittance(orderId, label, identity?.id ?? null);
           showSuccess(
-            "Cash Settlement Recorded",
+            "Remittance Recorded",
             `₱${foodAmount.toFixed(2)} confirmed as received.`
           );
           const updated = await fetchStoreOrders(storeId);
           setOrders(updated);
         } catch (err: any) {
-          showError("Settlement Failed", err?.message || "Could not confirm cash settlement.");
+          showError("Settlement Failed", err?.message || "Could not confirm remittance.");
         } finally {
           setConfirmingRemittanceId(null);
         }
@@ -1972,7 +1972,9 @@ export default function StoreDashboardOverview() {
 
                     {order.status === "delivered" &&
                       order.fulfillmentType !== "pickup" &&
-                      (order.paymentMethod === "cod" || !order.paymentMethod) &&
+                      (order.paymentMethod === "cod" ||
+                        order.paymentMethod === "instapay_qr" ||
+                        !order.paymentMethod) &&
                       !order.isRemitted && (() => {
                         const completedMs = new Date(order.updatedAt || order.createdAt).getTime();
                         const hoursSinceDelivery = Number.isFinite(completedMs)
@@ -1984,6 +1986,16 @@ export default function StoreDashboardOverview() {
 
                         return (
                           <View className="mt-2.5 gap-1.5">
+                            {order.paymentMethod === "instapay_qr" ? (
+                              <View className="self-start px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200">
+                                <Text className="text-[10px] font-bold text-blue-800">
+                                  Customer Paid via InstaPay QR
+                                  {order.paymentReferenceNumber
+                                    ? ` · Ref #${order.paymentReferenceNumber}`
+                                    : ""}
+                                </Text>
+                              </View>
+                            ) : null}
                             {(order.discount ?? 0) > 0 ? (
                               <Text className="text-[11px] text-gray-600">
                                 Food ₱{order.subtotal.toFixed(2)} − Voucher ₱{(order.discount ?? 0).toFixed(2)} ={" "}
@@ -2010,7 +2022,7 @@ export default function StoreDashboardOverview() {
                                 <ActivityIndicator size="small" color="white" />
                               ) : null}
                               <Text className="text-[11px] font-bold text-white">
-                                Confirm Cash (₱{netStoreCash.toFixed(2)})
+                                Confirm Remittance (₱{netStoreCash.toFixed(2)})
                               </Text>
                             </Pressable>
 
@@ -2793,24 +2805,37 @@ export default function StoreDashboardOverview() {
                       ? "Dine-In"
                       : "Delivery"}
                   </Text>
-                  <Text className="font-mono text-xs text-gray-800 mb-1.5">
-                    <Text className="font-bold">Payment: </Text>
-                    {viewingTicketOrder.paymentMethod === "gcash"
-                      ? "GCash"
-                      : viewingTicketOrder.fulfillmentType === "delivery"
-                      ? "Cash on Delivery (COD)"
-                      : "Pay at Store"}
-                  </Text>
-                  <Text className="font-mono text-xs text-gray-800 mb-1.5">
-                    <Text className="font-bold">Courier: </Text>
-                    {viewingTicketOrder.fulfillmentType === "pickup"
-                      ? "Counter Pickup (No rider)"
-                      : viewingTicketOrder.fulfillmentType === "dine_in"
-                      ? "Dine-In (No rider)"
-                      : viewingTicketOrder.riderName
+                  {viewingTicketOrder.status === "delivered" || viewingTicketOrder.paymentMethod === "gcash" ? (
+                    <Text className="font-mono text-xs text-gray-800 mb-1.5">
+                      <Text className="font-bold">Payment: </Text>
+                      {viewingTicketOrder.paymentMethod === "gcash"
+                        ? "GCash"
+                        : viewingTicketOrder.paymentMethod === "instapay_qr"
+                          ? `InstaPay QR${viewingTicketOrder.paymentReferenceNumber ? ` (Ref #: ${viewingTicketOrder.paymentReferenceNumber})` : ""}`
+                          : viewingTicketOrder.fulfillmentType === "delivery"
+                            ? "Cash on Delivery (COD)"
+                            : "Paid at Store"}
+                    </Text>
+                  ) : null}
+                  {viewingTicketOrder.fulfillmentType === "pickup" && viewingTicketOrder.status !== "placed" ? (
+                    <Text className="font-mono text-xs text-gray-800 mb-1.5">
+                      <Text className="font-bold">Courier: </Text>Counter Pickup (No rider)
+                    </Text>
+                  ) : viewingTicketOrder.fulfillmentType === "dine_in" && viewingTicketOrder.status !== "placed" ? (
+                    <Text className="font-mono text-xs text-gray-800 mb-1.5">
+                      <Text className="font-bold">Courier: </Text>Dine-In (No rider)
+                    </Text>
+                  ) : viewingTicketOrder.fulfillmentType === "delivery" &&
+                    (Boolean(viewingTicketOrder.riderName) ||
+                      (Boolean(viewingTicketOrder.isStoreSelfDelivery) &&
+                        (viewingTicketOrder.status === "out_for_delivery" || viewingTicketOrder.status === "delivered"))) ? (
+                    <Text className="font-mono text-xs text-gray-800 mb-1.5">
+                      <Text className="font-bold">Courier: </Text>
+                      {viewingTicketOrder.riderName
                         ? `${viewingTicketOrder.riderName}${viewingTicketOrder.riderPhone ? ` (${viewingTicketOrder.riderPhone})` : ""}`
                         : "Store Staff Self-Delivery"}
-                  </Text>
+                    </Text>
+                  ) : null}
                   <Text className="font-mono text-xs text-gray-800">
                     <Text className="font-bold">
                       {viewingTicketOrder.fulfillmentType === "pickup"
@@ -2864,6 +2889,28 @@ export default function StoreDashboardOverview() {
                       ₱{(viewingTicketOrder.items?.reduce((acc, i) => acc + i.price * i.quantity, 0) || viewingTicketOrder.total).toFixed(2)}
                     </Text>
                   </View>
+                  <View className="flex-row justify-between items-center mb-1.5">
+                    <Text className="font-mono text-xs text-gray-700">Service Fee</Text>
+                    <Text className="font-mono text-xs text-gray-900 tabular-nums">
+                      ₱{(
+                        (viewingTicketOrder.platformFee ?? 0) > 0
+                          ? viewingTicketOrder.platformFee ?? 0
+                          : Math.max(
+                              0,
+                              Number(
+                                (
+                                  viewingTicketOrder.total -
+                                  ((viewingTicketOrder.subtotal ||
+                                    viewingTicketOrder.items?.reduce((acc, i) => acc + i.price * i.quantity, 0) ||
+                                    0) +
+                                    (viewingTicketOrder.deliveryFee || 0) -
+                                    (viewingTicketOrder.discount || 0))
+                                ).toFixed(2)
+                              )
+                            )
+                      ).toFixed(2)}
+                    </Text>
+                  </View>
                   {viewingTicketOrder.deliveryFee ? (
                     <View className="flex-row justify-between items-center mb-1.5">
                       <Text className="font-mono text-xs text-gray-700">Delivery Fee (Mati City)</Text>
@@ -2882,10 +2929,8 @@ export default function StoreDashboardOverview() {
                   ) : null}
                   <View className="flex-row justify-between items-baseline mt-2">
                     <Text className="font-mono text-xs font-bold text-gray-900">
-                      {viewingTicketOrder.paymentMethod === "gcash"
+                      {viewingTicketOrder.paymentMethod === "gcash" || viewingTicketOrder.status === "delivered"
                         ? "Total Paid"
-                        : viewingTicketOrder.fulfillmentType === "delivery"
-                        ? "Total COD Amount"
                         : "Total Amount"}
                     </Text>
                     <Text className="font-mono text-sm font-extrabold text-gray-900 tabular-nums">
@@ -2920,6 +2965,23 @@ export default function StoreDashboardOverview() {
                       `Customer: ${viewingTicketOrder.customerName || "Customer"}`,
                       viewingTicketOrder.deliveryAddress ? `Address: ${viewingTicketOrder.deliveryAddress}` : null,
                       itemsList ? `\nItems:\n${itemsList}` : null,
+                      `Service Fee: ₱${(
+                        (viewingTicketOrder.platformFee ?? 0) > 0
+                          ? viewingTicketOrder.platformFee ?? 0
+                          : Math.max(
+                              0,
+                              Number(
+                                (
+                                  viewingTicketOrder.total -
+                                  ((viewingTicketOrder.subtotal ||
+                                    viewingTicketOrder.items?.reduce((acc, i) => acc + i.price * i.quantity, 0) ||
+                                    0) +
+                                    (viewingTicketOrder.deliveryFee || 0) -
+                                    (viewingTicketOrder.discount || 0))
+                                ).toFixed(2)
+                              )
+                            )
+                      ).toFixed(2)}`,
                       `\nTotal COD: ₱${viewingTicketOrder.total.toFixed(2)}`,
                     ]
                       .filter(Boolean)

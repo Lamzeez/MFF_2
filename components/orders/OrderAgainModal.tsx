@@ -10,7 +10,7 @@ interface OrderAgainModalProps {
   recommendations: OrderAgainRecommendations;
   reorderingOrderId?: string | null;
   onOrderAgain: (order: LiveOrder) => void;
-  onExploreStore: (storeId: string) => void;
+  onExploreStore: (storeId: string, dishId?: string) => void;
 }
 
 export function OrderAgainModal({
@@ -105,28 +105,34 @@ export function OrderAgainModal({
                   </View>
 
                   <View className="gap-2">
-                    {exploreDishes.map((rec) => (
-                      <View
-                        key={rec.dish.menuItemId || `${rec.storeId}-${rec.dish.name}`}
-                        className="bg-gray-50 border border-gray-200 rounded-xl p-2.5 flex-row items-center justify-between gap-2.5"
-                      >
-                        <View className="flex-1 min-w-0">
-                          <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
-                            {rec.dish.name} · ₱{rec.dish.price.toFixed(0)}
-                          </Text>
-                          <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
-                            {rec.storeName} · {rec.reasonLabel}
-                          </Text>
-                        </View>
+                    {exploreDishes.map((rec) => {
+                      const targetDishId =
+                        rec.dish.menuItemId ||
+                        (rec.dish.id != null ? String(rec.dish.id) : undefined);
+                      return (
                         <Pressable
-                          onPress={() => onExploreStore(rec.storeId)}
-                          className="px-2.5 py-1.5 rounded-lg bg-gray-900 active:bg-gray-800 flex-row items-center gap-1 cursor-pointer shrink-0"
+                          key={rec.dish.menuItemId || `${rec.storeId}-${rec.dish.name}`}
+                          onPress={() => onExploreStore(rec.storeId, targetDishId)}
+                          className="bg-gray-50 border border-gray-200 rounded-xl p-2.5 flex-row items-center justify-between gap-2.5 active:bg-gray-100 cursor-pointer"
                         >
-                          <Ionicons name="storefront-outline" size={12} color="#FFFFFF" />
-                          <Text className="text-[11px] font-bold text-white">Explore Store</Text>
+                          <View className="flex-1 min-w-0">
+                            <Text className="text-xs font-bold text-gray-900" numberOfLines={1}>
+                              {rec.dish.name} · ₱{rec.dish.price.toFixed(0)}
+                            </Text>
+                            <Text className="text-[11px] text-gray-500 mt-0.5" numberOfLines={1}>
+                              {rec.storeName} · {rec.reasonLabel}
+                            </Text>
+                          </View>
+                          <Pressable
+                            onPress={() => onExploreStore(rec.storeId, targetDishId)}
+                            className="px-2.5 py-1.5 rounded-lg bg-gray-900 active:bg-gray-800 flex-row items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Ionicons name="storefront-outline" size={12} color="#FFFFFF" />
+                            <Text className="text-[11px] font-bold text-white">Explore Store</Text>
+                          </Pressable>
                         </Pressable>
-                      </View>
-                    ))}
+                      );
+                    })}
                   </View>
                 </View>
               ) : explore ? (

@@ -41,6 +41,7 @@ import {
   subscribeToQuickDispatch,
 } from "../../../services/quick-dispatch";
 import { PostDeliveryRatingModal } from "../../../components/orders/PostDeliveryRatingModal";
+import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
 import {
   DeliveryTrackerModal,
   getDeliveryTrackerStatusLabel,
@@ -167,6 +168,8 @@ export default function MobileOrdersScreen() {
     from?: string;
     ts?: string;
     trackOrderId?: string;
+    orderPlaced?: string;
+    orderNumber?: string;
   }>();
 
   const [activeTab, setActiveTab] = useState<"deliveries" | "reservations">(
@@ -239,7 +242,11 @@ export default function MobileOrdersScreen() {
   const autoPromptedOrdersRef = useRef<Set<string>>(new Set());
   const previousOrderStatusRef = useRef<Map<string, LiveOrder["status"]>>(new Map());
   const hasSeededOrderStatusesRef = useRef(false);
-
+  const lastOrderPlacedTsRef = useRef<string | null>(null);
+  const [orderPlacedPrompt, setOrderPlacedPrompt] = useState<{
+    visible: boolean;
+    orderNumber?: string;
+  }>({ visible: false });
 
   useEffect(() => {
     if (params.tab === "reservations") {
@@ -252,7 +259,17 @@ export default function MobileOrdersScreen() {
       setTrackingOrderId(params.trackOrderId);
       void loadLiveOrders();
     }
-  }, [params.tab, params.trackOrderId, params.ts]);
+    if (params.orderPlaced === "1") {
+      const eventKey = params.ts || params.trackOrderId || "placed";
+      if (lastOrderPlacedTsRef.current !== eventKey) {
+        lastOrderPlacedTsRef.current = eventKey;
+        setOrderPlacedPrompt({
+          visible: true,
+          orderNumber: params.orderNumber,
+        });
+      }
+    }
+  }, [params.tab, params.trackOrderId, params.ts, params.orderPlaced, params.orderNumber]);
 
   // Tick every 1 second when any accepted order or approved booking is inside its 5-minute cancel grace window;
   // otherwise refresh every minute for expiration and stale-order timers.
@@ -1066,13 +1083,12 @@ export default function MobileOrdersScreen() {
             accessibilityRole="button"
             accessibilityLabel={`View order ${order.orderNumber || order.id}`}
             accessibilityHint="Opens the order details, status timeline, and delivery tracker"
-            className="w-full py-3 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer mt-1"
+            className="w-full py-3 px-3 rounded-xl flex-row items-center justify-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer mt-1"
           >
             <Ionicons name="navigate" size={16} color="#FB923C" />
-            <Text className="flex-1 text-xs font-bold text-white" numberOfLines={1}>
+            <Text className="text-xs font-bold text-white" numberOfLines={1}>
               View Order
             </Text>
-            <Ionicons name="chevron-forward" size={14} color="#FB923C" />
           </Pressable>
 
           {cancelPolicy.canDirectCancel ? (
@@ -2234,6 +2250,8 @@ export default function MobileOrdersScreen() {
         order={trackingOrder}
         role="customer"
         onClose={() => setTrackingOrderId(null)}
+        onCancelOrder={(o) => handleCancelOrder(o)}
+        cancellingOrder={cancellingOrderId === trackingOrder?.id}
         currentUserId={user?.id || ""}
         currentUserName={user?.name || "Customer"}
         recipientId={trackingOrder?.riderId || null}
@@ -2275,12 +2293,17 @@ export default function MobileOrdersScreen() {
         onClose={() => setShowOrderAgainModal(false)}
         recommendations={orderAgainRecs}
         reorderingOrderId={reorderingOrderId}
-        onOrderAgain={(order) => handleReorder(order)}
-        onExploreStore={(storeId) => {
+        onOrderAgain={(order) => {
           setShowOrderAgainModal(false);
+          setTrackingOrderId(null);
+          void handleReorder(order);
+        }}
+        onExploreStore={(storeId, dishId) => {
+          setShowOrderAgainModal(false);
+          setTrackingOrderId(null);
           router.push({
             pathname: "/(mobile)/store/[id]",
-            params: { id: storeId },
+            params: dishId ? { id: storeId, dishId } : { id: storeId },
           });
         }}
       />
@@ -2296,6 +2319,19 @@ export default function MobileOrdersScreen() {
         onClose={advanceDishRatingQueue}
         onRequireLogin={() => {}}
         onRatingUpdated={advanceDishRatingQueue}
+      />
+
+      <ActionSuccessModal
+        visible={orderPlacedPrompt.visible}
+        centered
+        title="Order Placed!"
+        message={
+          orderPlacedPrompt.orderNumber
+            ? `Your order (${orderPlacedPrompt.orderNumber}) was sent to the store. You can track live updates here.`
+            : "Your order was sent to the store. You can track live updates here."
+        }
+        buttonLabel="Track Order"
+        onClose={() => setOrderPlacedPrompt((prev) => ({ ...prev, visible: false }))}
       />
 
       <FloatingCartBar onPress={() => setIsCartOpen(true)} />

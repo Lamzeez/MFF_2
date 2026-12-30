@@ -43,14 +43,14 @@ export const MERCHANT_TOUR_STEPS: readonly MerchantTourStep[] = [
     key: "kpiCards",
     title: "Daily Store Summary",
     description:
-      "Track Today's Sales, Active Orders, Table Bookings, Store Rating, and Menu Availability at a glance.",
+      "Track Today's Sales, Pending Store Remittance, Active Orders, Table Bookings, Store Rating, and Menu Availability at a glance.",
     placement: "bottom",
   },
   {
     key: "kitchenQueue",
     title: "Live Kitchen Queue",
     description:
-      "Incoming customer orders appear here in real time. Accept orders, update preparation status, and track handoff.",
+      "Incoming orders appear here with itemized Service Fees on receipts. Once accepted, the order is locked for kitchen prep—neither store nor customer can cancel it.",
     placement: "top",
   },
   {
@@ -96,12 +96,12 @@ export function MerchantOnboardingTour({
     {
       icon: "receipt-outline",
       title: "Live Kitchen Queue & Bookings",
-      desc: "Accept and track customer orders & table reservations.",
+      desc: "Accept orders (locked once accepted), track handoff, and manage table bookings.",
     },
     {
       icon: "cash-outline",
-      title: "Revenue & Store Profile",
-      desc: "Monitor sales, update hours, and opt in/out of promo vouchers.",
+      title: "Revenue, Settlement & Store QR",
+      desc: "Upload your Store InstaPay QR, review driver remittances & receipt screenshots, Confirm & Clear, or Request Resubmission.",
     },
     {
       icon: "card-outline",

@@ -604,6 +604,8 @@ export default function MobileHomeScreen() {
         params: {
           tab: "deliveries",
           trackOrderId: createdOrder.id,
+          orderPlaced: "1",
+          orderNumber: createdOrder.orderNumber,
           ts: String(Date.now()),
         },
       });
@@ -1062,7 +1064,16 @@ export default function MobileHomeScreen() {
             !dismissedOrderIds.includes(activeOrderInProgress.id) && (
               <View className="mx-4 mt-3 relative">
                 <Pressable
-                  onPress={() => router.push("/(mobile)/(tabs)/orders")}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/(mobile)/(tabs)/orders",
+                      params: {
+                        tab: "deliveries",
+                        trackOrderId: activeOrderInProgress.id,
+                        ts: String(Date.now()),
+                      },
+                    })
+                  }
                   className="bg-gray-900 rounded-2xl p-3.5 flex-row items-center justify-between active:opacity-95 cursor-pointer"
                 >
                   <View className="flex-row items-center gap-2.5 flex-1 mr-2.5">
@@ -1706,7 +1717,7 @@ export default function MobileHomeScreen() {
             </View>
 
             <Text className="text-xs text-gray-600 leading-5 mb-4">
-              You are checked in for dine-in. Choose whether to place your dine-in order in the app or order directly at the counter.
+              You are checked in. Create a Dine-In order in the app now, or order directly at the counter.
             </Text>
 
             <View className="gap-2.5">
@@ -1725,10 +1736,10 @@ export default function MobileHomeScreen() {
                     });
                   }
                 }}
-                className="w-full py-3.5 px-4 rounded-2xl bg-[#EA5410] active:bg-[#D04508] flex-row items-center justify-center gap-2"
+                className="w-full py-3.5 px-4 rounded-2xl bg-[#EA5410] active:bg-[#D04508] flex-row items-center justify-center gap-2 cursor-pointer"
               >
                 <Ionicons name="restaurant-outline" size={17} color="#FFFFFF" />
-                <Text className="text-sm font-bold text-white">Order Dine-In in App</Text>
+                <Text className="text-sm font-bold text-white">Create Dine-In Order</Text>
               </Pressable>
 
               <Pressable

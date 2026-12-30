@@ -250,3 +250,35 @@ export async function completeDineInVisit(visitId: string): Promise<void> {
     // Non-blocking cleanup
   }
 }
+
+const ACTIVE_QR_CHECKIN_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Checks whether the current customer has an active QR check-in at the given store.
+ */
+export async function hasActiveStoreQrCheckIn(storeId: string): Promise<boolean> {
+  if (!storeId) return false;
+  try {
+    const supabase = getSupabaseClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user) return false;
+
+    const cutoffIso = new Date(Date.now() - ACTIVE_QR_CHECKIN_MAX_AGE_MS).toISOString();
+    const { data, error } = await supabase
+      .from("store_visits")
+      .select("id")
+      .eq("user_id", session.user.id)
+      .eq("store_id", storeId)
+      .eq("verified_via", "qr_scan")
+      .eq("status", "active")
+      .gte("visited_at", cutoffIso)
+      .limit(1);
+
+    if (error) return false;
+    return Array.isArray(data) && data.length > 0;
+  } catch {
+    return false;
+  }
+}

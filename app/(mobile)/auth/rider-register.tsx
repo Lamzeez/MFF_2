@@ -17,6 +17,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { BarangayAutofillInput } from "../../../components/ui/BarangayAutofillInput";
 import { useSession } from "../../../context/SessionContext";
+import { getSupabaseClient } from "../../../lib/supabase/client";
 import { authMessage } from "../../../services/auth";
 import { ENFORCE_STRICT_PLATFORM_GUARDS, isDesktopDevice } from "../../../lib/platform-policy";
 import {
@@ -89,6 +90,9 @@ export default function RiderRegisterScreen() {
   const [licenseAsset, setLicenseAsset] = useState<SelectedMerchantImageAsset | null>(null);
   const [licenseBackAsset, setLicenseBackAsset] = useState<SelectedMerchantImageAsset | null>(null);
   const [vehicleAsset, setVehicleAsset] = useState<SelectedMerchantImageAsset | null>(null);
+  const [instapayQrAsset, setInstapayQrAsset] = useState<SelectedMerchantImageAsset | null>(null);
+  const [existingInstapayQrUrl, setExistingInstapayQrUrl] = useState<string | null>(null);
+  const [uploadedInstapayQrUrl, setUploadedInstapayQrUrl] = useState<string | null>(null);
   const [uploadingDocs, setUploadingDocs] = useState(false);
   const [loading, setLoading] = useState(false);
   const [touchedPassword, setTouchedPassword] = useState(false);
@@ -245,6 +249,9 @@ export default function RiderRegisterScreen() {
           (licenseBackAsset || existingLicenseBackUrl)
       ),
       hasVehicleDocument: Boolean(vehicleAsset || existingVehicleUrl),
+      hasInstapayQrDocument: isResubmitMode
+        ? true
+        : Boolean(instapayQrAsset || existingInstapayQrUrl),
       password: isResubmitMode ? resubmitPlaceholderPassword : riderPassword,
       confirmPassword: isResubmitMode ? resubmitPlaceholderPassword : confirmPassword,
     });
@@ -273,6 +280,8 @@ export default function RiderRegisterScreen() {
     existingLicenseFrontUrl,
     existingLicenseBackUrl,
     existingVehicleUrl,
+    instapayQrAsset,
+    existingInstapayQrUrl,
   ]);
   const isFormValid = Object.keys(fieldErrors).length === 0;
   const canSubmit = isFormValid && riderCodAgreed;
@@ -468,6 +477,13 @@ export default function RiderRegisterScreen() {
       );
       return;
     }
+    if (!instapayQrAsset) {
+      showErrorPrompt(
+        "InstaPay QR Required",
+        "Upload your InstaPay QR code. Customers use it if they pay by QR on delivery."
+      );
+      return;
+    }
     if (fieldErrors.password) {
       showErrorPrompt("Invalid Password", fieldErrors.password);
       return;
@@ -493,7 +509,7 @@ export default function RiderRegisterScreen() {
     setUploadingDocs(true);
     try {
       const applicantId = `app_${Date.now()}_${cleanPlate.replace(/[^A-Z0-9]/g, "")}`;
-      const [licenseRes, licenseBackRes, vehicleRes] = await Promise.all([
+      const [licenseRes, licenseBackRes, vehicleRes, instapayQrRes] = await Promise.all([
         uploadCourierDocument(licenseAsset.blobOrUri, "license", `${applicantId}_front`, {
           mimeType: licenseAsset.mimeType,
         }),
@@ -503,18 +519,24 @@ export default function RiderRegisterScreen() {
         uploadCourierDocument(vehicleAsset.blobOrUri, "vehicle_or_cr", applicantId, {
           mimeType: vehicleAsset.mimeType,
         }),
+        uploadCourierDocument(instapayQrAsset.blobOrUri, "instapay_qr", applicantId, {
+          mimeType: instapayQrAsset.mimeType,
+        }),
       ]);
 
-      if (licenseRes.error || licenseBackRes.error || vehicleRes.error) {
+      if (licenseRes.error || licenseBackRes.error || vehicleRes.error || instapayQrRes.error) {
         showErrorPrompt(
           "Document Upload Error",
           licenseRes.error ||
             licenseBackRes.error ||
             vehicleRes.error ||
-            "Could not upload courier verification documents. Please check the file format and try again."
+            instapayQrRes.error ||
+            "Could not upload your documents. Check the file format and try again."
         );
         return;
       }
+
+      setUploadedInstapayQrUrl(instapayQrRes.publicUrl);
 
       const signUpResult = await signUp(
         cleanName,
@@ -525,6 +547,7 @@ export default function RiderRegisterScreen() {
           license_document_url: licenseRes.publicUrl,
           license_back_document_url: licenseBackRes.publicUrl,
           vehicle_document_url: vehicleRes.publicUrl,
+          driver_instapay_qr_url: instapayQrRes.publicUrl,
           motorcycle_info: `${riderMotorcycle.trim()} (${cleanPlate})`,
           barangay: riderBarangay,
           license_number: cleanLicense,
@@ -567,6 +590,20 @@ export default function RiderRegisterScreen() {
     setVerifyingOtp(true);
     try {
       await verifyCode(cleanEmail, otpCode.trim(), "signup");
+      if (uploadedInstapayQrUrl) {
+        try {
+          const riderClient = getSupabaseClient("rider");
+          const { data: userData } = await riderClient.auth.getUser();
+          if (userData.user?.id) {
+            await riderClient
+              .from("profiles")
+              .update({ driver_instapay_qr_url: uploadedInstapayQrUrl })
+              .eq("id", userData.user.id);
+          }
+        } catch {
+          // Non-fatal: user_metadata also holds driver_instapay_qr_url and rider can edit it in Profile.
+        }
+      }
       setPromptModal({
         title: "Email Verified",
         message: `Thank you ${riderName.trim() || "Rider"}! Your email is verified and your courier application has been submitted for review.`,
@@ -1118,6 +1155,41 @@ export default function RiderRegisterScreen() {
                     onValidationError={(msg) => showErrorPrompt("Vehicle Document Error", msg)}
                   />
                 </View>
+
+                <View className="mt-2 pt-3 border-t border-gray-100">
+                  <Text className="text-xs font-bold text-gray-700 mb-1 ml-0.5">
+                    My InstaPay QR Code *
+                  </Text>
+                  <Text className="text-[11px] text-gray-500 mb-2 ml-0.5 leading-4">
+                    Used when customers choose to pay by InstaPay QR at drop-off. You can change this later in your profile.
+                  </Text>
+                  <ImageUploadDropzone
+                    title="Upload Your InstaPay QR Code"
+                    subtitle="PNG, JPG, or WebP up to 5MB"
+                    previewUrl={instapayQrAsset?.previewUri || existingInstapayQrUrl || null}
+                    variant="compact"
+                    disabled={loading || uploadingDocs}
+                    uploading={uploadingDocs}
+                    error={
+                      (touchedFields.instapayQr || submitAttempted) &&
+                      !instapayQrAsset &&
+                      !existingInstapayQrUrl &&
+                      fieldErrors.instapayQr
+                        ? fieldErrors.instapayQr
+                        : null
+                    }
+                    onSelectAsset={(asset) => {
+                      setInstapayQrAsset(asset);
+                      markTouched("instapayQr");
+                    }}
+                    onRemoveAsset={() => {
+                      setInstapayQrAsset(null);
+                      setExistingInstapayQrUrl(null);
+                      markTouched("instapayQr");
+                    }}
+                    onValidationError={(msg) => showErrorPrompt("InstaPay QR Error", msg)}
+                  />
+                </View>
               </View>
             </View>
 
@@ -1252,7 +1324,7 @@ export default function RiderRegisterScreen() {
                   • Pay ₱0.00 upfront at the store. Stores release food against the confirmed order.
                 </Text>
                 <Text className="text-[11px] text-emerald-950 leading-4">
-                  • Remit collected food cash to the Store, and remit collected 3% Service Fees to MFF via InstaPay QR (8:00 PM – 11:59 PM daily or at ₱200.00).
+                  • Collect Cash or InstaPay QR on Delivery. Remit Food Subtotal to the Store, and remit 3% Service Fees to MFF via InstaPay QR (8:00 PM – 11:59 PM daily or at ₱200.00).
                 </Text>
               </View>
             </View>

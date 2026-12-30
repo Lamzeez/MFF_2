@@ -21,9 +21,23 @@ import * as Location from "expo-location";
 import * as ImagePicker from "expo-image-picker";
 import { ENFORCE_STRICT_PLATFORM_GUARDS, isDesktopDevice } from "../../../lib/platform-policy";
 import { callPhoneNumber, filterPhoneInput, sanitizePhoneNumber } from "../../../lib/phone";
-import { uploadCustomerProfilePhoto } from "../../../services/storage";
+import {
+  ImageUploadDropzone,
+  type SelectedMerchantImageAsset,
+} from "../../../components/merchant/ImageUploadDropzone";
+import {
+  uploadCustomerProfilePhoto,
+  uploadDriverInstapayQr,
+  uploadOrderPaymentProof,
+  uploadStoreRemitProof,
+} from "../../../services/storage";
+import {
+  ReceiptScreenshotPicker,
+  type ReceiptAssetState,
+} from "../../../components/ui/ReceiptScreenshotPicker";
 import {
   evaluateRiderPlatformFeeRemitEligibility,
+  formatRemittanceDeadline,
   RIDER_PLATFORM_FEE_CAP_CENTAVOS,
 } from "../../../lib/tax-policy";
 import { RiderPlatformFeeModal } from "../../../components/ui/RiderPlatformFeeModal";
@@ -48,6 +62,7 @@ import {
 } from "../../../lib/geo-serviceability";
 import {
   CodSettlementSummary,
+  type CodStoreSettlementGroup,
   LiveOrder,
   acceptDeliveryJob,
   calculateCodSettlement,
@@ -55,9 +70,11 @@ import {
   completeDeliveryWithPin,
   fetchAvailableRiderJobs,
   fetchRiderDeliveries,
+  markOrderArrived,
   releaseDeliveryJob,
   reportCustomerNoShow,
   riderConfirmPickup,
+  submitRiderStoreRemittance,
   subscribeToOrders,
   updateCourierLiveLocation,
   uploadProofOfDeliveryPhoto,
@@ -90,6 +107,7 @@ import {
 } from "../../../services/quick-dispatch";
 import { LogoutConfirmModal } from "../../../components/ui/LogoutConfirmModal";
 import { ActionSuccessModal } from "../../../components/ui/ActionSuccessModal";
+import { LiveCameraCaptureModal } from "../../../components/ui/LiveCameraCaptureModal";
 import {
   MerchantFilterDropdown,
   type MerchantFilterOption,
@@ -180,18 +198,18 @@ const RIDER_TOUR_HIGHLIGHTS: readonly GuidedTourHighlight[] = [
   },
   {
     icon: "bicycle-outline",
-    title: "Dispatch & Early Claim",
-    desc: "Claim jobs while food is preparing, confirm pickup, and navigate to drop-off.",
+    title: "Check Route & Dispatch",
+    desc: "Check the delivery route, accept jobs, confirm pickup, and mark Order Arrived at drop-off.",
   },
   {
     icon: "shield-checkmark-outline",
-    title: "PIN & Photo Proof",
-    desc: "Verify handoff using the customer's 4-digit PIN and optional delivery photo.",
+    title: "PIN, Live Photo & QR Pay",
+    desc: "Take a live camera Delivery Photo (no gallery uploads), verify the 4-digit PIN, and confirm Cash or InstaPay QR payment.",
   },
   {
     icon: "wallet-outline",
-    title: "Earnings & COD Remittance",
-    desc: "Track completed trips, store COD balances, and no-show trip fees.",
+    title: "Earnings & Remittance Deadlines",
+    desc: "Track Total Collected, remit to stores (Cash or InstaPay QR + Receipt Screenshot), remit Service Fees, and watch due dates before Overdue.",
   },
 ];
 
@@ -205,9 +223,9 @@ const RIDER_TOUR_STEPS: readonly GuidedTourStep[] = [
   },
   {
     key: "deliveriesTab",
-    title: "Deliveries & Dispatch",
+    title: "Deliveries & Live Handoff",
     description:
-      "View open jobs, claim a delivery, confirm store pickup, and track your active trip.",
+      "Check the route before accepting a job, mark Order Arrived at drop-off, take a live camera Delivery Photo, verify the 4-digit PIN, and confirm Cash or InstaPay QR payment.",
     placement: "top",
   },
   {
@@ -219,16 +237,16 @@ const RIDER_TOUR_STEPS: readonly GuidedTourStep[] = [
   },
   {
     key: "earningsTab",
-    title: "Earnings & COD Remittance",
+    title: "Earnings & Remittance",
     description:
-      "Track daily earnings, store COD settlements, and no-show return trip fees.",
+      "Track daily earnings, Total Collected, Store Remittance (Cash or InstaPay QR with Receipt Screenshot), Service Fee Remittance, due dates/Overdue alerts, and any store resubmission requests.",
     placement: "top",
   },
   {
     key: "profileTab",
-    title: "Courier Profile",
+    title: "Courier Profile & QR",
     description:
-      "Update your courier photo, contact details, and account settings.",
+      "Update your courier photo, contact details, and your personal InstaPay QR code for QR-on-Delivery payments.",
     placement: "top",
   },
 ];
@@ -246,6 +264,8 @@ export default function MobileRiderMode() {
   const [editingRiderProfile, setEditingRiderProfile] = useState(false);
   const [editRiderName, setEditRiderName] = useState("");
   const [editRiderPhone, setEditRiderPhone] = useState("");
+  const [editDriverQrAsset, setEditDriverQrAsset] = useState<SelectedMerchantImageAsset | null>(null);
+  const [editDriverQrRemoved, setEditDriverQrRemoved] = useState(false);
   const [savingRiderProfile, setSavingRiderProfile] = useState(false);
   const [uploadingRiderAvatar, setUploadingRiderAvatar] = useState(false);
   const [riderAvatarUrl, setRiderAvatarUrl] = useState<string | null>(null);
@@ -327,6 +347,8 @@ export default function MobileRiderMode() {
   const handleOpenRiderEdit = () => {
     setEditRiderName(identity?.profile?.display_name || "");
     setEditRiderPhone(identity?.profile?.contact_phone || "");
+    setEditDriverQrAsset(null);
+    setEditDriverQrRemoved(false);
     setEditingRiderProfile(true);
   };
 
@@ -380,12 +402,58 @@ export default function MobileRiderMode() {
     }
     setSavingRiderProfile(true);
     try {
+      let nextQrUrl = driverQrUrl;
+      if (editDriverQrAsset && identity?.id) {
+        const uploadRes = await uploadDriverInstapayQr(
+          editDriverQrAsset.blobOrUri,
+          identity.id,
+          { mimeType: editDriverQrAsset.mimeType }
+        );
+        if (uploadRes.error || !uploadRes.publicUrl) {
+          showError(
+            "Upload Failed",
+            uploadRes.error || "Could not upload your InstaPay QR code. Please try another image."
+          );
+          return;
+        }
+        const riderClient = getSupabaseClient("rider");
+        const { error: qrSaveError } = await riderClient
+          .from("profiles")
+          .update({ driver_instapay_qr_url: uploadRes.publicUrl })
+          .eq("id", identity.id);
+        if (qrSaveError) {
+          showError(
+            "Save Failed",
+            qrSaveError.message || "Could not save your InstaPay QR code."
+          );
+          return;
+        }
+        nextQrUrl = uploadRes.publicUrl;
+      } else if (editDriverQrRemoved && identity?.id) {
+        const riderClient = getSupabaseClient("rider");
+        const { error: qrClearError } = await riderClient
+          .from("profiles")
+          .update({ driver_instapay_qr_url: null })
+          .eq("id", identity.id);
+        if (qrClearError) {
+          showError(
+            "Save Failed",
+            qrClearError.message || "Could not remove your InstaPay QR code."
+          );
+          return;
+        }
+        nextQrUrl = null;
+      }
+
       await updateProfile({
         display_name: cleanName,
         contact_phone: cleanPhone || undefined,
       });
+      setDriverQrUrl(nextQrUrl);
+      setEditDriverQrAsset(null);
+      setEditDriverQrRemoved(false);
       setEditingRiderProfile(false);
-      showSuccess("Profile Updated", "Your rider profile details have been saved.");
+      showSuccess("Profile Updated", "Your rider profile and InstaPay QR settings have been saved.");
     } catch (err: any) {
       showError("Save Failed", err?.message || "Could not update your profile.");
     } finally {
@@ -405,6 +473,37 @@ export default function MobileRiderMode() {
   const [showFullTracker, setShowFullTracker] = useState(false);
   const [handshakePin, setHandshakePin] = useState("");
   const [cashCollectedConfirmed, setCashCollectedConfirmed] = useState(false);
+  const [handoffPaymentMethod, setHandoffPaymentMethod] = useState<"cod" | "instapay_qr">("cod");
+  const [qrReferenceNumber, setQrReferenceNumber] = useState("");
+  const [qrReceiptUri, setQrReceiptUri] = useState<string | null>(null);
+  const [driverQrUrl, setDriverQrUrl] = useState<string | null>(
+    (identity?.profile as { driver_instapay_qr_url?: string | null } | undefined)?.driver_instapay_qr_url ?? null
+  );
+  const [uploadingDriverQr, setUploadingDriverQr] = useState(false);
+  const [expandedQrModal, setExpandedQrModal] = useState<{
+    uri: string;
+    amountLabel?: string;
+    orderLabel?: string;
+  } | null>(null);
+  const [remitStoreTarget, setRemitStoreTarget] = useState<CodStoreSettlementGroup | null>(null);
+  const [remitStoreMethod, setRemitStoreMethod] = useState<"cash" | "instapay_qr">("cash");
+  const [remitStoreReference, setRemitStoreReference] = useState("");
+  const [remitStoreReceipt, setRemitStoreReceipt] = useState<ReceiptAssetState | null>(null);
+  const [submittingStoreRemit, setSubmittingStoreRemit] = useState(false);
+  const [enlargeStoreRemitQr, setEnlargeStoreRemitQr] = useState(false);
+  const [showWebPodCamera, setShowWebPodCamera] = useState(false);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const saved = (identity?.profile as { driver_instapay_qr_url?: string | null } | undefined)
+      ?.driver_instapay_qr_url;
+    if (saved) setDriverQrUrl(saved);
+  }, [(identity?.profile as { driver_instapay_qr_url?: string | null } | undefined)?.driver_instapay_qr_url]);
 
   // Live Supabase metrics & data
   const [todayEarnings, setTodayEarnings] = useState(0);
@@ -926,41 +1025,38 @@ export default function MobileRiderMode() {
     };
   }, [Boolean(activeJob), activeJob?.rawOrderId, gpsBeaconEnabled]);
 
+  // Live camera only for Delivery Photo (no gallery uploads on native or web).
   const handlePickPodPhoto = async () => {
+    if (Platform.OS === "web") {
+      setShowWebPodCamera(true);
+      return;
+    }
+
     try {
       const { status: camStatus } = await ImagePicker.requestCameraPermissionsAsync();
-      const res =
-        camStatus === "granted"
-          ? await ImagePicker.launchCameraAsync({
-              mediaTypes: ["images"],
-              allowsEditing: true,
-              aspect: [4, 3],
-              quality: 0.7,
-            })
-          : await ImagePicker.launchImageLibraryAsync({
-              mediaTypes: ["images"],
-              allowsEditing: true,
-              aspect: [4, 3],
-              quality: 0.7,
-            });
+      if (camStatus !== "granted") {
+        showError(
+          "Camera Required",
+          "Allow camera access to take a live delivery photo. Gallery uploads are not allowed."
+        );
+        return;
+      }
+
+      const res = await ImagePicker.launchCameraAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.7,
+      });
 
       if (!res.canceled && res.assets && res.assets[0]) {
         setPodImageUri(res.assets[0].uri);
       }
     } catch {
-      try {
-        const res = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ["images"],
-          allowsEditing: true,
-          aspect: [4, 3],
-          quality: 0.7,
-        });
-        if (!res.canceled && res.assets && res.assets[0]) {
-          setPodImageUri(res.assets[0].uri);
-        }
-      } catch {
-        showError("Photo Unavailable", "Camera and gallery are unavailable. Verify the PIN to finish.");
-      }
+      showError(
+        "Camera Unavailable",
+        "Could not open the camera right now. Try again at drop-off."
+      );
     }
   };
 
@@ -1099,7 +1195,7 @@ export default function MobileRiderMode() {
     }
   };
 
-  const requestAcceptJob = (id: number | string, openTrackerOnSuccess: boolean = false) => {
+  const requestAcceptJob = (id: number | string, openTrackerOnSuccess: boolean = true) => {
     if (!isOnline) {
       showError("Courier Offline", "Turn on Online status before you accept an order.");
       return;
@@ -1124,7 +1220,7 @@ export default function MobileRiderMode() {
     });
   };
 
-  const acceptJob = async (id: number | string, openTrackerOnSuccess: boolean = false) => {
+  const acceptJob = async (id: number | string, openTrackerOnSuccess: boolean = true) => {
     if (!isOnline) {
       showError("Courier Offline", "Turn on Online status before you accept an order.");
       return;
@@ -1177,9 +1273,57 @@ export default function MobileRiderMode() {
     showSuccess("Order Accepted", `Go to ${currentJob.restaurant} for pickup.`);
   };
 
+  const handlePickDriverQr = async () => {
+    if (!identity?.id) return;
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      allowsEditing: true,
+      quality: 0.85,
+    });
+    if (picked.canceled || !picked.assets?.[0]?.uri) return;
+    setUploadingDriverQr(true);
+    try {
+      const uploadRes = await uploadDriverInstapayQr(picked.assets[0].uri, identity.id);
+      if (uploadRes.error || !uploadRes.publicUrl) {
+        showError("Upload Failed", uploadRes.error || "Could not upload your InstaPay QR.");
+        return;
+      }
+      const riderClient = getSupabaseClient("rider");
+      const { error } = await riderClient
+        .from("profiles")
+        .update({ driver_instapay_qr_url: uploadRes.publicUrl })
+        .eq("id", identity.id);
+      if (error) {
+        showError("Save Failed", error.message || "Could not save your InstaPay QR.");
+        return;
+      }
+      setDriverQrUrl(uploadRes.publicUrl);
+      showSuccess("InstaPay QR Saved", "Customers can now scan your InstaPay QR on delivery.");
+    } finally {
+      setUploadingDriverQr(false);
+    }
+  };
+
+  const handlePickQrReceipt = async () => {
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: false,
+      quality: 0.85,
+    });
+    if (!picked.canceled && picked.assets?.[0]?.uri) {
+      setQrReceiptUri(picked.assets[0].uri);
+    }
+  };
+
   const handleVerifyHandshakeAndComplete = async () => {
-    if (!cashCollectedConfirmed) {
+    if (handoffPaymentMethod === "cod" && !cashCollectedConfirmed) {
       showError("Confirm Cash", "Confirm that you collected the COD cash first.");
+      return;
+    }
+
+    const cleanedQrRef = qrReferenceNumber.trim();
+    if (handoffPaymentMethod === "instapay_qr" && cleanedQrRef.length < 6) {
+      showError("Reference Number Required", "Enter a valid Reference Number (at least 6 characters).");
       return;
     }
 
@@ -1190,16 +1334,30 @@ export default function MobileRiderMode() {
       return;
     }
 
+    if (!podImageUri) {
+      showError("Delivery Photo Required", "Take a live delivery photo before completing the order.");
+      return;
+    }
+
     let podUrlToSave: string | undefined;
-    if (currentJob?.rawOrderId && podImageUri) {
+    if (currentJob?.rawOrderId) {
       setUploadingPod(true);
       try {
         const uploadRes = await uploadProofOfDeliveryPhoto(currentJob.rawOrderId, podImageUri);
-        if (uploadRes.success && uploadRes.url) {
-          podUrlToSave = uploadRes.url;
+        if (!uploadRes.success || !uploadRes.url) {
+          showError(
+            "Photo Upload Failed",
+            uploadRes.error || "Could not upload the delivery photo. Please try again."
+          );
+          return;
         }
-      } catch (uploadErr) {
-        console.warn("POD photo upload warning:", uploadErr);
+        podUrlToSave = uploadRes.url;
+      } catch (uploadErr: any) {
+        showError(
+          "Photo Upload Failed",
+          uploadErr?.message || "Could not upload the delivery photo. Please try again."
+        );
+        return;
       } finally {
         setUploadingPod(false);
       }
@@ -1207,7 +1365,17 @@ export default function MobileRiderMode() {
 
     if (currentJob?.rawOrderId) {
       try {
-        await completeDeliveryWithPin(currentJob.rawOrderId, cleanedPin, podUrlToSave);
+        await completeDeliveryWithPin(
+          currentJob.rawOrderId,
+          cleanedPin,
+          podUrlToSave,
+          handoffPaymentMethod === "instapay_qr"
+            ? {
+                paymentMethod: "instapay_qr",
+                paymentReferenceNumber: cleanedQrRef,
+              }
+            : { paymentMethod: "cod" }
+        );
       } catch (err: any) {
         showError("PIN Failed", err?.message || "The 4-digit PIN does not match.");
         return;
@@ -1222,6 +1390,9 @@ export default function MobileRiderMode() {
     setPodImageUri(null);
     setHandshakePin("");
     setCashCollectedConfirmed(false);
+    setHandoffPaymentMethod("cod");
+    setQrReferenceNumber("");
+    setQrReceiptUri(null);
     setLatestCustomerMessage(null);
     setAvailableJobs((prev) => prev.filter((j) => j.id !== activeJobId));
     setActiveJobId(null);
@@ -1288,14 +1459,14 @@ export default function MobileRiderMode() {
     }
 
     if (contactAttemptedAt === null) {
-      showError("Contact Customer First", "Call or message the customer before reporting a no-show.");
+      showError("Call Customer First", "Call the customer before reporting a no-show.");
       return;
     }
 
     if (!hasContactAttemptedAfterWait) {
       showError(
-        "Contact Attempt Required",
-        "Call or message the customer at or after 5 minutes before reporting a no-show."
+        "Call Attempt Required",
+        "Call the customer at or after 5 minutes before reporting a no-show."
       );
       return;
     }
@@ -1429,6 +1600,140 @@ export default function MobileRiderMode() {
     });
   };
 
+  const renderHandoffPaymentSection = (amountLabel?: string) => (
+    <View className="gap-2.5">
+      <View>
+        <Text className="text-xs font-bold text-gray-700 mb-1.5">Customer Paid via</Text>
+        <View className="flex-row gap-2">
+          <Pressable
+            onPress={() => setHandoffPaymentMethod("cod")}
+            className={`flex-1 py-2 px-3 rounded-xl border flex-row items-center justify-center gap-1.5 cursor-pointer ${
+              handoffPaymentMethod === "cod"
+                ? "bg-orange-50 border-[#EA5410]"
+                : "bg-gray-50 border-gray-200"
+            }`}
+          >
+            <Ionicons
+              name="cash-outline"
+              size={14}
+              color={handoffPaymentMethod === "cod" ? "#EA5410" : "#6B7280"}
+            />
+            <Text
+              className={`text-xs font-bold ${
+                handoffPaymentMethod === "cod" ? "text-[#EA5410]" : "text-gray-700"
+              }`}
+            >
+              Cash
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setHandoffPaymentMethod("instapay_qr")}
+            className={`flex-1 py-2 px-3 rounded-xl border flex-row items-center justify-center gap-1.5 cursor-pointer ${
+              handoffPaymentMethod === "instapay_qr"
+                ? "bg-blue-50 border-blue-600"
+                : "bg-gray-50 border-gray-200"
+            }`}
+          >
+            <Ionicons
+              name="qr-code-outline"
+              size={14}
+              color={handoffPaymentMethod === "instapay_qr" ? "#1D4ED8" : "#6B7280"}
+            />
+            <Text
+              className={`text-xs font-bold ${
+                handoffPaymentMethod === "instapay_qr" ? "text-blue-700" : "text-gray-700"
+              }`}
+            >
+              InstaPay QR
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {handoffPaymentMethod === "cod" ? (
+        <Pressable
+          onPress={() => setCashCollectedConfirmed(!cashCollectedConfirmed)}
+          className={`p-3.5 rounded-xl border flex-row items-center gap-3 cursor-pointer ${
+            cashCollectedConfirmed ? "bg-emerald-50 border-emerald-300" : "bg-gray-50 border-gray-200"
+          }`}
+        >
+          <Ionicons
+            name={cashCollectedConfirmed ? "checkbox" : "square-outline"}
+            size={22}
+            color={cashCollectedConfirmed ? "#059669" : "#6B7280"}
+          />
+          <View className="flex-1">
+            <Text className="text-xs font-bold text-gray-900">COD cash collected</Text>
+            <Text className="text-xs text-[#EA5410] font-bold mt-0.5">
+              Amount: {amountLabel || activeJob?.codAmount}
+            </Text>
+          </View>
+        </Pressable>
+      ) : (
+        <View className="bg-blue-50/60 border border-blue-200 rounded-xl p-3 gap-2.5">
+          {driverQrUrl ? (
+            <Pressable
+              onPress={() =>
+                setExpandedQrModal({
+                  uri: driverQrUrl,
+                  amountLabel: amountLabel || activeJob?.codAmount,
+                  orderLabel: activeJob?.rawOrder?.orderNumber || (activeJob ? `#${activeJob.id}` : undefined),
+                })
+              }
+              accessibilityRole="button"
+              accessibilityLabel="Enlarge InstaPay QR code for scanning"
+              className="items-center gap-1.5 py-2 px-3 rounded-xl bg-white border border-blue-200 active:opacity-90 cursor-pointer"
+            >
+              <Text className="text-[11px] font-bold text-blue-900 text-center">
+                Show this QR to the customer for {amountLabel || activeJob?.codAmount}.
+              </Text>
+              <Image
+                source={{ uri: driverQrUrl }}
+                className="w-36 h-36 rounded-xl bg-white border border-blue-100"
+                resizeMode="contain"
+              />
+              <View className="flex-row items-center gap-1 mt-0.5">
+                <Ionicons name="expand-outline" size={13} color="#1D4ED8" />
+                <Text className="text-[11px] font-bold text-blue-700">
+                  Tap QR to enlarge for scanning
+                </Text>
+              </View>
+            </Pressable>
+          ) : (
+            <View className="bg-white border border-blue-200 rounded-xl p-2.5 gap-2">
+              <Text className="text-[11px] text-blue-900">
+                Upload your InstaPay QR so customers can scan it here.
+              </Text>
+              <Pressable
+                onPress={handlePickDriverQr}
+                disabled={uploadingDriverQr}
+                className="py-2 px-3 rounded-lg bg-blue-600 items-center cursor-pointer"
+              >
+                <Text className="text-[11px] font-bold text-white">
+                  {uploadingDriverQr ? "Uploading..." : "Upload My InstaPay QR"}
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          <View>
+            <Text className="text-[11px] font-bold text-gray-700 mb-1">Reference Number *</Text>
+            <TextInput
+              value={qrReferenceNumber}
+              onChangeText={setQrReferenceNumber}
+              placeholder="Enter InstaPay reference number"
+              className="bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold text-gray-900"
+              placeholderTextColor="#9CA3AF"
+            />
+            <Text className="text-[10px] text-blue-900 mt-1.5 leading-4">
+              Confirm the payment in your e-wallet or bank app, enter the Reference Number, then enter the customer's 4-digit PIN above.
+            </Text>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+
   const renderTrackerHandshakeVerification = () => {
     if (!activeJob) return null;
 
@@ -1458,9 +1763,11 @@ export default function MobileRiderMode() {
           <View className="flex-row items-center justify-between gap-2">
             <View className="flex-row items-center gap-1.5 flex-1">
               <Ionicons name="camera-outline" size={15} color="#EA5410" />
-              <Text className="text-xs font-bold text-gray-900">Delivery Photo</Text>
+              <Text className="text-xs font-bold text-gray-900">Delivery Photo *</Text>
             </View>
-            <Text className="text-[11px] text-gray-500 font-semibold">{podImageUri ? "Attached" : "Optional"}</Text>
+            <Text className={`text-[11px] font-semibold ${podImageUri ? "text-emerald-700" : "text-[#EA5410]"}`}>
+              {podImageUri ? "Attached" : "Required"}
+            </Text>
           </View>
 
           {podImageUri ? (
@@ -1477,28 +1784,22 @@ export default function MobileRiderMode() {
               </View>
             </View>
           ) : (
-            <Pressable
-              onPress={handlePickPodPhoto}
-              className="w-full py-2.5 bg-white border border-dashed border-gray-300 rounded-xl items-center flex-row justify-center gap-1.5 active:bg-gray-100 cursor-pointer"
-            >
-              <Ionicons name="camera-outline" size={16} color="#EA5410" />
-              <Text className="text-xs font-bold text-gray-800">Add Delivery Photo</Text>
-            </Pressable>
+            <View className="gap-1.5">
+              <Pressable
+                onPress={handlePickPodPhoto}
+                className="w-full py-2.5 bg-white border border-dashed border-gray-300 rounded-xl items-center flex-row justify-center gap-1.5 active:bg-gray-100 cursor-pointer"
+              >
+                <Ionicons name="camera-outline" size={16} color="#EA5410" />
+                <Text className="text-xs font-bold text-gray-800">Take Delivery Photo</Text>
+              </Pressable>
+              <Text className="text-[11px] text-gray-500 text-center">
+                Take a live photo at drop-off. Saved gallery uploads are not allowed.
+              </Text>
+            </View>
           )}
         </View>
 
-        <Pressable
-          onPress={() => setCashCollectedConfirmed(!cashCollectedConfirmed)}
-          className={`p-3.5 rounded-xl border flex-row items-center gap-3 cursor-pointer ${
-            cashCollectedConfirmed ? "bg-emerald-50 border-emerald-300" : "bg-gray-50 border-gray-200"
-          }`}
-        >
-          <Ionicons name={cashCollectedConfirmed ? "checkbox" : "square-outline"} size={22} color={cashCollectedConfirmed ? "#059669" : "#6B7280"} />
-          <View className="flex-1">
-            <Text className="text-xs font-bold text-gray-900">COD cash collected</Text>
-            <Text className="text-xs text-[#EA5410] font-bold mt-0.5">Amount: {activeJob.codAmount}</Text>
-          </View>
-        </Pressable>
+        {renderHandoffPaymentSection(activeJob.codAmount)}
 
         <Pressable
           onPress={handleVerifyHandshakeAndComplete}
@@ -1513,13 +1814,240 @@ export default function MobileRiderMode() {
             setShowHandshakeModal(false);
             setPodImageUri(null);
           }}
-          className="py-2 items-center cursor-pointer"
+          accessibilityRole="button"
+          accessibilityLabel="Cancel PIN verification"
+          className="w-full py-3 bg-gray-100 active:bg-gray-200 border border-gray-300 rounded-xl items-center justify-center cursor-pointer"
         >
-          <Text className="text-xs font-semibold text-gray-500">Cancel</Text>
+          <Text className="text-xs font-bold text-gray-700">Cancel</Text>
         </Pressable>
       </View>
     );
   };
+
+  const renderRemitStoreCard = () => (
+    <View className="w-full max-w-md bg-white rounded-2xl p-5 gap-3.5">
+      <View className="flex-row items-center justify-between">
+        <View className="flex-1 mr-2">
+          <Text className="text-sm font-black text-gray-900">
+            Remit to {remitStoreTarget?.storeName || "Store"}
+          </Text>
+          <Text className="text-xs text-gray-500 mt-0.5">
+            Total Due ({remitStoreTarget?.pendingOrderIds.length || 0}{" "}
+            {(remitStoreTarget?.pendingOrderIds.length || 0) === 1 ? "order" : "orders"}): ₱
+            {(remitStoreTarget?.pendingAmount || 0).toFixed(2)}
+          </Text>
+        </View>
+        <Pressable
+          onPress={() => {
+            setRemitStoreTarget(null);
+            setEnlargeStoreRemitQr(false);
+            setRemitStoreReceipt(null);
+          }}
+          accessibilityRole="button"
+          className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
+        >
+          <Ionicons name="close" size={16} color="#374151" />
+        </Pressable>
+      </View>
+
+      <View className="flex-row gap-2">
+        <Pressable
+          onPress={() => setRemitStoreMethod("cash")}
+          className={`flex-1 py-2.5 px-3 rounded-xl border flex-row items-center justify-center gap-1.5 cursor-pointer ${
+            remitStoreMethod === "cash"
+              ? "bg-orange-50 border-[#EA5410]"
+              : "bg-gray-50 border-gray-200"
+          }`}
+        >
+          <Ionicons
+            name="cash-outline"
+            size={14}
+            color={remitStoreMethod === "cash" ? "#EA5410" : "#6B7280"}
+          />
+          <Text
+            className={`text-xs font-bold ${
+              remitStoreMethod === "cash" ? "text-[#EA5410]" : "text-gray-700"
+            }`}
+          >
+            Cash at Store
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            if (!remitStoreTarget?.storeInstapayQrUrl) return;
+            setRemitStoreMethod("instapay_qr");
+          }}
+          disabled={!remitStoreTarget?.storeInstapayQrUrl}
+          className={`flex-1 py-2.5 px-3 rounded-xl border flex-row items-center justify-center gap-1.5 ${
+            !remitStoreTarget?.storeInstapayQrUrl
+              ? "bg-gray-100 border-gray-200 opacity-50"
+              : remitStoreMethod === "instapay_qr"
+                ? "bg-blue-50 border-blue-600 cursor-pointer"
+                : "bg-gray-50 border-gray-200 cursor-pointer"
+          }`}
+        >
+          <Ionicons
+            name="qr-code-outline"
+            size={14}
+            color={remitStoreMethod === "instapay_qr" ? "#1D4ED8" : "#6B7280"}
+          />
+          <Text
+            className={`text-xs font-bold ${
+              remitStoreMethod === "instapay_qr" ? "text-blue-700" : "text-gray-700"
+            }`}
+          >
+            InstaPay QR
+          </Text>
+        </Pressable>
+      </View>
+
+      {remitStoreMethod === "cash" ? (
+        <View className="bg-orange-50/70 border border-orange-200 rounded-xl p-3">
+          <Text className="text-xs text-gray-800 leading-5">
+            Hand ₱{(remitStoreTarget?.pendingAmount || 0).toFixed(2)} in cash to the store staff, then tap Submit below so the store can confirm it.
+          </Text>
+          {!remitStoreTarget?.storeInstapayQrUrl ? (
+            <Text className="text-[11px] text-gray-500 mt-1.5">
+              This store accepts cash remittance at the counter.
+            </Text>
+          ) : null}
+        </View>
+      ) : (
+        <View className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 gap-2.5">
+          {remitStoreTarget?.storeInstapayQrUrl ? (
+            <Pressable
+              onPress={() => setEnlargeStoreRemitQr((prev) => !prev)}
+              className="items-center gap-1.5 bg-white border border-blue-200 rounded-xl p-2.5 cursor-pointer"
+            >
+              <Image
+                source={{ uri: remitStoreTarget.storeInstapayQrUrl }}
+                className={enlargeStoreRemitQr ? "w-64 h-64 bg-white" : "w-36 h-36 bg-white"}
+                resizeMode="contain"
+              />
+              <View className="flex-row items-center gap-1">
+                <Ionicons
+                  name={enlargeStoreRemitQr ? "contract-outline" : "expand-outline"}
+                  size={13}
+                  color="#1D4ED8"
+                />
+                <Text className="text-[11px] font-bold text-blue-700">
+                  {enlargeStoreRemitQr ? "Tap to shrink QR" : "Tap QR to enlarge"}
+                </Text>
+              </View>
+            </Pressable>
+          ) : null}
+          <View>
+            <Text className="text-[11px] font-bold text-gray-700 mb-1">
+              InstaPay Reference Number *
+            </Text>
+            <TextInput
+              value={remitStoreReference}
+              onChangeText={setRemitStoreReference}
+              placeholder="Enter InstaPay reference number"
+              placeholderTextColor="#9CA3AF"
+              className="bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold text-gray-900"
+            />
+          </View>
+          <ReceiptScreenshotPicker
+            value={remitStoreReceipt}
+            onChange={setRemitStoreReceipt}
+            disabled={submittingStoreRemit}
+            active={Boolean(remitStoreTarget)}
+          />
+        </View>
+      )}
+
+      <View className="flex-row gap-2 pt-1">
+        <Pressable
+          onPress={() => {
+            setRemitStoreTarget(null);
+            setEnlargeStoreRemitQr(false);
+            setRemitStoreReceipt(null);
+          }}
+          disabled={submittingStoreRemit}
+          className="flex-1 py-3 rounded-xl bg-gray-100 border border-gray-300 items-center cursor-pointer"
+        >
+          <Text className="text-xs font-bold text-gray-700">Cancel</Text>
+        </Pressable>
+        <Pressable
+          disabled={submittingStoreRemit}
+          onPress={async () => {
+            if (!remitStoreTarget) return;
+            if (
+              remitStoreMethod === "instapay_qr" &&
+              remitStoreReference.trim().length < 6
+            ) {
+              showError(
+                "Reference Number Required",
+                "Enter a valid InstaPay Reference Number (at least 6 characters)."
+              );
+              return;
+            }
+            if (remitStoreMethod === "instapay_qr" && !remitStoreReceipt) {
+              showError(
+                "Receipt Screenshot Required",
+                "Upload a Receipt Screenshot before you submit."
+              );
+              return;
+            }
+            setSubmittingStoreRemit(true);
+            try {
+              let proofUrl: string | undefined;
+              if (remitStoreMethod === "instapay_qr" && remitStoreReceipt) {
+                const uploadRes = await uploadStoreRemitProof(
+                  remitStoreReceipt.blobOrUri,
+                  identity?.id || "rider",
+                  {
+                    mimeType: remitStoreReceipt.mimeType,
+                    base64: remitStoreReceipt.base64,
+                  }
+                );
+                if (!uploadRes.publicUrl) {
+                  showError(
+                    "Upload Failed",
+                    uploadRes.error || "Cannot upload the Receipt Screenshot."
+                  );
+                  return;
+                }
+                proofUrl = uploadRes.publicUrl;
+              }
+              await submitRiderStoreRemittance(
+                remitStoreTarget.pendingOrderIds,
+                remitStoreMethod,
+                remitStoreReference,
+                proofUrl
+              );
+              const storeName = remitStoreTarget.storeName;
+              setRemitStoreTarget(null);
+              setEnlargeStoreRemitQr(false);
+              setRemitStoreReference("");
+              setRemitStoreReceipt(null);
+              await loadRiderJobs();
+              showSuccess(
+                "Remittance Submitted",
+                remitStoreMethod === "instapay_qr"
+                  ? `${storeName} can now verify your InstaPay reference number and receipt screenshot.`
+                  : `Hand the cash to ${storeName} so they can confirm your remittance.`
+              );
+            } catch (err: any) {
+              showError(
+                "Submit Failed",
+                err?.message || "Could not submit your store remittance."
+              );
+            } finally {
+              setSubmittingStoreRemit(false);
+            }
+          }}
+          className="flex-[2] py-3 rounded-xl bg-[#EA5410] items-center cursor-pointer"
+        >
+          <Text className="text-xs font-bold text-white">
+            {submittingStoreRemit ? "Submitting..." : "Submit Remittance"}
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
 
   const renderRiderTrackerActions = () => {
     if (!activeJob) return null;
@@ -1593,11 +2121,23 @@ export default function MobileRiderMode() {
       return (
         <Pressable
           onPress={() => {
+            const nowMs = Date.now();
+            const nowIso = new Date(nowMs).toISOString();
             setJobStage("arrived");
-            setArrivedAtTimestamp(Date.now());
+            setArrivedAtTimestamp(nowMs);
             setWaitRemainingSeconds(300);
             setContactAttemptedAt(null);
             setNoShowReason("no_response");
+            setAvailableJobs((prev) =>
+              prev.map((j) =>
+                j.id === activeJob.id && j.rawOrder
+                  ? { ...j, rawOrder: { ...j.rawOrder, arrivedAt: j.rawOrder.arrivedAt ?? nowIso } }
+                  : j
+              )
+            );
+            if (activeJob.rawOrderId) {
+              void markOrderArrived(activeJob.rawOrderId);
+            }
             showSuccess("Arrived", "Collect cash and verify the 4-digit PIN.");
           }}
           className="w-full py-3 bg-[#EA5410] active:bg-[#D04508] rounded-xl items-center flex-row justify-center gap-1.5 cursor-pointer"
@@ -1625,11 +2165,11 @@ export default function MobileRiderMode() {
             </View>
             <Text className="text-[11px] text-gray-500 text-center">
               {!hasAttemptedContact
-                ? "Call or message the customer first."
+                ? "Call the customer first."
                 : waitRemainingSeconds > 0
                 ? "Wait 5 minutes before reporting a no-show."
                 : !hasContactAttemptedAfterWait
-                ? "Contact attempt must occur at or after 5 minutes. Try calling or messaging again."
+                ? "Call attempt must occur at or after 5 minutes. Try calling again."
                 : "No-show report is now unlocked."}
             </Text>
           </View>
@@ -1656,10 +2196,23 @@ export default function MobileRiderMode() {
 
           <Pressable
             onPress={() => setShowHandshakeModal(true)}
-            className="w-full py-3 bg-emerald-600 active:bg-emerald-700 rounded-xl items-center flex-row justify-center gap-1.5 cursor-pointer"
+            disabled={showHandshakeModal}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: showHandshakeModal }}
+            className={`w-full py-3 rounded-xl items-center flex-row justify-center gap-1.5 ${
+              showHandshakeModal
+                ? "bg-gray-200"
+                : "bg-emerald-600 active:bg-emerald-700 cursor-pointer"
+            }`}
           >
-            <Ionicons name="lock-closed-outline" size={15} color="#FFFFFF" />
-            <Text className="text-xs font-bold text-white">Verify PIN and Complete</Text>
+            <Ionicons
+              name="lock-closed-outline"
+              size={15}
+              color={showHandshakeModal ? "#6B7280" : "#FFFFFF"}
+            />
+            <Text className={`text-xs font-bold ${showHandshakeModal ? "text-gray-500" : "text-white"}`}>
+              Verify PIN and Complete
+            </Text>
           </Pressable>
 
           {showHandshakeModal ? renderTrackerHandshakeVerification() : null}
@@ -1713,7 +2266,7 @@ export default function MobileRiderMode() {
                 : waitRemainingSeconds > 0
                 ? `Report No-Show (${formatTimer(waitRemainingSeconds)})`
                 : !hasContactAttemptedAfterWait
-                ? "Contact Customer First"
+                ? "Call Customer First"
                 : "Report No-Show"}
             </Text>
           </Pressable>
@@ -1858,7 +2411,7 @@ export default function MobileRiderMode() {
                 >
                   Mati FoodFinder
                 </Text>
-                <DriverPageIntro className="mt-0.5" />
+                <DriverPageIntro activeTab={activeTab} className="mt-0.5" />
               </View>
             </View>
 
@@ -1974,11 +2527,11 @@ export default function MobileRiderMode() {
             <Pressable
               onPress={() => setShowSettlementModal(true)}
               accessibilityRole="button"
-              accessibilityLabel="Open COD Remittance"
+              accessibilityLabel="Open Remittance"
               className="bg-[#EA5410] active:bg-[#D04508] py-2.5 px-3.5 rounded-xl flex-row items-center justify-center gap-2 cursor-pointer"
             >
               <Ionicons name="receipt-outline" size={15} color="#FFFFFF" />
-              <Text className="text-white text-xs font-bold">COD Remittance</Text>
+              <Text className="text-white text-xs font-bold">Remittance</Text>
             </Pressable>
           </View>
 
@@ -2057,15 +2610,14 @@ export default function MobileRiderMode() {
                 accessibilityRole="button"
                 accessibilityLabel="View order"
                 accessibilityHint="Opens the order details, status timeline, and delivery tracker"
-                className={`w-full py-3 px-3 rounded-xl flex-row items-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer mt-1 ${
+                className={`w-full py-3 px-3 rounded-xl flex-row items-center justify-center gap-2 bg-gray-900 active:opacity-90 cursor-pointer mt-1 ${
                   !activeJob.rawOrder ? "opacity-50" : ""
                 }`}
               >
                 <Ionicons name="receipt-outline" size={16} color="#FB923C" />
-                <Text className="flex-1 text-xs font-bold text-white" numberOfLines={1}>
+                <Text className="text-xs font-bold text-white" numberOfLines={1}>
                   View Order
                 </Text>
-                <Ionicons name="chevron-forward" size={14} color="#FB923C" />
               </Pressable>
 
               {activeJob.storePhone ? (
@@ -2082,9 +2634,9 @@ export default function MobileRiderMode() {
             </View>
           )}
 
-          {/* Available Orders — Fixed-Height Scrollable Container with Anchored Dropdown Filter */}
-          <View className="bg-white rounded-2xl border border-gray-200 p-4">
-            <View className="flex-row items-center justify-between gap-2 pb-3 border-b border-gray-100 mb-3">
+          {/* Available Orders — Full-Flow List with Anchored Dropdown Filter */}
+          <View className="gap-3">
+            <View className="flex-row items-center justify-between gap-2">
               <View className="flex-1 min-w-0">
                 <Text className="text-sm font-bold text-gray-900">
                   Available Orders ({openQueueJobs.length})
@@ -2098,41 +2650,36 @@ export default function MobileRiderMode() {
               />
             </View>
 
-            <View style={{ height: 400 }}>
-              {loadingInitial ? (
-                <View className="flex-1 items-center justify-center">
-                  <ActivityIndicator size="small" color="#EA5410" />
-                  <Text className="text-xs text-gray-500 mt-2">Loading orders...</Text>
-                </View>
-              ) : !isOnline ? (
-                <View className="flex-1 items-center justify-center px-4">
-                  <Ionicons name="moon-outline" size={28} color="#9CA3AF" />
-                  <Text className="text-sm font-bold text-gray-700 mt-2">
-                    You are currently Offline
-                  </Text>
-                  <Text className="text-xs text-gray-500 mt-1 text-center">
-                    Turn on Online at the top to view available orders.
-                  </Text>
-                </View>
-              ) : displayedQueueJobs.length === 0 ? (
-                <View className="flex-1 items-center justify-center px-4">
-                  <Ionicons name="bicycle-outline" size={28} color="#9CA3AF" />
-                  <Text className="text-sm font-bold text-gray-700 mt-2">
-                    {orderQueueFilter === "urgent"
-                      ? "No urgent orders right now."
-                      : "No orders available yet."}
-                  </Text>
-                  <Text className="text-xs text-gray-500 mt-1 text-center">
-                    Pull down to refresh when stores mark orders ready.
-                  </Text>
-                </View>
-              ) : (
-                <ScrollView
-                  nestedScrollEnabled
-                  showsVerticalScrollIndicator={true}
-                  contentContainerStyle={{ gap: 10, paddingBottom: 4 }}
-                >
-                  {displayedQueueJobs.map((job) => (
+            {loadingInitial ? (
+              <View className="bg-white rounded-2xl border border-gray-200 py-10 px-4 items-center justify-center">
+                <ActivityIndicator size="small" color="#EA5410" />
+                <Text className="text-xs text-gray-500 mt-2">Loading orders...</Text>
+              </View>
+            ) : !isOnline ? (
+              <View className="bg-white rounded-2xl border border-gray-200 py-10 px-4 items-center justify-center">
+                <Ionicons name="moon-outline" size={28} color="#9CA3AF" />
+                <Text className="text-sm font-bold text-gray-700 mt-2">
+                  You are currently Offline
+                </Text>
+                <Text className="text-xs text-gray-500 mt-1 text-center">
+                  Turn on Online at the top to view available orders.
+                </Text>
+              </View>
+            ) : displayedQueueJobs.length === 0 ? (
+              <View className="bg-white rounded-2xl border border-gray-200 py-10 px-4 items-center justify-center">
+                <Ionicons name="bicycle-outline" size={28} color="#9CA3AF" />
+                <Text className="text-sm font-bold text-gray-700 mt-2">
+                  {orderQueueFilter === "urgent"
+                    ? "No urgent orders right now."
+                    : "No orders available yet."}
+                </Text>
+                <Text className="text-xs text-gray-500 mt-1 text-center">
+                  Pull down to refresh when stores mark orders ready.
+                </Text>
+              </View>
+            ) : (
+              <View className="gap-3">
+                {displayedQueueJobs.map((job) => (
                     <View
                       key={String(job.id)}
                       className="bg-white p-3.5 rounded-xl border border-gray-200 gap-2.5"
@@ -2193,7 +2740,7 @@ export default function MobileRiderMode() {
                         <Text className="text-xs text-gray-700 font-semibold">₱0.00 (No advance)</Text>
                       </View>
                       <View className="flex-row justify-between items-center gap-2">
-                        <Text className="text-[11px] text-gray-500 font-medium">Collect COD</Text>
+                        <Text className="text-[11px] text-gray-500 font-medium">Collect Total</Text>
                         <Text className="font-black text-[#EA5410] text-base">{job.codAmount}</Text>
                       </View>
                       {job.rawOrder ? (
@@ -2252,9 +2799,8 @@ export default function MobileRiderMode() {
                       </Pressable>
                     </View>
                   ))}
-                </ScrollView>
-              )}
-            </View>
+              </View>
+            )}
           </View>
         </ScrollView>
       )}
@@ -2506,7 +3052,7 @@ export default function MobileRiderMode() {
 
             <View className="flex-row gap-2.5 pt-3 border-t border-gray-100 mb-3">
               <View className="flex-1 bg-gray-50 border border-gray-200 rounded-xl p-3">
-                <Text className="text-[11px] font-semibold text-gray-500">Cash on Hand</Text>
+                <Text className="text-[11px] font-semibold text-gray-500">Total Collected</Text>
                 <Text className="text-base font-black text-gray-900 mt-0.5 tabular-nums">
                   ₱{(settlementData?.totalCashCollected || 0).toFixed(2)}
                 </Text>
@@ -2543,7 +3089,11 @@ export default function MobileRiderMode() {
                 );
                 const remitEligibility = evaluateRiderPlatformFeeRemitEligibility({
                   unpaidOrders: unpaidPlatformOrders,
+                  now: new Date(nowTick),
                 });
+                const serviceFeeDeadlineLabel = formatRemittanceDeadline(
+                  remitEligibility.earliestDueAt
+                );
                 return (
                   <>
                     <View className="flex-row gap-2">
@@ -2552,7 +3102,7 @@ export default function MobileRiderMode() {
                         className="flex-1 py-2.5 bg-[#EA5410] active:bg-[#D04508] rounded-xl flex-row items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <Ionicons name="receipt-outline" size={15} color="#FFFFFF" />
-                        <Text className="text-xs font-bold text-white">Store COD</Text>
+                        <Text className="text-xs font-bold text-white">Store Remittance</Text>
                       </Pressable>
                       <Pressable
                         disabled={!remitEligibility.canRemit}
@@ -2577,7 +3127,39 @@ export default function MobileRiderMode() {
                         </Text>
                       </Pressable>
                     </View>
-                    <Text className="text-[10px] text-gray-500 mt-2">
+                    {remitEligibility.totalPendingCentavos > 0 && serviceFeeDeadlineLabel ? (
+                      <View
+                        className={`mt-2 px-2.5 py-1.5 rounded-lg border flex-row items-center gap-1.5 ${
+                          remitEligibility.hasOverdueFromPreviousDay
+                            ? "bg-red-50 border-red-200"
+                            : "bg-gray-50 border-gray-200"
+                        }`}
+                      >
+                        <Ionicons
+                          name={
+                            remitEligibility.hasOverdueFromPreviousDay
+                              ? "warning"
+                              : "time-outline"
+                          }
+                          size={13}
+                          color={
+                            remitEligibility.hasOverdueFromPreviousDay ? "#DC2626" : "#6B7280"
+                          }
+                        />
+                        <Text
+                          className={`text-[11px] font-semibold flex-1 ${
+                            remitEligibility.hasOverdueFromPreviousDay
+                              ? "text-red-700"
+                              : "text-gray-600"
+                          }`}
+                        >
+                          {remitEligibility.hasOverdueFromPreviousDay
+                            ? `OVERDUE · Service Fee was due ${serviceFeeDeadlineLabel}`
+                            : `Service Fee due by ${serviceFeeDeadlineLabel}`}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <Text className="text-[10px] text-gray-500 mt-1.5">
                       {remitEligibility.reasonLabel}
                     </Text>
                   </>
@@ -2744,10 +3326,22 @@ export default function MobileRiderMode() {
                   showsVerticalScrollIndicator={true}
                   contentContainerStyle={{ gap: 8 }}
                 >
-                  {filteredStoreTurnovers.map((store) => (
+                  {filteredStoreTurnovers.map((store) => {
+                    const dueMs = store.earliestDueAt ? Date.parse(store.earliestDueAt) : NaN;
+                    const isOverdue =
+                      !store.isFullySettled &&
+                      store.pendingAmount > 0 &&
+                      Number.isFinite(dueMs) &&
+                      nowTick > dueMs;
+                    const dueLabel = formatRemittanceDeadline(store.earliestDueAt);
+                    return (
                     <View
                       key={store.storeId}
-                      className="bg-gray-50 border border-gray-200 p-3 rounded-xl"
+                      className={`p-3 rounded-xl border ${
+                        isOverdue
+                          ? "bg-red-50/70 border-red-300"
+                          : "bg-gray-50 border-gray-200"
+                      }`}
                     >
                       <View className="flex-row justify-between items-start gap-2 mb-1.5">
                         <View className="flex-1 min-w-0">
@@ -2759,41 +3353,100 @@ export default function MobileRiderMode() {
                           </Text>
                         </View>
                         <View
-                          className={`px-2 py-0.5 rounded-md border ${
+                          className={`px-2 py-0.5 rounded-md border flex-row items-center gap-1 ${
                             store.isFullySettled
                               ? "bg-emerald-50 border-emerald-200"
-                              : "bg-orange-50 border-orange-200"
+                              : isOverdue
+                                ? "bg-red-100 border-red-300"
+                                : "bg-orange-50 border-orange-200"
                           }`}
                         >
+                          {isOverdue ? (
+                            <Ionicons name="warning" size={10} color="#DC2626" />
+                          ) : null}
                           <Text
                             className={`text-[10px] font-bold ${
-                              store.isFullySettled ? "text-emerald-700" : "text-[#EA5410]"
+                              store.isFullySettled
+                                ? "text-emerald-700"
+                                : isOverdue
+                                  ? "text-red-700"
+                                  : "text-[#EA5410]"
                             }`}
                           >
-                            {store.isFullySettled ? "Settled" : "Due"}
+                            {store.isFullySettled ? "Settled" : isOverdue ? "OVERDUE" : "Due"}
                           </Text>
                         </View>
                       </View>
 
+                      {!store.isFullySettled && dueLabel ? (
+                        <Text
+                          className={`text-[10px] font-semibold mb-1.5 ${
+                            isOverdue ? "text-red-700" : "text-gray-600"
+                          }`}
+                        >
+                          {isOverdue ? `Overdue · Was due ${dueLabel}` : `Due by ${dueLabel}`}
+                          {store.pendingOrderIds.length > 1
+                            ? ` (earliest of ${store.pendingOrderIds.length} orders)`
+                            : ""}
+                        </Text>
+                      ) : null}
+
                       <View className="flex-row justify-between items-center pt-1.5 border-t border-gray-200/70">
                         <Text className="text-[11px] text-gray-600">
-                          Food Cash:{" "}
+                          Store Share:{" "}
                           <Text className="font-bold text-gray-900">
                             ₱{store.totalFoodSubtotal.toFixed(2)}
                           </Text>
                         </Text>
                         <Text
                           className={`text-[11px] font-bold ${
-                            store.pendingAmount > 0 ? "text-[#EA5410]" : "text-emerald-700"
+                            store.pendingAmount > 0
+                              ? isOverdue
+                                ? "text-red-700"
+                                : "text-[#EA5410]"
+                              : "text-emerald-700"
                           }`}
                         >
                           {store.pendingAmount > 0
-                            ? `Due ₱${store.pendingAmount.toFixed(2)}`
+                            ? `${isOverdue ? "Overdue" : "Due"} ₱${store.pendingAmount.toFixed(2)}`
                             : "Paid"}
                         </Text>
                       </View>
+                      {store.pendingAmount > 0 ? (
+                        <View className="mt-2 pt-2 border-t border-gray-200/70 flex-row items-center justify-between gap-2">
+                          {store.hasSubmittedRemittance ? (
+                            <Text className="text-[10px] font-semibold text-blue-700 flex-1">
+                              {store.submittedMethod === "instapay_qr"
+                                ? `InstaPay QR submitted${store.submittedReference ? ` · Ref #${store.submittedReference}` : ""}`
+                                : "Cash remittance marked · Waiting for store"}
+                            </Text>
+                          ) : store.storeRemitRevisionNote ? (
+                            <Text className="text-[10px] font-semibold text-amber-700 flex-1">
+                              Store requested resubmission: {store.storeRemitRevisionNote}
+                            </Text>
+                          ) : (
+                            <Text className="text-[10px] text-gray-500 flex-1">
+                              Remit by cash at the store or Store InstaPay QR.
+                            </Text>
+                          )}
+                          <Pressable
+                            onPress={() => {
+                              setRemitStoreTarget(store);
+                              setRemitStoreMethod(store.storeInstapayQrUrl ? "instapay_qr" : "cash");
+                              setRemitStoreReference(store.submittedReference || "");
+                            }}
+                            accessibilityRole="button"
+                            className="px-2.5 py-1.5 rounded-lg bg-[#EA5410] active:opacity-90 cursor-pointer"
+                          >
+                            <Text className="text-[11px] font-bold text-white">
+                              {store.hasSubmittedRemittance ? "Update Remit" : "Remit to Store"}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : null}
                     </View>
-                  ))}
+                    );
+                  })}
                 </ScrollView>
               )}
             </View>
@@ -2923,6 +3576,12 @@ export default function MobileRiderMode() {
                             Store: ₱{storeFoodCash.toFixed(2)} (
                             {ord.isRemitted ? "Remitted" : "Due"})
                           </Text>
+                          {ord.paymentMethod === "instapay_qr" ? (
+                            <Text className="text-[10px] font-bold text-blue-700">
+                              InstaPay QR
+                              {ord.paymentReferenceNumber ? ` · #${ord.paymentReferenceNumber}` : ""}
+                            </Text>
+                          ) : null}
                           <Text className="text-[10px] font-semibold text-[#007DFE]">
                             Service Fee: ₱{serviceFee.toFixed(2)} (
                             {ord.platformFeeRemitted ? "Settled" : "Due"})
@@ -3043,6 +3702,35 @@ export default function MobileRiderMode() {
                     className="bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-900"
                   />
                 </View>
+                <View>
+                  <Text className="text-[11px] font-bold text-gray-700 mb-0.5">
+                    My InstaPay QR Code
+                  </Text>
+                  <Text className="text-[11px] text-gray-500 mb-1.5 leading-4">
+                    Customers scan this QR code to pay you at drop-off if they choose InstaPay QR instead of cash.
+                  </Text>
+                  <ImageUploadDropzone
+                    title="Upload Your InstaPay QR Code"
+                    subtitle="PNG, JPG, or WebP up to 5MB"
+                    previewUrl={
+                      editDriverQrRemoved
+                        ? null
+                        : editDriverQrAsset?.previewUri || driverQrUrl || null
+                    }
+                    variant="compact"
+                    disabled={savingRiderProfile}
+                    uploading={savingRiderProfile}
+                    onSelectAsset={(asset) => {
+                      setEditDriverQrAsset(asset);
+                      setEditDriverQrRemoved(false);
+                    }}
+                    onRemoveAsset={() => {
+                      setEditDriverQrAsset(null);
+                      setEditDriverQrRemoved(true);
+                    }}
+                    onValidationError={(msg) => showError("InstaPay QR Error", msg)}
+                  />
+                </View>
                 <Pressable
                   onPress={() => void handleSaveRiderProfile()}
                   disabled={savingRiderProfile}
@@ -3094,6 +3782,39 @@ export default function MobileRiderMode() {
                 </Text>
               </View>
             </View>
+          </View>
+
+          {/* My InstaPay QR Code (for QR on Delivery) */}
+          <View className="bg-white rounded-2xl p-4 border border-gray-200 mb-4">
+            <View className="flex-row items-center gap-2 mb-2">
+              <Ionicons name="qr-code-outline" size={16} color="#1D4ED8" />
+              <Text className="text-sm font-bold text-gray-900">My InstaPay QR Code</Text>
+            </View>
+            <Text className="text-[11px] text-gray-500 mb-3">
+              Customers scan this QR code to pay you at drop-off if they choose InstaPay QR instead of cash. Tap Edit above to upload or change it.
+            </Text>
+            {driverQrUrl ? (
+              <Pressable
+                onPress={() => setExpandedQrModal({ uri: driverQrUrl })}
+                accessibilityRole="button"
+                accessibilityLabel="Enlarge my InstaPay QR code"
+                className="items-center py-2.5 bg-gray-50 rounded-xl border border-gray-200 gap-1.5 active:opacity-90 cursor-pointer"
+              >
+                <Image
+                  source={{ uri: driverQrUrl }}
+                  className="w-40 h-40 rounded-lg bg-white"
+                  resizeMode="contain"
+                />
+                <View className="flex-row items-center gap-1">
+                  <Ionicons name="expand-outline" size={13} color="#1D4ED8" />
+                  <Text className="text-[11px] font-bold text-blue-700">Tap QR to enlarge</Text>
+                </View>
+              </Pressable>
+            ) : (
+              <View className="py-4 px-3 items-center bg-gray-50 border border-dashed border-gray-200 rounded-xl">
+                <Text className="text-xs font-semibold text-gray-600">No InstaPay QR uploaded yet</Text>
+              </View>
+            )}
           </View>
 
           {/* Real Rating & Compliments Card (Zero Fake 5.0 Fallback) */}
@@ -3220,10 +3941,10 @@ export default function MobileRiderMode() {
                 <View className="flex-row items-center justify-between mb-2">
                   <View className="flex-row items-center gap-1.5">
                     <Ionicons name="camera-outline" size={15} color="#EA5410" />
-                    <Text className="text-xs font-bold text-gray-900">Delivery Photo</Text>
+                    <Text className="text-xs font-bold text-gray-900">Delivery Photo *</Text>
                   </View>
-                  <Text className="text-[11px] text-gray-500 font-semibold">
-                    {podImageUri ? "Attached" : "Optional"}
+                  <Text className={`text-[11px] font-semibold ${podImageUri ? "text-emerald-700" : "text-[#EA5410]"}`}>
+                    {podImageUri ? "Attached" : "Required"}
                   </Text>
                 </View>
 
@@ -3245,37 +3966,23 @@ export default function MobileRiderMode() {
                     </View>
                   </View>
                 ) : (
-                  <Pressable
-                    onPress={handlePickPodPhoto}
-                    className="w-full py-2.5 bg-white border border-dashed border-gray-300 rounded-xl items-center flex-row justify-center gap-1.5 active:bg-gray-100 cursor-pointer"
-                  >
-                    <Ionicons name="camera-outline" size={16} color="#EA5410" />
-                    <Text className="text-xs font-bold text-gray-800">Add Delivery Photo</Text>
-                  </Pressable>
+                  <View className="gap-1.5">
+                    <Pressable
+                      onPress={handlePickPodPhoto}
+                      className="w-full py-2.5 bg-white border border-dashed border-gray-300 rounded-xl items-center flex-row justify-center gap-1.5 active:bg-gray-100 cursor-pointer"
+                    >
+                      <Ionicons name="camera-outline" size={16} color="#EA5410" />
+                      <Text className="text-xs font-bold text-gray-800">Take Delivery Photo</Text>
+                    </Pressable>
+                    <Text className="text-[11px] text-gray-500 text-center">
+                      Take a live photo at drop-off. Saved gallery uploads are not allowed.
+                    </Text>
+                  </View>
                 )}
               </View>
 
-              {/* COD Confirmation Checkbox */}
-              <Pressable
-                onPress={() => setCashCollectedConfirmed(!cashCollectedConfirmed)}
-                className={`p-3.5 rounded-xl border mb-4 flex-row items-center gap-3 cursor-pointer ${
-                  cashCollectedConfirmed
-                    ? "bg-emerald-50 border-emerald-300"
-                    : "bg-gray-50 border-gray-200"
-                }`}
-              >
-                <Ionicons
-                  name={cashCollectedConfirmed ? "checkbox" : "square-outline"}
-                  size={22}
-                  color={cashCollectedConfirmed ? "#059669" : "#6B7280"}
-                />
-                <View className="flex-1">
-                  <Text className="text-xs font-bold text-gray-900">COD cash collected</Text>
-                  <Text className="text-xs text-[#EA5410] font-bold mt-0.5">
-                    Amount: {activeJob?.codAmount}
-                  </Text>
-                </View>
-              </Pressable>
+              {/* Payment Method (Cash vs InstaPay QR) */}
+              <View className="mb-4">{renderHandoffPaymentSection(activeJob?.codAmount)}</View>
 
               <Pressable
                 onPress={handleVerifyHandshakeAndComplete}
@@ -3319,8 +4026,8 @@ export default function MobileRiderMode() {
                   <Ionicons name="receipt-outline" size={16} color="#EA5410" />
                 </View>
                 <View>
-                  <Text className="text-sm font-black text-gray-900">COD Remittance</Text>
-                  <Text className="text-[11px] text-gray-500">Cash collected and store balances</Text>
+                  <Text className="text-sm font-black text-gray-900">Store Remittance</Text>
+                  <Text className="text-[11px] text-gray-500">Total collected and store balances</Text>
                 </View>
               </View>
               <Pressable
@@ -3335,7 +4042,7 @@ export default function MobileRiderMode() {
               {/* 2x2 Clean Financial Summary */}
               <View className="flex-row gap-2 mb-2">
                 <View className="flex-1 bg-gray-50 border border-gray-200 p-3 rounded-xl">
-                  <Text className="text-[10px] font-semibold text-gray-500">Cash Collected</Text>
+                  <Text className="text-[10px] font-semibold text-gray-500">Total Amount Collected</Text>
                   <Text className="text-base font-black text-gray-900 mt-0.5 tabular-nums">
                     ₱{(settlementData?.totalCashCollected || 0).toFixed(2)}
                   </Text>
@@ -3351,7 +4058,7 @@ export default function MobileRiderMode() {
               <View className="flex-row gap-2 mb-3">
                 <View className="flex-1 bg-gray-50 border border-gray-200 p-3 rounded-xl">
                   <Text className="text-[10px] font-semibold text-gray-500">Remitted</Text>
-                  <Text className="text-base font-black text-emerald-700 mt-0.5 tabular-nums">
+                  <Text className="text-base font-black text-blue-700 mt-0.5 tabular-nums">
                     ₱{(settlementData?.totalRemitted || 0).toFixed(2)}
                   </Text>
                 </View>
@@ -3370,8 +4077,8 @@ export default function MobileRiderMode() {
               <View className="bg-gray-50 border border-gray-200 p-3 rounded-xl mb-4 flex-row items-start gap-2">
                 <Ionicons name="information-circle-outline" size={16} color="#6B7280" />
                 <Text className="text-[11px] text-gray-600 flex-1 leading-4">
-                  Keep 100% of delivery fees. Turn over food cash to each store cashier for
-                  confirmation.
+                  Keep 100% of delivery fees. Remit each store's share via Cash at Store or Store
+                  InstaPay QR for confirmation.
                 </Text>
               </View>
 
@@ -3380,7 +4087,7 @@ export default function MobileRiderMode() {
               <View style={{ height: 170 }} className="mb-4">
                 {!settlementData || settlementData.byStore.length === 0 ? (
                   <View className="flex-1 bg-gray-50 border border-gray-200 rounded-xl items-center justify-center">
-                    <Text className="text-xs text-gray-500">No COD deliveries yet.</Text>
+                    <Text className="text-xs text-gray-500">No deliveries yet.</Text>
                   </View>
                 ) : (
                   <ScrollView
@@ -3388,29 +4095,97 @@ export default function MobileRiderMode() {
                     showsVerticalScrollIndicator={true}
                     contentContainerStyle={{ gap: 8 }}
                   >
-                    {settlementData.byStore.map((store) => (
+                    {settlementData.byStore.map((store) => {
+                      const dueMs = store.earliestDueAt ? Date.parse(store.earliestDueAt) : NaN;
+                      const isOverdue =
+                        !store.isFullySettled &&
+                        store.pendingAmount > 0 &&
+                        Number.isFinite(dueMs) &&
+                        nowTick > dueMs;
+                      const dueLabel = formatRemittanceDeadline(store.earliestDueAt);
+                      return (
                       <View
                         key={store.storeId}
-                        className="bg-gray-50 border border-gray-200 p-3 rounded-xl"
+                        className={`p-3 rounded-xl border ${
+                          isOverdue
+                            ? "bg-red-50/70 border-red-300"
+                            : "bg-gray-50 border-gray-200"
+                        }`}
                       >
-                        <View className="flex-row justify-between items-center mb-1">
-                          <Text className="text-xs font-bold text-gray-900 flex-1 mr-2" numberOfLines={1}>
+                        <View className="flex-row justify-between items-center mb-1 gap-2">
+                          <Text className="text-xs font-bold text-gray-900 flex-1" numberOfLines={1}>
                             {store.storeName}
                           </Text>
-                          <Text
-                            className={`text-[10px] font-bold ${
-                              store.isFullySettled ? "text-emerald-700" : "text-[#EA5410]"
-                            }`}
-                          >
-                            {store.isFullySettled ? "Settled" : `Due ₱${store.pendingAmount.toFixed(2)}`}
-                          </Text>
+                          <View className="flex-row items-center gap-1">
+                            {isOverdue ? (
+                              <Ionicons name="warning" size={11} color="#DC2626" />
+                            ) : null}
+                            <Text
+                              className={`text-[10px] font-bold ${
+                                store.isFullySettled
+                                  ? "text-emerald-700"
+                                  : isOverdue
+                                    ? "text-red-700"
+                                    : "text-[#EA5410]"
+                              }`}
+                            >
+                              {store.isFullySettled
+                                ? "Settled"
+                                : `${isOverdue ? "OVERDUE · " : "Due "}₱${store.pendingAmount.toFixed(2)}`}
+                            </Text>
+                          </View>
                         </View>
-                        <Text className="text-[11px] text-gray-500">
-                          {store.orderCount} {store.orderCount === 1 ? "trip" : "trips"} · Food Cash ₱
-                          {store.totalFoodSubtotal.toFixed(2)}
-                        </Text>
+                        <View className="flex-row items-center justify-between gap-2">
+                          <View className="flex-1 min-w-0">
+                            <Text className="text-[11px] text-gray-500">
+                              {store.orderCount} {store.orderCount === 1 ? "trip" : "trips"} · Store Share ₱
+                              {store.totalFoodSubtotal.toFixed(2)}
+                            </Text>
+                            {!store.isFullySettled && dueLabel ? (
+                              <Text
+                                className={`text-[10px] font-semibold mt-0.5 ${
+                                  isOverdue ? "text-red-700" : "text-gray-600"
+                                }`}
+                              >
+                                {isOverdue ? `Overdue · Was due ${dueLabel}` : `Due by ${dueLabel}`}
+                                {store.pendingOrderIds.length > 1
+                                  ? ` (earliest of ${store.pendingOrderIds.length} orders)`
+                                  : ""}
+                              </Text>
+                            ) : null}
+                            {store.pendingAmount > 0 && store.hasSubmittedRemittance ? (
+                              <Text className="text-[10px] font-semibold text-blue-700 mt-0.5" numberOfLines={1}>
+                                {store.submittedMethod === "instapay_qr"
+                                  ? `InstaPay QR submitted${store.submittedReference ? ` · Ref #${store.submittedReference}` : ""}`
+                                  : "Cash remittance marked · Waiting for store"}
+                              </Text>
+                            ) : store.pendingAmount > 0 && store.storeRemitRevisionNote ? (
+                              <Text className="text-[10px] font-semibold text-amber-700 mt-0.5">
+                                Store requested resubmission: {store.storeRemitRevisionNote}
+                              </Text>
+                            ) : null}
+                          </View>
+                          {store.pendingAmount > 0 ? (
+                            <Pressable
+                              onPress={() => {
+                                setRemitStoreTarget(store);
+                                setRemitStoreMethod(store.storeInstapayQrUrl ? "instapay_qr" : "cash");
+                                setRemitStoreReference(store.submittedReference || "");
+                              }}
+                              accessibilityRole="button"
+                              className={`px-2.5 py-1.5 rounded-lg active:opacity-90 cursor-pointer shrink-0 ${
+                                isOverdue ? "bg-red-600" : "bg-[#EA5410]"
+                              }`}
+                            >
+                              <Text className="text-[11px] font-bold text-white">
+                                {store.hasSubmittedRemittance ? "Update Remit" : "Remit"}
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
                       </View>
-                    ))}
+                      );
+                    })}
                   </ScrollView>
                 )}
               </View>
@@ -3478,6 +4253,14 @@ export default function MobileRiderMode() {
               </Pressable>
             </View>
           </View>
+          {remitStoreTarget ? (
+            <View
+              style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 100 }}
+              className="bg-black/60 items-center justify-center p-4"
+            >
+              {renderRemitStoreCard()}
+            </View>
+          ) : null}
         </View>
       </Modal>
 
@@ -3629,7 +4412,7 @@ export default function MobileRiderMode() {
                 size={20}
                 color={activeTab === "deliveries" ? "#EA5410" : "#98A2B3"}
               />
-              {activeJob && (
+              {(activeJob || openQueueJobs.length > 0) && (
                 <View className="absolute top-0.5 right-1.5 w-2 h-2 bg-[#EA5410] rounded-full" />
               )}
             </View>
@@ -3789,6 +4572,8 @@ export default function MobileRiderMode() {
         currentUserName={identity?.profile?.display_name || "Rider"}
         recipientId={activeJob?.rawOrder?.customerId || activeJob?.customerId || null}
         initialChatMessages={latestCustomerMessage ? [latestCustomerMessage] : []}
+        expandedQr={showFullTracker ? expandedQrModal : null}
+        onCloseExpandedQr={() => setExpandedQrModal(null)}
       />
 
       <DeliveryTrackerModal
@@ -3858,6 +4643,20 @@ export default function MobileRiderMode() {
         onFinish={handleFinishRiderTour}
       />
 
+      <Modal
+        visible={Boolean(remitStoreTarget) && !showSettlementModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setRemitStoreTarget(null);
+          setEnlargeStoreRemitQr(false);
+        }}
+      >
+        <View className="flex-1 bg-black/60 items-center justify-center p-4">
+          {renderRemitStoreCard()}
+        </View>
+      </Modal>
+
       <RiderPlatformFeeModal
         visible={showPlatformFeeModal}
         riderId={identity.id}
@@ -3873,6 +4672,75 @@ export default function MobileRiderMode() {
             "System Admin will verify your InstaPay QR receipt."
           );
         }}
+      />
+      <Modal
+        visible={Boolean(expandedQrModal) && !showFullTracker}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setExpandedQrModal(null)}
+      >
+        <View className="flex-1 bg-black/75 items-center justify-center p-5">
+          <View className="w-full max-w-sm bg-white rounded-2xl p-5 items-center gap-3">
+            <View className="w-full flex-row items-center justify-between">
+              <View className="flex-row items-center gap-2">
+                <Ionicons name="qr-code-outline" size={18} color="#1D4ED8" />
+                <Text className="text-sm font-black text-gray-900">
+                  {expandedQrModal?.orderLabel
+                    ? `InstaPay QR · ${expandedQrModal.orderLabel}`
+                    : "My InstaPay QR Code"}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setExpandedQrModal(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Close enlarged QR"
+                className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
+              >
+                <Ionicons name="close" size={16} color="#374151" />
+              </Pressable>
+            </View>
+
+            {expandedQrModal?.amountLabel ? (
+              <View className="w-full bg-blue-50 border border-blue-200 rounded-xl py-2 px-3 items-center">
+                <Text className="text-[11px] font-semibold text-blue-800">Amount to Pay</Text>
+                <Text className="text-lg font-black text-blue-950 tabular-nums">
+                  {expandedQrModal.amountLabel}
+                </Text>
+              </View>
+            ) : null}
+
+            {expandedQrModal?.uri ? (
+              <View className="w-full items-center py-2 bg-white rounded-xl border border-gray-200">
+                <Image
+                  source={{ uri: expandedQrModal.uri }}
+                  className="w-72 h-72 bg-white"
+                  resizeMode="contain"
+                />
+              </View>
+            ) : null}
+
+            <Text className="text-[11px] text-gray-500 text-center">
+              Ask the customer to scan this code, then confirm the payment in your e-wallet or bank app.
+            </Text>
+
+            <Pressable
+              onPress={() => setExpandedQrModal(null)}
+              accessibilityRole="button"
+              className="w-full py-3 rounded-xl bg-gray-900 items-center cursor-pointer"
+            >
+              <Text className="text-xs font-bold text-white">Close</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <LiveCameraCaptureModal
+        visible={showWebPodCamera}
+        onCapture={(dataUri) => {
+          setPodImageUri(dataUri);
+          setShowWebPodCamera(false);
+        }}
+        onClose={() => setShowWebPodCamera(false)}
       />
     </SafeAreaView>
   );

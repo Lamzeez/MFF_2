@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -6,6 +6,7 @@ import {
   TextInput,
   Pressable,
   ActivityIndicator,
+  Dimensions,
   Image,
   Modal,
   Platform,
@@ -62,6 +63,10 @@ const CATEGORY_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   "BBQ & Grill": "flame-outline",
   Merienda: "fast-food-outline",
   Beverages: "cafe-outline",
+  Halal: "checkmark-circle-outline",
+  "Non-Halal": "restaurant-outline",
+  Salad: "leaf-outline",
+  Meat: "nutrition-outline",
 };
 
 const isUuid = (val?: string | null): val is string =>
@@ -161,6 +166,72 @@ export default function MobileMapScreen() {
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
+  const categoryTriggerRef = useRef<View>(null);
+  const [categoryAnchor, setCategoryAnchor] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const openCategoryMenu = () => {
+    const node = categoryTriggerRef.current as any;
+    if (Platform.OS === "web" && node && typeof node.getBoundingClientRect === "function") {
+      const rect = node.getBoundingClientRect();
+      setCategoryAnchor({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+      });
+      setShowCategoryDropdown(true);
+      return;
+    }
+    if (node && typeof node.measureInWindow === "function") {
+      node.measureInWindow((x: number, y: number, width: number, height: number) => {
+        setCategoryAnchor({ x, y, width, height });
+        setShowCategoryDropdown(true);
+      });
+      return;
+    }
+    setCategoryAnchor(null);
+    setShowCategoryDropdown(true);
+  };
+
+  const categoryMenuStyle = useMemo(() => {
+    const viewport =
+      Platform.OS === "web" && typeof window !== "undefined"
+        ? { width: window.innerWidth, height: window.innerHeight }
+        : Dimensions.get("window");
+    const menuWidth = 236;
+    const estimatedHeight = Math.min(300, CATEGORIES.length * 42 + 16);
+    if (!categoryAnchor) {
+      return {
+        position: "absolute" as const,
+        top: 132,
+        left: 16,
+        width: menuWidth,
+      };
+    }
+    const spaceBelow = viewport.height - (categoryAnchor.y + categoryAnchor.height + 6);
+    const openAbove = spaceBelow < estimatedHeight && categoryAnchor.y > estimatedHeight + 12;
+    const clampedLeft = Math.max(
+      12,
+      Math.min(categoryAnchor.x, viewport.width - menuWidth - 12)
+    );
+    const top = openAbove
+      ? Math.max(12, categoryAnchor.y - estimatedHeight - 6)
+      : Math.min(
+          categoryAnchor.y + categoryAnchor.height + 6,
+          viewport.height - estimatedHeight - 12
+        );
+    return {
+      position: "absolute" as const,
+      top,
+      left: clampedLeft,
+      width: menuWidth,
+    };
+  }, [categoryAnchor]);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [viewMode, setViewMode] = useState<"map" | "list">("map");
 
@@ -691,6 +762,8 @@ export default function MobileMapScreen() {
         params: {
           tab: "deliveries",
           trackOrderId: createdOrder.id,
+          orderPlaced: "1",
+          orderNumber: createdOrder.orderNumber,
           ts: String(Date.now()),
         },
       });
@@ -838,34 +911,36 @@ export default function MobileMapScreen() {
 
           {/* Category Dropdown (Pinned) + Compact Scrollable Filter Tabs */}
           <View className="mt-2 flex-row items-center gap-2">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Filter map by store category"
-              onPress={() => setShowCategoryDropdown(true)}
-              className={`flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shrink-0 cursor-pointer ${
-                selectedCategory !== "All"
-                  ? "bg-orange-50/70 border-[#EA5410]"
-                  : "bg-white border-gray-200"
-              }`}
-            >
-              <Ionicons
-                name={CATEGORY_ICONS[selectedCategory] || "grid-outline"}
-                size={13}
-                color={selectedCategory !== "All" ? "#EA5410" : "#4B5563"}
-              />
-              <Text
-                className={`text-xs font-semibold ${
-                  selectedCategory !== "All" ? "text-[#EA5410]" : "text-gray-700"
+            <View ref={categoryTriggerRef} collapsable={false}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Filter map by store category"
+                onPress={openCategoryMenu}
+                className={`flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shrink-0 cursor-pointer ${
+                  selectedCategory !== "All"
+                    ? "bg-orange-50/70 border-[#EA5410]"
+                    : "bg-white border-gray-200"
                 }`}
               >
-                {selectedCategory === "All" ? "Category" : selectedCategory}
-              </Text>
-              <Ionicons
-                name="chevron-down"
-                size={12}
-                color={selectedCategory !== "All" ? "#EA5410" : "#6B7280"}
-              />
-            </Pressable>
+                <Ionicons
+                  name={CATEGORY_ICONS[selectedCategory] || "grid-outline"}
+                  size={13}
+                  color={selectedCategory !== "All" ? "#EA5410" : "#4B5563"}
+                />
+                <Text
+                  className={`text-xs font-semibold ${
+                    selectedCategory !== "All" ? "text-[#EA5410]" : "text-gray-700"
+                  }`}
+                >
+                  {selectedCategory === "All" ? "Category" : selectedCategory}
+                </Text>
+                <Ionicons
+                  name={showCategoryDropdown ? "chevron-up" : "chevron-down"}
+                  size={12}
+                  color={selectedCategory !== "All" ? "#EA5410" : "#6B7280"}
+                />
+              </Pressable>
+            </View>
 
             <View className="w-px h-5 bg-gray-200 shrink-0" />
 
@@ -933,7 +1008,7 @@ export default function MobileMapScreen() {
               isWideMap
                 ? "flex-1 rounded-2xl border border-gray-200 min-h-[440px]"
                 : selectedSpot
-                ? "flex-1 rounded-b-2xl"
+                ? "flex-1 min-h-[220px] rounded-b-2xl"
                 : "h-[300px] rounded-b-2xl"
             }`}
           >
@@ -1158,12 +1233,12 @@ export default function MobileMapScreen() {
                   {spotDishes.length > 0 && (
                     <View className="my-2 pt-2.5 border-t border-gray-100">
                       <Text className="text-[11px] font-bold text-gray-500 mb-1.5">
-                        Menu
+                        Menu ({spotDishes.length})
                       </Text>
                       <ScrollView
                         nestedScrollEnabled
                         showsVerticalScrollIndicator={true}
-                        style={{ maxHeight: 232 }}
+                        style={{ maxHeight: isWideMap ? 232 : 112 }}
                       >
                         <View className="gap-1.5 pr-1.5">
                         {spotDishes.map((dish) => (
@@ -1879,7 +1954,7 @@ export default function MobileMapScreen() {
         ) : null}
       </Modal>
 
-      {/* Category Dropdown Modal */}
+      {/* Anchored Category Dropdown Menu */}
       <Modal
         visible={showCategoryDropdown}
         transparent
@@ -1887,70 +1962,74 @@ export default function MobileMapScreen() {
         onRequestClose={() => setShowCategoryDropdown(false)}
         statusBarTranslucent
       >
-        <View style={styles.dropdownBackdrop}>
+        <View className="flex-1 bg-black/15">
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => setShowCategoryDropdown(false)}
             accessibilityRole="button"
             accessibilityLabel="Close category selector"
           />
-          <View style={styles.dropdownCard} className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
-            <View className="px-4 py-3 border-b border-gray-100 flex-row items-center justify-between">
-              <Text className="text-sm font-bold text-gray-900">Filter by Category</Text>
-              <Pressable
-                onPress={() => setShowCategoryDropdown(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Close category filter"
-                className="w-7 h-7 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
-              >
-                <Ionicons name="close" size={16} color="#4B5563" />
-              </Pressable>
+          <View
+            style={categoryMenuStyle}
+            className="bg-white rounded-2xl border border-gray-200 shadow-xl overflow-hidden"
+          >
+            <View className="px-3 py-2 border-b border-gray-100 bg-gray-50/70">
+              <Text className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                Filter by Category
+              </Text>
             </View>
-            <View className="p-2">
-              {CATEGORIES.map((cat) => {
-                const isSelected = selectedCategory === cat;
-                const label = cat === "All" ? "All Categories" : cat;
-                const catCount =
-                  cat === "All"
-                    ? spotsWithEvaluation.length
-                    : spotsWithEvaluation.filter((s) =>
-                        s.categories.some((c) => c.trim().toLowerCase() === cat.toLowerCase())
-                      ).length;
+            <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
+              <View className="p-1.5 gap-0.5">
+                {CATEGORIES.map((cat) => {
+                  const isSelected = selectedCategory === cat;
+                  const label = cat === "All" ? "All Categories" : cat;
+                  const catCount =
+                    cat === "All"
+                      ? spotsWithEvaluation.length
+                      : spotsWithEvaluation.filter((s) =>
+                          s.categories.some((c) => c.trim().toLowerCase() === cat.toLowerCase())
+                        ).length;
 
-                return (
-                  <Pressable
-                    key={cat}
-                    accessibilityRole="button"
-                    onPress={() => {
-                      setSelectedCategory(cat);
-                      setShowCategoryDropdown(false);
-                    }}
-                    className={`flex-row items-center justify-between px-3 py-2.5 rounded-xl cursor-pointer ${
-                      isSelected ? "bg-orange-50/70" : "active:bg-gray-50"
-                    }`}
-                  >
-                    <View className="flex-row items-center gap-2.5">
-                      <Ionicons
-                        name={CATEGORY_ICONS[cat] || "grid-outline"}
-                        size={16}
-                        color={isSelected ? "#EA5410" : "#6B7280"}
-                      />
-                      <Text
-                        className={`text-xs ${
-                          isSelected ? "font-bold text-[#EA5410]" : "font-medium text-gray-700"
-                        }`}
-                      >
-                        {label}
-                      </Text>
-                    </View>
-                    <View className="flex-row items-center gap-2">
-                      <Text className="text-[11px] font-semibold text-gray-400">{catCount}</Text>
-                      {isSelected && <Ionicons name="checkmark" size={16} color="#EA5410" />}
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
+                  return (
+                    <Pressable
+                      key={cat}
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setSelectedCategory(cat);
+                        setShowCategoryDropdown(false);
+                      }}
+                      className={`flex-row items-center justify-between px-3 py-2.5 rounded-xl cursor-pointer ${
+                        isSelected ? "bg-orange-50/80" : "hover:bg-gray-50 active:bg-gray-100"
+                      }`}
+                    >
+                      <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+                        <Ionicons
+                          name={CATEGORY_ICONS[cat] || "grid-outline"}
+                          size={15}
+                          color={isSelected ? "#EA5410" : "#6B7280"}
+                        />
+                        <Text
+                          className={`text-xs ${
+                            isSelected ? "font-bold text-[#EA5410]" : "font-medium text-gray-700"
+                          }`}
+                          numberOfLines={1}
+                        >
+                          {label}
+                        </Text>
+                      </View>
+                      <View className="flex-row items-center gap-2 shrink-0">
+                        <Text className="text-[11px] font-semibold text-gray-400 tabular-nums">
+                          {catCount}
+                        </Text>
+                        {isSelected ? (
+                          <Ionicons name="checkmark" size={15} color="#EA5410" />
+                        ) : null}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>

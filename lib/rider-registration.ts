@@ -16,6 +16,7 @@ export type RiderRegistrationFieldKey =
   | "licenseExpiry"
   | "licenseDocument"
   | "vehicleDocument"
+  | "instapayQr"
   | "password"
   | "confirmPassword";
 
@@ -34,6 +35,7 @@ export interface RiderRegistrationInput {
   licenseExpiry: string;
   hasLicenseDocument: boolean;
   hasVehicleDocument: boolean;
+  hasInstapayQrDocument?: boolean;
   password: string;
   confirmPassword: string;
 }
@@ -183,6 +185,10 @@ export function validateRiderRegistrationFields(
 
   if (!input.hasVehicleDocument) {
     errors.vehicleDocument = "Upload a photo of your Vehicle Registration (OR/CR).";
+  }
+
+  if (input.hasInstapayQrDocument === false) {
+    errors.instapayQr = "Upload your InstaPay QR code.";
   }
 
   const pwEval = evaluateMerchantPassword(input.password);

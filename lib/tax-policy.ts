@@ -148,6 +148,7 @@ export function evaluateRiderPlatformFeeRemitEligibility(params: {
   hasReachedCap: boolean;
   isWithinDailyWindow: boolean;
   hasOverdueFromPreviousDay: boolean;
+  earliestDueAt: string | null;
   reasonLabel: string;
 } {
   const now = params.now ?? new Date();
@@ -163,6 +164,7 @@ export function evaluateRiderPlatformFeeRemitEligibility(params: {
       hasReachedCap: false,
       isWithinDailyWindow: false,
       hasOverdueFromPreviousDay: false,
+      earliestDueAt: null,
       reasonLabel: "All MFF Platform Fees are settled.",
     };
   }
@@ -173,12 +175,34 @@ export function evaluateRiderPlatformFeeRemitEligibility(params: {
     hour >= RIDER_REMIT_WINDOW_START_HOUR && hour <= RIDER_REMIT_WINDOW_END_HOUR;
 
   const startOfTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const hasOverdueFromPreviousDay = params.unpaidOrders.some((o) => {
+  let earliestOrderMs: number | null = null;
+  let hasOverdueFromPreviousDay = false;
+  for (const o of params.unpaidOrders) {
     const rawDate = o.updatedAt || o.createdAt;
-    if (!rawDate) return false;
+    if (!rawDate) continue;
     const ts = Date.parse(rawDate);
-    return Number.isFinite(ts) && ts < startOfTodayMs;
-  });
+    if (!Number.isFinite(ts)) continue;
+    if (earliestOrderMs === null || ts < earliestOrderMs) {
+      earliestOrderMs = ts;
+    }
+    if (ts < startOfTodayMs) {
+      hasOverdueFromPreviousDay = true;
+    }
+  }
+
+  let earliestDueAt: string | null = null;
+  if (earliestOrderMs !== null) {
+    const d = new Date(earliestOrderMs);
+    earliestDueAt = new Date(
+      d.getFullYear(),
+      d.getMonth(),
+      d.getDate(),
+      23,
+      59,
+      59,
+      999
+    ).toISOString();
+  }
 
   const canRemit = hasReachedCap || isWithinDailyWindow || hasOverdueFromPreviousDay;
   const reasonLabel = hasReachedCap
@@ -195,6 +219,19 @@ export function evaluateRiderPlatformFeeRemitEligibility(params: {
     hasReachedCap,
     isWithinDailyWindow,
     hasOverdueFromPreviousDay,
+    earliestDueAt,
     reasonLabel,
   };
+}
+
+export function formatRemittanceDeadline(iso?: string | null): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }

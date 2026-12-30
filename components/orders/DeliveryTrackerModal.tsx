@@ -36,12 +36,17 @@ interface DeliveryTrackerModalProps {
   forceStoreToCustomer?: boolean;
   /** Rider-only actions rendered inside the tracker so no screen changes are needed. */
   riderActions?: ReactNode;
+  /** Customer-only cancellation callback while order is still awaiting store acceptance ('placed'). */
+  onCancelOrder?: (order: LiveOrder) => void;
+  cancellingOrder?: boolean;
   /** Called when rider successfully sends contact to the customer. */
   onContactAttempt?: () => void;
   currentUserId?: string;
   currentUserName?: string;
   recipientId?: string | null;
   initialChatMessages?: QuickDispatchMessage[];
+  expandedQr?: { uri: string; amountLabel?: string; orderLabel?: string } | null;
+  onCloseExpandedQr?: () => void;
 }
 
 // Live remaining-route recompute thresholds: avoids hammering the public OSRM
@@ -77,8 +82,45 @@ const DELIVERY_TIMELINE_STEPS = [
   { key: "preparing", label: "Preparing Food", desc: "Kitchen is preparing the order" },
   { key: "ready_for_pickup", label: "Ready for Pickup", desc: "Packed and ready for rider handoff" },
   { key: "out_for_delivery", label: "Out for Delivery", desc: "Rider is on the way to customer" },
+  { key: "arrived", label: "Order Arrived", desc: "Rider has arrived at drop-off" },
   { key: "delivered", label: "Delivered", desc: "Order handed off to customer" },
 ] as const;
+
+type TimelineStepKey = (typeof DELIVERY_TIMELINE_STEPS)[number]["key"];
+
+function getTimelineStepDescription(
+  key: TimelineStepKey,
+  role: DeliveryTrackerRole
+): string {
+  switch (key) {
+    case "placed":
+      return "Waiting for store confirmation";
+    case "accepted":
+      if (role === "rider") return "Store accepted the order";
+      if (role === "merchant") return "You accepted this order";
+      return "Store accepted your order";
+    case "preparing":
+      return role === "merchant"
+        ? "Your kitchen is preparing the order"
+        : "Kitchen is preparing the order";
+    case "ready_for_pickup":
+      return role === "rider"
+        ? "Packed and ready for pickup"
+        : "Packed and ready for rider handoff";
+    case "out_for_delivery":
+      if (role === "rider") return "You are on the way to the customer";
+      if (role === "customer") return "Rider is on the way to you";
+      return "Rider is on the way to customer";
+    case "arrived":
+      if (role === "rider") return "You arrived at the customer's drop-off";
+      if (role === "customer") return "Rider has arrived at your drop-off";
+      return "Rider has arrived at drop-off";
+    case "delivered":
+      if (role === "rider") return "You delivered the order to the customer";
+      if (role === "customer") return "Order delivered to you";
+      return "Order handed off to customer";
+  }
+}
 
 function getStepIndex(status: string): number {
   const normalized = status === "on_the_way" ? "out_for_delivery" : status;
@@ -238,11 +280,15 @@ export function DeliveryTrackerModal({
   liveRiderOverride,
   forceStoreToCustomer = false,
   riderActions,
+  onCancelOrder,
+  cancellingOrder = false,
   onContactAttempt,
   currentUserId,
   currentUserName,
   recipientId,
   initialChatMessages = [],
+  expandedQr = null,
+  onCloseExpandedQr,
 }: DeliveryTrackerModalProps) {
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
@@ -406,6 +452,7 @@ export function DeliveryTrackerModal({
   const [fitRouteKey, setFitRouteKey] = useState(0);
   const [customerAvatarUrl, setCustomerAvatarUrl] = useState<string | null>(null);
   const [riderAvatarUrl, setRiderAvatarUrl] = useState<string | null>(null);
+  const [expandedPodPhoto, setExpandedPodPhoto] = useState(false);
   const [chatMessages, setChatMessages] = useState<QuickDispatchMessage[]>([]);
   const [chatDraft, setChatDraft] = useState("");
   const [chatSending, setChatSending] = useState(false);
@@ -701,6 +748,7 @@ export function DeliveryTrackerModal({
     order.preparingAt ?? (order.status === "preparing" ? order.updatedAt : null),
     order.readyForPickupAt ?? (order.status === "ready_for_pickup" ? order.updatedAt : null),
     order.outForDeliveryAt ?? (order.status === "out_for_delivery" ? order.updatedAt : null),
+    order.arrivedAt ?? null,
     order.deliveredAt || order.podTimestamp || (order.status === "delivered" ? order.updatedAt : null),
   ];
   const lastTimestampedIdx = stepTimestamps.reduce(
@@ -859,6 +907,28 @@ export function DeliveryTrackerModal({
 
             </View>
 
+            {role === "customer" &&
+            !forceStoreToCustomer &&
+            order.status === "placed" &&
+            onCancelOrder ? (
+              <Pressable
+                disabled={cancellingOrder}
+                onPress={() => onCancelOrder(order)}
+                accessibilityRole="button"
+                accessibilityLabel={`Cancel order ${order.orderNumber || order.id}`}
+                className="w-full py-3 px-4 rounded-2xl flex-row items-center justify-center gap-2 bg-rose-50 border border-rose-200 active:bg-rose-100 cursor-pointer"
+              >
+                <Ionicons name="close-circle-outline" size={16} color="#DC2626" />
+                <Text className="text-xs font-bold text-rose-700">
+                  {cancellingOrder ? "Cancelling..." : "Cancel Order"}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {forceStoreToCustomer && riderActions ? (
+              <View>{riderActions}</View>
+            ) : null}
+
             {/* Full-Width Interactive Map */}
             <View className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-2xs relative">
               <MatiInteractiveMap
@@ -951,7 +1021,7 @@ export function DeliveryTrackerModal({
                               isDone || isCurrent ? "text-gray-500" : "text-gray-400"
                             }`}
                           >
-                            {step.desc}
+                            {getTimelineStepDescription(step.key, role)}
                           </Text>
                         </View>
                       </View>
@@ -980,7 +1050,7 @@ export function DeliveryTrackerModal({
               </View>
             </View>
 
-            {(role === "rider" || forceStoreToCustomer) && riderActions ? (
+            {role === "rider" && !forceStoreToCustomer && riderActions ? (
               <View className="bg-white rounded-2xl border border-gray-200 p-4 gap-3">
                 <Text className="text-xs font-black text-gray-900 uppercase tracking-wider">
                   Driver Actions
@@ -1024,7 +1094,9 @@ export function DeliveryTrackerModal({
                   {chatMessages.length === 0 ? (
                     <View className="rounded-xl bg-gray-50 border border-gray-200 p-3">
                       <Text className="text-xs text-gray-500">
-                        No messages yet. Send an update for {order.customerName || "the customer"}.
+                        {role === "rider"
+                          ? "No messages yet. Send an update to the customer."
+                          : "No messages yet. Send a message to your courier."}
                       </Text>
                     </View>
                   ) : (
@@ -1087,11 +1159,19 @@ export function DeliveryTrackerModal({
                 </ScrollView>
 
                 {!canSendChat ? (
-                  <View className="rounded-xl bg-amber-50 border border-amber-200 p-3">
-                    <Text className="text-[11px] font-semibold text-amber-800">
-                      Messages can only be sent while food is out for delivery.
-                    </Text>
-                  </View>
+                  order.status === "delivered" ? (
+                    <View className="rounded-xl bg-gray-50 border border-gray-200 p-3">
+                      <Text className="text-[11px] font-semibold text-gray-600 text-center">
+                        Chat history
+                      </Text>
+                    </View>
+                  ) : (
+                    <View className="rounded-xl bg-amber-50 border border-amber-200 p-3">
+                      <Text className="text-[11px] font-semibold text-amber-800">
+                        Messages can only be sent while food is out for delivery.
+                      </Text>
+                    </View>
+                  )
                 ) : (
                   <>
                     <View className="gap-1.5">
@@ -1120,10 +1200,18 @@ export function DeliveryTrackerModal({
                         onChangeText={setChatDraft}
                         placeholder={chatSenderRole === "rider" ? "Message customer..." : "Message courier..."}
                         placeholderTextColor="#9CA3AF"
-                        multiline
                         maxLength={500}
                         className="flex-1 min-h-[42px] max-h-24 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-xs text-gray-900"
                         onSubmitEditing={() => void sendChatMessage()}
+                        onKeyPress={(event) => {
+                          const nativeEvent = event.nativeEvent as { key?: string; shiftKey?: boolean };
+                          if (nativeEvent.key === "Enter" && !nativeEvent.shiftKey) {
+                            (event as { preventDefault?: () => void }).preventDefault?.();
+                            if (chatDraft.trim() && !chatSending && canSendChat) {
+                              void sendChatMessage();
+                            }
+                          }
+                        }}
                         returnKeyType="send"
                         blurOnSubmit={false}
                         editable={!chatSending && canSendChat}
@@ -1232,9 +1320,49 @@ export function DeliveryTrackerModal({
                 <Text className="text-[11px] text-gray-500">
                   Payment:{" "}
                   <Text className="font-bold text-gray-900">
-                    {order.paymentMethod === "gcash" ? "GCash" : "Cash on Delivery"}
+                    {order.paymentMethod === "instapay_qr"
+                      ? `InstaPay QR${order.paymentReferenceNumber ? ` (Ref #: ${order.paymentReferenceNumber})` : ""}`
+                      : order.paymentMethod === "gcash"
+                        ? "GCash"
+                        : role === "customer" && !isDelivered && !isCancelled
+                          ? "Cash on Delivery (or ask your rider for their InstaPay QR on arrival)"
+                          : "Cash on Delivery"}
                   </Text>
                 </Text>
+
+                {order.podImageUrl ? (
+                  <Pressable
+                    onPress={() => setExpandedPodPhoto(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Enlarge delivery photo"
+                    className="mt-2 bg-gray-50 border border-gray-200 rounded-xl p-3 gap-2 active:opacity-90 cursor-pointer"
+                  >
+                    <View className="flex-row items-center justify-between gap-2">
+                      <View className="flex-row items-center gap-1.5">
+                        <Ionicons name="camera-outline" size={14} color="#EA5410" />
+                        <Text className="text-[11px] font-bold text-gray-900">
+                          Delivery Photo
+                        </Text>
+                      </View>
+                      {order.podTimestamp ? (
+                        <Text className="text-[10px] font-semibold text-gray-500 tabular-nums">
+                          {formatDateTime(order.podTimestamp)}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Image
+                      source={{ uri: order.podImageUrl }}
+                      className="w-full h-44 rounded-lg bg-white border border-gray-200"
+                      resizeMode="cover"
+                    />
+                    <View className="flex-row items-center justify-center gap-1">
+                      <Ionicons name="expand-outline" size={13} color="#EA5410" />
+                      <Text className="text-[11px] font-bold text-[#EA5410]">
+                        Tap photo to enlarge
+                      </Text>
+                    </View>
+                  </Pressable>
+                ) : null}
               </View>
 
               <View className="pt-2.5 border-t border-gray-100 gap-1">
@@ -1268,16 +1396,26 @@ export function DeliveryTrackerModal({
                         : "₱0.00"}
                     </Text>
                   </View>
-                  {(order.platformFee ?? 0) > 0 ? (
-                    <View className="flex-row justify-between">
-                      <Text className="text-xs font-semibold text-gray-500">
-                        Service Fee
-                      </Text>
-                      <Text className="text-xs font-semibold text-gray-700 tabular-nums">
-                        ₱{(order.platformFee ?? 0).toFixed(2)}
-                      </Text>
-                    </View>
-                  ) : null}
+                  <View className="flex-row justify-between">
+                    <Text className="text-xs font-semibold text-gray-500">
+                      Service Fee
+                    </Text>
+                    <Text className="text-xs font-semibold text-gray-700 tabular-nums">
+                      ₱{(
+                        (order.platformFee ?? 0) > 0
+                          ? order.platformFee ?? 0
+                          : Math.max(
+                              0,
+                              Number(
+                                (
+                                  order.total -
+                                  (order.subtotal + order.deliveryFee - (order.discount ?? 0))
+                                ).toFixed(2)
+                              )
+                            )
+                      ).toFixed(2)}
+                    </Text>
+                  </View>
                   <View className="flex-row justify-between">
                     <Text className="text-xs font-semibold text-gray-500">
                       Delivery Fee
@@ -1307,6 +1445,109 @@ export function DeliveryTrackerModal({
             </View>
           </View>
         </ScrollView>
+        {expandedQr ? (
+          <View
+            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 100 }}
+            className="bg-black/75 items-center justify-center p-5"
+          >
+            <View className="w-full max-w-sm bg-white rounded-2xl p-5 items-center gap-3">
+              <View className="w-full flex-row items-center justify-between">
+                <View className="flex-row items-center gap-2">
+                  <Ionicons name="qr-code-outline" size={18} color="#1D4ED8" />
+                  <Text className="text-sm font-black text-gray-900">
+                    {expandedQr.orderLabel
+                      ? `InstaPay QR · ${expandedQr.orderLabel}`
+                      : "My InstaPay QR Code"}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={onCloseExpandedQr}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close enlarged QR"
+                  className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
+                >
+                  <Ionicons name="close" size={16} color="#374151" />
+                </Pressable>
+              </View>
+
+              {expandedQr.amountLabel ? (
+                <View className="w-full bg-blue-50 border border-blue-200 rounded-xl py-2 px-3 items-center">
+                  <Text className="text-[11px] font-semibold text-blue-800">Amount to Pay</Text>
+                  <Text className="text-lg font-black text-blue-950 tabular-nums">
+                    {expandedQr.amountLabel}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View className="w-full items-center py-2 bg-white rounded-xl border border-gray-200">
+                <Image
+                  source={{ uri: expandedQr.uri }}
+                  className="w-72 h-72 bg-white"
+                  resizeMode="contain"
+                />
+              </View>
+
+              <Text className="text-[11px] text-gray-500 text-center">
+                Ask the customer to scan this code, then confirm the payment in your e-wallet or bank app.
+              </Text>
+
+              <Pressable
+                onPress={onCloseExpandedQr}
+                accessibilityRole="button"
+                className="w-full py-3 rounded-xl bg-gray-900 items-center cursor-pointer"
+              >
+                <Text className="text-xs font-bold text-white">Close</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+        {expandedPodPhoto && order.podImageUrl ? (
+          <View
+            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 100 }}
+            className="bg-black/80 items-center justify-center p-5"
+          >
+            <View className="w-full max-w-md bg-white rounded-2xl p-4 gap-3">
+              <View className="flex-row items-center justify-between">
+                <View className="flex-row items-center gap-2">
+                  <Ionicons name="camera-outline" size={18} color="#EA5410" />
+                  <Text className="text-sm font-black text-gray-900">
+                    Delivery Photo · {order.orderNumber || `#${order.id}`}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setExpandedPodPhoto(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close enlarged delivery photo"
+                  className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
+                >
+                  <Ionicons name="close" size={16} color="#374151" />
+                </Pressable>
+              </View>
+
+              {order.podTimestamp ? (
+                <Text className="text-[11px] font-semibold text-gray-500 tabular-nums">
+                  Captured: {formatDateTime(order.podTimestamp)}
+                </Text>
+              ) : null}
+
+              <View className="w-full items-center bg-gray-50 rounded-xl border border-gray-200 overflow-hidden">
+                <Image
+                  source={{ uri: order.podImageUrl }}
+                  className="w-full h-80 bg-white"
+                  resizeMode="contain"
+                />
+              </View>
+
+              <Pressable
+                onPress={() => setExpandedPodPhoto(false)}
+                accessibilityRole="button"
+                className="w-full py-3 rounded-xl bg-gray-900 items-center cursor-pointer"
+              >
+                <Text className="text-xs font-bold text-white">Close</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
       </SafeAreaView>
     </Modal>
   );

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Image, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../../context/SessionContext";
 import { usePrompt } from "../../../context/PromptContext";
@@ -11,9 +11,11 @@ import {
 } from "../../../services/catalog";
 import {
   calculateCodSettlement,
+  confirmBatchCodRemittance,
   confirmCodRemittance,
   fetchStoreOrders,
   fetchStoreRemittanceReports,
+  requestStoreRemitResubmission,
   submitRiderRemittanceReport,
   subscribeToOrders,
   type CodSettlementOrder,
@@ -54,6 +56,12 @@ export default function StoreRevenue() {
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const [pendingConfirmOrderId, setPendingConfirmOrderId] = useState<string | null>(null);
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
+  const [pendingBatchRiderKey, setPendingBatchRiderKey] = useState<string | null>(null);
+  const [confirmingBatchRiderKey, setConfirmingBatchRiderKey] = useState<string | null>(null);
+  const [reviewingRiderKey, setReviewingRiderKey] = useState<string | null>(null);
+  const [resubmitReasonInput, setResubmitReasonInput] = useState("");
+  const [requestingResubmission, setRequestingResubmission] = useState(false);
+  const [viewingReceiptUrl, setViewingReceiptUrl] = useState<string | null>(null);
   const [reportingOrder, setReportingOrder] = useState<CodSettlementOrder | null>(null);
   const [selectedReportReason, setSelectedReportReason] = useState<string>(
     REMITTANCE_REPORT_REASONS[0]
@@ -198,6 +206,120 @@ export default function StoreRevenue() {
     }
   };
 
+  const pendingRiderGroups = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        riderKey: string;
+        riderName: string;
+        orderIds: string[];
+        orderNumbers: string[];
+        totalAmount: number;
+        submittedMethod?: "cash" | "instapay_qr" | null;
+        submittedReference?: string | null;
+        submittedProofUrl?: string | null;
+        submittedAt?: string | null;
+        revisionNote?: string | null;
+      }
+    >();
+    for (const ord of settlementData.orders) {
+      if (ord.isRemitted) continue;
+      const matched = orders.find((o) => o.id === ord.orderId);
+      const riderName = ord.riderName || "Independent Rider";
+      const riderKey = matched?.riderId || riderName;
+      const existing = groups.get(riderKey) || {
+        riderKey,
+        riderName,
+        orderIds: [],
+        orderNumbers: [],
+        totalAmount: 0,
+        submittedMethod: null,
+        submittedReference: null,
+        submittedProofUrl: null,
+        submittedAt: null,
+        revisionNote: null,
+      };
+      existing.orderIds.push(ord.orderId);
+      existing.orderNumbers.push(ord.orderNumber);
+      existing.totalAmount = Number((existing.totalAmount + ord.subtotal).toFixed(2));
+      if (matched?.storeRemitMethod) {
+        existing.submittedMethod = matched.storeRemitMethod;
+      }
+      if (matched?.storeRemitReference) {
+        existing.submittedReference = matched.storeRemitReference;
+      }
+      if (matched?.storeRemitProofUrl) {
+        existing.submittedProofUrl = matched.storeRemitProofUrl;
+      }
+      if (matched?.storeRemitSubmittedAt) {
+        existing.submittedAt = matched.storeRemitSubmittedAt;
+      }
+      if (matched?.storeRemitRevisionNote && !existing.submittedMethod) {
+        existing.revisionNote = matched.storeRemitRevisionNote;
+      }
+      groups.set(riderKey, existing);
+    }
+    return Array.from(groups.values());
+  }, [settlementData.orders, orders]);
+
+  const reviewingBatchGroup = useMemo(
+    () => pendingRiderGroups.find((g) => g.riderKey === reviewingRiderKey) || null,
+    [pendingRiderGroups, reviewingRiderKey]
+  );
+
+  const handleRequestBatchResubmission = async () => {
+    if (!reviewingBatchGroup) return;
+    const reason = resubmitReasonInput.trim();
+    if (reason.length < 4) {
+      showError(
+        "Reason Required",
+        "Enter a clear reason for requesting resubmission (at least 4 characters)."
+      );
+      return;
+    }
+    setRequestingResubmission(true);
+    try {
+      await requestStoreRemitResubmission(reviewingBatchGroup.orderIds, reason);
+      const riderName = reviewingBatchGroup.riderName;
+      setReviewingRiderKey(null);
+      setResubmitReasonInput("");
+      await loadRevenueData(true);
+      showSuccess(
+        "Resubmission Requested",
+        `${riderName} has been asked to update and resubmit their store remittance.`
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Could not request resubmission.";
+      showError("Request Failed", msg);
+    } finally {
+      setRequestingResubmission(false);
+    }
+  };
+
+  const handleConfirmRiderBatch = async (
+    riderKey: string,
+    riderName: string,
+    orderIds: string[],
+    totalAmount: number
+  ) => {
+    setConfirmingBatchRiderKey(riderKey);
+    try {
+      const label = storeProfile?.name || "Store Cashier";
+      await confirmBatchCodRemittance(orderIds, label, identity?.id ?? null);
+      setPendingBatchRiderKey(null);
+      await loadRevenueData(true);
+      showSuccess(
+        "Batch Remittance Recorded",
+        `₱${totalAmount.toFixed(2)} from ${riderName} (${orderIds.length} ${orderIds.length === 1 ? "order" : "orders"}) confirmed as received.`
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Could not confirm batch remittance.";
+      showError("Settlement Failed", msg);
+    } finally {
+      setConfirmingBatchRiderKey(null);
+    }
+  };
+
   const settlementOptions = useMemo(
     () => [
       { value: "all" as const, label: `All (${settlementData.orders.length})` },
@@ -273,7 +395,7 @@ export default function StoreRevenue() {
 
         <View className="flex-1 min-w-[180px] bg-white border border-gray-200 rounded-xl p-4">
           <Text className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
-            Pending Rider Cash
+            Pending Store Remittance
           </Text>
           <Text className="text-2xl font-bold text-[#EA5410] mt-1 tabular-nums">
             ₱{settlementData.totalPendingRemittance.toFixed(2)}
@@ -329,7 +451,7 @@ export default function StoreRevenue() {
       {/* Rider Cash Settlement (Fixed-Height Container + Dropdown Filter) */}
       <View className="bg-white rounded-2xl border border-gray-200 p-5 mb-5">
         <View className="flex-row justify-between items-center gap-3 pb-3.5 border-b border-gray-100 mb-3.5">
-          <Text className="text-sm font-bold text-gray-900">Rider Cash Settlement</Text>
+          <Text className="text-sm font-bold text-gray-900">Rider Settlement</Text>
 
           <MerchantFilterDropdown
             label="Status"
@@ -339,6 +461,104 @@ export default function StoreRevenue() {
             minWidth={150}
           />
         </View>
+
+        {settlementFilter !== "remitted" && pendingRiderGroups.length > 0 ? (
+          <View className="gap-3 mb-6 pb-5 border-b border-gray-200">
+            {pendingRiderGroups.map((group) => {
+              const isBatchPending = pendingBatchRiderKey === group.riderKey;
+              const isBatchConfirming = confirmingBatchRiderKey === group.riderKey;
+              return (
+                <View
+                  key={group.riderKey}
+                  className="bg-orange-50/70 border border-orange-200 rounded-xl p-3.5 flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5"
+                >
+                  <View className="flex-1 min-w-0">
+                    <View className="flex-row items-center gap-2 flex-wrap">
+                      <Text className="text-xs font-extrabold text-gray-900">
+                        {group.riderName}
+                      </Text>
+                      <Text className="text-[11px] font-bold text-[#EA5410] tabular-nums">
+                        Total Due: ₱{group.totalAmount.toFixed(2)} ({group.orderIds.length}{" "}
+                        {group.orderIds.length === 1 ? "order" : "orders"})
+                      </Text>
+                    </View>
+                    <Text className="text-[11px] text-gray-600 mt-0.5" numberOfLines={1}>
+                      Orders: {group.orderNumbers.join(", ")}
+                    </Text>
+                    {group.submittedMethod === "instapay_qr" ? (
+                      <Text className="text-[11px] font-semibold text-blue-700 mt-0.5">
+                        Rider submitted InstaPay QR
+                        {group.submittedReference ? ` · Ref #${group.submittedReference}` : ""}
+                      </Text>
+                    ) : group.submittedMethod === "cash" ? (
+                      <Text className="text-[11px] font-semibold text-amber-800 mt-0.5">
+                        Rider marked Cash at Store
+                      </Text>
+                    ) : group.revisionNote ? (
+                      <Text className="text-[11px] font-semibold text-amber-700 mt-0.5">
+                        Resubmission requested: {group.revisionNote}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  <View className="flex-row items-center gap-1.5 shrink-0 flex-wrap">
+                    {isBatchPending ? (
+                      <>
+                        <Pressable
+                          onPress={() => setPendingBatchRiderKey(null)}
+                          disabled={isBatchConfirming}
+                          className="h-8 px-3 rounded-lg bg-white border border-gray-200 items-center justify-center cursor-pointer"
+                        >
+                          <Text className="text-[11px] font-semibold text-gray-600">Cancel</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() =>
+                            void handleConfirmRiderBatch(
+                              group.riderKey,
+                              group.riderName,
+                              group.orderIds,
+                              group.totalAmount
+                            )
+                          }
+                          disabled={isBatchConfirming}
+                          className="h-8 px-3 rounded-lg bg-[#EA5410] hover:bg-[#D04508] flex-row items-center gap-1.5 cursor-pointer"
+                        >
+                          {isBatchConfirming && <ActivityIndicator size="small" color="white" />}
+                          <Text className="text-[11px] font-bold text-white">
+                            Confirm ₱{group.totalAmount.toFixed(2)}
+                          </Text>
+                        </Pressable>
+                      </>
+                    ) : (
+                      <>
+                        <Pressable
+                          onPress={() => {
+                            setReviewingRiderKey(group.riderKey);
+                            setResubmitReasonInput("");
+                          }}
+                          className="h-8 px-3 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 flex-row items-center gap-1 cursor-pointer"
+                        >
+                          <Ionicons name="eye-outline" size={13} color="#374151" />
+                          <Text className="text-[11px] font-bold text-gray-700">
+                            View &amp; Review
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => setPendingBatchRiderKey(group.riderKey)}
+                          className="h-8 px-3 rounded-lg bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
+                        >
+                          <Text className="text-[11px] font-bold text-white">
+                            Confirm All (₱{group.totalAmount.toFixed(2)})
+                          </Text>
+                        </Pressable>
+                      </>
+                    )}
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
 
         <View
           style={
@@ -366,6 +586,7 @@ export default function StoreRevenue() {
               {filteredSettlementOrders.map((ord) => {
                 const isPendingConfirm = pendingConfirmOrderId === ord.orderId;
                 const isConfirming = confirmingOrderId === ord.orderId;
+                const matchedLiveOrder = orders.find((o) => o.id === ord.orderId);
                 const existingReport = reportedOrderMap.get(ord.orderId);
                 const completedMs = Date.parse(ord.updatedAt || ord.createdAt);
                 const elapsedMs = Number.isFinite(completedMs) ? Date.now() - completedMs : 0;
@@ -397,6 +618,32 @@ export default function StoreRevenue() {
                         Rider: {ord.riderName || "Independent Rider"} · Food Amount:{" "}
                         <Text className="font-bold text-gray-900">₱{ord.subtotal.toFixed(2)}</Text>
                       </Text>
+                      {matchedLiveOrder?.storeRemitMethod === "instapay_qr" ? (
+                        <View className="flex-row items-center gap-2 flex-wrap mt-0.5">
+                          <Text className="text-[11px] font-semibold text-blue-700">
+                            Rider submitted InstaPay QR
+                            {matchedLiveOrder.storeRemitReference
+                              ? ` · Ref #${matchedLiveOrder.storeRemitReference}`
+                              : ""}
+                          </Text>
+                          {matchedLiveOrder.storeRemitProofUrl ? (
+                            <Pressable
+                              onPress={() =>
+                                setViewingReceiptUrl(matchedLiveOrder.storeRemitProofUrl!)
+                              }
+                              className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 cursor-pointer"
+                            >
+                              <Text className="text-[10px] font-bold text-blue-700">
+                                View Receipt
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      ) : matchedLiveOrder?.storeRemitMethod === "cash" ? (
+                        <Text className="text-[11px] font-semibold text-amber-700 mt-0.5">
+                          Rider marked Cash at Store
+                        </Text>
+                      ) : null}
                       {!ord.isRemitted && !existingReport && !canReportAfter24h ? (
                         <Text className="text-[10px] text-gray-400 mt-0.5">
                           Report rider unlocks 24h after completion
@@ -442,7 +689,7 @@ export default function StoreRevenue() {
                               onPress={() => setPendingConfirmOrderId(ord.orderId)}
                               className="h-8 px-3 rounded-lg bg-[#EA5410] hover:bg-[#D04508] items-center justify-center cursor-pointer"
                             >
-                              <Text className="text-[11px] font-bold text-white">Confirm Cash</Text>
+                              <Text className="text-[11px] font-bold text-white">Confirm Remittance</Text>
                             </Pressable>
                           </>
                         )}
@@ -639,6 +886,212 @@ export default function StoreRevenue() {
                 <Text className="text-xs font-bold text-white">Submit Report</Text>
               </Pressable>
             </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Store Admin Remittance Review Modal (View / Confirm / Request Resubmission) */}
+      <Modal
+        visible={Boolean(reviewingBatchGroup)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!requestingResubmission && !confirmingBatchRiderKey) {
+            setReviewingRiderKey(null);
+            setResubmitReasonInput("");
+          }
+        }}
+      >
+        <Pressable
+          onPress={() => {
+            if (!requestingResubmission && !confirmingBatchRiderKey) {
+              setReviewingRiderKey(null);
+              setResubmitReasonInput("");
+            }
+          }}
+          className="flex-1 bg-black/50 items-center justify-center p-4"
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-5 gap-3.5 shadow-xl"
+          >
+            <View className="flex-row items-center justify-between">
+              <View className="flex-1 mr-2">
+                <Text className="text-sm font-black text-gray-900">
+                  Review Driver Remittance
+                </Text>
+                <Text className="text-[11px] text-gray-500 mt-0.5">
+                  {reviewingBatchGroup?.riderName} · {reviewingBatchGroup?.orderIds.length || 0}{" "}
+                  {(reviewingBatchGroup?.orderIds.length || 0) === 1 ? "order" : "orders"}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  setReviewingRiderKey(null);
+                  setResubmitReasonInput("");
+                }}
+                disabled={requestingResubmission || Boolean(confirmingBatchRiderKey)}
+                className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
+              >
+                <Ionicons name="close" size={16} color="#374151" />
+              </Pressable>
+            </View>
+
+            <View className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 gap-2">
+              <View className="flex-row justify-between items-center">
+                <Text className="text-xs text-gray-500 font-medium">Total Amount Due</Text>
+                <Text className="text-base font-black text-[#EA5410] tabular-nums">
+                  ₱{(reviewingBatchGroup?.totalAmount || 0).toFixed(2)}
+                </Text>
+              </View>
+              <View className="flex-row justify-between items-center">
+                <Text className="text-xs text-gray-500 font-medium">Payment Method</Text>
+                <Text className="text-xs font-bold text-gray-900">
+                  {reviewingBatchGroup?.submittedMethod === "instapay_qr"
+                    ? "InstaPay QR"
+                    : reviewingBatchGroup?.submittedMethod === "cash"
+                      ? "Cash at Store"
+                      : "Not submitted yet"}
+                </Text>
+              </View>
+              {reviewingBatchGroup?.submittedMethod === "instapay_qr" ? (
+                <>
+                  <View className="flex-row justify-between items-center">
+                    <Text className="text-xs text-gray-500 font-medium">Reference Number</Text>
+                    <Text className="text-xs font-mono font-bold text-blue-700">
+                      {reviewingBatchGroup.submittedReference || "N/A"}
+                    </Text>
+                  </View>
+                  {reviewingBatchGroup.submittedProofUrl ? (
+                    <View className="pt-1.5 border-t border-gray-200 gap-1.5">
+                      <Text className="text-[11px] font-semibold text-gray-500">
+                        Receipt Screenshot
+                      </Text>
+                      <Pressable
+                        onPress={() =>
+                          setViewingReceiptUrl(reviewingBatchGroup.submittedProofUrl!)
+                        }
+                        className="bg-white border border-gray-200 rounded-xl p-2 items-center gap-1 cursor-pointer"
+                      >
+                        <Image
+                          source={{ uri: reviewingBatchGroup.submittedProofUrl }}
+                          className="w-full h-36 rounded-lg bg-gray-100"
+                          resizeMode="contain"
+                        />
+                        <Text className="text-[11px] font-bold text-blue-700">
+                          Click to enlarge receipt
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
+                </>
+              ) : null}
+              {reviewingBatchGroup?.submittedAt ? (
+                <View className="flex-row justify-between items-center">
+                  <Text className="text-xs text-gray-500 font-medium">Submitted At</Text>
+                  <Text className="text-[11px] font-semibold text-gray-700">
+                    {new Date(reviewingBatchGroup.submittedAt).toLocaleString()}
+                  </Text>
+                </View>
+              ) : null}
+              <View className="pt-1.5 border-t border-gray-200">
+                <Text className="text-[11px] font-semibold text-gray-500 mb-0.5">Orders</Text>
+                <Text className="text-xs text-gray-800">
+                  {reviewingBatchGroup?.orderNumbers.join(", ")}
+                </Text>
+              </View>
+            </View>
+
+            <View>
+              <Text className="text-[11px] font-bold text-gray-700 mb-1">
+                Reason if requesting resubmission
+              </Text>
+              <TextInput
+                value={resubmitReasonInput}
+                onChangeText={setResubmitReasonInput}
+                multiline
+                numberOfLines={3}
+                maxLength={240}
+                placeholder="Explain what the driver should check or fix (for example, wrong reference number or cash not yet handed over)."
+                placeholderTextColor="#9CA3AF"
+                style={{ minHeight: 68, textAlignVertical: "top" }}
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-900 outline-none"
+              />
+            </View>
+
+            <View className="flex-row gap-2 flex-wrap">
+              <Pressable
+                disabled={
+                  requestingResubmission || Boolean(confirmingBatchRiderKey) || !reviewingBatchGroup
+                }
+                onPress={() => void handleRequestBatchResubmission()}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 items-center justify-center cursor-pointer"
+              >
+                <Text className="text-xs font-bold text-white">
+                  {requestingResubmission ? "Sending..." : "Request Resubmission"}
+                </Text>
+              </Pressable>
+              <Pressable
+                disabled={
+                  requestingResubmission || Boolean(confirmingBatchRiderKey) || !reviewingBatchGroup
+                }
+                onPress={async () => {
+                  if (!reviewingBatchGroup) return;
+                  await handleConfirmRiderBatch(
+                    reviewingBatchGroup.riderKey,
+                    reviewingBatchGroup.riderName,
+                    reviewingBatchGroup.orderIds,
+                    reviewingBatchGroup.totalAmount
+                  );
+                  setReviewingRiderKey(null);
+                  setResubmitReasonInput("");
+                }}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 items-center justify-center cursor-pointer"
+              >
+                <Text className="text-xs font-bold text-white">
+                  {confirmingBatchRiderKey
+                    ? "Confirming..."
+                    : `Confirm & Clear (₱${(reviewingBatchGroup?.totalAmount || 0).toFixed(2)})`}
+                </Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Receipt Screenshot Lightbox */}
+      <Modal
+        visible={Boolean(viewingReceiptUrl)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setViewingReceiptUrl(null)}
+      >
+        <Pressable
+          onPress={() => setViewingReceiptUrl(null)}
+          className="flex-1 bg-black/80 items-center justify-center p-4"
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            className="w-full max-w-lg bg-white rounded-2xl p-4 gap-3 items-center"
+          >
+            <View className="w-full flex-row items-center justify-between">
+              <Text className="text-sm font-black text-gray-900">
+                InstaPay Receipt Screenshot
+              </Text>
+              <Pressable
+                onPress={() => setViewingReceiptUrl(null)}
+                className="w-8 h-8 rounded-full bg-gray-100 items-center justify-center cursor-pointer"
+              >
+                <Ionicons name="close" size={16} color="#374151" />
+              </Pressable>
+            </View>
+            {viewingReceiptUrl ? (
+              <Image
+                source={{ uri: viewingReceiptUrl }}
+                className="w-full h-96 rounded-xl bg-gray-50"
+                resizeMode="contain"
+              />
+            ) : null}
           </Pressable>
         </Pressable>
       </Modal>

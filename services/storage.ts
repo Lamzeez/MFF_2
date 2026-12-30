@@ -241,10 +241,11 @@ async function uploadMerchantAsset(
     mimeType?: string;
     errorLabel?: string;
     base64?: string;
+    scope?: AuthPortalScope;
   }
 ): Promise<UploadResult> {
   try {
-    const client = getSupabaseClient("merchant");
+    const client = getSupabaseClient(options?.scope ?? "merchant");
     const mime = resolveSafeImageMimeType(options?.mimeType, fileOrUri);
     const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
     const uniquePath = `${pathPrefix}_${Date.now()}.${ext}`;
@@ -388,7 +389,7 @@ export async function uploadStoreVerificationDocument(
  */
 export async function uploadCourierDocument(
   fileOrUri: Blob | string,
-  docType: "license" | "vehicle_or_cr",
+  docType: "license" | "vehicle_or_cr" | "instapay_qr",
   identifier?: string,
   options?: {
     mimeType?: string;
@@ -397,7 +398,12 @@ export async function uploadCourierDocument(
   const safeId = identifier ? identifier.replace(/[^a-zA-Z0-9_-]/g, "") : `courier_${Date.now()}`;
   return uploadMerchantAsset(fileOrUri, `courier-docs/${docType}_${safeId}`, {
     mimeType: options?.mimeType,
-    errorLabel: docType === "license" ? "driver's license" : "vehicle registration document",
+    errorLabel:
+      docType === "license"
+        ? "driver's license"
+        : docType === "instapay_qr"
+          ? "InstaPay QR code"
+          : "vehicle registration document",
   });
 }
 
@@ -417,5 +423,105 @@ export async function uploadSubscriptionPaymentProof(
     mimeType: options?.mimeType,
     base64: options?.base64,
     errorLabel: "payment receipt",
+  });
+}
+
+/**
+ * Uploads a Store's InstaPay QR code image for rider-to-store remittances.
+ */
+export async function uploadStoreInstapayQr(
+  fileOrUri: Blob | string,
+  storeId: string,
+  options?: {
+    mimeType?: string;
+    base64?: string;
+  }
+): Promise<UploadResult> {
+  const safeStoreId = storeId.replace(/[^a-zA-Z0-9_-]/g, "") || "store";
+  return uploadMerchantAsset(fileOrUri, `store-instapay-qr/${safeStoreId}`, {
+    mimeType: options?.mimeType,
+    base64: options?.base64,
+    errorLabel: "store InstaPay QR code",
+    scope: "merchant",
+  });
+}
+
+/**
+ * Uploads a Driver's personal InstaPay QR code image for QR-on-Delivery.
+ */
+export async function uploadDriverInstapayQr(
+  fileOrUri: Blob | string,
+  riderId: string,
+  options?: {
+    mimeType?: string;
+    base64?: string;
+  }
+): Promise<UploadResult> {
+  const safeRiderId = riderId.replace(/[^a-zA-Z0-9_-]/g, "") || "rider";
+  return uploadMerchantAsset(fileOrUri, `driver-instapay-qr/${safeRiderId}`, {
+    mimeType: options?.mimeType,
+    base64: options?.base64,
+    errorLabel: "InstaPay QR code",
+    scope: "rider",
+  });
+}
+
+/**
+ * Uploads a customer's InstaPay payment receipt screenshot captured at delivery handoff.
+ */
+export async function uploadOrderPaymentProof(
+  fileOrUri: Blob | string,
+  orderId: string,
+  options?: {
+    mimeType?: string;
+    base64?: string;
+  }
+): Promise<UploadResult> {
+  const safeOrderId = orderId.replace(/[^a-zA-Z0-9_-]/g, "") || "order";
+  return uploadMerchantAsset(fileOrUri, `order-payment-proofs/${safeOrderId}`, {
+    mimeType: options?.mimeType,
+    base64: options?.base64,
+    errorLabel: "payment receipt",
+    scope: "rider",
+  });
+}
+
+/**
+ * Uploads a driver's InstaPay receipt screenshot when remitting food sales to a store.
+ */
+export async function uploadStoreRemitProof(
+  fileOrUri: Blob | string,
+  riderId: string,
+  options?: {
+    mimeType?: string;
+    base64?: string;
+  }
+): Promise<UploadResult> {
+  const safeRiderId = riderId.replace(/[^a-zA-Z0-9_-]/g, "") || "rider";
+  return uploadMerchantAsset(fileOrUri, `store-remit-proofs/${safeRiderId}`, {
+    mimeType: options?.mimeType,
+    base64: options?.base64,
+    errorLabel: "remittance receipt screenshot",
+    scope: "rider",
+  });
+}
+
+/**
+ * Uploads a driver's InstaPay receipt screenshot when remitting MFF Service Fees.
+ */
+export async function uploadRiderPlatformFeeProof(
+  fileOrUri: Blob | string,
+  riderId: string,
+  options?: {
+    mimeType?: string;
+    base64?: string;
+  }
+): Promise<UploadResult> {
+  const safeRiderId = riderId.replace(/[^a-zA-Z0-9_-]/g, "") || "rider";
+  return uploadMerchantAsset(fileOrUri, `rider-platform-fee-proofs/${safeRiderId}`, {
+    mimeType: options?.mimeType,
+    base64: options?.base64,
+    errorLabel: "service fee receipt screenshot",
+    scope: "rider",
   });
 }

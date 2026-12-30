@@ -334,8 +334,8 @@ test("Merchant web dashboard layout includes mobile horizontal sub-navigation, l
   assert.equal(CATALOG_CATEGORIES.includes("Karenderias" as never), false);
   assert.equal(MOCK_CATEGORIES.includes("Karenderias" as never), false);
   assert.equal(STORE_CUISINE_OPTIONS.includes("Karenderias" as never), false);
-  assert.deepEqual([...CATALOG_CATEGORIES], ["All", "Meals", "Seafood", "BBQ & Grill", "Merienda", "Beverages"]);
-  assert.deepEqual([...MOCK_CATEGORIES], ["All", "Meals", "Seafood", "BBQ & Grill", "Merienda", "Beverages"]);
+  assert.deepEqual([...CATALOG_CATEGORIES], ["All", ...STORE_CUISINE_OPTIONS]);
+  assert.deepEqual([...MOCK_CATEGORIES], ["All", ...STORE_CUISINE_OPTIONS]);
   assert.deepEqual([...STORE_CUISINE_OPTIONS], [
     "Meals",
     "Seafood",
@@ -1170,14 +1170,14 @@ test("Rider Navigation Tabs & Courier Registration Strict Validation", async () 
 
   // Phase 3 & Phase 97: Streamlined Real-Data Rider Portal (Zero Mock/Emojis, Anchored Filters, Fixed Containers, ASD-STE100)
   assert.equal(riderSrc.includes("Today's Net Earnings"), true);
-  assert.equal(riderSrc.includes("Cash on Hand"), true);
+  assert.equal(riderSrc.includes("Total Collected"), true);
   assert.equal(riderSrc.includes("Remittance Due"), true);
   assert.equal(riderSrc.includes("Restaurant Turnovers"), true);
   assert.equal(riderSrc.includes("Live GPS Tracking"), false);
   assert.equal(riderSrc.includes("MerchantFilterDropdown"), true);
   assert.equal(riderSrc.includes("No ratings yet"), true);
   assert.equal(riderSrc.includes("motorcycle_info"), true);
-  assert.equal(riderSrc.includes("height: 400"), true);
+  assert.equal(riderSrc.includes("Available Orders ("), true);
   assert.equal(riderSrc.includes("buttonLabel={null}"), true);
   // Ensure mock/hardcoded/non-functional items and emojis are permanently removed
   assert.equal(riderSrc.includes("Honda Click 125i"), false);

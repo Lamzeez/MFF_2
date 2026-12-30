@@ -6,6 +6,7 @@ import { recordVoucherRedemption } from "./vouchers";
 import { notifyCustomerOrderLifecycle } from "./device-notifications";
 import { createNotification } from "./notifications";
 import { fetchOnlineRidersSummary } from "./rider-availability";
+import { hasActiveStoreQrCheckIn } from "./visits";
 import {
   isStoreCurrentlyOpen,
   evaluateStoreDeliveryServiceability,
@@ -39,7 +40,7 @@ export interface CreateOrderPayload {
     quantity: number;
   }[];
   fulfillmentType: "delivery" | "pickup" | "dine_in";
-  paymentMethod: "cod" | "gcash";
+  paymentMethod: "cod" | "instapay_qr" | "gcash";
   deliveryAddress: string;
   barangay: string;
   customerPhone?: string;
@@ -69,6 +70,7 @@ export interface LiveOrder {
   storeName: string;
   storeAddress?: string;
   storePhone?: string;
+  storeInstapayQrUrl?: string | null;
   storeLatitude?: number | null;
   storeLongitude?: number | null;
   customerName?: string;
@@ -78,9 +80,12 @@ export interface LiveOrder {
   riderId?: string | null;
   riderName?: string;
   riderPhone?: string;
+  driverInstapayQrUrl?: string | null;
   status: OrderStatus;
   fulfillmentType: "delivery" | "pickup" | "dine_in";
-  paymentMethod: "cod" | "gcash";
+  paymentMethod: "cod" | "instapay_qr" | "gcash";
+  paymentReferenceNumber?: string | null;
+  paymentProofUrl?: string | null;
   subtotal: number;
   deliveryFee: number;
   largeOrderFee?: number;
@@ -112,6 +117,11 @@ export interface LiveOrder {
   codRemitted?: boolean;
   codRemittedAt?: string | null;
   codRemittedBy?: string | null;
+  storeRemitMethod?: "cash" | "instapay_qr" | null;
+  storeRemitReference?: string | null;
+  storeRemitProofUrl?: string | null;
+  storeRemitSubmittedAt?: string | null;
+  storeRemitRevisionNote?: string | null;
   createdAt: string;
   updatedAt: string;
   /** Per-status transition timestamps (null until the status-timestamp migration applies / status not yet reached). */
@@ -119,6 +129,7 @@ export interface LiveOrder {
   preparingAt?: string | null;
   readyForPickupAt?: string | null;
   outForDeliveryAt?: string | null;
+  arrivedAt?: string | null;
   deliveredAt?: string | null;
   cancelledAt?: string | null;
 }
@@ -183,6 +194,14 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     notesText
   );
   const visibleNotes = stripCustomerDropoffCoordsTag(notesText);
+  const subtotalPesos = centavosToPesos(row.subtotal_centavos);
+  const deliveryFeePesos = centavosToPesos(row.delivery_fee_centavos);
+  const totalPesos = centavosToPesos(row.total_centavos ?? row.total_amount_centavos);
+  const explicitPlatformFeePesos = centavosToPesos(row.platform_fee_centavos);
+  const platformFeePesos =
+    explicitPlatformFeePesos > 0
+      ? explicitPlatformFeePesos
+      : Math.max(0, Number((totalPesos - (subtotalPesos + deliveryFeePesos - discountPesos)).toFixed(2)));
 
   return {
     id: row.id,
@@ -192,6 +211,7 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     storeName: row.store_name_snapshot || row.stores?.name || "Mati Restaurant",
     storeAddress: row.store_address_snapshot ?? row.stores?.address_text,
     storePhone: row.store_phone_snapshot ?? row.stores?.public_phone,
+    storeInstapayQrUrl: row.stores?.store_instapay_qr_url ?? null,
     storeLatitude: snapshotStoreLat ?? parsedStoreCoords?.latitude ?? null,
     storeLongitude: snapshotStoreLng ?? parsedStoreCoords?.longitude ?? null,
     customerName:
@@ -207,13 +227,16 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
       row.rider_name_snapshot || row.rider?.display_name || row.rider_profiles?.display_name,
     riderPhone:
       row.rider_phone_snapshot || row.rider?.contact_phone || row.rider_profiles?.contact_phone,
+    driverInstapayQrUrl: row.rider?.driver_instapay_qr_url || row.rider_profiles?.driver_instapay_qr_url || null,
     status: row.status as OrderStatus,
     fulfillmentType: row.fulfillment_type as "delivery" | "pickup" | "dine_in",
-    paymentMethod: row.payment_method as "cod" | "gcash",
-    subtotal: centavosToPesos(row.subtotal_centavos),
-    deliveryFee: centavosToPesos(row.delivery_fee_centavos),
+    paymentMethod: row.payment_method as "cod" | "instapay_qr" | "gcash",
+    paymentReferenceNumber: row.payment_reference_number || null,
+    paymentProofUrl: row.payment_proof_url || null,
+    subtotal: subtotalPesos,
+    deliveryFee: deliveryFeePesos,
     largeOrderFee: centavosToPesos(row.large_order_fee_centavos),
-    platformFee: centavosToPesos(row.platform_fee_centavos),
+    platformFee: platformFeePesos,
     platformFeeVat: centavosToPesos(row.platform_fee_vat_centavos),
     platformFeeRemitted: Boolean(row.platform_fee_remitted),
     taxClassification:
@@ -224,7 +247,7 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     discount: discountPesos,
     voucherCode: voucherCode,
     voucherId: row.voucher_id || undefined,
-    total: centavosToPesos(row.total_centavos ?? row.total_amount_centavos),
+    total: totalPesos,
     deliveryAddress: row.delivery_address,
     barangay: row.barangay,
     notes: visibleNotes,
@@ -242,12 +265,21 @@ export function mapDatabaseOrderToLiveOrder(row: any): LiveOrder {
     codRemitted: Boolean(row.cod_remitted),
     codRemittedAt: row.cod_remitted_at ?? null,
     codRemittedBy: row.cod_remitted_by ?? null,
+    storeRemitMethod:
+      row.store_remit_method === "instapay_qr" || row.store_remit_method === "cash"
+        ? row.store_remit_method
+        : null,
+    storeRemitReference: row.store_remit_reference ?? null,
+    storeRemitProofUrl: row.store_remit_proof_url ?? null,
+    storeRemitSubmittedAt: row.store_remit_submitted_at ?? null,
+    storeRemitRevisionNote: row.store_remit_revision_note ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     acceptedAt: row.accepted_at ?? null,
     preparingAt: row.preparing_at ?? null,
     readyForPickupAt: row.ready_for_pickup_at ?? null,
     outForDeliveryAt: row.out_for_delivery_at ?? null,
+    arrivedAt: row.arrived_at ?? null,
     deliveredAt: row.delivered_at ?? null,
     cancelledAt: row.cancelled_at ?? null,
   };
@@ -419,6 +451,15 @@ export async function createOrder(payload: CreateOrderPayload): Promise<LiveOrde
         ? "Store Counter Pickup"
         : "Mati City");
   const safeBarangay = (payload.barangay || "").trim() || "Central (Poblacion)";
+
+  if (payload.fulfillmentType === "dine_in") {
+    const checkedIn = await hasActiveStoreQrCheckIn(payload.storeId);
+    if (!checkedIn) {
+      throw new Error(
+        "Scan the store's Check-In QR code at the restaurant to place a Dine-In order."
+      );
+    }
+  }
 
   // 1. Insert Order (persists exact customer_latitude / customer_longitude when available)
   const orderInsertPayload: any = {
@@ -651,7 +692,7 @@ export async function fetchCustomerOrders(): Promise<LiveOrder[]> {
   const runQuery = () =>
     client
       .from("orders")
-      .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+      .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone, driver_instapay_qr_url)")
       .eq("customer_id", user.id)
       .order("created_at", { ascending: false })
       .limit(100);
@@ -678,7 +719,7 @@ export async function fetchStoreOrders(storeId: string): Promise<LiveOrder[]> {
   const runQuery = () =>
     client
       .from("orders")
-      .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)")
+      .select("*, order_items(*), stores(name, address_text, public_phone, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone, driver_instapay_qr_url)")
       .eq("store_id", storeId)
       .order("created_at", { ascending: false })
       .limit(100);
@@ -855,7 +896,7 @@ export async function fetchRiderDeliveries(): Promise<{
   if (!user) return { active: [], completed: [], cancelled: [], released: [], history: [] };
 
   const selectOrders =
-    "*, order_items(*), stores(name, address_text, public_phone, barangay, location), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone)";
+    "*, order_items(*), stores(name, address_text, public_phone, barangay, location, store_instapay_qr_url), customer:customer_id(display_name, contact_phone), rider:rider_id(display_name, contact_phone, driver_instapay_qr_url)";
 
   const { data, error } = await client
     .from("orders")
@@ -1146,18 +1187,46 @@ export async function updateCourierLiveLocation(
 }
 
 /**
+ * Records the rider's arrival timestamp at the customer drop-off point.
+ */
+export async function markOrderArrived(orderId: string): Promise<string | null> {
+  try {
+    const client = getSupabaseClient("rider");
+    const { data, error } = await (client as any).rpc("rider_mark_arrived", {
+      p_order_id: orderId,
+    });
+    if (error) {
+      console.warn("[services/orders] markOrderArrived notice:", error.message);
+      return null;
+    }
+    return typeof data === "string" ? data : new Date().toISOString();
+  } catch (err) {
+    console.warn("[services/orders] markOrderArrived exception:", err);
+    return null;
+  }
+}
+
+/**
  * Completes delivery by validating the customer's 4-digit handshake PIN.
  * Optionally records Proof of Delivery (POD) photo URL.
  */
 export async function completeDeliveryWithPin(
   orderId: string,
   pin: string,
-  podImageUrl?: string
+  podImageUrl?: string,
+  paymentDetails?: {
+    paymentMethod?: "cod" | "instapay_qr";
+    paymentReferenceNumber?: string;
+    paymentProofUrl?: string;
+  }
 ): Promise<void> {
   const client = getSupabaseClient("rider");
   const { error } = await client.rpc("complete_delivery_with_pin", {
     p_order_id: orderId,
     p_pin: pin.trim(),
+    p_payment_method: paymentDetails?.paymentMethod ?? null,
+    p_payment_reference_number: paymentDetails?.paymentReferenceNumber?.trim() || null,
+    p_payment_proof_url: paymentDetails?.paymentProofUrl || null,
   });
 
   if (error) {
@@ -1548,10 +1617,18 @@ export interface CodSettlementOrder {
 export interface CodStoreSettlementGroup {
   storeId: string;
   storeName: string;
+  storeInstapayQrUrl?: string | null;
   orderCount: number;
   totalFoodSubtotal: number;
   remittedAmount: number;
   pendingAmount: number;
+  pendingOrderIds: string[];
+  hasSubmittedRemittance?: boolean;
+  submittedMethod?: "cash" | "instapay_qr" | null;
+  submittedReference?: string | null;
+  submittedProofUrl?: string | null;
+  storeRemitRevisionNote?: string | null;
+  earliestDueAt?: string | null;
   isFullySettled: boolean;
 }
 
@@ -1591,7 +1668,7 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
     (o) =>
       o.status === "delivered" &&
       o.fulfillmentType !== "pickup" &&
-      (o.paymentMethod === "cod" || !o.paymentMethod)
+      (o.paymentMethod === "cod" || o.paymentMethod === "instapay_qr" || !o.paymentMethod)
   );
 
   let totalCashCollected = 0;
@@ -1608,10 +1685,18 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
     {
       storeId: string;
       storeName: string;
+      storeInstapayQrUrl?: string | null;
       orderCount: number;
       totalFoodSubtotal: number;
       remittedAmount: number;
       pendingAmount: number;
+      pendingOrderIds: string[];
+      hasSubmittedRemittance: boolean;
+      submittedMethod: "cash" | "instapay_qr" | null;
+      submittedReference: string | null;
+      submittedProofUrl: string | null;
+      storeRemitRevisionNote: string | null;
+      earliestDueAt: string | null;
     }
   > = {};
 
@@ -1651,19 +1736,51 @@ export function calculateCodSettlement(orders: LiveOrder[]): CodSettlementSummar
       storeMap[sId] = {
         storeId: sId,
         storeName: o.storeName || "Mati Store",
+        storeInstapayQrUrl: o.storeInstapayQrUrl ?? null,
         orderCount: 0,
         totalFoodSubtotal: 0,
         remittedAmount: 0,
         pendingAmount: 0,
+        pendingOrderIds: [],
+        hasSubmittedRemittance: false,
+        submittedMethod: null,
+        submittedReference: null,
+        submittedProofUrl: null,
+        storeRemitRevisionNote: null,
+        earliestDueAt: null,
       };
     }
 
+    if (!storeMap[sId].storeInstapayQrUrl && o.storeInstapayQrUrl) {
+      storeMap[sId].storeInstapayQrUrl = o.storeInstapayQrUrl;
+    }
     storeMap[sId].orderCount += 1;
     storeMap[sId].totalFoodSubtotal += netToRemit;
     if (isRemitted) {
       storeMap[sId].remittedAmount += netToRemit;
     } else {
       storeMap[sId].pendingAmount += netToRemit;
+      storeMap[sId].pendingOrderIds.push(o.id);
+      const deliveredRef = o.deliveredAt || o.updatedAt || o.createdAt;
+      const deliveredMs = deliveredRef ? Date.parse(deliveredRef) : NaN;
+      if (Number.isFinite(deliveredMs)) {
+        const orderDueMs = deliveredMs + 24 * 60 * 60 * 1000;
+        const currentEarliestMs = storeMap[sId].earliestDueAt
+          ? Date.parse(storeMap[sId].earliestDueAt!)
+          : NaN;
+        if (!Number.isFinite(currentEarliestMs) || orderDueMs < currentEarliestMs) {
+          storeMap[sId].earliestDueAt = new Date(orderDueMs).toISOString();
+        }
+      }
+      if (o.storeRemitSubmittedAt || o.storeRemitMethod) {
+        storeMap[sId].hasSubmittedRemittance = true;
+        storeMap[sId].submittedMethod = o.storeRemitMethod ?? storeMap[sId].submittedMethod;
+        storeMap[sId].submittedReference = o.storeRemitReference ?? storeMap[sId].submittedReference;
+        storeMap[sId].submittedProofUrl = o.storeRemitProofUrl ?? storeMap[sId].submittedProofUrl;
+      }
+      if (o.storeRemitRevisionNote && !storeMap[sId].hasSubmittedRemittance) {
+        storeMap[sId].storeRemitRevisionNote = o.storeRemitRevisionNote;
+      }
     }
 
     return {
@@ -1711,6 +1828,42 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * Updates cod_remitted flag, stores the authenticated merchant's UUID in cod_remitted_by,
  * and appends an audit verification note to the order in Supabase.
  */
+export async function submitRiderStoreRemittance(
+  orderIds: string[],
+  method: "cash" | "instapay_qr",
+  reference?: string,
+  proofUrl?: string
+): Promise<number> {
+  if (orderIds.length === 0) return 0;
+  const client = getSupabaseClient("rider");
+  const { data, error } = await (client as any).rpc("rider_submit_store_remittance", {
+    p_order_ids: orderIds,
+    p_method: method,
+    p_reference: reference?.trim() || null,
+    p_proof_url: proofUrl?.trim() || null,
+  });
+  if (error) {
+    throw new Error(error.message || "Could not submit store remittance.");
+  }
+  return Number(data || 0);
+}
+
+export async function requestStoreRemitResubmission(
+  orderIds: string[],
+  reason: string
+): Promise<number> {
+  if (orderIds.length === 0) return 0;
+  const client = getSupabaseClient("merchant");
+  const { data, error } = await (client as any).rpc("merchant_request_store_remit_resubmission", {
+    p_order_ids: orderIds,
+    p_reason: reason.trim(),
+  });
+  if (error) {
+    throw new Error(error.message || "Could not request remittance resubmission.");
+  }
+  return Number(data || 0);
+}
+
 export async function confirmCodRemittance(
   orderId: string,
   confirmedByLabel: string = "Merchant",
@@ -1759,6 +1912,19 @@ export async function confirmCodRemittance(
 }
 
 export const confirmStoreCodRemittance = confirmCodRemittance;
+
+/**
+ * Confirms a rider's stacked store remittance across multiple delivered orders at once.
+ */
+export async function confirmBatchCodRemittance(
+  orderIds: string[],
+  confirmedByLabel: string = "Merchant",
+  confirmedByUserId?: string | null
+): Promise<void> {
+  for (const orderId of orderIds) {
+    await confirmCodRemittance(orderId, confirmedByLabel, confirmedByUserId);
+  }
+}
 
 export interface StoreRemittanceReport {
   id: string;
