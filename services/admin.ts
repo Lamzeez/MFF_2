@@ -45,6 +45,10 @@ export interface StoreApplication {
   owner_email?: string | null;
   owner_phone?: string | null;
   last_resubmitted_at?: string | null;
+  tax_classification?: "non_vat" | "vat_registered" | string | null;
+  tax_tin?: string | null;
+  bir_cor_url?: string | null;
+  tax_verified?: boolean | null;
 }
 
 export interface StoreMetrics {
@@ -302,7 +306,7 @@ export async function fetchAdminStoreApplicationsWithStatus(): Promise<{
     const fallback = await supabase
       .from("stores")
       .select(
-        "id, name, slug, categories, address_text, barangay, approval_status, archived_at, created_at, public_phone, description, operating_hours, verification_document_url, cover_image_url, last_resubmitted_at"
+        "id, name, slug, categories, address_text, barangay, approval_status, archived_at, created_at, public_phone, description, operating_hours, verification_document_url, cover_image_url, last_resubmitted_at, tax_classification, tax_tin, bir_cor_url, tax_verified"
       )
       .order("created_at", { ascending: false });
 
@@ -341,6 +345,37 @@ async function notifyApplicationStatusEmail(params: {
     }
   } catch (err: unknown) {
     console.warn("[services/admin] application status email exception:", err);
+  }
+}
+
+/**
+ * Verify or unverify a store's BIR VAT-Registered status
+ */
+export async function setStoreTaxVerified(
+  storeId: string,
+  verified: boolean
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = getSupabaseClient("admin");
+    const { error } = await supabase.rpc("admin_set_store_tax_verified" as never, {
+      p_store_id: storeId,
+      p_verified: verified,
+    } as never);
+    if (error) {
+      return {
+        success: false,
+        error: error.message || "Could not update VAT verification status.",
+      };
+    }
+    return { success: true };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Could not update VAT verification status.",
+    };
   }
 }
 
@@ -843,6 +878,7 @@ export interface RiderApplicationItem {
   revision_note?: string | null;
   revision_requested_at?: string | null;
   last_resubmitted_at?: string | null;
+  driver_instapay_qr_url?: string | null;
 }
 
 export type RiderApplicationStatus = "pending" | "approved" | "suspended" | "rejected";

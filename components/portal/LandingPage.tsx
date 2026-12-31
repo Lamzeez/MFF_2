@@ -623,6 +623,21 @@ export default function LandingPage() {
             </View>
           </View>
 
+          {!isMobile && (
+            <View style={s.webGuestWrap}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Continue as guest"
+                onPress={() => router.push("/(mobile)/(tabs)/discover")}
+                style={s.webGuestBtn}
+              >
+                <Ionicons name="compass-outline" size={16} color={colors.charcoal} />
+                <Text style={s.webGuestBtnText}>Continue as Guest</Text>
+                <Ionicons name="arrow-forward" size={15} color={colors.charcoal} />
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* Minimal Footer */}
           <View style={s.footer}>
             <Text style={s.footerText}>
@@ -1020,6 +1035,25 @@ const s = StyleSheet.create({
     paddingHorizontal: 14,
   },
   roleSecondaryText: { fontSize: 12, fontWeight: "800", color: colors.charcoal },
+  webGuestWrap: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingTop: 12,
+    paddingHorizontal: 20,
+  },
+  webGuestBtn: {
+    minHeight: 44,
+    borderRadius: 999,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 20,
+  },
+  webGuestBtnText: { fontSize: 13, fontWeight: "800", color: colors.charcoal },
 
   // Footer
   footer: {

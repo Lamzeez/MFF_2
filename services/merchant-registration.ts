@@ -505,6 +505,11 @@ export async function submitMerchantStoreApplication(payload: {
       ? payload.coverImageUrl
       : null;
 
+  const validCorUrl =
+    payload.birCorUrl && storageUrlPattern.test(payload.birCorUrl)
+      ? payload.birCorUrl
+      : null;
+
   const client = getSupabaseClient("merchant");
   const { data, error } = await client.rpc("merchant_submit_store_application", {
     p_name: stripControlChars(payload.name).replace(/\s+/g, " ").trim(),
@@ -519,38 +524,17 @@ export async function submitMerchantStoreApplication(payload: {
     p_verification_document_url: payload.verificationDocumentUrl,
     p_categories: effectiveCategories,
     p_cover_image_url: validCoverImageUrl || undefined,
-  });
+    p_tax_classification:
+      payload.taxClassification === "vat_registered" ? "vat_registered" : "non_vat",
+    p_tax_tin: payload.taxTin?.trim() || null,
+    p_bir_cor_url: validCorUrl,
+  } as never);
 
   if (error || !data) {
     throw new Error(error?.message || "Could not submit your store application.");
   }
 
-  const result = data as unknown as StoreApplicationResult;
-  if (
-    result?.id &&
-    (payload.taxClassification || payload.taxTin || payload.birCorUrl)
-  ) {
-    const validCorUrl =
-      payload.birCorUrl && storageUrlPattern.test(payload.birCorUrl)
-        ? payload.birCorUrl
-        : null;
-    try {
-      await client
-        .from("stores")
-        .update({
-          tax_classification:
-            payload.taxClassification === "vat_registered" ? "vat_registered" : "non_vat",
-          tax_tin: payload.taxTin?.trim() || null,
-          bir_cor_url: validCorUrl,
-          tax_verified: false,
-        })
-        .eq("id", result.id);
-    } catch {
-      // Non-blocking if remote schema is not yet migrated
-    }
-  }
-
-  return result;
+  return data as unknown as StoreApplicationResult;
 }
 
 export interface MerchantMembershipSummary {
@@ -648,6 +632,11 @@ export async function resubmitMerchantStoreApplication(payload: {
       ? payload.coverImageUrl
       : null;
 
+  const validCorUrl =
+    payload.birCorUrl && storageUrlPattern.test(payload.birCorUrl)
+      ? payload.birCorUrl
+      : null;
+
   const client = getSupabaseClient("merchant");
   const { data, error } = await client.rpc(
     "merchant_resubmit_store_application" as never,
@@ -665,6 +654,9 @@ export async function resubmitMerchantStoreApplication(payload: {
       p_verification_document_url: payload.verificationDocumentUrl,
       p_categories: effectiveCategories,
       p_cover_image_url: validCoverImageUrl,
+      p_tax_classification: payload.taxClassification ?? null,
+      p_tax_tin: payload.taxTin !== undefined ? payload.taxTin?.trim() || null : null,
+      p_bir_cor_url: payload.birCorUrl !== undefined ? validCorUrl : null,
     } as never
   );
 

@@ -792,7 +792,10 @@ export default function RiderRegisterScreen() {
             <>
 
             {/* CARD 1: PERSONAL INFORMATION */}
-            <View className="bg-white border border-gray-200/90 rounded-2xl p-5 sm:p-6 mb-5 shadow-2xs">
+            <View
+              style={{ zIndex: 40 }}
+              className="relative bg-white border border-gray-200/90 rounded-2xl p-5 sm:p-6 mb-5 shadow-2xs"
+            >
               <View className="flex-row items-center gap-2 mb-4 pb-2.5 border-b border-gray-100">
                 <View className="w-7 h-7 rounded-lg bg-orange-50 items-center justify-center">
                   <Ionicons name="person-outline" size={15} color="#EA5410" />

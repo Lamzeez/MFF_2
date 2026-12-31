@@ -450,6 +450,16 @@ export default function CourierApplicationReviewPage() {
           resizeMode="contain"
           accessibilityLabel={`${displayName} vehicle OR/CR`}
         />
+        <ReviewDocumentPanel
+          label="InstaPay QR Code"
+          icon="qr-code-outline"
+          iconColor="#059669"
+          url={rider.driver_instapay_qr_url ?? null}
+          emptyTitle="No InstaPay QR uploaded"
+          emptyHint="Used by customers to pay InstaPay QR delivery orders."
+          resizeMode="contain"
+          accessibilityLabel={`${displayName} InstaPay QR Code`}
+        />
       </View>
 
       {/* Balanced 2-Column Metadata Grid */}

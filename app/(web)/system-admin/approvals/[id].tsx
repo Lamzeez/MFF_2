@@ -17,12 +17,12 @@ import {
   requestStoreRevision,
   setStoreApproval,
   setStoreSuspended,
+  setStoreTaxVerified,
   subscribeToAdminStores,
   type StoreApplication,
   type StoreApplicationHistoryItem,
 } from "../../../../services/admin";
 import { getStoreApprovalTheme } from "../../../../lib/status-tokens";
-import { getSupabaseClient } from "../../../../lib/supabase/client";
 import {
   getStoreTaxClassificationLabel,
   normalizeStoreTaxClassification,
@@ -440,6 +440,19 @@ export default function StoreApplicationReviewPage() {
             resizeMode="cover"
             accessibilityLabel={`${displayName} Storefront Photo`}
           />
+          {normalizeStoreTaxClassification(store.tax_classification) === "vat_registered" ||
+          Boolean(store.bir_cor_url) ? (
+            <ReviewDocumentPanel
+              label="BIR Form 2303 (COR)"
+              icon="receipt-outline"
+              iconColor="#2563EB"
+              url={store.bir_cor_url ?? null}
+              emptyTitle="No BIR Form 2303 attached"
+              emptyHint="VAT-registered stores must upload their BIR Certificate of Registration."
+              resizeMode="contain"
+              accessibilityLabel={`${displayName} BIR Form 2303`}
+            />
+          ) : null}
         </View>
 
         {/* Balanced 2-Column Metadata Grid */}
@@ -499,19 +512,19 @@ export default function StoreApplicationReviewPage() {
                 </Text>
                 <Text className="text-xs font-bold text-gray-900 mt-0.5">
                   {getStoreTaxClassificationLabel(
-                    normalizeStoreTaxClassification((store as any).tax_classification),
-                    Boolean((store as any).tax_verified)
+                    normalizeStoreTaxClassification(store.tax_classification),
+                    Boolean(store.tax_verified)
                   )}
                 </Text>
-                {(store as any).tax_tin ? (
+                {store.tax_tin ? (
                   <Text className="text-[11px] text-gray-600 font-mono mt-0.5">
-                    TIN: {(store as any).tax_tin}
+                    TIN: {store.tax_tin}
                   </Text>
                 ) : null}
                 <View className="flex-row flex-wrap gap-2 mt-2">
-                  {(store as any).bir_cor_url ? (
+                  {store.bir_cor_url ? (
                     <Pressable
-                      onPress={() => openExternalUrl((store as any).bir_cor_url)}
+                      onPress={() => openExternalUrl(store.bir_cor_url!)}
                       className="px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 cursor-pointer"
                     >
                       <Text className="text-[11px] font-bold text-blue-700">
@@ -519,35 +532,44 @@ export default function StoreApplicationReviewPage() {
                       </Text>
                     </Pressable>
                   ) : null}
-                  {normalizeStoreTaxClassification((store as any).tax_classification) ===
+                  {normalizeStoreTaxClassification(store.tax_classification) ===
                   "vat_registered" ? (
                     <Pressable
                       onPress={async () => {
-                        const nextVerified = !Boolean((store as any).tax_verified);
-                        const { error } = await getSupabaseClient("admin")
-                          .from("stores")
-                          .update({ tax_verified: nextVerified })
-                          .eq("id", store.id);
-                        if (!error) {
+                        const nextVerified = !Boolean(store.tax_verified);
+                        const res = await setStoreTaxVerified(store.id, nextVerified);
+                        if (res.success) {
                           setStore((prev) =>
-                            prev ? ({ ...prev, tax_verified: nextVerified } as any) : prev
+                            prev ? { ...prev, tax_verified: nextVerified } : prev
                           );
+                          setBanner({
+                            type: "success",
+                            message: nextVerified
+                              ? "Store VAT status marked as verified."
+                              : "Store VAT verification removed.",
+                          });
+                        } else {
+                          setBanner({
+                            type: "error",
+                            message:
+                              res.error || "Could not update VAT verification status.",
+                          });
                         }
                       }}
                       className={`px-2.5 py-1.5 rounded-lg border cursor-pointer ${
-                        Boolean((store as any).tax_verified)
+                        Boolean(store.tax_verified)
                           ? "border-emerald-200 bg-emerald-50"
                           : "border-orange-200 bg-orange-50"
                       }`}
                     >
                       <Text
                         className={`text-[11px] font-bold ${
-                          Boolean((store as any).tax_verified)
+                          Boolean(store.tax_verified)
                             ? "text-emerald-700"
                             : "text-[#EA5410]"
                         }`}
                       >
-                        {Boolean((store as any).tax_verified)
+                        {Boolean(store.tax_verified)
                           ? "VAT Verified ✓"
                           : "Verify VAT Status"}
                       </Text>
